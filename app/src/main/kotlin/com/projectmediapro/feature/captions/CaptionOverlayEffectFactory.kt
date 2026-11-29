@@ -1,16 +1,13 @@
 package com.projectmediapro.feature.captions
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
 import androidx.annotation.OptIn
 import androidx.media3.common.Effect
-import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
 import com.projectmediapro.core.model.NewsOverlayItem
@@ -18,10 +15,6 @@ import com.projectmediapro.core.model.NewsOverlayLayout
 
 /**
  * Pure-JVM visual equality comparator for [CaptionFrameState].
- *
- * Ignores raw timestamps (`presentationTimeUs` / `adjustedTimeUs`) so export frames whose
- * rendered caption pixels are identical can reuse the previous [Bitmap] instance, while any
- * visible animation change triggers a fresh buffer swap for OpenGL texture upload.
  */
 internal object CaptionFrameVisualEquality {
 
@@ -40,6 +33,12 @@ internal object CaptionFrameVisualEquality {
             CaptionTemplateId.COLD_INVERT,
             CaptionTemplateId.KINETIC_COLLAGE,
             CaptionTemplateId.CRIMSON_ZINE,
+            CaptionTemplateId.MONITOR_CONTRAST,
+            CaptionTemplateId.POV_CRIMSON_MASK,
+            CaptionTemplateId.DARK_AGE_IDE,
+            CaptionTemplateId.ACID_WATER_REFLECT,
+            CaptionTemplateId.WINE_CREAM_SERIF,
+            CaptionTemplateId.MAUVE_ZINE_SPLIT,
             -> return false
             else -> Unit
         }
@@ -61,138 +60,38 @@ internal object CaptionFrameVisualEquality {
 }
 
 /**
- * Media3 1.4.1 [BitmapOverlay] that renders animated captions using ping-pong double-buffering.
+ * Media3 1.4.1 [CanvasOverlay] that renders animated lyrics/captions on every export frame.
  *
- * Media3's [BitmapOverlay] caches the last uploaded [Bitmap] by object reference and skips
- * OpenGL texture re-upload when [getBitmap] returns the same instance. Alternating between two
- * pre-allocated frame buffers whenever [CaptionFrameVisualEquality.isVisuallyIdentical] returns
- * `false` guarantees every animated caption frame uploads cleanly to the GPU with zero per-frame
- * heap allocations, while unchanged or empty frames reuse the cached texture.
+ * Unlike [androidx.media3.effect.BitmapOverlay] (which caches a single static texture from frame 0),
+ * [CanvasOverlay] invokes [onDraw] per video frame and uploads the updated overlay texture to GL.
  */
 @OptIn(UnstableApi::class)
 class CaptionBitmapOverlay(
     private val document: CaptionDocument,
     private val newsOverlays: List<NewsOverlayItem> = emptyList(),
-) : BitmapOverlay() {
+) : CanvasOverlay(/* useInputFrameSize = */ true) {
 
-    private var bufferA: Bitmap? = null
-    private var canvasA: Canvas? = null
-    private var bufferB: Bitmap? = null
-    private var canvasB: Canvas? = null
-    private var nextIsA: Boolean = true
-    private var lastRenderedState: CaptionFrameState? = null
-    private var lastReturnedBitmap: Bitmap? = null
-    private var overlaySettings: OverlaySettings = OverlaySettings.Builder().build()
+    override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        val width = canvas.width
+        val height = canvas.height
+        if (width <= 1 || height <= 1) return
 
-    override fun configure(videoSize: Size) {
-        super.configure(videoSize)
-        recycleFrames()
-        val videoWidth = videoSize.width.coerceAtLeast(1)
-        val videoHeight = videoSize.height.coerceAtLeast(1)
-        val longSide = maxOf(videoWidth, videoHeight)
-        val downscale = if (longSide > MAX_OVERLAY_LONG_SIDE_PX) {
-            MAX_OVERLAY_LONG_SIDE_PX.toFloat() / longSide.toFloat()
-        } else {
-            1f
-        }
-        val bitmapWidth = (videoWidth * downscale).toInt().coerceAtLeast(1)
-        val bitmapHeight = (videoHeight * downscale).toInt().coerceAtLeast(1)
-        val scaleX = videoWidth.toFloat() / bitmapWidth.toFloat()
-        val scaleY = videoHeight.toFloat() / bitmapHeight.toFloat()
-        overlaySettings = OverlaySettings.Builder()
-            .setScale(scaleX, scaleY)
-            .build()
-        val first = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
-        val second = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
-        bufferA = first
-        canvasA = Canvas(first)
-        bufferB = second
-        canvasB = Canvas(second)
-    }
-
-    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = overlaySettings
-
-    override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val frameState = CaptionFrameEvaluator.evaluate(document, presentationTimeUs)
-        val cached = lastReturnedBitmap
-        if (
-            newsOverlays.isEmpty() &&
-            cached != null &&
-            !cached.isRecycled &&
-            CaptionFrameVisualEquality.isVisuallyIdentical(lastRenderedState, frameState)
-        ) {
-            return cached
-        }
+        if (!frameState.hasVisibleContent) return
 
-        val (targetBitmap, targetCanvas) = acquireNextBuffer()
-        targetCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        if (frameState.hasVisibleContent) {
-            val occupiedBands = NewsOverlayLayout.occupiedBandsAt(
-                overlays = newsOverlays,
-                timeMs = (presentationTimeUs / 1_000L).coerceAtLeast(0L),
-                isPortrait = targetBitmap.height > targetBitmap.width,
-            )
-            CaptionCanvasRenderer.render(
-                canvas = targetCanvas,
-                widthPx = targetBitmap.width.toFloat(),
-                heightPx = targetBitmap.height.toFloat(),
-                frameState = frameState,
-                occupiedBands = occupiedBands,
-            )
-        }
-        lastRenderedState = frameState
-        lastReturnedBitmap = targetBitmap
-        return targetBitmap
-    }
-
-    override fun release() {
-        super.release()
-        recycleFrames()
-    }
-
-    private fun acquireNextBuffer(): Pair<Bitmap, Canvas> {
-        val useA = nextIsA
-        nextIsA = !nextIsA
-        return if (useA) {
-            val bitmap = bufferA?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
-                1,
-                1,
-                Bitmap.Config.ARGB_8888,
-            ).also {
-                bufferA = it
-                canvasA = Canvas(it)
-            }
-            val canvas = canvasA ?: Canvas(bitmap).also { canvasA = it }
-            bitmap to canvas
-        } else {
-            val bitmap = bufferB?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
-                1,
-                1,
-                Bitmap.Config.ARGB_8888,
-            ).also {
-                bufferB = it
-                canvasB = Canvas(it)
-            }
-            val canvas = canvasB ?: Canvas(bitmap).also { canvasB = it }
-            bitmap to canvas
-        }
-    }
-
-    private fun recycleFrames() {
-        bufferA?.let { if (!it.isRecycled) it.recycle() }
-        bufferB?.let { if (!it.isRecycled) it.recycle() }
-        bufferA = null
-        canvasA = null
-        bufferB = null
-        canvasB = null
-        nextIsA = true
-        lastRenderedState = null
-        lastReturnedBitmap = null
-        overlaySettings = OverlaySettings.Builder().build()
-    }
-
-    companion object {
-        private const val MAX_OVERLAY_LONG_SIDE_PX = 1920
+        val occupiedBands = NewsOverlayLayout.occupiedBandsAt(
+            overlays = newsOverlays,
+            timeMs = (presentationTimeUs / 1_000L).coerceAtLeast(0L),
+            isPortrait = height > width,
+        )
+        CaptionCanvasRenderer.render(
+            canvas = canvas,
+            widthPx = width.toFloat(),
+            heightPx = height.toFloat(),
+            frameState = frameState,
+            occupiedBands = occupiedBands,
+        )
     }
 }
 

@@ -752,6 +752,24 @@ private fun TemplateMiniSwatch(templateId: CaptionTemplateId) {
         CaptionTemplateId.EDITORIAL_SCRATCH -> Brush.verticalGradient(
             listOf(Color(0xFF1C1917), Color(0xFF292524)),
         )
+        CaptionTemplateId.MONITOR_CONTRAST -> Brush.horizontalGradient(
+            listOf(Color(0xFFF5F5F5), Color(0xFF050505)),
+        )
+        CaptionTemplateId.POV_CRIMSON_MASK -> Brush.verticalGradient(
+            listOf(Color(0xFFCC0600), Color(0xFF5A0200)),
+        )
+        CaptionTemplateId.DARK_AGE_IDE -> Brush.verticalGradient(
+            listOf(Color(0xFF0B0D12), Color(0xFF161B26)),
+        )
+        CaptionTemplateId.ACID_WATER_REFLECT -> Brush.verticalGradient(
+            listOf(Color(0xFF000000), Color(0xFF242B00)),
+        )
+        CaptionTemplateId.WINE_CREAM_SERIF -> Brush.horizontalGradient(
+            listOf(Color(0xFFEDE2C6), Color(0xFF5A0D07)),
+        )
+        CaptionTemplateId.MAUVE_ZINE_SPLIT -> Brush.verticalGradient(
+            listOf(Color(0xFF2B080A), Color(0xFFB291A3)),
+        )
         else -> Brush.verticalGradient(
             listOf(Color(0xFF111827), Color(0xFF0B0F17)),
         )
@@ -961,6 +979,144 @@ private fun TemplateMiniSwatch(templateId: CaptionTemplateId) {
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                 )
+            }
+            CaptionTemplateId.MONITOR_CONTRAST -> {
+                Row(modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .background(Color(0xFFF5F5F5)),
+                    ) {
+                        Text(
+                            text = "THEM",
+                            color = Color(0xFF1A1A1A),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .background(Color(0xFF050505)),
+                    ) {
+                        Text(
+                            text = ".mp4",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+            CaptionTemplateId.POV_CRIMSON_MASK -> {
+                Text(
+                    text = "BEGGIN'",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.6.sp,
+                )
+            }
+            CaptionTemplateId.DARK_AGE_IDE -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "my",
+                        color = Color(0xFFEF4444),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = ".darkAge()",
+                        color = Color(0xFFE5E7EB),
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+            CaptionTemplateId.ACID_WATER_REFLECT -> {
+                Text(
+                    text = "ACID",
+                    color = Color(0xFFD4FF00),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.8.sp,
+                )
+            }
+            CaptionTemplateId.WINE_CREAM_SERIF -> {
+                Row(modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .background(Color(0xFFEDE2C6)),
+                    ) {
+                        Text(
+                            text = "wine",
+                            color = Color(0xFF5B4837),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .background(Color(0xFF5A0D07)),
+                    ) {
+                        Text(
+                            text = "serif",
+                            color = Color(0xFFF6ECD5),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+            CaptionTemplateId.MAUVE_ZINE_SPLIT -> {
+                Column(modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(Color(0xFF2B080A)),
+                    ) {
+                        Text(
+                            text = "MAUVE",
+                            color = Color(0xFFB291A3),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(Color(0xFFB291A3)),
+                    ) {
+                        Text(
+                            text = "trace",
+                            color = Color(0xFF2B080A),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontStyle = FontStyle.Italic,
+                        )
+                    }
+                }
             }
         }
     }

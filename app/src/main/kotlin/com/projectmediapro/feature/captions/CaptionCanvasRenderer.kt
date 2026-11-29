@@ -1,6 +1,10 @@
 package com.projectmediapro.feature.captions
 
 import android.graphics.Canvas
+import android.graphics.Bitmap
+import android.graphics.RadialGradient
+import kotlin.math.PI
+import kotlin.math.ceil
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
@@ -83,6 +87,15 @@ object CaptionCanvasRenderer {
         var cachedLineNum0: String = "01"
         var cachedLineNum1: String = "02"
         var cachedLineNum2: String = "03"
+        val reflectSrcRect = Rect()
+        val reflectDstRect = RectF()
+        var reflectBitmap: Bitmap? = null
+        var reflectCanvas: Canvas? = null
+        var reflectWidth: Int = 0
+        var reflectHeight: Int = 0
+        var cachedVignetteKey: Long = Long.MIN_VALUE
+        var cachedVignetteShader: RadialGradient? = null
+        val starPath = Path()
     }
 
     private fun formatTwoDigits(n: Int): String = if (n in 0..9) "0$n" else n.toString()
@@ -163,6 +176,66 @@ object CaptionCanvasRenderer {
         }
         if (style.templateId == CaptionTemplateId.BLACKOUT_KINETIC) {
             drawBlackoutKineticFrame(
+                canvas = canvas,
+                scratch = scratch,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                frameState = resolvedFrameState,
+            )
+            return
+        }
+        if (style.templateId == CaptionTemplateId.MONITOR_CONTRAST) {
+            drawMonitorContrastFrame(
+                canvas = canvas,
+                scratch = scratch,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                frameState = resolvedFrameState,
+            )
+            return
+        }
+        if (style.templateId == CaptionTemplateId.POV_CRIMSON_MASK) {
+            drawPovCrimsonMaskFrame(
+                canvas = canvas,
+                scratch = scratch,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                frameState = resolvedFrameState,
+            )
+            return
+        }
+        if (style.templateId == CaptionTemplateId.DARK_AGE_IDE) {
+            drawDarkAgeIdeFrame(
+                canvas = canvas,
+                scratch = scratch,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                frameState = resolvedFrameState,
+            )
+            return
+        }
+        if (style.templateId == CaptionTemplateId.ACID_WATER_REFLECT) {
+            drawAcidWaterReflectFrame(
+                canvas = canvas,
+                scratch = scratch,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                frameState = resolvedFrameState,
+            )
+            return
+        }
+        if (style.templateId == CaptionTemplateId.WINE_CREAM_SERIF) {
+            drawWineCreamSerifFrame(
+                canvas = canvas,
+                scratch = scratch,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                frameState = resolvedFrameState,
+            )
+            return
+        }
+        if (style.templateId == CaptionTemplateId.MAUVE_ZINE_SPLIT) {
+            drawMauveZineSplitFrame(
                 canvas = canvas,
                 scratch = scratch,
                 widthPx = widthPx,
@@ -2173,4 +2246,1110 @@ object CaptionCanvasRenderer {
         val b = argb and 0xFF
         return (r * 299 + g * 587 + b * 114) / 1000 >= 175
     }
+
+    // =========================================================================
+    // 6 VIRAL LYRIC TEMPLATES (Pure Android Canvas, Zero Per-Frame Allocations)
+    // =========================================================================
+
+    private val DARK_AGE_RED_TOKENS: Set<String> = setOf(
+        "my", "me", "i", "you", "us", "their", "if", "when",
+        "doesnt", "rage", "guns", "dark", "age", "burn", "alone", "hide", "cry", "blood",
+    )
+
+    private fun drawMonitorContrastFrame(
+        canvas: Canvas,
+        scratch: RenderScratch,
+        widthPx: Float,
+        heightPx: Float,
+        frameState: CaptionFrameState,
+    ) {
+        val style = frameState.style
+        val minDim = min(widthPx, heightPx)
+        val fontScale = style.fontSizeScale.coerceIn(CaptionStyleBounds.FONT_SCALE_RANGE)
+        val mode = ((frameState.activeLineIndex % 4) + 4) % 4
+        val customTypeface = resolveCustomTypeface(style.customFontPath)
+        val cx = widthPx * style.position.xFraction.coerceIn(CaptionStyleBounds.POSITION_X_RANGE)
+        val cy = heightPx * style.position.yFraction.coerceIn(CaptionStyleBounds.POSITION_Y_RANGE)
+        val maxLineW = widthPx * MAX_LINE_WIDTH_RATIO
+
+        val isLightMode = mode == 0 || (mode == 3 && ((frameState.activeLineIndex / 4) % 2 == 0))
+        val bgColor = if (isLightMode) 0xFFF5F5F5.toInt() else 0xFF050505.toInt()
+        val fgColor = if (isLightMode) 0xFF1A1A1A.toInt() else 0xFFFFFFFF.toInt()
+
+        if (!style.transparentBackground) {
+            scratch.boxPaint.apply {
+                color = bgColor
+                shader = null
+                xfermode = null
+            }
+            canvas.drawRect(0f, 0f, widthPx, heightPx, scratch.boxPaint)
+        }
+
+        val fillPaint = scratch.fillPaint.apply {
+            clearShadowLayer()
+            shader = null
+            xfermode = null
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0f
+        }
+        val strokePaint = scratch.strokePaint.apply {
+            clearShadowLayer()
+            shader = null
+            xfermode = null
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0f
+        }
+
+        when (mode) {
+            0 -> {
+                // Mode 0: Clean White Screen — regular sans-serif, centered single line, 90ms fade-in per word
+                val fontPx = minDim * 0.052f * fontScale
+                fillPaint.typeface = customTypeface ?: resolveTypeface(CaptionFontFamily.SANS_BOLD)
+                fillPaint.textSize = fontPx
+                fillPaint.textAlign = Paint.Align.LEFT
+                val spaceW = fillPaint.measureText(" ")
+                val visibleWords = frameState.words.filter { it.alpha > 0.01f }
+                val totalW = visibleWords.fold(0f) { acc, w ->
+                    acc + fillPaint.measureText(w.displayText)
+                } + spaceW * max(0, visibleWords.size - 1)
+                val fitScale = if (totalW > maxLineW && totalW > 0f) maxLineW / totalW else 1f
+                val fm = fillPaint.fontMetrics
+                val baselineY = cy - (fm.ascent + fm.descent) * 0.5f
+
+                canvas.save()
+                canvas.scale(fitScale, fitScale, cx, cy)
+                var cursorX = cx - totalW * 0.5f
+                for (w in visibleWords) {
+                    val wWidth = fillPaint.measureText(w.displayText)
+                    fillPaint.color = applyAlpha(fgColor, w.alpha * frameState.lineAlpha)
+                    canvas.drawText(w.displayText, cursorX, baselineY, fillPaint)
+                    cursorX += wWidth + spaceW
+                }
+                canvas.restore()
+            }
+
+            1 -> {
+                // Mode 1: Black Serif Stack — bold editorial serif, 2-3 stacked lines, crisp pop + sparkles
+                val fontPx = minDim * 0.088f * fontScale
+                fillPaint.typeface = customTypeface ?: editorialRegularTypeface
+                fillPaint.textSize = fontPx
+                fillPaint.textAlign = Paint.Align.CENTER
+                val popNorm = (frameState.lineElapsedUs.toFloat() / 120_000f).coerceIn(0f, 1f)
+                val popInv = 1f - popNorm
+                val linePop = 0.86f + 0.14f * (1f - popInv * popInv * popInv)
+                val stackedLines = splitWordsIntoCompactLines(frameState.words, maxLines = 3)
+                val lineHeight = fontPx * 1.12f
+                val blockHeight = stackedLines.size * lineHeight
+                val fm = fillPaint.fontMetrics
+                val startBaselineY = cy - blockHeight * 0.5f - fm.ascent
+
+                // Deterministic micro-sparkles around text
+                val tick = frameState.presentationTimeUs / 120_000L
+                scratch.fxPaint.apply {
+                    color = applyAlpha(0xFFFFFFFF.toInt(), 0.72f)
+                    shader = null
+                    clearShadowLayer()
+                }
+                for (i in 0 until 8) {
+                    val hash = ((i * 7919 + tick * 104729) xor 0x5A3C9E1L).toInt()
+                    val sx = cx + (((hash and 0xFF) / 255f) - 0.5f) * widthPx * 0.72f
+                    val sy = cy + ((((hash ushr 8) and 0xFF) / 255f) - 0.5f) * max(blockHeight * 1.6f, heightPx * 0.28f)
+                    val r = (minDim * 0.0028f) * (0.7f + (((hash ushr 16) and 0x7) / 10f))
+                    canvas.drawCircle(sx, sy, r, scratch.fxPaint)
+                }
+
+                canvas.save()
+                canvas.scale(linePop, linePop, cx, cy)
+                for (li in stackedLines.indices) {
+                    val text = stackedLines[li].joinToString(" ") { it.displayText }
+                    val w = fillPaint.measureText(text)
+                    val fit = if (w > maxLineW && w > 0f) maxLineW / w else 1f
+                    val y = startBaselineY + li * lineHeight
+                    canvas.save()
+                    canvas.scale(fit, fit, cx, y)
+                    fillPaint.color = applyAlpha(fgColor, frameState.lineAlpha)
+                    canvas.drawText(text, cx, y, fillPaint)
+                    canvas.restore()
+                }
+                canvas.restore()
+            }
+
+            2 -> {
+                // Mode 2: Ultra-Stretched Hero Word on Black — condensed bold, scale(0.85f, 2.35f)
+                val heroWord = frameState.words.firstOrNull { it.isActive }
+                    ?: frameState.words.maxByOrNull { it.displayText.length }
+                    ?: frameState.words.last()
+                val text = heroWord.displayText.uppercase(Locale.US)
+                val fontPx = minDim * 0.145f * fontScale
+                fillPaint.typeface = customTypeface ?: resolveTypeface(CaptionFontFamily.CONDENSED_DISPLAY)
+                fillPaint.textSize = fontPx
+                fillPaint.textAlign = Paint.Align.CENTER
+                fillPaint.color = applyAlpha(fgColor, frameState.lineAlpha)
+                val rawW = fillPaint.measureText(text).coerceAtLeast(1f)
+                val fitX = min(1f, (maxLineW / 0.85f) / rawW)
+                val fm = fillPaint.fontMetrics
+                val baselineY = cy - (fm.ascent + fm.descent) * 0.5f
+
+                canvas.save()
+                canvas.scale(0.85f * fitX, 2.35f, cx, cy)
+                canvas.drawText(text, cx, baselineY, fillPaint)
+                canvas.restore()
+            }
+
+            else -> {
+                // Mode 3: Outline-to-Fill Karaoke on White or Black (2 stacked lines)
+                val fontPx = minDim * 0.068f * fontScale
+                val tf = customTypeface ?: resolveTypeface(CaptionFontFamily.SANS_BOLD)
+                fillPaint.typeface = tf
+                fillPaint.textSize = fontPx
+                fillPaint.textAlign = Paint.Align.LEFT
+                strokePaint.typeface = tf
+                strokePaint.textSize = fontPx
+                strokePaint.textAlign = Paint.Align.LEFT
+                strokePaint.strokeWidth = (minDim * 0.0024f).coerceIn(1.8f, 3.2f)
+
+                val stackedLines = splitWordsIntoCompactLines(frameState.words, maxLines = 2)
+                val lineHeight = fontPx * LINE_SPACING_MULTIPLIER
+                val blockHeight = stackedLines.size * lineHeight
+                val fm = fillPaint.fontMetrics
+                val spaceW = fillPaint.measureText(" ")
+                val startBaselineY = cy - blockHeight * 0.5f - fm.ascent
+
+                for (li in stackedLines.indices) {
+                    val row = stackedLines[li]
+                    val rowW = row.fold(0f) { acc, w -> acc + fillPaint.measureText(w.displayText) } +
+                        spaceW * max(0, row.size - 1)
+                    val fit = if (rowW > maxLineW && rowW > 0f) maxLineW / rowW else 1f
+                    val y = startBaselineY + li * lineHeight
+                    canvas.save()
+                    canvas.scale(fit, fit, cx, y)
+                    var cursorX = cx - rowW * 0.5f
+                    for (w in row) {
+                        val wWidth = fillPaint.measureText(w.displayText)
+                        if (w.isActive || w.isSpoken) {
+                            fillPaint.color = applyAlpha(fgColor, frameState.lineAlpha)
+                            canvas.drawText(w.displayText, cursorX, y, fillPaint)
+                        } else {
+                            strokePaint.color = applyAlpha(fgColor, 0.85f * frameState.lineAlpha)
+                            canvas.drawText(w.displayText, cursorX, y, strokePaint)
+                        }
+                        cursorX += wWidth + spaceW
+                    }
+                    canvas.restore()
+                }
+            }
+        }
+
+        // Subtle .mp4 footer detail
+        fillPaint.apply {
+            typeface = resolveTypeface(CaptionFontFamily.MONOSPACE)
+            textSize = minDim * 0.020f
+            textAlign = Paint.Align.CENTER
+            color = applyAlpha(fgColor, 0.55f * frameState.lineAlpha)
+        }
+        canvas.drawText(".mp4", widthPx * 0.5f, heightPx * 0.86f, fillPaint)
+    }
+
+    private fun drawPovCrimsonMaskFrame(
+        canvas: Canvas,
+        scratch: RenderScratch,
+        widthPx: Float,
+        heightPx: Float,
+        frameState: CaptionFrameState,
+    ) {
+        val style = frameState.style
+        val minDim = min(widthPx, heightPx)
+        val fontScale = style.fontSizeScale.coerceIn(CaptionStyleBounds.FONT_SCALE_RANGE)
+        val customTypeface = resolveCustomTypeface(style.customFontPath)
+        val cx = widthPx * style.position.xFraction.coerceIn(CaptionStyleBounds.POSITION_X_RANGE)
+        val cy = heightPx * style.position.yFraction.coerceIn(CaptionStyleBounds.POSITION_Y_RANGE)
+        val isCutoutState = ((frameState.activeLineIndex / 2) % 2) == 0
+
+        // Pop-in (0..140ms easeOutBack 0.72 -> 1.0) + slow continuous push-in (1.0 -> 1.18)
+        val popT = (frameState.lineElapsedUs.toFloat() / 140_000f).coerceIn(0f, 1f)
+        val shifted = popT - 1f
+        val c1 = 1.56f
+        val c3 = c1 + 1f
+        val popEase = 1f + c3 * shifted * shifted * shifted + c1 * shifted * shifted
+        val popScale = 0.72f + 0.28f * popEase
+        val pushInScale = 1f + 0.18f * frameState.lineProgressFraction
+        val combinedScale = popScale * pushInScale
+
+        if (isCutoutState) {
+            // State A: Crimson Wash Video-Cutout (saveLayer + PorterDuff.Mode.CLEAR)
+            val heroWord = frameState.words.firstOrNull { it.isActive }
+                ?: frameState.words.maxByOrNull { it.displayText.length }
+                ?: frameState.words.last()
+            val heroText = heroWord.displayText.uppercase(Locale.US)
+            val heroFontPx = minDim * 0.22f * fontScale
+
+            val maskPaint = scratch.knockoutPaint.apply {
+                typeface = customTypeface ?: resolveTypeface(CaptionFontFamily.CONDENSED_DISPLAY)
+                textSize = heroFontPx
+                textAlign = Paint.Align.CENTER
+                clearShadowLayer()
+                shader = null
+                xfermode = null
+            }
+            val rawW = maskPaint.measureText(heroText).coerceAtLeast(1f)
+            val fitScale = min(1f, (widthPx * 0.90f) / rawW)
+            val fm = maskPaint.fontMetrics
+            val baselineY = cy - (fm.ascent + fm.descent) * 0.5f
+
+            if (!style.transparentBackground) {
+                val layerId = canvas.saveLayer(0f, 0f, widthPx, heightPx, null)
+                scratch.boxPaint.apply {
+                    color = applyAlpha(0xFFCC0600.toInt(), 0.78f * frameState.lineAlpha)
+                    shader = null
+                    xfermode = null
+                }
+                canvas.drawRect(0f, 0f, widthPx, heightPx, scratch.boxPaint)
+
+                maskPaint.xfermode = clearXfermode
+                canvas.save()
+                canvas.scale(fitScale * combinedScale, fitScale * combinedScale, cx, cy)
+                canvas.drawText(heroText, cx, baselineY, maskPaint)
+                canvas.restore()
+
+                maskPaint.xfermode = null
+                canvas.restoreToCount(layerId)
+            } else {
+                maskPaint.color = applyAlpha(0xFFD80600.toInt(), 0.85f * frameState.lineAlpha)
+                canvas.save()
+                canvas.scale(fitScale * combinedScale, fitScale * combinedScale, cx, cy)
+                canvas.drawText(heroText, cx, baselineY, maskPaint)
+                canvas.restore()
+            }
+        } else {
+            // State B: Natural Video + Translucent Crimson Hero + Secondary Words Above/Below
+            val heroIndex = frameState.words.indexOfFirst { it.isActive }
+                .takeIf { it >= 0 }
+                ?: frameState.words.indices.maxByOrNull { frameState.words[it].displayText.length }
+                ?: 0
+            val heroText = frameState.words[heroIndex].displayText.uppercase(Locale.US)
+            val beforeText = frameState.words.take(heroIndex)
+                .joinToString(" ") { it.displayText.lowercase(Locale.US) }
+            val afterText = frameState.words.drop(heroIndex + 1)
+                .joinToString(" ") { it.displayText.lowercase(Locale.US) }
+
+            val heroFontPx = minDim * 0.20f * fontScale
+            val fillPaint = scratch.fillPaint.apply {
+                typeface = customTypeface ?: resolveTypeface(CaptionFontFamily.CONDENSED_DISPLAY)
+                textSize = heroFontPx
+                textAlign = Paint.Align.CENTER
+                color = applyAlpha(0xFFD80600.toInt(), 0.76f * frameState.lineAlpha)
+                clearShadowLayer()
+                shader = null
+                xfermode = null
+            }
+            val rawHeroW = fillPaint.measureText(heroText).coerceAtLeast(1f)
+            val heroFit = min(1f, (widthPx * 0.88f) / rawHeroW)
+            val heroFm = fillPaint.fontMetrics
+            val heroH = (heroFm.descent - heroFm.ascent) * heroFit
+            val heroBaselineY = cy - (heroFm.ascent + heroFm.descent) * 0.5f
+
+            canvas.save()
+            canvas.scale(heroFit * combinedScale, heroFit * combinedScale, cx, cy)
+            canvas.drawText(heroText, cx, heroBaselineY, fillPaint)
+            canvas.restore()
+
+            val subFontPx = minDim * 0.068f * fontScale
+            fillPaint.apply {
+                typeface = customTypeface ?: resolveTypeface(CaptionFontFamily.SANS_BOLD)
+                textSize = subFontPx
+                color = applyAlpha(0xFFD80600.toInt(), 0.85f * frameState.lineAlpha)
+            }
+            val subFm = fillPaint.fontMetrics
+            if (beforeText.isNotEmpty()) {
+                val topY = cy - heroH * 0.58f - (subFm.ascent + subFm.descent) * 0.5f
+                canvas.drawText(beforeText, cx, topY, fillPaint)
+            }
+            if (afterText.isNotEmpty()) {
+                val botY = cy + heroH * 0.58f - (subFm.ascent + subFm.descent) * 0.5f
+                canvas.drawText(afterText, cx, botY, fillPaint)
+            }
+        }
+    }
+
+    private fun drawDarkAgeIdeFrame(
+        canvas: Canvas,
+        scratch: RenderScratch,
+        widthPx: Float,
+        heightPx: Float,
+        frameState: CaptionFrameState,
+    ) {
+        val style = frameState.style
+        val minDim = min(widthPx, heightPx)
+        val fontScale = style.fontSizeScale.coerceIn(CaptionStyleBounds.FONT_SCALE_RANGE)
+        val monoTypeface = resolveCustomTypeface(style.customFontPath)
+            ?: resolveTypeface(CaptionFontFamily.MONOSPACE)
+        val cx = widthPx * style.position.xFraction.coerceIn(CaptionStyleBounds.POSITION_X_RANGE)
+        val cy = heightPx * style.position.yFraction.coerceIn(CaptionStyleBounds.POSITION_Y_RANGE)
+
+        if (!style.transparentBackground) {
+            scratch.boxPaint.apply {
+                color = 0xFF0B0D12.toInt()
+                shader = null
+                xfermode = null
+            }
+            canvas.drawRect(0f, 0f, widthPx, heightPx, scratch.boxPaint)
+
+            // Subtle IDE tab bar header ("little_dark_age.js")
+            val tabH = minDim * 0.062f
+            scratch.boxPaint.color = 0xFF11151E.toInt()
+            canvas.drawRect(0f, 0f, widthPx, tabH, scratch.boxPaint)
+            scratch.fillPaint.apply {
+                typeface = monoTypeface
+                textSize = minDim * 0.024f
+                textAlign = Paint.Align.LEFT
+                color = 0xFF9CA3AF.toInt()
+                clearShadowLayer()
+                shader = null
+            }
+            canvas.drawText("little_dark_age.js", widthPx * 0.06f, tabH * 0.66f, scratch.fillPaint)
+
+            // Subtle horizontal scanlines
+            scratch.fxStrokePaint.apply {
+                color = 0x12FFFFFF
+                strokeWidth = 1f
+                clearShadowLayer()
+            }
+            val step = max(6f, minDim * 0.012f)
+            var scanY = tabH
+            while (scanY < heightPx) {
+                canvas.drawLine(0f, scanY, widthPx, scanY, scratch.fxStrokePaint)
+                scanY += step
+            }
+        }
+
+        val fullCodeLine = formatDarkAgeCodeLine(frameState.words.map { it.displayText })
+        if (fullCodeLine.isEmpty()) return
+
+        // Typewriter reveal (~38ms per char)
+        val revealedCount = max(1, ceil(frameState.lineElapsedUs.toDouble() / 38_000.0).toInt())
+            .coerceAtMost(fullCodeLine.length)
+        val visibleCode = fullCodeLine.substring(0, revealedCount)
+
+        val baseFontPx = minDim * 0.044f * fontScale
+        val fillPaint = scratch.fillPaint.apply {
+            typeface = monoTypeface
+            textSize = baseFontPx
+            textAlign = Paint.Align.LEFT
+            clearShadowLayer()
+            shader = null
+            xfermode = null
+        }
+        val gutterW = minDim * 0.11f
+        val maxCodeW = (widthPx * 0.84f - gutterW).coerceAtLeast(minDim * 0.35f)
+        val fullCodeW = fillPaint.measureText(fullCodeLine).coerceAtLeast(1f)
+        val fittedFontPx = if (fullCodeW > maxCodeW) baseFontPx * (maxCodeW / fullCodeW) else baseFontPx
+        fillPaint.textSize = fittedFontPx
+        val fm = fillPaint.fontMetrics
+        val lineStep = fittedFontPx * 1.55f
+        val startX = widthPx * 0.08f
+        val codeStartX = startX + gutterW
+        val activeBaselineY = cy - (fm.ascent + fm.descent) * 0.5f
+
+        canvas.save()
+        canvas.rotate(-2.5f, cx, cy)
+
+        // Left gutter line numbers + dimmed context lines above/below
+        val baseLineNum = frameState.activeLineIndex + 10
+        val gutterPaint = scratch.fxPaint.apply {
+            typeface = monoTypeface
+            textSize = minDim * 0.028f * fontScale
+            textAlign = Paint.Align.RIGHT
+            clearShadowLayer()
+            shader = null
+        }
+
+        val prevCode = frameState.previousLineText
+            ?.split(" ")
+            ?.filter { it.isNotBlank() }
+            ?.let { formatDarkAgeCodeLine(it) }
+            .orEmpty()
+        val nextCode = frameState.nextLineText
+            ?.split(" ")
+            ?.filter { it.isNotBlank() }
+            ?.let { formatDarkAgeCodeLine(it) }
+            .orEmpty()
+
+        gutterPaint.color = applyAlpha(0xFF4B5563.toInt(), 0.55f * frameState.lineAlpha)
+        canvas.drawText((baseLineNum - 1).toString(), codeStartX - minDim * 0.025f, activeBaselineY - lineStep, gutterPaint)
+        gutterPaint.color = applyAlpha(0xFF9CA3AF.toInt(), 0.85f * frameState.lineAlpha)
+        canvas.drawText(baseLineNum.toString(), codeStartX - minDim * 0.025f, activeBaselineY, gutterPaint)
+        gutterPaint.color = applyAlpha(0xFF4B5563.toInt(), 0.55f * frameState.lineAlpha)
+        canvas.drawText((baseLineNum + 1).toString(), codeStartX - minDim * 0.025f, activeBaselineY + lineStep, gutterPaint)
+
+        fillPaint.color = applyAlpha(0xFFE5E7EB.toInt(), 0.28f * frameState.lineAlpha)
+        if (prevCode.isNotEmpty()) {
+            canvas.drawText(ellipsizeToWidth(prevCode, fillPaint, maxCodeW), codeStartX, activeBaselineY - lineStep, fillPaint)
+        }
+        if (nextCode.isNotEmpty()) {
+            canvas.drawText(ellipsizeToWidth(nextCode, fillPaint, maxCodeW), codeStartX, activeBaselineY + lineStep, fillPaint)
+        }
+
+        // Tokenize & syntax-color the active revealed code line
+        val dotIndex = fullCodeLine.indexOf('.')
+        val parenIndex = fullCodeLine.indexOf('(', startIndex = max(0, dotIndex))
+        val methodStart = if (dotIndex >= 0) dotIndex + 1 else -1
+        val methodEnd = if (methodStart >= 0 && parenIndex > methodStart) parenIndex else -1
+
+        var cursorX = codeStartX
+        var methodUnderlineStartX = -1f
+        var methodUnderlineEndX = -1f
+        var dripCount = 0
+        var i = 0
+        while (i < visibleCode.length) {
+            val ch = visibleCode[i]
+            val tokenEnd = if (ch.isLetterOrDigit()) {
+                var j = i + 1
+                while (j < visibleCode.length && visibleCode[j].isLetterOrDigit()) j++
+                j
+            } else {
+                i + 1
+            }
+            val token = visibleCode.substring(i, tokenEnd)
+            val isPunct = token.length == 1 && token[0] in ".(){};:"
+            val isRedToken = !isPunct && token.lowercase(Locale.US) in DARK_AGE_RED_TOKENS
+            val tokenColor = when {
+                isPunct -> 0xFF6B7280.toInt()
+                isRedToken -> 0xFFEF4444.toInt()
+                else -> 0xFFE5E7EB.toInt()
+            }
+
+            fillPaint.color = applyAlpha(tokenColor, frameState.lineAlpha)
+            canvas.drawText(token, cursorX, activeBaselineY, fillPaint)
+            val tokenW = fillPaint.measureText(token)
+
+            if (methodStart >= 0 && i >= methodStart && i < methodEnd) {
+                if (methodUnderlineStartX < 0f) methodUnderlineStartX = cursorX
+                methodUnderlineEndX = cursorX + tokenW
+            }
+
+            // Crimson drip streaks descending from red emphasis tokens (max 2)
+            if (isRedToken && dripCount < 2) {
+                val dripLen = fittedFontPx * 1.4f * frameState.lineProgressFraction
+                if (dripLen > 2f) {
+                    val dripX = cursorX + tokenW * (if (dripCount == 0) 0.35f else 0.72f)
+                    val dripStartY = activeBaselineY + fm.descent * 0.4f
+                    scratch.fxStrokePaint.apply {
+                        color = applyAlpha(0xFFDC2626.toInt(), 0.90f * frameState.lineAlpha)
+                        strokeWidth = max(2f, minDim * 0.0028f)
+                        clearShadowLayer()
+                    }
+                    canvas.drawLine(dripX, dripStartY, dripX, dripStartY + dripLen, scratch.fxStrokePaint)
+                    scratch.fxPaint.apply {
+                        color = applyAlpha(0xFFDC2626.toInt(), 0.90f * frameState.lineAlpha)
+                        clearShadowLayer()
+                        shader = null
+                    }
+                    canvas.drawCircle(dripX, dripStartY + dripLen, max(2f, minDim * 0.003f), scratch.fxPaint)
+                }
+                dripCount++
+            }
+
+            cursorX += tokenW
+            i = tokenEnd
+        }
+
+        // Warm amber underline beneath active camelCase method name
+        if (methodUnderlineStartX >= 0f && methodUnderlineEndX > methodUnderlineStartX) {
+            scratch.fxStrokePaint.apply {
+                color = applyAlpha(0xFFF59E0B.toInt(), frameState.lineAlpha)
+                strokeWidth = max(2.5f, minDim * 0.0032f)
+                clearShadowLayer()
+            }
+            val underY = activeBaselineY + fm.descent * 0.85f
+            canvas.drawLine(methodUnderlineStartX, underY, methodUnderlineEndX, underY, scratch.fxStrokePaint)
+        }
+
+        // Glowing vertical red collaborative block cursor + floating "me" pill badge
+        if (frameState.showCursor) {
+            val cursorW = fittedFontPx * 0.38f
+            val cursorH = fittedFontPx * 1.05f
+            val cursorTop = activeBaselineY + fm.ascent
+            val glowPad = fittedFontPx * 0.14f
+            scratch.boxRect.set(
+                cursorX + 2f - glowPad,
+                cursorTop - glowPad,
+                cursorX + 2f + cursorW + glowPad,
+                cursorTop + cursorH + glowPad,
+            )
+            scratch.boxPaint.apply {
+                color = applyAlpha(0xFFFF2424.toInt(), 0.28f * frameState.lineAlpha)
+                shader = null
+                xfermode = null
+                clearShadowLayer()
+            }
+            canvas.drawRoundRect(scratch.boxRect, glowPad, glowPad, scratch.boxPaint)
+            scratch.boxRect.set(cursorX + 2f, cursorTop, cursorX + 2f + cursorW, cursorTop + cursorH)
+            scratch.boxPaint.color = applyAlpha(0xFFFF2424.toInt(), frameState.lineAlpha)
+            canvas.drawRect(scratch.boxRect, scratch.boxPaint)
+
+            // Tiny rounded red pill badge "me" floating directly on top of the cursor
+            val badgeFontPx = max(10f, fittedFontPx * 0.42f)
+            scratch.fxPaint.apply {
+                typeface = resolveTypeface(CaptionFontFamily.SANS_BOLD)
+                textSize = badgeFontPx
+                textAlign = Paint.Align.CENTER
+                clearShadowLayer()
+                shader = null
+            }
+            val badgeTextW = scratch.fxPaint.measureText("me")
+            val badgePadX = badgeFontPx * 0.45f
+            val badgeH = badgeFontPx * 1.35f
+            val badgeLeft = cursorX + 2f
+            val badgeRight = badgeLeft + badgeTextW + badgePadX * 2f
+            val badgeBottom = cursorTop - 2f
+            val badgeTop = badgeBottom - badgeH
+            scratch.boxRect.set(badgeLeft, badgeTop, badgeRight, badgeBottom)
+            scratch.boxPaint.color = applyAlpha(0xFFFF2424.toInt(), frameState.lineAlpha)
+            canvas.drawRoundRect(scratch.boxRect, badgeH * 0.35f, badgeH * 0.35f, scratch.boxPaint)
+            val badgeFm = scratch.fxPaint.fontMetrics
+            scratch.fxPaint.color = applyAlpha(0xFFFFFFFF.toInt(), frameState.lineAlpha)
+            canvas.drawText(
+                "me",
+                (badgeLeft + badgeRight) * 0.5f,
+                (badgeTop + badgeBottom) * 0.5f - (badgeFm.ascent + badgeFm.descent) * 0.5f,
+                scratch.fxPaint,
+            )
+        }
+
+        canvas.restore()
+    }
+
+    private fun drawAcidWaterReflectFrame(
+        canvas: Canvas,
+        scratch: RenderScratch,
+        widthPx: Float,
+        heightPx: Float,
+        frameState: CaptionFrameState,
+    ) {
+        val style = frameState.style
+        val minDim = min(widthPx, heightPx)
+        val fontScale = style.fontSizeScale.coerceIn(CaptionStyleBounds.FONT_SCALE_RANGE)
+        val cx = widthPx * style.position.xFraction.coerceIn(CaptionStyleBounds.POSITION_X_RANGE)
+        val textCenterY = heightPx * 0.42f
+        val maxLineW = widthPx * MAX_LINE_WIDTH_RATIO
+
+        if (!style.transparentBackground) {
+            scratch.boxPaint.apply {
+                color = 0xFF000000.toInt()
+                shader = null
+                xfermode = null
+            }
+            canvas.drawRect(0f, 0f, widthPx, heightPx, scratch.boxPaint)
+
+            val vignetteKey = (widthPx.toInt().toLong() shl 36) or ((heightPx.toInt().toLong() and 0xFFFFFL) shl 16) or (cx.toInt().toLong() and 0xFFFFL) or 0x1000000000000000L
+            if (scratch.cachedVignetteKey != vignetteKey || scratch.cachedVignetteShader == null) {
+                scratch.cachedVignetteShader = RadialGradient(
+                    cx,
+                    textCenterY,
+                    minDim * 0.62f,
+                    0xFF242B00.toInt(),
+                    0x00000000,
+                    Shader.TileMode.CLAMP,
+                )
+                scratch.cachedVignetteKey = vignetteKey
+            }
+            scratch.boxPaint.shader = scratch.cachedVignetteShader
+            canvas.drawRect(0f, 0f, widthPx, heightPx, scratch.boxPaint)
+            scratch.boxPaint.shader = null
+        }
+
+        val fontPx = minDim * 0.092f * fontScale
+        val tf = resolveCustomTypeface(style.customFontPath)
+            ?: resolveTypeface(CaptionFontFamily.CONDENSED_DISPLAY)
+        val stackedLines = splitWordsIntoCompactLines(frameState.words, maxLines = 3)
+        val lineHeight = fontPx * 1.06f
+        val blockHeight = stackedLines.size * lineHeight
+
+        // Prepare reusable offscreen bitmap for the text block + rippled water reflection
+        val bmpW = widthPx.toInt().coerceIn(64, 1080)
+        val bmpH = (blockHeight + fontPx * 1.4f).toInt().coerceIn(64, 720)
+        if (scratch.reflectBitmap == null || scratch.reflectWidth != bmpW || scratch.reflectHeight != bmpH) {
+            scratch.reflectBitmap?.recycle()
+            scratch.reflectBitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            scratch.reflectCanvas = scratch.reflectBitmap?.let { Canvas(it) }
+            scratch.reflectWidth = bmpW
+            scratch.reflectHeight = bmpH
+        }
+        val reflectBmp = scratch.reflectBitmap
+        val reflectCanvas = scratch.reflectCanvas
+        val scaleToBmp = bmpW.toFloat() / widthPx.coerceAtLeast(1f)
+
+        val fillPaint = scratch.fillPaint.apply {
+            typeface = tf
+            textSize = fontPx * scaleToBmp
+            textAlign = Paint.Align.CENTER
+            shader = null
+            xfermode = null
+        }
+
+        if (reflectBmp != null && reflectCanvas != null) {
+            reflectCanvas.drawColor(0, PorterDuff.Mode.CLEAR)
+            val fm = fillPaint.fontMetrics
+            val bmpCx = bmpW * 0.5f
+            val bmpLineH = lineHeight * scaleToBmp
+            val bmpBlockH = stackedLines.size * bmpLineH
+            val startBaselineY = bmpH * 0.5f - bmpBlockH * 0.5f - fm.ascent
+
+            for (li in stackedLines.indices) {
+                val row = stackedLines[li]
+                val rowText = row.joinToString(" ") { it.displayText.uppercase(Locale.US) }
+                val isAcidRow = row.any { it.isActive } || li % 2 == 0
+                val textColor = if (isAcidRow) 0xFFD4FF00.toInt() else 0xFFF4F7EE.toInt()
+                val glowColor = if (isAcidRow) 0xCCD4FF00.toInt() else 0x88E9FF66.toInt()
+                val rowW = fillPaint.measureText(rowText).coerceAtLeast(1f)
+                val fit = min(1f, (maxLineW * scaleToBmp) / rowW)
+                val y = startBaselineY + li * bmpLineH
+
+                fillPaint.color = applyAlpha(textColor, frameState.lineAlpha)
+                fillPaint.setShadowLayer(fontPx * scaleToBmp * 0.32f, 0f, 0f, glowColor)
+                reflectCanvas.save()
+                reflectCanvas.scale(fit, fit, bmpCx, y)
+                reflectCanvas.drawText(rowText, bmpCx, y, fillPaint)
+                reflectCanvas.restore()
+            }
+            fillPaint.clearShadowLayer()
+
+            // Draw primary sharp neon text centered at y = 0.42f * heightPx
+            val primaryHalfH = (bmpH / scaleToBmp) * 0.5f
+            scratch.reflectSrcRect.set(0, 0, bmpW, bmpH)
+            scratch.reflectDstRect.set(
+                cx - widthPx * 0.5f,
+                textCenterY - primaryHalfH,
+                cx + widthPx * 0.5f,
+                textCenterY + primaryHalfH,
+            )
+            scratch.fxPaint.apply {
+                alpha = 255
+                clearShadowLayer()
+                shader = null
+            }
+            canvas.drawBitmap(reflectBmp, scratch.reflectSrcRect, scratch.reflectDstRect, scratch.fxPaint)
+
+            // Draw real-time rippled liquid-water reflection across y = 0.72f .. 0.94f
+            val waterTop = heightPx * 0.72f
+            val waterBottom = heightPx * 0.94f
+            val waterHeight = waterBottom - waterTop
+            val sliceCount = 20
+            val srcSliceH = bmpH.toFloat() / sliceCount.toFloat()
+            val dstSliceH = waterHeight / sliceCount.toFloat()
+            val timeSec = frameState.presentationTimeUs.toFloat() / 1_000_000f
+
+            for (s in 0 until sliceCount) {
+                // Vertically flipped: top water slice samples bottom of reflectBmp
+                val srcBottom = (bmpH - (s * srcSliceH).toInt()).coerceIn(1, bmpH)
+                val srcTop = (bmpH - ((s + 1) * srcSliceH).toInt()).coerceIn(0, srcBottom - 1)
+                val frac = s.toFloat() / (sliceCount - 1).toFloat()
+                val waveX = sin(s * 0.65f + timeSec * 5.2f) * (minDim * 0.014f * (0.4f + s / 20f))
+                val sliceAlpha = ((0.62f * (1f - frac) + 0.04f * frac) * frameState.lineAlpha * 255f)
+                    .toInt()
+                    .coerceIn(0, 255)
+                val dstTop = waterTop + s * dstSliceH
+                val dstBottom = dstTop + dstSliceH + 1f
+
+                scratch.reflectSrcRect.set(0, srcTop, bmpW, srcBottom)
+                scratch.reflectDstRect.set(
+                    cx - widthPx * 0.5f + waveX,
+                    dstTop,
+                    cx + widthPx * 0.5f + waveX,
+                    dstBottom,
+                )
+                scratch.fxPaint.alpha = sliceAlpha
+                canvas.drawBitmap(reflectBmp, scratch.reflectSrcRect, scratch.reflectDstRect, scratch.fxPaint)
+            }
+            scratch.fxPaint.alpha = 255
+        }
+
+        // Glossy raindrop bokeh sparkles (20 deterministic glistening specs around text box)
+        val tick = frameState.presentationTimeUs / 90_000L
+        for (i in 0 until 20) {
+            val h = ((i * 2654435761L) xor (tick * 2246822519L)).toInt()
+            val sx = cx + (((h and 0xFF) / 255f) - 0.5f) * widthPx * 0.78f
+            val sy = textCenterY + ((((h ushr 8) and 0xFF) / 255f) - 0.5f) * max(blockHeight * 1.45f, heightPx * 0.30f)
+            val rad = minDim * (0.0022f + (((h ushr 16) and 0xF) / 15f) * 0.0038f)
+            val alpha = (0.35f + (((h ushr 20) and 0xF) / 15f) * 0.50f) * frameState.lineAlpha
+            val col = if (i % 2 == 0) 0xFFE9FF66.toInt() else 0xFFFFFFFF.toInt()
+            scratch.fxPaint.color = applyAlpha(col, alpha)
+            canvas.drawCircle(sx, sy, rad, scratch.fxPaint)
+        }
+    }
+
+    private fun drawWineCreamSerifFrame(
+        canvas: Canvas,
+        scratch: RenderScratch,
+        widthPx: Float,
+        heightPx: Float,
+        frameState: CaptionFrameState,
+    ) {
+        val style = frameState.style
+        val minDim = min(widthPx, heightPx)
+        val fontScale = style.fontSizeScale.coerceIn(CaptionStyleBounds.FONT_SCALE_RANGE)
+        val isCreamCard = (frameState.activeLineIndex % 2) == 0
+        val cx = widthPx * style.position.xFraction.coerceIn(CaptionStyleBounds.POSITION_X_RANGE)
+        val cy = heightPx * style.position.yFraction.coerceIn(CaptionStyleBounds.POSITION_Y_RANGE)
+        val maxLineW = widthPx * MAX_LINE_WIDTH_RATIO
+
+        val bgCenter = if (isCreamCard) 0xFFEDE2C6.toInt() else 0xFF5A0D07.toInt()
+        val bgEdge = if (isCreamCard) 0xFFD8C8A4.toInt() else 0xFF2E0503.toInt()
+        val textColor = if (isCreamCard) 0xFF5B4837.toInt() else 0xFFF6ECD5.toInt()
+
+        if (!style.transparentBackground) {
+            val cardTag = if (isCreamCard) 0x2000000000000L else 0x3000000000000L
+            val vignetteKey = (widthPx.toInt().toLong() shl 32) or (heightPx.toInt().toLong() and 0xFFFFFFFFL) or cardTag
+            if (scratch.cachedVignetteKey != vignetteKey || scratch.cachedVignetteShader == null) {
+                scratch.cachedVignetteShader = RadialGradient(
+                    widthPx * 0.5f,
+                    heightPx * 0.5f,
+                    max(widthPx, heightPx) * 0.72f,
+                    bgCenter,
+                    bgEdge,
+                    Shader.TileMode.CLAMP,
+                )
+                scratch.cachedVignetteKey = vignetteKey
+            }
+            scratch.boxPaint.apply {
+                shader = scratch.cachedVignetteShader
+                xfermode = null
+            }
+            canvas.drawRect(0f, 0f, widthPx, heightPx, scratch.boxPaint)
+            scratch.boxPaint.shader = null
+        }
+
+        // Expanding 5-point star silhouette wipe during first 160ms of every 4th line
+        if (frameState.activeLineIndex % 4 == 0 && frameState.lineElapsedUs < 160_000L) {
+            val wipeT = (frameState.lineElapsedUs.toFloat() / 160_000f).coerceIn(0f, 1f)
+            val outerR = max(widthPx, heightPx) * (0.14f + 0.85f * wipeT)
+            val innerR = outerR * 0.42f
+            val path = scratch.starPath
+            path.reset()
+            for (pt in 0 until 10) {
+                val angle = (-PI / 2.0 + pt * PI / 5.0).toFloat()
+                val rad = if (pt % 2 == 0) outerR else innerR
+                val px = cx + cos(angle) * rad
+                val py = cy + sin(angle) * rad
+                if (pt == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+            scratch.fxPaint.apply {
+                color = applyAlpha(if (isCreamCard) 0xFF5A0D07.toInt() else 0xFFEDE2C6.toInt(), (1f - wipeT) * 0.45f)
+                shader = null
+                clearShadowLayer()
+            }
+            canvas.drawPath(path, scratch.fxPaint)
+        }
+
+        // Typography: bold classic serif, 1-3 tightly stacked centered lines, progressive word reveal
+        val fontPx = minDim * 0.084f * fontScale
+        val fillPaint = scratch.fillPaint.apply {
+            typeface = resolveCustomTypeface(style.customFontPath) ?: editorialRegularTypeface
+            textSize = fontPx
+            textAlign = Paint.Align.LEFT
+            shader = null
+            xfermode = null
+        }
+        if (isCreamCard) {
+            fillPaint.setShadowLayer(fontPx * 0.08f, 0f, fontPx * 0.04f, 0x382A1E14)
+        } else {
+            fillPaint.setShadowLayer(fontPx * 0.22f, 0f, 0f, 0x88F6ECD5.toInt())
+        }
+
+        val stackedLines = splitWordsIntoCompactLines(frameState.words, maxLines = 3)
+        val lineHeight = fontPx * 1.12f
+        val blockHeight = stackedLines.size * lineHeight
+        val fm = fillPaint.fontMetrics
+        val spaceW = fillPaint.measureText(" ")
+        val startBaselineY = cy - blockHeight * 0.5f - fm.ascent
+
+        for (li in stackedLines.indices) {
+            val row = stackedLines[li]
+            val rowW = row.fold(0f) { acc, w -> acc + fillPaint.measureText(w.displayText) } +
+                spaceW * max(0, row.size - 1)
+            val fit = if (rowW > maxLineW && rowW > 0f) maxLineW / rowW else 1f
+            val y = startBaselineY + li * lineHeight
+
+            canvas.save()
+            canvas.scale(fit, fit, cx, y)
+            var cursorX = cx - rowW * 0.5f
+            for (w in row) {
+                val wWidth = fillPaint.measureText(w.displayText)
+                if (w.alpha > 0.01f) {
+                    val wordCx = cursorX + wWidth * 0.5f
+                    fillPaint.color = applyAlpha(textColor, w.alpha * frameState.lineAlpha)
+                    canvas.save()
+                    canvas.scale(w.scale, w.scale, wordCx, y)
+                    canvas.drawText(w.displayText, cursorX, y, fillPaint)
+                    canvas.restore()
+                }
+                cursorX += wWidth + spaceW
+            }
+            canvas.restore()
+        }
+        fillPaint.clearShadowLayer()
+
+        // Vintage micro-details: 3 subtle vertical film-scratch hairlines
+        val frameTick = frameState.presentationTimeUs / 42_000L
+        scratch.fxStrokePaint.apply {
+            color = applyAlpha(textColor, 0.14f * frameState.lineAlpha)
+            strokeWidth = max(1f, minDim * 0.0014f)
+            clearShadowLayer()
+        }
+        for (i in 0 until 3) {
+            val h = ((frameTick * 1103515245L + i * 12345L) ushr 16).toInt()
+            val x = widthPx * ((h and 0xFF) / 255f)
+            val yStart = heightPx * ((((h ushr 8) and 0x3F) / 255f))
+            val yEnd = heightPx * (0.65f + (((h ushr 14) and 0x3F) / 180f)).coerceAtMost(1f)
+            canvas.drawLine(x, yStart, x, yEnd, scratch.fxStrokePaint)
+        }
+    }
+
+    private fun drawMauveZineSplitFrame(
+        canvas: Canvas,
+        scratch: RenderScratch,
+        widthPx: Float,
+        heightPx: Float,
+        frameState: CaptionFrameState,
+    ) {
+        val style = frameState.style
+        val minDim = min(widthPx, heightPx)
+        val fontScale = style.fontSizeScale.coerceIn(CaptionStyleBounds.FONT_SCALE_RANGE)
+        val customTypeface = resolveCustomTypeface(style.customFontPath)
+        val espresso = 0xFF2B080A.toInt()
+        val mauve = 0xFFB291A3.toInt()
+        val darkInk = 0xFF1A0406.toInt()
+
+        val stageTop = heightPx * 0.24f
+        val stageBottom = heightPx * 0.76f
+        val stageHeight = stageBottom - stageTop
+        val stageCx = widthPx * 0.5f
+        val stageCy = (stageTop + stageBottom) * 0.5f
+        val mode = ((frameState.activeLineIndex % 3) + 3) % 3
+
+        if (!style.transparentBackground) {
+            scratch.boxPaint.apply {
+                color = 0xFF000000.toInt()
+                shader = null
+                xfermode = null
+            }
+            canvas.drawRect(0f, 0f, widthPx, stageTop, scratch.boxPaint)
+            canvas.drawRect(0f, stageBottom, widthPx, heightPx, scratch.boxPaint)
+        }
+
+        val fillPaint = scratch.fillPaint.apply {
+            clearShadowLayer()
+            shader = null
+            xfermode = null
+        }
+
+        when (mode) {
+            0 -> {
+                // Mode 0: Tall Stretched Hero Word
+                val invertPalette = ((frameState.activeLineIndex / 3) % 2) == 1
+                val bg = if (invertPalette) mauve else espresso
+                val fg = if (invertPalette) espresso else mauve
+                if (!style.transparentBackground) {
+                    scratch.boxPaint.color = bg
+                    canvas.drawRect(0f, stageTop, widthPx, stageBottom, scratch.boxPaint)
+                }
+                val heroWord = frameState.words.firstOrNull { it.isActive }
+                    ?: frameState.words.maxByOrNull { it.displayText.length }
+                    ?: frameState.words.last()
+                val text = heroWord.displayText.uppercase(Locale.US)
+                val fontPx = minDim * 0.16f * fontScale
+                fillPaint.apply {
+                    typeface = customTypeface ?: editorialRegularTypeface
+                    textSize = fontPx
+                    textAlign = Paint.Align.CENTER
+                    color = applyAlpha(fg, frameState.lineAlpha)
+                }
+                val rawW = fillPaint.measureText(text).coerceAtLeast(1f)
+                val fitX = min(1f, (widthPx * 0.88f / 0.62f) / rawW)
+                val fm = fillPaint.fontMetrics
+                val baselineY = stageCy - (fm.ascent + fm.descent) * 0.5f
+
+                canvas.save()
+                canvas.clipRect(0f, stageTop, widthPx, stageBottom)
+                canvas.scale(0.62f * fitX, 1.35f, stageCx, stageCy)
+                canvas.drawText(text, stageCx, baselineY, fillPaint)
+                canvas.restore()
+            }
+
+            1 -> {
+                // Mode 1: Ghosted Watermark + Mixed Sans/Cursive
+                if (!style.transparentBackground) {
+                    scratch.boxPaint.color = mauve
+                    canvas.drawRect(0f, stageTop, widthPx, stageBottom, scratch.boxPaint)
+                }
+                val accentWord = frameState.words.last().displayText.lowercase(Locale.US)
+                val restWords = if (frameState.words.size > 1) {
+                    frameState.words.dropLast(1)
+                } else {
+                    emptyList()
+                }
+                val splitIdx = (restWords.size + 1) / 2
+                val topLeftText = restWords.take(splitIdx).joinToString(" ") { it.displayText.lowercase(Locale.US) }
+                val bottomRightText = restWords.drop(splitIdx).joinToString(" ") { it.displayText.lowercase(Locale.US) }
+
+                canvas.save()
+                canvas.clipRect(0f, stageTop, widthPx, stageBottom)
+
+                // Ghosted tall serif watermark in center (0.18f alpha)
+                val wmText = accentWord.uppercase(Locale.US)
+                fillPaint.apply {
+                    typeface = customTypeface ?: editorialRegularTypeface
+                    textSize = minDim * 0.18f * fontScale
+                    textAlign = Paint.Align.CENTER
+                    color = applyAlpha(espresso, 0.18f * frameState.lineAlpha)
+                }
+                val wmW = fillPaint.measureText(wmText).coerceAtLeast(1f)
+                val wmFit = min(1f, (widthPx * 0.90f / 0.65f) / wmW)
+                val wmFm = fillPaint.fontMetrics
+                canvas.save()
+                canvas.scale(0.65f * wmFit, 1.35f, stageCx, stageCy)
+                canvas.drawText(wmText, stageCx, stageCy - (wmFm.ascent + wmFm.descent) * 0.5f, fillPaint)
+                canvas.restore()
+
+                // Crisp lowercase geometric sans top-left & bottom-right
+                val sansPx = minDim * 0.048f * fontScale
+                fillPaint.apply {
+                    typeface = customTypeface ?: resolveTypeface(CaptionFontFamily.SANS_BOLD)
+                    textSize = sansPx
+                    color = applyAlpha(darkInk, frameState.lineAlpha)
+                }
+                if (topLeftText.isNotEmpty()) {
+                    fillPaint.textAlign = Paint.Align.LEFT
+                    canvas.drawText(topLeftText, widthPx * 0.08f, stageTop + stageHeight * 0.24f, fillPaint)
+                }
+                if (bottomRightText.isNotEmpty()) {
+                    fillPaint.textAlign = Paint.Align.RIGHT
+                    canvas.drawText(bottomRightText, widthPx * 0.92f, stageBottom - stageHeight * 0.14f, fillPaint)
+                }
+
+                // Bold tilted italic/script accent word crossing the center
+                fillPaint.apply {
+                    typeface = customTypeface ?: editorialItalicTypeface
+                    textSize = minDim * 0.105f * fontScale
+                    textAlign = Paint.Align.CENTER
+                    color = applyAlpha(espresso, frameState.lineAlpha)
+                }
+                val accW = fillPaint.measureText(accentWord).coerceAtLeast(1f)
+                val accFit = min(1f, (widthPx * 0.82f) / accW)
+                val accFm = fillPaint.fontMetrics
+                canvas.save()
+                canvas.rotate(-5f, stageCx, stageCy)
+                canvas.scale(accFit, accFit, stageCx, stageCy)
+                canvas.drawText(accentWord, stageCx, stageCy - (accFm.ascent + accFm.descent) * 0.5f, fillPaint)
+                canvas.restore()
+
+                canvas.restore()
+            }
+
+            else -> {
+                // Mode 2: Dual-Tone Horizontal Split (top espresso / bottom mauve)
+                if (!style.transparentBackground) {
+                    scratch.boxPaint.color = espresso
+                    canvas.drawRect(0f, stageTop, widthPx, stageCy, scratch.boxPaint)
+                    scratch.boxPaint.color = mauve
+                    canvas.drawRect(0f, stageCy, widthPx, stageBottom, scratch.boxPaint)
+                }
+                val half = max(1, (frameState.words.size + 1) / 2)
+                val topText = frameState.words.take(half).joinToString(" ") { it.displayText.lowercase(Locale.US) }
+                val botText = frameState.words.drop(half).joinToString(" ") { it.displayText.lowercase(Locale.US) }
+
+                val splitFontPx = minDim * 0.072f * fontScale
+                fillPaint.apply {
+                    typeface = customTypeface ?: resolveTypeface(CaptionFontFamily.SANS_BOLD)
+                    textSize = splitFontPx
+                    textAlign = Paint.Align.CENTER
+                }
+                val fm = fillPaint.fontMetrics
+                val maxW = widthPx * 0.88f
+
+                if (topText.isNotEmpty()) {
+                    val topCenterY = (stageTop + stageCy) * 0.5f
+                    val topFit = min(1f, maxW / fillPaint.measureText(topText).coerceAtLeast(1f))
+                    fillPaint.color = applyAlpha(mauve, frameState.lineAlpha)
+                    canvas.save()
+                    canvas.scale(topFit, topFit, stageCx, topCenterY)
+                    canvas.drawText(topText, stageCx, topCenterY - (fm.ascent + fm.descent) * 0.5f, fillPaint)
+                    canvas.restore()
+                }
+                if (botText.isNotEmpty()) {
+                    val botCenterY = (stageCy + stageBottom) * 0.5f
+                    val botFit = min(1f, maxW / fillPaint.measureText(botText).coerceAtLeast(1f))
+                    fillPaint.color = applyAlpha(espresso, frameState.lineAlpha)
+                    canvas.save()
+                    canvas.scale(botFit, botFit, stageCx, botCenterY)
+                    canvas.drawText(botText, stageCx, botCenterY - (fm.ascent + fm.descent) * 0.5f, fillPaint)
+                    canvas.restore()
+                }
+            }
+        }
+    }
+
+    private fun splitWordsIntoCompactLines(
+        words: List<WordRenderState>,
+        maxLines: Int,
+    ): List<List<WordRenderState>> {
+        if (words.isEmpty()) return emptyList()
+        if (words.size <= 2 || maxLines <= 1) return listOf(words)
+        val lineCount = min(maxLines, words.size)
+        val perLine = ceil(words.size.toDouble() / lineCount.toDouble()).toInt().coerceAtLeast(1)
+        val result = ArrayList<List<WordRenderState>>(lineCount)
+        var idx = 0
+        while (idx < words.size) {
+            val end = min(words.size, idx + perLine)
+            result.add(words.subList(idx, end))
+            idx = end
+        }
+        return result
+    }
 }
+
+/**
+ * Pure-JVM helper converting lyric words into JS/TS camelCase method-call syntax for DARK_AGE_IDE.
+ * Declared top-level so JVM unit tests can invoke it without triggering Android PorterDuffXfermode init.
+ */
+internal fun formatDarkAgeCodeLine(rawWords: List<String>): String {
+    val cleaned = rawWords.mapNotNull { raw ->
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            if (ch.isLetterOrDigit()) {
+                sb.append(ch.lowercaseChar())
+            }
+        }
+        sb.toString().takeIf { it.isNotEmpty() }
+    }
+    if (cleaned.isEmpty()) return ""
+    if (cleaned.size == 1) return "${cleaned[0]}();"
+
+    val first = cleaned[0]
+    if ((first == "if" || first == "when") && cleaned.size >= 3) {
+        val target = cleaned[1]
+        val method = toDarkAgeCamelCase(cleaned.subList(2, cleaned.size))
+        return "$first ($target.$method()) {"
+    }
+    val method = toDarkAgeCamelCase(cleaned.subList(1, cleaned.size))
+    return "$first.$method();"
+}
+
+private fun toDarkAgeCamelCase(parts: List<String>): String {
+    if (parts.isEmpty()) return ""
+    val sb = StringBuilder()
+    for (idx in parts.indices) {
+        val word = parts[idx]
+        if (idx == 0) {
+            sb.append(word)
+        } else {
+            sb.append(word[0].uppercaseChar())
+            if (word.length > 1) {
+                sb.append(word.substring(1))
+            }
+        }
+    }
+    return sb.toString()
+}
+

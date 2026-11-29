@@ -30,9 +30,20 @@ data class CaptionFrameState(
     val previousLineText: String? = null,
     val nextLineText: String? = null,
     val songProgressFraction: Float = 0f,
+    val lineStartUs: Long = 0L,
+    val lineEndUs: Long = 0L,
 ) {
     val hasVisibleContent: Boolean
         get() = activeLineId != null && words.isNotEmpty() && lineAlpha > 0.001f
+
+    val lineElapsedUs: Long
+        get() = (adjustedTimeUs - lineStartUs).coerceAtLeast(0L)
+
+    val lineDurationUs: Long
+        get() = max(1L, lineEndUs - lineStartUs)
+
+    val lineProgressFraction: Float
+        get() = (lineElapsedUs.toFloat() / lineDurationUs.toFloat()).coerceIn(0f, 1f)
 
     companion object {
         fun empty(presentationTimeUs: Long, adjustedTimeUs: Long, style: CaptionStyle): CaptionFrameState =
@@ -50,6 +61,7 @@ data class CaptionFrameState(
 
 object CaptionFrameEvaluator {
     private const val FADE_WINDOW_US = 65_000L
+    private const val MONITOR_WORD_FADE_US = 90_000L
 
     fun evaluate(
         document: CaptionDocument?,
@@ -72,11 +84,20 @@ object CaptionFrameEvaluator {
         val activeLine = document.lines[activeIndex]
 
         val template = CaptionTemplateRegistry.byId(document.style.templateId)
-        val lineAlpha = computeLineAlpha(activeLine, adjustedTimeUs)
+        val hardCutLine = document.style.templateId == CaptionTemplateId.MONITOR_CONTRAST ||
+            document.style.templateId == CaptionTemplateId.POV_CRIMSON_MASK ||
+            document.style.templateId == CaptionTemplateId.MAUVE_ZINE_SPLIT
+        val lineAlpha = if (hardCutLine) 1f else computeLineAlpha(activeLine, adjustedTimeUs)
         var anyActiveWord = false
 
         val forceUppercase = document.style.uppercase ||
-            (document.style.templateId == CaptionTemplateId.KINETIC_GRUNGE || document.style.templateId == CaptionTemplateId.KINETIC_COLLAGE || document.style.templateId == CaptionTemplateId.KNOCKOUT_MASK || document.style.templateId == CaptionTemplateId.COLD_INVERT || document.style.templateId == CaptionTemplateId.BLACKOUT_KINETIC)
+            document.style.templateId == CaptionTemplateId.KINETIC_GRUNGE ||
+            document.style.templateId == CaptionTemplateId.KINETIC_COLLAGE ||
+            document.style.templateId == CaptionTemplateId.KNOCKOUT_MASK ||
+            document.style.templateId == CaptionTemplateId.COLD_INVERT ||
+            document.style.templateId == CaptionTemplateId.BLACKOUT_KINETIC ||
+            document.style.templateId == CaptionTemplateId.POV_CRIMSON_MASK ||
+            document.style.templateId == CaptionTemplateId.ACID_WATER_REFLECT
 
         val wordStates = activeLine.words.map { word ->
             val state = evaluateWord(
@@ -91,7 +112,9 @@ object CaptionFrameEvaluator {
             state
         }
 
-        val showCursor = (document.style.templateId == CaptionTemplateId.TYPEWRITER || document.style.templateId == CaptionTemplateId.CODE_POEM) && anyActiveWord
+        val showCursor = document.style.templateId == CaptionTemplateId.DARK_AGE_IDE ||
+            ((document.style.templateId == CaptionTemplateId.TYPEWRITER ||
+                document.style.templateId == CaptionTemplateId.CODE_POEM) && anyActiveWord)
         val prevText = document.lines.getOrNull(activeIndex - 1)?.let { line ->
             formatLinePreview(line, forceUppercase)
         }
@@ -117,6 +140,8 @@ object CaptionFrameEvaluator {
             previousLineText = prevText,
             nextLineText = nextText,
             songProgressFraction = songProgress,
+            lineStartUs = activeLine.startUs,
+            lineEndUs = activeLine.endUs,
         )
     }
 
@@ -237,7 +262,9 @@ object CaptionFrameEvaluator {
             }
 
             CaptionTemplateId.TYPEWRITER,
-            CaptionTemplateId.CODE_POEM -> {
+            CaptionTemplateId.CODE_POEM,
+            CaptionTemplateId.DARK_AGE_IDE,
+            -> {
                 val hasStarted = adjustedTimeUs >= word.startUs
                 val visibleChars = when {
                     !hasStarted -> 0
@@ -258,7 +285,8 @@ object CaptionFrameEvaluator {
             }
 
             CaptionTemplateId.KNOCKOUT_MASK,
-            CaptionTemplateId.COLD_INVERT -> {
+            CaptionTemplateId.COLD_INVERT,
+            -> {
                 if (!isActive) {
                     WordRenderState(
                         wordId = word.id,
@@ -288,6 +316,110 @@ object CaptionFrameEvaluator {
                 }
             }
 
+            CaptionTemplateId.MONITOR_CONTRAST -> {
+                if (adjustedTimeUs < word.startUs) {
+                    WordRenderState(
+                        wordId = word.id,
+                        displayText = displayText,
+                        visibleCharCount = displayText.length,
+                        fillProgress = 0f,
+                        scale = 0.86f,
+                        alpha = 0f,
+                        isActive = false,
+                        isSpoken = false,
+                    )
+                } else {
+                    val entranceUs = min(template.entranceDurationUs, durationUs)
+                    val scaleT = ((adjustedTimeUs - word.startUs).toFloat() / max(1L, entranceUs).toFloat())
+                        .coerceIn(0f, 1f)
+                    val fadeT = ((adjustedTimeUs - word.startUs).toFloat() / MONITOR_WORD_FADE_US.toFloat())
+                        .coerceIn(0f, 1f)
+                    WordRenderState(
+                        wordId = word.id,
+                        displayText = displayText,
+                        visibleCharCount = displayText.length,
+                        fillProgress = if (isActive || isSpoken) 1f else 0f,
+                        scale = 0.86f + 0.14f * easeOutCubic(scaleT),
+                        alpha = fadeT,
+                        isActive = isActive,
+                        isSpoken = isSpoken,
+                    )
+                }
+            }
+
+            CaptionTemplateId.POV_CRIMSON_MASK -> {
+                val entranceUs = min(template.entranceDurationUs, durationUs)
+                val t = if (adjustedTimeUs < word.startUs) {
+                    1f
+                } else {
+                    ((adjustedTimeUs - word.startUs).toFloat() / max(1L, entranceUs).toFloat())
+                        .coerceIn(0f, 1f)
+                }
+                val popScale = 0.72f + 0.28f * easeOutBack(t, overshoot = template.popScaleFactor)
+                WordRenderState(
+                    wordId = word.id,
+                    displayText = displayText,
+                    visibleCharCount = displayText.length,
+                    fillProgress = if (isSpoken) 1f else if (isActive) rawProgress else 0f,
+                    scale = popScale + activePulse(isActive, rawProgress, template.activeWordScaleBoost),
+                    alpha = 1f,
+                    isActive = isActive,
+                    isSpoken = isSpoken,
+                )
+            }
+
+            CaptionTemplateId.ACID_WATER_REFLECT -> WordRenderState(
+                wordId = word.id,
+                displayText = displayText,
+                visibleCharCount = displayText.length,
+                fillProgress = if (isSpoken) 1f else if (isActive) rawProgress else 0f,
+                scale = 1f + activePulse(isActive, rawProgress, template.activeWordScaleBoost),
+                alpha = 1f,
+                isActive = isActive,
+                isSpoken = isSpoken,
+            )
+
+            CaptionTemplateId.WINE_CREAM_SERIF -> {
+                if (adjustedTimeUs < word.startUs) {
+                    WordRenderState(
+                        wordId = word.id,
+                        displayText = displayText,
+                        visibleCharCount = 0,
+                        fillProgress = 0f,
+                        scale = 0.94f,
+                        alpha = 0f,
+                        isActive = false,
+                        isSpoken = false,
+                    )
+                } else {
+                    val entranceUs = min(template.entranceDurationUs, durationUs)
+                    val t = ((adjustedTimeUs - word.startUs).toFloat() / max(1L, entranceUs).toFloat())
+                        .coerceIn(0f, 1f)
+                    val settleScale = 0.94f + 0.06f * easeOutCubic(t)
+                    WordRenderState(
+                        wordId = word.id,
+                        displayText = displayText,
+                        visibleCharCount = displayText.length,
+                        fillProgress = if (isActive || isSpoken) 1f else 0f,
+                        scale = settleScale + activePulse(isActive, rawProgress, template.activeWordScaleBoost),
+                        alpha = min(1f, t * 2.5f),
+                        isActive = isActive,
+                        isSpoken = isSpoken,
+                    )
+                }
+            }
+
+            CaptionTemplateId.MAUVE_ZINE_SPLIT -> WordRenderState(
+                wordId = word.id,
+                displayText = displayText,
+                visibleCharCount = displayText.length,
+                fillProgress = if (isSpoken) 1f else if (isActive) rawProgress else 0f,
+                scale = 1f + activePulse(isActive, rawProgress, template.activeWordScaleBoost),
+                alpha = 1f,
+                isActive = isActive,
+                isSpoken = isSpoken,
+            )
+
             CaptionTemplateId.CLEAN_SUBTITLE -> WordRenderState(
                 wordId = word.id,
                 displayText = displayText,
@@ -311,6 +443,12 @@ object CaptionFrameEvaluator {
         val fadeIn = ((adjustedTimeUs - line.startUs).toFloat() / fadeUs.toFloat()).coerceIn(0f, 1f)
         val fadeOut = ((line.endUs - adjustedTimeUs).toFloat() / fadeUs.toFloat()).coerceIn(0f, 1f)
         return min(fadeIn, fadeOut)
+    }
+
+    private fun easeOutCubic(t: Float): Float {
+        val clamped = t.coerceIn(0f, 1f)
+        val inv = 1f - clamped
+        return 1f - inv * inv * inv
     }
 
     private fun easeOutBack(t: Float, overshoot: Float): Float {

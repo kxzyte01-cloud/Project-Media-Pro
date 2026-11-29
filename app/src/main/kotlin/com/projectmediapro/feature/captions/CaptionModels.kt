@@ -137,6 +137,12 @@ enum class CaptionTemplateId {
     COLD_INVERT,
     CODE_POEM,
     BLACKOUT_KINETIC,
+    MONITOR_CONTRAST,
+    POV_CRIMSON_MASK,
+    DARK_AGE_IDE,
+    ACID_WATER_REFLECT,
+    WINE_CREAM_SERIF,
+    MAUVE_ZINE_SPLIT,
 }
 
 data class CaptionTemplate(
@@ -262,6 +268,54 @@ object CaptionTemplateRegistry {
             activeWordScaleBoost = 0.0f,
             defaultBackgroundBox = true,
         ),
+        CaptionTemplate(
+            id = CaptionTemplateId.MONITOR_CONTRAST,
+            displayName = "Monitor Contrast",
+            popScaleFactor = 1.0f,
+            entranceDurationUs = 120_000L,
+            activeWordScaleBoost = 0.04f,
+            defaultBackgroundBox = false,
+        ),
+        CaptionTemplate(
+            id = CaptionTemplateId.POV_CRIMSON_MASK,
+            displayName = "POV Crimson Mask",
+            popScaleFactor = 1.24f,
+            entranceDurationUs = 140_000L,
+            activeWordScaleBoost = 0.12f,
+            defaultBackgroundBox = false,
+        ),
+        CaptionTemplate(
+            id = CaptionTemplateId.DARK_AGE_IDE,
+            displayName = "Dark Age IDE",
+            popScaleFactor = 1.0f,
+            entranceDurationUs = 90_000L,
+            activeWordScaleBoost = 0.0f,
+            defaultBackgroundBox = false,
+        ),
+        CaptionTemplate(
+            id = CaptionTemplateId.ACID_WATER_REFLECT,
+            displayName = "Acid Water Glow",
+            popScaleFactor = 1.14f,
+            entranceDurationUs = 120_000L,
+            activeWordScaleBoost = 0.10f,
+            defaultBackgroundBox = false,
+        ),
+        CaptionTemplate(
+            id = CaptionTemplateId.WINE_CREAM_SERIF,
+            displayName = "Wine & Cream Serif",
+            popScaleFactor = 1.06f,
+            entranceDurationUs = 100_000L,
+            activeWordScaleBoost = 0.06f,
+            defaultBackgroundBox = false,
+        ),
+        CaptionTemplate(
+            id = CaptionTemplateId.MAUVE_ZINE_SPLIT,
+            displayName = "Mauve Zine Split",
+            popScaleFactor = 1.12f,
+            entranceDurationUs = 110_000L,
+            activeWordScaleBoost = 0.08f,
+            defaultBackgroundBox = false,
+        ),
     )
 
     fun byId(id: CaptionTemplateId): CaptionTemplate =
@@ -308,7 +362,13 @@ data class CaptionStyle(
             newTemplateId == CaptionTemplateId.KNOCKOUT_MASK ||
             newTemplateId == CaptionTemplateId.COLD_INVERT ||
             newTemplateId == CaptionTemplateId.CODE_POEM ||
-            newTemplateId == CaptionTemplateId.BLACKOUT_KINETIC
+            newTemplateId == CaptionTemplateId.BLACKOUT_KINETIC ||
+            newTemplateId == CaptionTemplateId.MONITOR_CONTRAST ||
+            newTemplateId == CaptionTemplateId.POV_CRIMSON_MASK ||
+            newTemplateId == CaptionTemplateId.DARK_AGE_IDE ||
+            newTemplateId == CaptionTemplateId.ACID_WATER_REFLECT ||
+            newTemplateId == CaptionTemplateId.WINE_CREAM_SERIF ||
+            newTemplateId == CaptionTemplateId.MAUVE_ZINE_SPLIT
         ) {
             position.copy(yFraction = 0.5f)
         } else {
