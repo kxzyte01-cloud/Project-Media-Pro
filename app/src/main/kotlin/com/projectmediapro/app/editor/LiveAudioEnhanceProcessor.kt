@@ -11,7 +11,9 @@ import com.projectmediapro.app.data.export.AudioDspChain
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioEqPreset
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.MuffledSweepConfig
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
 /**
  * Immutable snapshot of live preview audio DSP parameters updated from the UI thread
@@ -21,9 +23,13 @@ data class LiveAudioConfig(
     val gainBoost: Float = Clip.DEFAULT_AUDIO_BOOST,
     val eqPreset: AudioEqPreset = AudioEqPreset.NONE,
     val noiseGateEnabled: Boolean = false,
+    val muffledSweep: MuffledSweepConfig? = null,
 ) {
     val isPassThrough: Boolean
-        get() = gainBoost <= 1.001f && eqPreset == AudioEqPreset.NONE && !noiseGateEnabled
+        get() = gainBoost <= 1.001f &&
+            eqPreset == AudioEqPreset.NONE &&
+            !noiseGateEnabled &&
+            muffledSweep?.isActive != true
 
     companion object {
         fun from(audioBoost: Float, enhance: AudioEnhanceConfig?): LiveAudioConfig = LiveAudioConfig(
@@ -34,6 +40,7 @@ data class LiveAudioConfig(
             },
             eqPreset = enhance?.eqPreset ?: AudioEqPreset.NONE,
             noiseGateEnabled = enhance?.noiseGateEnabled == true,
+            muffledSweep = enhance?.muffledSweep?.takeIf { it.isActive },
         )
     }
 }
@@ -41,7 +48,8 @@ data class LiveAudioConfig(
 /**
  * Real-time Media3 [BaseAudioProcessor] for ExoPlayer live preview backed by the exact same
  * [AudioDspChain] used during export. Remains configured on PCM-16 streams as a zero-overhead
- * copy when flat so toggling EQ, Noise Gate, or Boost applies immediately without re-preparing.
+ * copy when flat so toggling EQ, Noise Gate, Muffled Sweep, or Boost applies immediately
+ * without re-preparing ExoPlayer.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
@@ -49,28 +57,25 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
     @Volatile
     private var targetConfig: LiveAudioConfig = LiveAudioConfig()
 
+    @Volatile
+    private var anchorClipPositionMs: Long = 0L
+
     private var dspChain: AudioDspChain? = null
+    private var framesProcessed: Long = 0L
+    private var lastSyncedAnchorMs: Long = Long.MIN_VALUE
 
     fun update(audioBoost: Float, enhance: AudioEnhanceConfig?) {
-        val safeBoost = if (audioBoost.isFinite()) {
-            audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST)
-        } else {
-            Clip.DEFAULT_AUDIO_BOOST
-        }
-        val preset = enhance?.eqPreset ?: AudioEqPreset.NONE
-        val gateOn = enhance?.noiseGateEnabled == true
-        val current = targetConfig
-        if (current.gainBoost == safeBoost &&
-            current.eqPreset == preset &&
-            current.noiseGateEnabled == gateOn
-        ) {
-            return
-        }
-        targetConfig = LiveAudioConfig(
-            gainBoost = safeBoost,
-            eqPreset = preset,
-            noiseGateEnabled = gateOn,
-        )
+        val next = LiveAudioConfig.from(audioBoost, enhance)
+        if (targetConfig == next) return
+        targetConfig = next
+    }
+
+    /**
+     * Updates the current clip-local playback position (in ms) from the preview clock so
+     * time-windowed effects like [MuffledSweepConfig] stay locked to the playhead on seeks.
+     */
+    fun updatePositionMs(clipPositionMs: Long) {
+        anchorClipPositionMs = clipPositionMs.coerceAtLeast(0L)
     }
 
     override fun onConfigure(
@@ -83,6 +88,8 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         dspChain = null
+        framesProcessed = 0L
+        lastSyncedAnchorMs = Long.MIN_VALUE
         return inputAudioFormat
     }
 
@@ -109,7 +116,10 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
         }
 
         val existing = dspChain
-        val chain = if (existing != null && existing.matches(sampleRate, channels, config.eqPreset, config.noiseGateEnabled)) {
+        val chain = if (
+            existing != null &&
+            existing.matches(sampleRate, channels, config.eqPreset, config.noiseGateEnabled, config.muffledSweep)
+        ) {
             existing
         } else {
             AudioDspChain(
@@ -117,13 +127,23 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
                 channelCount = channels,
                 eqPreset = config.eqPreset,
                 noiseGateEnabled = config.noiseGateEnabled,
+                muffledSweep = config.muffledSweep,
             ).also { dspChain = it }
+        }
+
+        val anchorMs = anchorClipPositionMs
+        val currentEstMs = (framesProcessed * 1_000L) / sampleRate.toLong()
+        if (lastSyncedAnchorMs == Long.MIN_VALUE || abs(anchorMs - currentEstMs) > SEEK_RESYNC_THRESHOLD_MS) {
+            framesProcessed = (anchorMs * sampleRate.toLong()) / 1_000L
+            lastSyncedAnchorMs = anchorMs
         }
 
         val outBuffer = replaceOutputBuffer(frameCount * bytesPerFrame)
         val safeBoost = config.gainBoost.toDouble()
         for (f in 0 until frameCount) {
-            chain.processFrame(inputBuffer, outBuffer, safeBoost)
+            val timeMs = (framesProcessed * 1_000L) / sampleRate.toLong()
+            chain.processFrame(inputBuffer, outBuffer, safeBoost, clipTimeMs = timeMs)
+            framesProcessed++
         }
 
         if (inputBuffer.hasRemaining()) {
@@ -134,10 +154,18 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         dspChain?.reset()
+        framesProcessed = 0L
+        lastSyncedAnchorMs = Long.MIN_VALUE
     }
 
     override fun onReset() {
         dspChain = null
+        framesProcessed = 0L
+        lastSyncedAnchorMs = Long.MIN_VALUE
+    }
+
+    private companion object {
+        const val SEEK_RESYNC_THRESHOLD_MS: Long = 120L
     }
 }
 

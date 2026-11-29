@@ -83,6 +83,7 @@ fun PreviewPlayer(
     speechWindowsMs: List<SpeechWindowMs> = emptyList(),
     backgroundColor: Color = Color.Black,
     seekRequest: PreviewSeekRequest? = null,
+    playPauseToggleRequestId: Long = 0L,
     onTimelinePositionChanged: (Long) -> Unit = {},
     onIsPlayingChanged: (Boolean) -> Unit = {},
 ) {
@@ -131,6 +132,17 @@ fun PreviewPlayer(
         if (player.volume != targetVolume) {
             player.volume = targetVolume
         }
+        val videoClipPosMs = if (clip.sourceSpanMs > 0L && clip.speedRamp != SpeedRampPreset.NONE) {
+            SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                sourceOffsetMs = player.currentPosition.coerceAtLeast(0L),
+                sourceSpanMs = clip.sourceSpanMs,
+                baseSpeed = clip.playbackSpeed,
+                preset = clip.speedRamp,
+            )
+        } else {
+            (player.currentPosition.coerceAtLeast(0L) / ProjectTimeline.sanitizeSpeed(clip.playbackSpeed)).roundToLong()
+        }
+        videoAudioProcessor.updatePositionMs(videoClipPosMs)
         if (clip.isStillImage || targetVolume <= 0f) {
             videoAudioProcessor.update(Clip.DEFAULT_AUDIO_BOOST, null)
         } else {
@@ -193,6 +205,9 @@ fun PreviewPlayer(
         } else {
             clip?.let { ProjectTimeline.sanitizeSpeed(it.playbackSpeed) } ?: Clip.DEFAULT_PLAYBACK_SPEED
         }
+        val audioClipPosMs = TimelineClock.timelineToPlayerPosition(activeAudioDurations, timelineMs)?.second
+            ?: audioPlayer.currentPosition.coerceAtLeast(0L)
+        trackAudioProcessor.updatePositionMs(audioClipPosMs)
         if (effectiveVol <= 0f) {
             trackAudioProcessor.update(Clip.DEFAULT_AUDIO_BOOST, null)
         } else {
@@ -303,6 +318,19 @@ fun PreviewPlayer(
         }
         if (activeAudioClips.isNotEmpty()) {
             reportPosition(syncAudioSeek = false)
+        }
+    }
+
+    LaunchedEffect(playPauseToggleRequestId) {
+        if (playPauseToggleRequestId <= 0L) return@LaunchedEffect
+        if (player.isPlaying) {
+            player.pause()
+            audioPlayer.pause()
+        } else {
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0, 0L)
+            }
+            player.play()
         }
     }
 

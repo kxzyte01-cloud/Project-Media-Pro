@@ -90,7 +90,11 @@ class SoftClipAudioProcessor(
         val safeGain = gain.coerceIn(0f, 2.0f)
         val hasFades = fadeInMs > 0L || fadeOutMs > 0L
         val enhance = audioEnhance?.takeUnless { it.isIdentity }
-        val hasEqOrGate = enhance != null && (enhance.eqPreset != AudioEqPreset.NONE || enhance.noiseGateEnabled)
+        val hasEqOrGate = enhance != null && (
+            enhance.eqPreset != AudioEqPreset.NONE ||
+                enhance.noiseGateEnabled ||
+                enhance.muffledSweep?.isActive == true
+            )
         val hasActiveDucking = enhance?.autoDuckMusicEnabled == true && duckingWindowsMs.isNotEmpty()
         if (abs(safeGain - 1.0f) < 0.001f && !hasFades && !hasEqOrGate && !hasActiveDucking) {
             return AudioProcessor.AudioFormat.NOT_SET
@@ -101,6 +105,7 @@ class SoftClipAudioProcessor(
             channelCount = inputAudioFormat.channelCount,
             eqPreset = enhance?.eqPreset ?: AudioEqPreset.NONE,
             noiseGateEnabled = enhance?.noiseGateEnabled == true,
+            muffledSweep = enhance?.muffledSweep,
         )
         return inputAudioFormat
     }
@@ -123,6 +128,7 @@ class SoftClipAudioProcessor(
             channelCount = channels,
             eqPreset = audioEnhance?.eqPreset ?: AudioEqPreset.NONE,
             noiseGateEnabled = audioEnhance?.noiseGateEnabled == true,
+            muffledSweep = audioEnhance?.muffledSweep,
         ).also { dspChain = it }
 
         val outBuffer = replaceOutputBuffer(frameCount * bytesPerFrame)
@@ -142,7 +148,7 @@ class SoftClipAudioProcessor(
             } else {
                 1.0
             }
-            chain.processFrame(inputBuffer, outBuffer, safeGain * fade * duck)
+            chain.processFrame(inputBuffer, outBuffer, safeGain * fade * duck, clipTimeMs = timeMs)
             framesProcessed++
         }
 

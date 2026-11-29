@@ -35,14 +35,149 @@ enum class AudioEqPreset {
  * Per-clip audio enhancement settings stored as a nullable field on [Clip] so
  * existing `schemaVersion = 1` projects deserialize seamlessly.
  */
+/**
+ * Window mode for the muffled / underwater low-pass audio sweep effect.
+ */
+@Serializable
+enum class MuffledSweepMode {
+    /** Disabled (zero DSP overhead). */
+    OFF,
+
+    /** Muffled from clip start until [MuffledSweepConfig.endMs], then smoothly sweeps open to normal audio. */
+    INTRO,
+
+    /** Normal audio at start, smoothly muffles during [MuffledSweepConfig.startMs]..[MuffledSweepConfig.endMs], then sweeps back open. */
+    MIDDLE,
+
+    /** Entire clip stays muffled at [MuffledSweepConfig.cutoffHz]. */
+    FULL,
+}
+
+/**
+ * Per-clip muffled / underwater low-pass filter sweep configuration stored as a nullable field on
+ * [AudioEnhanceConfig] so existing `schemaVersion = 1` projects deserialize seamlessly.
+ */
+@Serializable
+data class MuffledSweepConfig(
+    val mode: MuffledSweepMode = MuffledSweepMode.OFF,
+    val startMs: Long = 0L,
+    val endMs: Long = DEFAULT_END_MS,
+    val cutoffHz: Int = DEFAULT_CUTOFF_HZ,
+    val transitionMs: Long = DEFAULT_TRANSITION_MS,
+) {
+    val isActive: Boolean
+        get() = mode != MuffledSweepMode.OFF
+
+    fun sanitized(clipDurationMs: Long = Long.MAX_VALUE): MuffledSweepConfig {
+        val safeMaxMs = clipDurationMs.coerceAtLeast(0L)
+        val safeCutoff = cutoffHz.coerceIn(MIN_CUTOFF_HZ, MAX_CUTOFF_HZ)
+        val safeTransition = transitionMs.coerceIn(MIN_TRANSITION_MS, MAX_TRANSITION_MS)
+        val safeStart = when (mode) {
+            MuffledSweepMode.MIDDLE -> startMs.coerceIn(0L, safeMaxMs)
+            else -> 0L
+        }
+        val safeEnd = endMs.coerceIn(safeStart, safeMaxMs)
+        return copy(
+            startMs = safeStart,
+            endMs = safeEnd,
+            cutoffHz = safeCutoff,
+            transitionMs = safeTransition,
+        )
+    }
+
+    companion object {
+        const val MIN_CUTOFF_HZ: Int = 200
+        const val DEFAULT_CUTOFF_HZ: Int = 450
+        const val MAX_CUTOFF_HZ: Int = 1_200
+        const val MIN_TRANSITION_MS: Long = 100L
+        const val DEFAULT_TRANSITION_MS: Long = 800L
+        const val MAX_TRANSITION_MS: Long = 2_500L
+        const val DEFAULT_END_MS: Long = 3_000L
+        const val OPEN_CUTOFF_HZ: Double = 18_000.0
+    }
+}
+
+/**
+ * Smooth cosine-eased envelope and logarithmic low-pass cutoff evaluator for [MuffledSweepConfig],
+ * shared 1:1 between ExoPlayer live preview and Media3 export.
+ */
+object MuffledSweepEnvelope {
+
+    /**
+     * Returns the muffled intensity in `0.0..1.0` at [clipTimeMs] (`0.0` = full-range normal audio,
+     * `1.0` = fully muffled at [MuffledSweepConfig.cutoffHz]).
+     */
+    fun amountAt(clipTimeMs: Long, config: MuffledSweepConfig?): Double {
+        if (config == null || !config.isActive || clipTimeMs < 0L) return 0.0
+        val trans = config.transitionMs.coerceIn(
+            MuffledSweepConfig.MIN_TRANSITION_MS,
+            MuffledSweepConfig.MAX_TRANSITION_MS,
+        )
+        return when (config.mode) {
+            MuffledSweepMode.OFF -> 0.0
+            MuffledSweepMode.FULL -> 1.0
+            MuffledSweepMode.INTRO -> {
+                val end = config.endMs.coerceAtLeast(0L)
+                val openEnd = if (end > Long.MAX_VALUE - trans) Long.MAX_VALUE else end + trans
+                when {
+                    clipTimeMs <= end -> 1.0
+                    clipTimeMs >= openEnd -> 0.0
+                    else -> {
+                        val t = ((clipTimeMs - end).toDouble() / trans.toDouble()).coerceIn(0.0, 1.0)
+                        (0.5 + 0.5 * cos(PI * t)).coerceIn(0.0, 1.0)
+                    }
+                }
+            }
+            MuffledSweepMode.MIDDLE -> {
+                val start = config.startMs.coerceAtLeast(0L)
+                val end = config.endMs.coerceAtLeast(start)
+                val fadeInStart = (start - trans).coerceAtLeast(0L)
+                val fadeOutEnd = if (end > Long.MAX_VALUE - trans) Long.MAX_VALUE else end + trans
+                when {
+                    clipTimeMs < fadeInStart || clipTimeMs > fadeOutEnd -> 0.0
+                    clipTimeMs in start..end -> 1.0
+                    clipTimeMs < start -> {
+                        val span = (start - fadeInStart).coerceAtLeast(1L)
+                        val t = ((clipTimeMs - fadeInStart).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
+                        (0.5 - 0.5 * cos(PI * t)).coerceIn(0.0, 1.0)
+                    }
+                    else -> {
+                        val t = ((clipTimeMs - end).toDouble() / trans.toDouble()).coerceIn(0.0, 1.0)
+                        (0.5 + 0.5 * cos(PI * t)).coerceIn(0.0, 1.0)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Logarithmically sweeps low-pass cutoff from [muffledCutoffHz] (`amount = 1.0`) up to
+     * `min(18_000 Hz, sampleRate * 0.44)` (`amount = 0.0`) for a natural DJ/underwater filter open.
+     */
+    fun cutoffHzAt(amount: Double, muffledCutoffHz: Int, sampleRate: Int): Double {
+        val clampedAmount = amount.coerceIn(0.0, 1.0)
+        val sr = sampleRate.coerceAtLeast(8_000).toDouble()
+        val maxHz = minOf(MuffledSweepConfig.OPEN_CUTOFF_HZ, sr * 0.44)
+        val minHz = muffledCutoffHz
+            .coerceIn(MuffledSweepConfig.MIN_CUTOFF_HZ, MuffledSweepConfig.MAX_CUTOFF_HZ)
+            .toDouble()
+            .coerceAtMost(maxHz)
+        return minHz * (maxHz / minHz).pow(1.0 - clampedAmount)
+    }
+}
+
 @Serializable
 data class AudioEnhanceConfig(
     val eqPreset: AudioEqPreset = AudioEqPreset.NONE,
     val noiseGateEnabled: Boolean = false,
     val autoDuckMusicEnabled: Boolean = false,
+    val muffledSweep: MuffledSweepConfig? = null,
 ) {
     val isIdentity: Boolean
-        get() = eqPreset == AudioEqPreset.NONE && !noiseGateEnabled && !autoDuckMusicEnabled
+        get() = eqPreset == AudioEqPreset.NONE &&
+            !noiseGateEnabled &&
+            !autoDuckMusicEnabled &&
+            muffledSweep?.isActive != true
 }
 
 /**
@@ -242,8 +377,12 @@ data class AudioBiquadCoefficients(
  * Stateful single-channel biquad filter (Direct Form II Transposed).
  */
 class AudioBiquadFilter(
-    private val coeffs: AudioBiquadCoefficients,
+    private var coeffs: AudioBiquadCoefficients,
 ) {
+    fun updateCoefficients(newCoeffs: AudioBiquadCoefficients) {
+        coeffs = newCoeffs
+    }
+
     private var z1: Double = 0.0
     private var z2: Double = 0.0
 

@@ -498,6 +498,8 @@
     <string name="editor_tool_cut_left">Cut Left</string>
     <string name="editor_tool_cut_right">Cut Till Here</string>
     <string name="cd_timeline_split_playhead">Split clip at playhead</string>
+    <string name="cd_timeline_play">Play preview</string>
+    <string name="cd_timeline_pause">Pause preview</string>
     <string name="cd_timeline_cut_left">Cut clip start to playhead</string>
     <string name="cd_timeline_cut_right">Cut clip end to playhead</string>
     <string name="editor_export_complete_title">Export Complete</string>
@@ -517,4 +519,20 @@
     <string name="editor_silence_ms_value">%1$d ms</string>
     <string name="editor_silence_tap_toggle_hint">Tap any pause to keep or cut it (80 ms speech padding preserved):</string>
     <string name="editor_silence_apply_cut">Cut Silences</string>
+    <string name="qa_lab_title">QA Test Lab</string>
+    <string name="qa_lab_debug_only_banner">Debug-only test mode. Automatically stripped from release builds.</string>
+    <string name="qa_lab_secret_tap_hint">Tap %1$d more times to open QA Test Lab</string>
+    <string name="qa_lab_section_stage">Lyric Template Showcase (%1$d / %2$d)</string>
+    <string name="qa_lab_prev">Prev</string>
+    <string name="qa_lab_next">Next</string>
+    <string name="qa_lab_play">Play</string>
+    <string name="qa_lab_pause">Pause</string>
+    <string name="qa_lab_transparent_bg">Transparent background</string>
+    <string name="qa_lab_font_scale">Font scale</string>
+    <string name="qa_lab_launch_demo_project">Create &amp; Open Demo Project in Editor</string>
+    <string name="qa_lab_demo_project_error">Could not create demo project</string>
+    <string name="qa_lab_section_checklist">Feature Test Checklist</string>
+    <string name="qa_lab_note_placeholder">Optional feedback note…</string>
+    <string name="qa_lab_copy_report">Copy Feedback Report</string>
+    <string name="qa_lab_report_copied">Feedback report copied — paste it in chat!</string>
 </resources>

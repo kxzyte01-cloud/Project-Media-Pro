@@ -33,13 +33,19 @@ import com.projectmediapro.core.designsystem.theme.MediaProSpacing
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioEqPreset
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.MuffledSweepConfig
+import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.ProjectTimeline
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private const val STEP_PERCENT = 5
 private const val MAX_PERCENT = 200
 private const val SLIDER_STEPS = (MAX_PERCENT / STEP_PERCENT) - 1
 private val AUDIO_FADE_PRESETS_MS = listOf(0L, 500L, 1_000L, 2_000L)
+private val MUFFLED_TRANSITION_PRESETS_MS = listOf(400L, 800L, 1_500L)
+private const val MUFFLED_CUTOFF_STEP_HZ = 50
+private const val MUFFLED_TIME_STEP_MS = 100L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,13 +68,15 @@ fun VolumeDialog(
         audioEnhance: AudioEnhanceConfig,
     ) -> Unit)? = null,
 ) {
+    val clipDurationMs = ProjectTimeline.effectiveDurationMs(clip).coerceAtLeast(500L)
     val combinedGain = ProjectTimeline.sanitizeVolume(clip.volume) *
         ProjectTimeline.sanitizeAudioBoost(clip.audioBoost)
     val initialPercent = ((combinedGain * 100f / STEP_PERCENT).roundToInt() * STEP_PERCENT)
         .coerceIn(0, MAX_PERCENT)
-    val maxFadeMs = (ProjectTimeline.effectiveDurationMs(clip) / 2L)
+    val maxFadeMs = (clipDurationMs / 2L)
         .coerceIn(0L, Clip.MAX_AUDIO_FADE_MS)
     val initialEnhance = clip.audioEnhance ?: AudioEnhanceConfig()
+    val initialMuffle = (initialEnhance.muffledSweep ?: MuffledSweepConfig()).sanitized(clipDurationMs)
 
     var percent by rememberSaveable(clip.id, initialPercent) { mutableIntStateOf(initialPercent) }
     var fadeInMs by rememberSaveable(clip.id, clip.audioFadeInMs) {
@@ -86,8 +94,35 @@ fun VolumeDialog(
     var autoDuckEnabled by rememberSaveable(clip.id, initialEnhance.autoDuckMusicEnabled) {
         mutableStateOf(initialEnhance.autoDuckMusicEnabled)
     }
+    var muffledModeName by rememberSaveable(clip.id, initialMuffle.mode.name) {
+        mutableStateOf(initialMuffle.mode.name)
+    }
+    var muffledStartMs by rememberSaveable(clip.id, initialMuffle.startMs) {
+        mutableLongStateOf(initialMuffle.startMs.coerceIn(0L, clipDurationMs))
+    }
+    var muffledEndMs by rememberSaveable(clip.id, initialMuffle.endMs) {
+        mutableLongStateOf(initialMuffle.endMs.coerceIn(0L, clipDurationMs))
+    }
+    var muffledCutoffHz by rememberSaveable(clip.id, initialMuffle.cutoffHz) {
+        mutableIntStateOf(
+            initialMuffle.cutoffHz.coerceIn(
+                MuffledSweepConfig.MIN_CUTOFF_HZ,
+                MuffledSweepConfig.MAX_CUTOFF_HZ,
+            ),
+        )
+    }
+    var muffledTransitionMs by rememberSaveable(clip.id, initialMuffle.transitionMs) {
+        mutableLongStateOf(
+            initialMuffle.transitionMs.coerceIn(
+                MuffledSweepConfig.MIN_TRANSITION_MS,
+                MuffledSweepConfig.MAX_TRANSITION_MS,
+            ),
+        )
+    }
 
     val selectedEq = AudioEqPreset.entries.firstOrNull { it.name == eqPresetName } ?: AudioEqPreset.NONE
+    val selectedMuffleMode = MuffledSweepMode.entries.firstOrNull { it.name == muffledModeName }
+        ?: MuffledSweepMode.OFF
 
     val isMuted = percent == 0
     val readoutText = when {
@@ -101,10 +136,22 @@ fun VolumeDialog(
     ) {
         val vol = (percent.coerceAtMost(100) / 100f).coerceIn(0f, 1f)
         val boost = if (percent > 100) (percent / 100f).coerceIn(1f, Clip.MAX_AUDIO_BOOST) else 1f
+        val muffledConfig = if (selectedMuffleMode == MuffledSweepMode.OFF) {
+            null
+        } else {
+            MuffledSweepConfig(
+                mode = selectedMuffleMode,
+                startMs = if (selectedMuffleMode == MuffledSweepMode.MIDDLE) muffledStartMs else 0L,
+                endMs = muffledEndMs,
+                cutoffHz = muffledCutoffHz,
+                transitionMs = muffledTransitionMs,
+            ).sanitized(clipDurationMs)
+        }
         val enhance = AudioEnhanceConfig(
             eqPreset = selectedEq,
             noiseGateEnabled = noiseGateEnabled,
             autoDuckMusicEnabled = if (isAudioTrack) autoDuckEnabled else false,
+            muffledSweep = muffledConfig,
         )
         target(vol, boost, fadeInMs.coerceIn(0L, maxFadeMs), fadeOutMs.coerceIn(0L, maxFadeMs), enhance)
     }
@@ -198,6 +245,126 @@ fun VolumeDialog(
                 )
             }
         }
+        Spacer(modifier = Modifier.height(MediaProSpacing.Small))
+        Text(
+            text = stringResource(R.string.editor_audio_muffled_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.ExtraSmall),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            MuffledSweepMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = selectedMuffleMode == mode,
+                    onClick = {
+                        muffledModeName = mode.name
+                        when (mode) {
+                            MuffledSweepMode.INTRO -> {
+                                muffledStartMs = 0L
+                                if (muffledEndMs <= 0L || muffledEndMs >= clipDurationMs) {
+                                    muffledEndMs = (clipDurationMs * 3L / 10L)
+                                        .coerceIn(500L.coerceAtMost(clipDurationMs), clipDurationMs)
+                                }
+                            }
+                            MuffledSweepMode.MIDDLE -> {
+                                if (muffledStartMs <= 0L || muffledStartMs >= muffledEndMs) {
+                                    muffledStartMs = (clipDurationMs * 3L / 10L).coerceIn(0L, clipDurationMs)
+                                    muffledEndMs = (clipDurationMs * 65L / 100L).coerceIn(muffledStartMs, clipDurationMs)
+                                }
+                            }
+                            MuffledSweepMode.OFF, MuffledSweepMode.FULL -> Unit
+                        }
+                    },
+                    label = { Text(text = stringResource(muffledModeLabelRes(mode))) },
+                )
+            }
+        }
+        if (selectedMuffleMode != MuffledSweepMode.OFF) {
+            Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
+            Text(
+                text = stringResource(R.string.editor_audio_muffled_cutoff_value, muffledCutoffHz),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = muffledCutoffHz.toFloat(),
+                onValueChange = { raw ->
+                    val snapped = ((raw / MUFFLED_CUTOFF_STEP_HZ).roundToInt() * MUFFLED_CUTOFF_STEP_HZ)
+                    muffledCutoffHz = snapped.coerceIn(
+                        MuffledSweepConfig.MIN_CUTOFF_HZ,
+                        MuffledSweepConfig.MAX_CUTOFF_HZ,
+                    )
+                },
+                valueRange = MuffledSweepConfig.MIN_CUTOFF_HZ.toFloat()..MuffledSweepConfig.MAX_CUTOFF_HZ.toFloat(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (selectedMuffleMode == MuffledSweepMode.MIDDLE) {
+                Text(
+                    text = stringResource(R.string.editor_audio_muffled_start_value, formatSecondsTenths(muffledStartMs)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = muffledStartMs.toFloat(),
+                    onValueChange = { raw ->
+                        val snapped = ((raw / MUFFLED_TIME_STEP_MS).roundToLong() * MUFFLED_TIME_STEP_MS)
+                            .coerceIn(0L, clipDurationMs)
+                        muffledStartMs = snapped
+                        if (muffledEndMs < snapped) {
+                            muffledEndMs = snapped
+                        }
+                    },
+                    valueRange = 0f..clipDurationMs.toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (selectedMuffleMode == MuffledSweepMode.INTRO || selectedMuffleMode == MuffledSweepMode.MIDDLE) {
+                val endLabelRes = if (selectedMuffleMode == MuffledSweepMode.INTRO) {
+                    R.string.editor_audio_muffled_until_value
+                } else {
+                    R.string.editor_audio_muffled_end_value
+                }
+                Text(
+                    text = stringResource(endLabelRes, formatSecondsTenths(muffledEndMs)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = muffledEndMs.toFloat(),
+                    onValueChange = { raw ->
+                        val minEnd = if (selectedMuffleMode == MuffledSweepMode.MIDDLE) muffledStartMs else 0L
+                        val snapped = ((raw / MUFFLED_TIME_STEP_MS).roundToLong() * MUFFLED_TIME_STEP_MS)
+                            .coerceIn(minEnd, clipDurationMs)
+                        muffledEndMs = snapped
+                    },
+                    valueRange = 0f..clipDurationMs.toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.editor_audio_muffled_sweep_label),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.ExtraSmall),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    MUFFLED_TRANSITION_PRESETS_MS.forEach { presetMs ->
+                        FilterChip(
+                            selected = muffledTransitionMs == presetMs,
+                            onClick = { muffledTransitionMs = presetMs },
+                            label = { Text(text = formatSweepChipLabel(presetMs)) },
+                        )
+                    }
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
         VolumeToggleRow(
             label = stringResource(R.string.editor_audio_noise_gate_label),
@@ -216,6 +383,7 @@ fun VolumeDialog(
             fadeInMs > 0L ||
             fadeOutMs > 0L ||
             selectedEq != AudioEqPreset.NONE ||
+            selectedMuffleMode != MuffledSweepMode.OFF ||
             noiseGateEnabled ||
             (isAudioTrack && autoDuckEnabled)
         Row(
@@ -242,6 +410,11 @@ fun VolumeDialog(
                         fadeInMs = 0L
                         fadeOutMs = 0L
                         eqPresetName = AudioEqPreset.NONE.name
+                        muffledModeName = MuffledSweepMode.OFF.name
+                        muffledStartMs = 0L
+                        muffledEndMs = MuffledSweepConfig.DEFAULT_END_MS.coerceAtMost(clipDurationMs)
+                        muffledCutoffHz = MuffledSweepConfig.DEFAULT_CUTOFF_HZ
+                        muffledTransitionMs = MuffledSweepConfig.DEFAULT_TRANSITION_MS
                         noiseGateEnabled = false
                         autoDuckEnabled = false
                     },
@@ -263,12 +436,32 @@ private fun eqPresetLabelRes(preset: AudioEqPreset): Int = when (preset) {
     AudioEqPreset.LOFI_RADIO -> R.string.editor_audio_eq_lofi_radio
 }
 
+@StringRes
+private fun muffledModeLabelRes(mode: MuffledSweepMode): Int = when (mode) {
+    MuffledSweepMode.OFF -> R.string.editor_audio_muffled_off
+    MuffledSweepMode.INTRO -> R.string.editor_audio_muffled_intro
+    MuffledSweepMode.MIDDLE -> R.string.editor_audio_muffled_middle
+    MuffledSweepMode.FULL -> R.string.editor_audio_muffled_full
+}
+
 @Composable
 private fun formatFadeChipLabel(ms: Long): String = when (ms) {
     0L -> stringResource(R.string.editor_audio_fade_off)
     500L -> stringResource(R.string.editor_audio_fade_half_s)
     1_000L -> stringResource(R.string.editor_audio_fade_1s)
     else -> stringResource(R.string.editor_audio_fade_2s)
+}
+
+@Composable
+private fun formatSweepChipLabel(ms: Long): String = when (ms) {
+    400L -> stringResource(R.string.editor_audio_muffled_sweep_fast)
+    800L -> stringResource(R.string.editor_audio_muffled_sweep_smooth)
+    else -> stringResource(R.string.editor_audio_muffled_sweep_slow)
+}
+
+private fun formatSecondsTenths(ms: Long): String {
+    val tenths = (ms.coerceAtLeast(0L) / 100L)
+    return "${tenths / 10}.${tenths % 10}s"
 }
 
 @Composable

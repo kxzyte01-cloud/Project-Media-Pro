@@ -15,6 +15,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.projectmediapro.app.di.AppContainer
+import com.projectmediapro.app.BuildConfig
+import com.projectmediapro.app.qa.QaLabDefaults
+import com.projectmediapro.app.qa.QaLabScreen
 import com.projectmediapro.app.editor.EditorScreen
 import com.projectmediapro.app.editor.EditorViewModel
 import com.projectmediapro.app.home.HomeEffect
@@ -34,6 +37,7 @@ import com.projectmediapro.app.template.UseTemplateViewModel
 object AppRoutes {
     const val HOME = "home"
     const val SETTINGS = "settings"
+    const val QA_LAB = "qa_lab"
     const val TEMPLATES = "templates"
     const val PROJECT_ID_ARG = "projectId"
     const val EDITOR = "editor/{$PROJECT_ID_ARG}"
@@ -263,7 +267,41 @@ fun AppNavHost(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,
                 onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                onOpenQaLab = if (BuildConfig.DEBUG) {
+                    {
+                        navController.navigate(AppRoutes.QA_LAB) {
+                            launchSingleTop = true
+                        }
+                    }
+                } else {
+                    null
+                },
             )
+        }
+
+        if (BuildConfig.DEBUG) {
+            composable(route = AppRoutes.QA_LAB) {
+                QaLabScreen(
+                    appVersionName = container.appVersionName,
+                    onCreateDemoProject = { templateId, transparentBg, fontScale ->
+                        val created = container.projectRepository.createProject("QA Lab Showcase")
+                        val demoCaptions = QaLabDefaults.buildDemoCaptionDocument(
+                            projectId = created.id,
+                            templateId = templateId,
+                            transparentBackground = transparentBg,
+                            fontScale = fontScale,
+                        )
+                        container.captionRepository.saveCaptions(demoCaptions)
+                        created.id
+                    },
+                    onOpenEditor = { projectId ->
+                        navController.navigate(AppRoutes.editorRoute(projectId)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                )
+            }
         }
     }
 }

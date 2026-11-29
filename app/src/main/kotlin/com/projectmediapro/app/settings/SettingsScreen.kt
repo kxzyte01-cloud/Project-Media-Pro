@@ -36,6 +36,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.projectmediapro.app.R
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.projectmediapro.app.BuildConfig
+import com.projectmediapro.app.qa.QaLabDefaults
 import com.projectmediapro.core.designsystem.component.MediaProTopBar
 import com.projectmediapro.core.designsystem.component.SectionHeader
 import com.projectmediapro.core.designsystem.theme.MediaProShapes
@@ -46,6 +52,7 @@ fun SettingsScreen(
     uiState: SettingsUiState,
     onEvent: (SettingsEvent) -> Unit,
     onNavigateBack: () -> Unit,
+    onOpenQaLab: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -116,10 +123,36 @@ fun SettingsScreen(
                 label = stringResource(R.string.settings_about_app_name_label),
                 value = stringResource(R.string.app_name),
             )
+            var secretTapCount by remember { mutableIntStateOf(0) }
+            val canOpenQaLab = BuildConfig.DEBUG && onOpenQaLab != null
             AboutRow(
                 label = stringResource(R.string.settings_about_version_label),
                 value = uiState.appVersionName,
+                onClick = if (canOpenQaLab) {
+                    {
+                        val next = secretTapCount + 1
+                        if (next >= QaLabDefaults.SECRET_TAP_THRESHOLD) {
+                            secretTapCount = 0
+                            onOpenQaLab?.invoke()
+                        } else {
+                            secretTapCount = next
+                        }
+                    }
+                } else {
+                    null
+                },
             )
+            if (canOpenQaLab && secretTapCount in 2 until QaLabDefaults.SECRET_TAP_THRESHOLD) {
+                Text(
+                    text = stringResource(
+                        R.string.qa_lab_secret_tap_hint,
+                        QaLabDefaults.SECRET_TAP_THRESHOLD - secretTapCount,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = MediaProSpacing.Small),
+                )
+            }
             AboutRow(
                 label = stringResource(R.string.settings_about_license_label),
                 value = stringResource(R.string.settings_about_license_value),
@@ -335,13 +368,23 @@ private fun WhisperModelCard(
 private fun AboutRow(
     label: String,
     value: String,
+    onClick: (() -> Unit)? = null,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+    val rowModifier = if (onClick != null) {
+        Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
-            .padding(vertical = MediaProSpacing.Small),
+            .clickable(onClick = onClick)
+            .padding(vertical = MediaProSpacing.Small)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
+            .padding(vertical = MediaProSpacing.Small)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = rowModifier,
     ) {
         Text(
             text = label,
