@@ -494,6 +494,19 @@
     <string name="editor_audio_eq_lofi_radio">Lo-Fi Radio</string>
     <string name="editor_audio_noise_gate_label">Noise gate (reduce background hum)</string>
     <string name="editor_audio_auto_duck_label">Auto-duck music under speech</string>
+    <string name="editor_audio_muffled_label">Muffled / underwater sweep</string>
+    <string name="editor_audio_muffled_off">Off</string>
+    <string name="editor_audio_muffled_intro">Muffled Intro</string>
+    <string name="editor_audio_muffled_middle">Mid-Track Dip</string>
+    <string name="editor_audio_muffled_full">Full Clip</string>
+    <string name="editor_audio_muffled_cutoff_value">Muffle depth: %1$d Hz (lower = deeper)</string>
+    <string name="editor_audio_muffled_until_value">Opens to normal at: %1$s</string>
+    <string name="editor_audio_muffled_start_value">Muffled start: %1$s</string>
+    <string name="editor_audio_muffled_end_value">Muffled end: %1$s</string>
+    <string name="editor_audio_muffled_sweep_label">Sweep speed</string>
+    <string name="editor_audio_muffled_sweep_fast">Fast (0.4s)</string>
+    <string name="editor_audio_muffled_sweep_smooth">Smooth (0.8s)</string>
+    <string name="editor_audio_muffled_sweep_slow">Slow (1.5s)</string>
     <string name="editor_apply_to_all">Apply to All</string>
     <string name="editor_tool_cut_left">Cut Left</string>
     <string name="editor_tool_cut_right">Cut Till Here</string>
@@ -535,4 +548,10 @@
     <string name="qa_lab_note_placeholder">Optional feedback note…</string>
     <string name="qa_lab_copy_report">Copy Feedback Report</string>
     <string name="qa_lab_report_copied">Feedback report copied — paste it in chat!</string>
+    <string name="editor_effects_motion_blur_label">Motion Blur</string>
+    <string name="editor_effects_motion_blur_off">Off</string>
+    <string name="editor_effects_motion_blur_subtle">Subtle</string>
+    <string name="editor_effects_motion_blur_montage">Montage</string>
+    <string name="editor_effects_motion_blur_heavy">Heavy</string>
+    <string name="editor_effects_motion_blur_value">Motion blur: %1$d%%</string>
 </resources>
