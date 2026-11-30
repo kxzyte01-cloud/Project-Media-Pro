@@ -3,7 +3,9 @@ package com.projectmediapro.feature.captions
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.PI
 import kotlin.math.min
+import kotlin.math.sin
 
 data class WordRenderState(
     val wordId: String,
@@ -306,6 +308,7 @@ object CaptionFrameEvaluator {
         val eAlpha = emphasisAlpha(emphasis)
         val pulse = beatPulseFor(word, adjustedTimeUs)
         val kick = pulse * (0.06f + 0.10f * emphasis)
+        val activeBoost = activePulse(isActive, rawProgress, template.activeWordScaleBoost)
         return when (template.id) {
             CaptionTemplateId.KARAOKE_HIGHLIGHT,
             CaptionTemplateId.MUSIC_PLAYER,
@@ -314,7 +317,7 @@ object CaptionFrameEvaluator {
                 displayText = displayText,
                 visibleCharCount = displayText.length,
                 fillProgress = if (isSpoken) 1f else if (isActive) rawProgress else 0f,
-                scale = eScale + kick,
+                scale = eScale + activeBoost + kick,
                 alpha = eAlpha,
                 isActive = isActive,
                 isSpoken = isSpoken,
@@ -352,7 +355,7 @@ object CaptionFrameEvaluator {
                         displayText = displayText,
                         visibleCharCount = displayText.length,
                         fillProgress = if (isActive || isSpoken) 1f else 0f,
-                        scale = popScale * eScale + kick,
+                        scale = popScale * eScale + activeBoost + kick,
                         alpha = min(1f, t * 2.4f) * eAlpha,
                         isActive = isActive,
                         isSpoken = isSpoken,
@@ -381,7 +384,7 @@ object CaptionFrameEvaluator {
                     displayText = displayText,
                     visibleCharCount = displayText.length,
                     fillProgress = if (isActive) 1f else 0f,
-                    scale = settleScale * eScale + kick,
+                    scale = settleScale * eScale + activeBoost + kick,
                     alpha = if (!hasStarted) 0.58f * eAlpha else eAlpha,
                     isActive = isActive,
                     isSpoken = isSpoken,
@@ -441,7 +444,7 @@ object CaptionFrameEvaluator {
                         displayText = displayText,
                         visibleCharCount = displayText.length,
                         fillProgress = rawProgress,
-                        scale = revealScale * eScale + kick,
+                        scale = revealScale * eScale + activeBoost + kick,
                         alpha = min(1f, t * 3.0f),
                         isActive = true,
                         isSpoken = false,
@@ -476,7 +479,7 @@ object CaptionFrameEvaluator {
                         displayText = displayText,
                         visibleCharCount = displayText.length,
                         fillProgress = if (isActive || isSpoken) 1f else 0f,
-                        scale = (0.86f + 0.14f * easeOutCubic(scaleT)) * eScale + kick,
+                        scale = (0.86f + 0.14f * easeOutCubic(scaleT)) * eScale + activeBoost + kick,
                         alpha = fadeT * eAlpha,
                         isActive = isActive,
                         isSpoken = isSpoken,
@@ -510,7 +513,7 @@ object CaptionFrameEvaluator {
                         displayText = displayText,
                         visibleCharCount = displayText.length,
                         fillProgress = if (isSpoken) 1f else if (isActive) rawProgress else 0f,
-                        scale = popScale * eScale + kick,
+                        scale = popScale * eScale + activeBoost + kick,
                         alpha = min(1f, t * 2.8f) * eAlpha,
                         isActive = isActive,
                         isSpoken = isSpoken,
@@ -544,7 +547,7 @@ object CaptionFrameEvaluator {
                         displayText = displayText,
                         visibleCharCount = displayText.length,
                         fillProgress = if (isSpoken) 1f else if (isActive) rawProgress else 0f,
-                        scale = popScale * eScale + kick,
+                        scale = popScale * eScale + activeBoost + kick,
                         alpha = min(1f, t * 2.6f) * eAlpha,
                         isActive = isActive,
                         isSpoken = isSpoken,
@@ -578,7 +581,7 @@ object CaptionFrameEvaluator {
                         displayText = displayText,
                         visibleCharCount = displayText.length,
                         fillProgress = if (isActive || isSpoken) 1f else 0f,
-                        scale = settleScale * eScale + kick,
+                        scale = settleScale * eScale + activeBoost + kick,
                         alpha = min(1f, t * 2.5f) * eAlpha,
                         isActive = isActive,
                         isSpoken = isSpoken,
@@ -612,7 +615,7 @@ object CaptionFrameEvaluator {
                         displayText = displayText,
                         visibleCharCount = displayText.length,
                         fillProgress = if (isSpoken) 1f else if (isActive) rawProgress else 0f,
-                        scale = settleScale * eScale + kick,
+                        scale = settleScale * eScale + activeBoost + kick,
                         alpha = min(1f, t * 2.5f) * eAlpha,
                         isActive = isActive,
                         isSpoken = isSpoken,
@@ -646,6 +649,12 @@ object CaptionFrameEvaluator {
 
     private fun emphasisAlpha(emphasis: Float): Float =
         if (emphasis <= CONNECTOR_EMPHASIS) 0.82f else 1f
+
+    /** Smooth half-sine scale boost peaking mid-word and returning to 0f at word end (zero jump). */
+    private fun activePulse(isActive: Boolean, rawProgress: Float, boost: Float): Float {
+        if (!isActive || boost <= 0f) return 0f
+        return sin(rawProgress.coerceIn(0f, 1f).toDouble() * PI).toFloat() * boost
+    }
 
     private fun beatPulseFor(word: WordTiming, adjustedTimeUs: Long): Float {
         if (word.beatPeak <= 0.001f) return 0f
