@@ -1,6 +1,7 @@
 package com.projectmediapro.app.editor
 
 import android.net.Uri
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import androidx.compose.runtime.Composable
@@ -8,6 +9,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,7 +45,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val POSITION_POLL_INTERVAL_MS = 25L
-private const val AUDIO_DRIFT_RESYNC_THRESHOLD_MS = 120L
+private const val AUDIO_DRIFT_RESYNC_THRESHOLD_MS = 250L
+private const val AUDIO_DRIFT_RESYNC_COOLDOWN_MS = 1_500L
 
 /**
  * One resolved clip for preview playback. A [trimEndMs] of 0 means play the whole file.
@@ -168,7 +171,8 @@ fun PreviewPlayer(
 
     var isPlaying by remember { mutableStateOf(false) }
     LaunchedEffect(isPlaying) { latestOnIsPlayingChanged(isPlaying) }
-    var currentVideoProjectIndex by remember(previewClips) { mutableIntStateOf(0) }
+    var currentVideoProjectIndex by remember { mutableIntStateOf(0) }
+    var lastAudioResyncAtMs by remember { mutableLongStateOf(0L) }
 
     fun applyActiveVideoParams(playerIndex: Int) {
         val projectIndex = playableVideoIndices.getOrNull(playerIndex) ?: return
@@ -322,6 +326,10 @@ fun PreviewPlayer(
                     ?: Clip.DEFAULT_PLAYBACK_SPEED
                 (mapped.second * clipSpeed).roundToLong().coerceAtLeast(0L)
             }
+            if (audioPlayer.playbackState == Player.STATE_IDLE) {
+                audioPlayer.prepare()
+            }
+            lastAudioResyncAtMs = SystemClock.elapsedRealtime()
             audioPlayer.seekTo(audioPlayerIndex, sourceSeekMs)
             applyActiveAudioParams(audioProjectIndex, timelineMs)
             audioPlayer.playWhenReady = shouldPlay
@@ -350,14 +358,21 @@ fun PreviewPlayer(
             return
         }
         if (player.isPlaying) {
-            if (!audioPlayer.playWhenReady) {
+            if (audioPlayer.playbackState == Player.STATE_BUFFERING) {
+                // Let ExoPlayer finish buffering after a seek instead of re-seeking in a loop.
+                return
+            }
+            if (!audioPlayer.playWhenReady || audioPlayer.playbackState == Player.STATE_ENDED) {
                 syncAudioToTimeline(timelineMs, shouldPlay = true)
                 return
             }
-            val actualAudioTimelineMs = currentAudioTimelinePositionMs()
-            if (actualAudioTimelineMs == null || abs(actualAudioTimelineMs - timelineMs) > AUDIO_DRIFT_RESYNC_THRESHOLD_MS) {
-                syncAudioToTimeline(timelineMs, shouldPlay = true)
-                return
+            val nowMs = SystemClock.elapsedRealtime()
+            if (nowMs - lastAudioResyncAtMs >= AUDIO_DRIFT_RESYNC_COOLDOWN_MS) {
+                val actualAudioTimelineMs = currentAudioTimelinePositionMs()
+                if (actualAudioTimelineMs != null && abs(actualAudioTimelineMs - timelineMs) > AUDIO_DRIFT_RESYNC_THRESHOLD_MS) {
+                    syncAudioToTimeline(timelineMs, shouldPlay = true)
+                    return
+                }
             }
         }
         val currentAudioProjectIndex = playableAudioIndices.getOrNull(audioPlayer.currentMediaItemIndex)
@@ -513,11 +528,14 @@ fun PreviewPlayer(
                 newPosition: Player.PositionInfo,
                 reason: Int,
             ) {
-                reportPosition(syncAudioSeek = true)
+                val isExplicitSeek = reason == Player.DISCONTINUITY_REASON_SEEK ||
+                    reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+                reportPosition(syncAudioSeek = isExplicitSeek)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                reportPosition(syncAudioSeek = true)
+                val isExplicitSeek = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+                reportPosition(syncAudioSeek = isExplicitSeek)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
