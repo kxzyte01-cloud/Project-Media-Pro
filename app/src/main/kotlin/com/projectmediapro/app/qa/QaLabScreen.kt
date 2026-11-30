@@ -83,7 +83,7 @@ import kotlinx.coroutines.launch
  * rewording checklist entries in a future build degrades gracefully instead of resurrecting stale
  * titles or crashing on a short list.
  */
-private val QaChecklistStateSaver: Saver<List<QaChecklistItem>, Any> = listSaver(
+private val QaChecklistStateSaver: Saver<List<QaChecklistItem>, Any> = listSaver<List<QaChecklistItem>, String>(
     save = { items ->
         buildList {
             add(items.size.toString())
