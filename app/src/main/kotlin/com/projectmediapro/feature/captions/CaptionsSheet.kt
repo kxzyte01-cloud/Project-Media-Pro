@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -346,15 +349,21 @@ fun CaptionsEditorSheet(
                                     verticalArrangement = Arrangement.spacedBy(MediaProSpacing.ExtraSmall),
                                 ) {
                                     line.words.forEach { word ->
+                                        val wordCd = "${stringResource(R.string.cd_edit_word)} ${word.text}, ${formatCaptionTimestamp(word.startUs / CaptionTime.MICROS_PER_MS)}"
                                         Surface(
                                             shape = MediaProShapes.Small,
                                             color = MaterialTheme.colorScheme.surface,
-                                            modifier = Modifier.clickable {
-                                                callbacks.onSeekToUs(
-                                                    (word.startUs + document.globalOffsetUs).coerceAtLeast(0L),
-                                                )
-                                                editingWord = word
-                                            },
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
+                                                .semantics(mergeDescendants = true) {
+                                                    contentDescription = wordCd
+                                                }
+                                                .clickable(role = Role.Button) {
+                                                    callbacks.onSeekToUs(
+                                                        (word.startUs + document.globalOffsetUs).coerceAtLeast(0L),
+                                                    )
+                                                    editingWord = word
+                                                },
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -370,7 +379,7 @@ fun CaptionsEditorSheet(
                                                 Spacer(modifier = Modifier.width(MediaProSpacing.ExtraSmall))
                                                 Icon(
                                                     imageVector = Icons.Default.Edit,
-                                                    contentDescription = stringResource(R.string.cd_edit_word),
+                                                    contentDescription = null,
                                                     modifier = Modifier.size(14.dp),
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -486,6 +495,7 @@ private fun StyleCustomizationSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .selectableGroup()
                 .horizontalScroll(rememberScrollState()),
         ) {
             CAPTION_COLOR_SWATCHES.forEach { swatch ->
@@ -496,7 +506,10 @@ private fun StyleCustomizationSection(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .semantics { selected = isSelected }
+                        .semantics {
+                            contentDescription = swatch.label
+                            selected = isSelected
+                        }
                         .clickable(role = Role.RadioButton) {
                             onUpdateStyle(
                                 style.copy(
@@ -594,7 +607,14 @@ private fun StyleToggleRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
     ) {
         Text(
             text = label,
@@ -603,7 +623,7 @@ private fun StyleToggleRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
         )
     }
 }

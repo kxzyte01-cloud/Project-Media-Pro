@@ -47,6 +47,23 @@ private val MUFFLED_TRANSITION_PRESETS_MS = listOf(400L, 800L, 1_500L)
 private const val MUFFLED_CUTOFF_STEP_HZ = 50
 private const val MUFFLED_TIME_STEP_MS = 100L
 
+/**
+ * Splits a slider percentage into `(volume, audioBoost)` matching [ProjectTimeline.setClipAudioMix]'s
+ * canonical invariant: boost is only active at full volume (`volume == 1.0f`); below 100%,
+ * `audioBoost` is [Clip.DEFAULT_AUDIO_BOOST].
+ */
+private fun splitGainCanonical(percent: Int): Pair<Float, Float> {
+    val clamped = percent.coerceIn(0, MAX_PERCENT)
+    return if (clamped > 100) {
+        1.0f to (clamped / 100f).coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST)
+    } else {
+        (clamped / 100f).coerceIn(0f, 1f) to Clip.DEFAULT_AUDIO_BOOST
+    }
+}
+
+private fun gainToPercent(gain: Float): Int =
+    ((gain * 100f / STEP_PERCENT).roundToInt() * STEP_PERCENT).coerceIn(0, MAX_PERCENT)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VolumeDialog(
@@ -69,16 +86,22 @@ fun VolumeDialog(
     ) -> Unit)? = null,
 ) {
     val clipDurationMs = ProjectTimeline.effectiveDurationMs(clip).coerceAtLeast(500L)
-    val combinedGain = ProjectTimeline.sanitizeVolume(clip.volume) *
-        ProjectTimeline.sanitizeAudioBoost(clip.audioBoost)
-    val initialPercent = ((combinedGain * 100f / STEP_PERCENT).roundToInt() * STEP_PERCENT)
-        .coerceIn(0, MAX_PERCENT)
+    val sourceVolume = ProjectTimeline.sanitizeVolume(clip.volume)
+    val sourceBoost = ProjectTimeline.sanitizeAudioBoost(clip.audioBoost)
+        .coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST)
+    // Seed from effectiveVolume so a clip muted via ToggleSelectedMute opens at 0% / "Unmute"
+    // instead of showing its stored pre-mute volume as if it were audible.
+    val initialPercent = gainToPercent(clip.effectiveVolume * sourceBoost)
+    val unmutePercent = gainToPercent(
+        ProjectTimeline.sanitizeVolume(clip.volumeBeforeMute) * sourceBoost,
+    ).takeIf { it > 0 } ?: 100
     val maxFadeMs = (clipDurationMs / 2L)
         .coerceIn(0L, Clip.MAX_AUDIO_FADE_MS)
     val initialEnhance = clip.audioEnhance ?: AudioEnhanceConfig()
     val initialMuffle = (initialEnhance.muffledSweep ?: MuffledSweepConfig()).sanitized(clipDurationMs)
-
     var percent by rememberSaveable(clip.id, initialPercent) { mutableIntStateOf(initialPercent) }
+    // While false, Apply re-emits the clip's exact stored mix, bypassing the slider's 5% quantization.
+    var gainTouched by rememberSaveable(clip.id, initialPercent) { mutableStateOf(false) }
     var fadeInMs by rememberSaveable(clip.id, clip.audioFadeInMs) {
         mutableLongStateOf(clip.audioFadeInMs.coerceIn(0L, maxFadeMs))
     }
@@ -119,11 +142,9 @@ fun VolumeDialog(
             ),
         )
     }
-
     val selectedEq = AudioEqPreset.entries.firstOrNull { it.name == eqPresetName } ?: AudioEqPreset.NONE
     val selectedMuffleMode = MuffledSweepMode.entries.firstOrNull { it.name == muffledModeName }
         ?: MuffledSweepMode.OFF
-
     val isMuted = percent == 0
     val readoutText = when {
         isMuted -> stringResource(R.string.editor_volume_muted)
@@ -134,8 +155,11 @@ fun VolumeDialog(
     fun buildPayload(
         target: (Float, Float, Long, Long, AudioEnhanceConfig) -> Unit,
     ) {
-        val vol = (percent.coerceAtMost(100) / 100f).coerceIn(0f, 1f)
-        val boost = if (percent > 100) (percent / 100f).coerceIn(1f, Clip.MAX_AUDIO_BOOST) else 1f
+        val (vol, boost) = when {
+            !gainTouched && clip.muted -> 0f to Clip.DEFAULT_AUDIO_BOOST
+            !gainTouched -> sourceVolume to sourceBoost
+            else -> splitGainCanonical(percent)
+        }
         val muffledConfig = if (selectedMuffleMode == MuffledSweepMode.OFF) {
             null
         } else {
@@ -169,7 +193,11 @@ fun VolumeDialog(
         Slider(
             value = percent.toFloat(),
             onValueChange = { raw ->
-                percent = ((raw / STEP_PERCENT).roundToInt() * STEP_PERCENT).coerceIn(0, MAX_PERCENT)
+                val snapped = ((raw / STEP_PERCENT).roundToInt() * STEP_PERCENT).coerceIn(0, MAX_PERCENT)
+                if (snapped != percent) {
+                    percent = snapped
+                    gainTouched = true
+                }
             },
             valueRange = 0f..MAX_PERCENT.toFloat(),
             steps = SLIDER_STEPS,
@@ -380,6 +408,9 @@ fun VolumeDialog(
         }
         Spacer(modifier = Modifier.height(MediaProSpacing.Small))
         val hasCustomMix = percent != 100 ||
+            clip.muted ||
+            sourceVolume != 1f ||
+            sourceBoost != Clip.DEFAULT_AUDIO_BOOST ||
             fadeInMs > 0L ||
             fadeOutMs > 0L ||
             selectedEq != AudioEqPreset.NONE ||
@@ -396,7 +427,14 @@ fun VolumeDialog(
                 ),
                 enabled = true,
                 tone = if (isMuted) EditorButtonTone.Primary else EditorButtonTone.Default,
-                onClick = { percent = if (isMuted) 100 else 0 },
+                onClick = {
+                    gainTouched = true
+                    percent = if (isMuted) {
+                        if (clip.muted) unmutePercent else 100
+                    } else {
+                        0
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 48.dp),
@@ -406,6 +444,7 @@ fun VolumeDialog(
                     label = stringResource(R.string.editor_effects_reset),
                     enabled = true,
                     onClick = {
+                        gainTouched = true
                         percent = 100
                         fadeInMs = 0L
                         fadeOutMs = 0L

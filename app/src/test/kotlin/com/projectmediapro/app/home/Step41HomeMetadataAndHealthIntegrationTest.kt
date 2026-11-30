@@ -3,12 +3,6 @@ package com.projectmediapro.app.home
 import com.projectmediapro.app.data.media.ProjectMediaHealthChecker
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.project.FileProjectRepository
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
 import com.projectmediapro.app.editor.EditorUiState
 import com.projectmediapro.app.editor.resolvePreviewClips
 import com.projectmediapro.app.editor.withSyncedProject
@@ -20,6 +14,12 @@ import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.UndoRedoManager
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -77,7 +77,13 @@ class Step41HomeMetadataAndHealthIntegrationTest {
             )
 
             val previewClips = resolvePreviewClips(project, storage)
-            assertEquals("Zero-byte corrupt video must be excluded from preview", 1, previewClips.size)
+            assertEquals("Timeline slot count must be preserved 1:1 with project clips", 2, previewClips.size)
+            assertTrue("Healthy clip must resolve to a playable path", previewClips[0].path.isNotBlank())
+            assertTrue(
+                "Zero-byte corrupt video must be marked unplayable with blank path while keeping its timeline slot",
+                previewClips[1].path.isBlank(),
+            )
+            assertEquals(2_000L, previewClips[1].durationMs)
 
             val history = UndoRedoManager(project)
             val synced = EditorUiState.Loaded(project = project).withSyncedProject(

@@ -4,10 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
-import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.util.Size
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.OverlaySettings
@@ -18,13 +16,8 @@ import com.projectmediapro.core.model.NewsOverlayLayout
 
 /**
  * Pure-JVM visual equality comparator for [CaptionFrameState].
- *
- * Ignores raw timestamps (`presentationTimeUs` / `adjustedTimeUs`) so export frames whose
- * rendered caption pixels are identical can reuse the previous [Bitmap] instance, while any
- * visible animation change triggers a fresh buffer swap for OpenGL texture upload.
  */
 internal object CaptionFrameVisualEquality {
-
     fun isVisuallyIdentical(
         previous: CaptionFrameState?,
         current: CaptionFrameState,
@@ -67,15 +60,10 @@ internal object CaptionFrameVisualEquality {
 }
 
 /**
- * Media3 1.4.1 [BitmapOverlay] that renders animated captions using ping-pong double-buffering.
- *
- * Media3's [BitmapOverlay] caches the last uploaded [Bitmap] by object reference and skips
- * OpenGL texture re-upload when [getBitmap] returns the same instance. Alternating between two
- * pre-allocated frame buffers whenever [CaptionFrameVisualEquality.isVisuallyIdentical] returns
- * `false` guarantees every animated caption frame uploads cleanly to the GPU with zero per-frame
- * heap allocations, while unchanged or empty frames reuse the cached texture.
+ * Media3 1.4.1 [BitmapOverlay] that renders animated captions using ping-pong double-buffering,
+ * suppressing captions during active STINGER_WIPE news overlays for 1:1 preview/export parity.
  */
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class CaptionBitmapOverlay(
     private val document: CaptionDocument,
     private val newsOverlays: List<NewsOverlayItem> = emptyList(),
@@ -88,6 +76,7 @@ class CaptionBitmapOverlay(
     private var nextIsA: Boolean = true
     private var lastRenderedState: CaptionFrameState? = null
     private var lastReturnedBitmap: Bitmap? = null
+    private var lastRenderedSuppressed: Boolean = false
     private var overlaySettings: OverlaySettings = OverlaySettings.Builder().build()
 
     override fun configure(videoSize: Size) {
@@ -119,6 +108,20 @@ class CaptionBitmapOverlay(
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = overlaySettings
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val timeMs = (presentationTimeUs / 1_000L).coerceAtLeast(0L)
+        if (NewsOverlayLayout.isStingerActiveAt(newsOverlays, timeMs)) {
+            val cachedSuppressed = lastReturnedBitmap
+            if (lastRenderedSuppressed && cachedSuppressed != null && !cachedSuppressed.isRecycled) {
+                return cachedSuppressed
+            }
+            val (suppressedBitmap, suppressedCanvas) = acquireNextBuffer()
+            suppressedCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            lastRenderedState = null
+            lastRenderedSuppressed = true
+            lastReturnedBitmap = suppressedBitmap
+            return suppressedBitmap
+        }
+        lastRenderedSuppressed = false
         val frameState = CaptionFrameEvaluator.evaluate(document, presentationTimeUs)
         val cached = lastReturnedBitmap
         if (
@@ -129,13 +132,12 @@ class CaptionBitmapOverlay(
         ) {
             return cached
         }
-
         val (targetBitmap, targetCanvas) = acquireNextBuffer()
         targetCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         if (frameState.hasVisibleContent) {
             val occupiedBands = NewsOverlayLayout.occupiedBandsAt(
                 overlays = newsOverlays,
-                timeMs = (presentationTimeUs / 1_000L).coerceAtLeast(0L),
+                timeMs = timeMs,
                 isPortrait = targetBitmap.height > targetBitmap.width,
             )
             CaptionCanvasRenderer.render(
@@ -194,6 +196,7 @@ class CaptionBitmapOverlay(
         nextIsA = true
         lastRenderedState = null
         lastReturnedBitmap = null
+        lastRenderedSuppressed = false
         overlaySettings = OverlaySettings.Builder().build()
     }
 
@@ -203,8 +206,7 @@ class CaptionBitmapOverlay(
 }
 
 object CaptionOverlayEffectFactory {
-
-    @OptIn(UnstableApi::class)
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun createOverlay(
         document: CaptionDocument?,
         newsOverlays: List<NewsOverlayItem> = emptyList(),
@@ -213,7 +215,7 @@ object CaptionOverlayEffectFactory {
         return CaptionBitmapOverlay(document, newsOverlays)
     }
 
-    @OptIn(UnstableApi::class)
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun create(document: CaptionDocument?): Effect? {
         val overlay = createOverlay(document) ?: return null
         val overlays: ImmutableList<TextureOverlay> = ImmutableList.of(overlay)

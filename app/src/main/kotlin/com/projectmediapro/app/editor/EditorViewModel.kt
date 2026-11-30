@@ -10,19 +10,15 @@ import com.projectmediapro.app.data.export.VideoExportException
 import com.projectmediapro.app.data.export.VideoExporter
 import com.projectmediapro.app.data.media.AudioImporter
 import com.projectmediapro.app.data.media.FreezeFrameExtractor
-import com.projectmediapro.app.data.media.VideoAudioExtractor
 import com.projectmediapro.app.data.media.OverlayImporter
 import com.projectmediapro.app.data.media.ProjectMediaHealthChecker
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.media.VideoAudioExtractor
 import com.projectmediapro.app.data.media.VideoImportException
 import com.projectmediapro.app.data.media.VideoImporter
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.app.data.template.ProjectTemplateSaver
 import com.projectmediapro.app.data.template.TemplateRepository
-import com.projectmediapro.core.model.ProjectRemixEngine
-import com.projectmediapro.core.model.RemixPreset
-import com.projectmediapro.core.model.StarterTemplates
-import com.projectmediapro.core.model.TemplateStyleApplier
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioEqPreset
 import com.projectmediapro.core.model.BeatEffectKind
@@ -32,10 +28,14 @@ import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.ProjectRemixEngine
 import com.projectmediapro.core.model.ProjectTimeline
+import com.projectmediapro.core.model.RemixPreset
 import com.projectmediapro.core.model.SilenceDetectionConfig
 import com.projectmediapro.core.model.SilenceDetector
 import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.StarterTemplates
+import com.projectmediapro.core.model.TemplateStyleApplier
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.UndoRedoManager
 import com.projectmediapro.core.model.audioClips
@@ -56,15 +56,17 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class EditorViewModel(
     private val projectId: String,
@@ -88,6 +90,9 @@ class EditorViewModel(
     private val templateRepository: TemplateRepository? = null,
 ) : ViewModel() {
 
+    /** Result of a shared project transition, so callers can distinguish "no-op" from "failed". */
+    private enum class ProjectEditOutcome { APPLIED, NO_CHANGE, FAILED }
+
     private val _uiState = MutableStateFlow<EditorUiState>(EditorUiState.Loading)
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
@@ -105,6 +110,7 @@ class EditorViewModel(
     private var beatJob: Job? = null
     private var snapshotJob: Job? = null
     private var saveTemplateJob: Job? = null
+
     private val history = UndoRedoManager(Project(id = projectId, title = ""))
 
     init {
@@ -263,6 +269,7 @@ class EditorViewModel(
             EditorEvent.CancelSilenceScan -> {
                 silenceScanJob?.cancel()
                 silenceScanJob = null
+                cachedSilencePcm = null
                 val current = _uiState.value as? EditorUiState.Loaded ?: return
                 _uiState.value = current.copy(activeDialog = null, silenceScan = null)
             }
@@ -301,25 +308,7 @@ class EditorViewModel(
                     ProjectTimeline.applyNewsBrandPresetToAll(project, event.preset)
                 }
             }
-            EditorEvent.ApplySilenceCut -> {
-                val current = _uiState.value as? EditorUiState.Loaded ?: return
-                val scan = current.silenceScan ?: return
-                val selected = scan.segments.filter { it.selected }
-                if (selected.isEmpty()) return
-                silenceScanJob?.cancel()
-                silenceScanJob = null
-                cachedSilencePcm = null
-                commitUndoableEdit(scan.clipId) { project ->
-                    ProjectTimeline.removeSilencesFromVideoClip(
-                        project = project,
-                        clipId = scan.clipId,
-                        silences = selected,
-                        idProvider = idProvider,
-                    )
-                }
-                val after = _uiState.value as? EditorUiState.Loaded ?: return
-                _uiState.value = after.copy(activeDialog = null, silenceScan = null)
-            }
+            EditorEvent.ApplySilenceCut -> handleApplySilenceCut()
             EditorEvent.AutoCutOnBeats -> handleAutoCutOnBeats()
             is EditorEvent.ToggleSoundReactive -> commitUndoableEdit(
                 preferredSelectedClipId = null,
@@ -344,6 +333,7 @@ class EditorViewModel(
             EditorEvent.DismissDialog -> {
                 silenceScanJob?.cancel()
                 silenceScanJob = null
+                cachedSilencePcm = null
                 val current = _uiState.value as? EditorUiState.Loaded ?: return
                 _uiState.value = current.copy(activeDialog = null, silenceScan = null)
             }
@@ -521,8 +511,8 @@ class EditorViewModel(
                     ?: return
                 val location = current.project.findClipLocation(targetId) ?: return
                 val trackType = when {
-                    location.isAudio -> com.projectmediapro.core.model.TrackType.AUDIO
-                    location.isVideo -> com.projectmediapro.core.model.TrackType.VIDEO
+                    location.isAudio -> TrackType.AUDIO
+                    location.isVideo -> TrackType.VIDEO
                     else -> return
                 }
                 commitUndoableEdit(targetId) { project ->
@@ -909,14 +899,12 @@ class EditorViewModel(
         val trackType = location.trackType
         val targetClipId = location.clip.id
         val oldMediaUri = location.clip.mediaUri
-
         _uiState.value = current.copy(
             importingTrack = trackType,
             activeDialog = null,
             audioPreview = null,
             error = null,
         )
-
         viewModelScope.launch {
             val imported: Pair<String, Long> = try {
                 if (trackType == TrackType.VIDEO) {
@@ -936,7 +924,6 @@ class EditorViewModel(
                 )
                 return@launch
             }
-
             val (newMediaUri, newDurationMs) = imported
             val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
             val previousProject = latest.project
@@ -951,7 +938,6 @@ class EditorViewModel(
                 _uiState.value = latest.copy(importingTrack = null)
                 return@launch
             }
-
             changeMutex.withLock {
                 try {
                     repository.saveProject(updatedProject)
@@ -989,6 +975,7 @@ class EditorViewModel(
     private fun handleClearSelection() {
         val current = _uiState.value as? EditorUiState.Loaded ?: return
         if (current.isBusy) return
+        cachedSilencePcm = null
         _uiState.value = current.copy(
             selectedClipId = null,
             activeDialog = null,
@@ -1000,6 +987,11 @@ class EditorViewModel(
         val current = _uiState.value as? EditorUiState.Loaded ?: return
         if (current.isBusy || current.project.findClipLocation(clipId) == null) return
         val updatedAudioPreview = if (current.selectedClipId == clipId) current.audioPreview else null
+        if (current.selectedClipId != clipId) {
+            // The cached silence PCM belongs to the previously selected clip; drop it so a
+            // multi-minute mono 16 kHz buffer is not retained for the whole editor session.
+            cachedSilencePcm = null
+        }
         _uiState.value = current.copy(
             selectedClipId = clipId,
             activeDialog = null,
@@ -1088,11 +1080,11 @@ class EditorViewModel(
             preferredSelectedClipId = null,
             prepareTarget = { previous ->
                 step(history)?.copy(
-                exportQuality = previous.exportQuality,
-                exportFrameRate = previous.exportFrameRate,
-                exportBitrate = previous.exportBitrate,
-                opticalFlowEnabled = previous.opticalFlowEnabled,
-            )
+                    exportQuality = previous.exportQuality,
+                    exportFrameRate = previous.exportFrameRate,
+                    exportBitrate = previous.exportBitrate,
+                    opticalFlowEnabled = previous.opticalFlowEnabled,
+                )
             },
             onSaveFailure = { rollback(history) },
         )
@@ -1107,51 +1099,78 @@ class EditorViewModel(
     ) {
         val initial = _uiState.value as? EditorUiState.Loaded ?: return
         if (initial.isBusy) return
-
         viewModelScope.launch {
-            changeMutex.withLock {
-                val latest = _uiState.value as? EditorUiState.Loaded ?: return@withLock
-                if (latest.isBusy) return@withLock
-                val previousProject = latest.project
-                val targetProject = prepareTarget(previousProject)
-                if (targetProject == null) {
-                    if (!keepActiveDialog && latest.activeDialog != null) {
-                        _uiState.value = latest.copy(activeDialog = null)
-                    }
-                    return@withLock
-                }
+            applyProjectTransition(
+                preferredSelectedClipId = preferredSelectedClipId,
+                keepActiveDialog = keepActiveDialog,
+                prepareTarget = prepareTarget,
+                onSaveSuccess = onSaveSuccess,
+                onSaveFailure = onSaveFailure,
+            )
+        }
+    }
 
+    /**
+     * Shared, awaitable project transition. Every caller re-reads `_uiState` inside [changeMutex]
+     * so no edit is applied against a snapshot captured before a suspension point.
+     */
+    private suspend fun applyProjectTransition(
+        preferredSelectedClipId: String?,
+        keepActiveDialog: Boolean = false,
+        prepareTarget: (Project) -> Project?,
+        onSaveSuccess: (Project) -> Unit = {},
+        onSaveFailure: () -> Unit = {},
+    ): ProjectEditOutcome = changeMutex.withLock {
+        val latest = _uiState.value as? EditorUiState.Loaded ?: return@withLock ProjectEditOutcome.FAILED
+        if (latest.isBusy) return@withLock ProjectEditOutcome.FAILED
+        val previousProject = latest.project
+        val targetProject = prepareTarget(previousProject)
+        if (targetProject == null) {
+            if (!keepActiveDialog && latest.activeDialog != null) {
+                _uiState.value = latest.copy(activeDialog = null)
+            }
+            return@withLock ProjectEditOutcome.NO_CHANGE
+        }
+        try {
+            repository.saveProject(targetProject)
+            onSaveSuccess(targetProject)
+            val remappedCaptions = latest.captionDocument?.let { doc ->
+                remapCaptionDocumentForTimelineChange(previousProject, targetProject, doc)
+            }
+            if (remappedCaptions != null) {
                 try {
-                    repository.saveProject(targetProject)
-                    onSaveSuccess(targetProject)
-                    val remappedCaptions = latest.captionDocument?.let { doc ->
-                        remapCaptionDocumentForTimelineChange(previousProject, targetProject, doc)
-                    }
-                    if (remappedCaptions != null) {
-                        runCatching { captionRepository?.saveCaptions(remappedCaptions) }
-                    }
-                    val synced = latest.withSyncedProject(
-                        previousProject = previousProject,
-                        targetProject = targetProject,
-                        preferredSelectedId = preferredSelectedClipId ?: latest.selectedClipId,
-                        mediaStorage = mediaStorage,
-                        history = history,
-                        keepActiveDialog = keepActiveDialog,
-                    )
-                    _uiState.value = if (remappedCaptions != null) {
-                        synced.copy(captionDocument = remappedCaptions)
-                    } else {
-                        synced
-                    }
-                } catch (_: IOException) {
-                    onSaveFailure()
-                    _uiState.value = latest.withSaveFailedRollback(
-                        previousProject = previousProject,
-                        mediaStorage = mediaStorage,
-                        history = history,
-                    )
+                    captionRepository?.saveCaptions(remappedCaptions)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Non-fatal: the project edit is committed; caption remap persistence is retried
+                    // on the next caption edit.
                 }
             }
+            val synced = latest.withSyncedProject(
+                previousProject = previousProject,
+                targetProject = targetProject,
+                preferredSelectedId = preferredSelectedClipId ?: latest.selectedClipId,
+                mediaStorage = mediaStorage,
+                history = history,
+                keepActiveDialog = keepActiveDialog,
+            )
+            _uiState.value = if (remappedCaptions != null) {
+                synced.copy(captionDocument = remappedCaptions)
+            } else {
+                synced
+            }
+            ProjectEditOutcome.APPLIED
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            onSaveFailure()
+            _uiState.value = latest.withSaveFailedRollback(
+                previousProject = previousProject,
+                mediaStorage = mediaStorage,
+                history = history,
+            )
+            ProjectEditOutcome.FAILED
         }
     }
 
@@ -1162,7 +1181,6 @@ class EditorViewModel(
         if (sourceUri == null) return
         val initial = _uiState.value as? EditorUiState.Loaded ?: return
         if (initial.isBusy) return
-
         _uiState.value = initial.copy(
             importingTrack = trackType,
             activeDialog = null,
@@ -1170,7 +1188,6 @@ class EditorViewModel(
             pendingRemoveClipId = null,
             error = null,
         )
-
         viewModelScope.launch {
             val (relativePath, durationMs, isVideoOverlay) = try {
                 when (trackType) {
@@ -1196,7 +1213,6 @@ class EditorViewModel(
                 finishImportWithError(EditorError.IMPORT_FAILED)
                 return@launch
             }
-
             var saved = false
             try {
                 changeMutex.withLock {
@@ -1276,17 +1292,17 @@ class EditorViewModel(
         if (current.isBusy) return
         val targetClipId = current.pendingRemoveClipId ?: return
         _uiState.value = current.copy(pendingRemoveClipId = null, audioPreview = null, error = null)
-
         viewModelScope.launch {
             changeMutex.withLock {
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@withLock
                 if (latest.isBusy) return@withLock
                 val previousProject = latest.project
                 val removedClip = previousProject.findClipLocation(targetClipId)?.clip ?: return@withLock
-
                 val updatedProject = ProjectTimeline.removeClip(previousProject, targetClipId)
                 try {
                     repository.saveProject(updatedProject)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: IOException) {
                     _uiState.value = latest.withSaveFailedRollback(
                         previousProject = previousProject,
@@ -1295,13 +1311,11 @@ class EditorViewModel(
                     )
                     return@withLock
                 }
-
                 if (removedClip.mediaUri.isNotBlank() &&
                     !ProjectTimeline.isMediaReferenced(updatedProject, removedClip.mediaUri)
                 ) {
                     mediaStorage.deleteClipFile(removedClip.mediaUri)
                 }
-
                 history.reset(updatedProject)
                 _uiState.value = latest.withSyncedProject(
                     previousProject = previousProject,
@@ -1314,6 +1328,12 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Starts an export. Any quality/frame-rate/bitrate/optical-flow override is committed through
+     * the same persistence path as [handleSelectExportQuality] *before* the run starts, so the UI
+     * never displays export preferences that were not saved, and a failed save is surfaced instead
+     * of silently swallowed. The plan is built from the committed project.
+     */
     private fun handleStartExport(
         destinationUri: String?,
         qualityOverride: ExportQuality?,
@@ -1334,7 +1354,7 @@ class EditorViewModel(
         val nextFrameRate = frameRateOverride ?: initial.project.exportFrameRate
         val nextBitrate = bitrateOverride ?: initial.project.exportBitrate
         val nextOpticalFlow = opticalFlowOverride ?: initial.project.opticalFlowEnabled
-        val effectiveProject = if (
+        val overrideProject = if (
             nextQuality != initial.project.exportQuality ||
             nextFrameRate != initial.project.exportFrameRate ||
             nextBitrate != initial.project.exportBitrate ||
@@ -1347,63 +1367,72 @@ class EditorViewModel(
                 opticalFlowEnabled = nextOpticalFlow,
             )
         } else {
-            initial.project
+            null
         }
-
-        val missingAtExport = ProjectMediaHealthChecker.findMissingMedia(effectiveProject, mediaStorage)
-        val plan = try {
-            ExportPlanner.plan(effectiveProject, initial.captionDocument, mediaStorage::resolve)
-        } catch (_: IllegalStateException) {
-            _uiState.value = initial.copy(
-                activeDialog = null,
-                missingMediaCount = missingAtExport.size,
-                error = EditorError.EXPORT_NOTHING,
-            )
-            return
-        }
-        if (missingAtExport.isNotEmpty()) {
-            _uiState.value = initial.copy(
-                activeDialog = null,
-                missingMediaCount = missingAtExport.size,
-                error = EditorError.EXPORT_FAILED,
-            )
-            return
-        }
-        if (cacheSpaceProvider() < ExportPlanner.estimateExportBytes(plan)) {
-            _uiState.value = initial.copy(activeDialog = null, error = EditorError.EXPORT_NO_SPACE)
-            return
-        }
-
         _uiState.value = initial.copy(
-            project = effectiveProject,
-            export = ExportUiState.Running(0),
-            exportStartedAtNanos = System.nanoTime(),
-            exportElapsedMs = 0L,
-            exportFinishedAtEpochMs = 0L,
             activeDialog = null,
             audioPreview = null,
             pendingRemoveClipId = null,
             error = null,
         )
-        val projectTitle = effectiveProject.title
-        val tempFile = File(tempDirectory, "export_${idProvider()}.mp4")
-        activeExportTempFile = tempFile
+        // Assigned before any suspension so a second tap is rejected by the isActive guard even
+        // while the preference commit and pre-flight checks are still running.
         exportJob = viewModelScope.launch {
-            if (effectiveProject != initial.project) {
-                changeMutex.withLock {
-                    try {
-                        repository.saveProject(effectiveProject)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: IOException) {
-                        // Non-fatal: continue export even if export preference persistence fails.
-                    }
-                }
+            if (overrideProject != null && !commitExportPreferences(overrideProject)) {
+                finishExport(ExportUiState.Idle, EditorError.SAVE_FAILED)
+                return@launch
             }
+            val latest = _uiState.value as? EditorUiState.Loaded
+            if (latest == null) {
+                finishExport(ExportUiState.Idle, EditorError.EXPORT_FAILED)
+                return@launch
+            }
+            val effectiveProject = latest.project
+            val missingAtExport = ProjectMediaHealthChecker.findMissingMedia(effectiveProject, mediaStorage)
+            val plan = try {
+                ExportPlanner.plan(effectiveProject, latest.captionDocument, mediaStorage::resolve)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IllegalStateException) {
+                null
+            }
+            if (plan == null) {
+                finishExport(ExportUiState.Idle, EditorError.EXPORT_NOTHING, missingAtExport.size)
+                return@launch
+            }
+            if (missingAtExport.isNotEmpty()) {
+                finishExport(ExportUiState.Idle, EditorError.EXPORT_FAILED, missingAtExport.size)
+                return@launch
+            }
+            if (cacheSpaceProvider() < ExportPlanner.estimateExportBytes(plan)) {
+                finishExport(ExportUiState.Idle, EditorError.EXPORT_NO_SPACE)
+                return@launch
+            }
+            val ready = _uiState.value as? EditorUiState.Loaded
+            if (ready == null) {
+                finishExport(ExportUiState.Idle, EditorError.EXPORT_FAILED)
+                return@launch
+            }
+            _uiState.value = ready.copy(
+                export = ExportUiState.Running(0),
+                exportStartedAtNanos = System.nanoTime(),
+                exportElapsedMs = 0L,
+                exportFinishedAtEpochMs = 0L,
+                activeDialog = null,
+                audioPreview = null,
+                pendingRemoveClipId = null,
+                error = null,
+            )
+            val projectTitle = effectiveProject.title
+            val tempFile = File(tempDirectory, "export_${idProvider()}.mp4")
+            activeExportTempFile = tempFile
             exportMutex.withLock {
                 try {
-                    tempDirectory.mkdirs()
-                    if (tempFile.exists()) tempFile.delete()
+                    if (!ensureDirectory(tempDirectory)) {
+                        finishExport(ExportUiState.Idle, EditorError.EXPORT_FAILED)
+                        return@withLock
+                    }
+                    deleteQuietly(tempFile)
                     exporter.export(plan, tempFile) { percent -> updateExportProgress(percent) }
                     val savedShareUri = try {
                         if (destinationUri != null) {
@@ -1418,7 +1447,10 @@ class EditorViewModel(
                         finishExport(ExportUiState.Idle, EditorError.EXPORT_SAVE_FAILED)
                         return@withLock
                     }
-                    finishExport(ExportUiState.Done(savedToGallery = destinationUri == null, shareUri = savedShareUri), null)
+                    finishExport(
+                        ExportUiState.Done(savedToGallery = destinationUri == null, shareUri = savedShareUri),
+                        null,
+                    )
                 } catch (cancelled: CancellationException) {
                     finishExport(ExportUiState.Idle, null)
                     throw cancelled
@@ -1427,17 +1459,51 @@ class EditorViewModel(
                 } catch (_: Exception) {
                     finishExport(ExportUiState.Idle, EditorError.EXPORT_FAILED)
                 } finally {
-                    tempFile.delete()
-                    activeExportTempFile = null
+                    deleteQuietly(tempFile)
+                    // Identity guard: a cancelled run must never clear the temp-file reference
+                    // belonging to a newer export that started in the cancellation window.
+                    if (activeExportTempFile === tempFile) {
+                        activeExportTempFile = null
+                    }
                 }
             }
         }
     }
 
+    /**
+     * Persists an export-preference override before the run starts. Export preferences are
+     * intentionally not undoable (see [stepHistory], which re-applies them onto any undone state),
+     * so this uses the same non-history path as [handleSelectExportQuality].
+     */
+    private suspend fun commitExportPreferences(target: Project): Boolean = changeMutex.withLock {
+        val latest = _uiState.value as? EditorUiState.Loaded ?: return@withLock false
+        if (latest.project == target) return@withLock true
+        try {
+            repository.saveProject(target)
+            _uiState.value = latest.withSyncedProject(
+                previousProject = latest.project,
+                targetProject = target,
+                preferredSelectedId = latest.selectedClipId,
+                mediaStorage = mediaStorage,
+                history = history,
+            )
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            false
+        }
+    }
+
     private fun handleCancelExport() {
-        exportJob?.cancel()
+        val job = exportJob
+        val tempFile = activeExportTempFile
         exportJob = null
-        activeExportTempFile?.delete()
+        activeExportTempFile = null
+        job?.cancel()
+        if (tempFile != null) {
+            deleteQuietly(tempFile)
+        }
         val current = _uiState.value as? EditorUiState.Loaded ?: return
         if (current.export is ExportUiState.Running) {
             _uiState.value = current.copy(export = ExportUiState.Idle, error = null)
@@ -1459,7 +1525,11 @@ class EditorViewModel(
         }
     }
 
-    private fun finishExport(export: ExportUiState, error: EditorError?) {
+    private fun finishExport(
+        export: ExportUiState,
+        error: EditorError?,
+        missingMediaCount: Int? = null,
+    ) {
         val current = _uiState.value as? EditorUiState.Loaded ?: return
         val elapsedMs = if (export is ExportUiState.Done && current.exportStartedAtNanos > 0L) {
             ((System.nanoTime() - current.exportStartedAtNanos) / 1_000_000L).coerceAtLeast(0L)
@@ -1471,6 +1541,7 @@ class EditorViewModel(
             export = export,
             exportElapsedMs = elapsedMs,
             exportFinishedAtEpochMs = finishedEpoch,
+            missingMediaCount = missingMediaCount ?: current.missingMediaCount,
             error = error,
         )
     }
@@ -1490,7 +1561,6 @@ class EditorViewModel(
         val videoClips = current.project.videoClips()
         val audioClips = current.project.audioClips()
         if (videoClips.isEmpty() && audioClips.isEmpty()) return
-
         captionJob?.cancel()
         com.projectmediapro.feature.captions.WhisperNativeBridge.requestAbort()
         _uiState.value = current.copy(isTranscribingCaptions = true, error = null)
@@ -1653,12 +1723,13 @@ class EditorViewModel(
             _uiState.value = initial.copy(activeDialog = null, error = EditorError.FREEZE_FRAME_FAILED)
             return
         }
-
         _uiState.value = initial.copy(activeDialog = null, audioPreview = null, error = null)
         freezeJob = viewModelScope.launch {
             val newClipId = idProvider()
             val imageRelPath = try {
                 mediaStorage.clipRelativePath(projectId, newClipId, "png")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: IllegalArgumentException) {
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
                 _uiState.value = latest.copy(error = EditorError.FREEZE_FRAME_FAILED)
@@ -1670,7 +1741,6 @@ class EditorViewModel(
                 _uiState.value = latest.copy(error = EditorError.FREEZE_FRAME_FAILED)
                 return@launch
             }
-
             try {
                 extractor.extractFrame(
                     videoFile = sourceFile,
@@ -1679,12 +1749,11 @@ class EditorViewModel(
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: IOException) {
+            } catch (_: Exception) {
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
                 _uiState.value = latest.copy(error = EditorError.FREEZE_FRAME_FAILED)
                 return@launch
             }
-
             var saved = false
             try {
                 changeMutex.withLock {
@@ -1741,7 +1810,6 @@ class EditorViewModel(
             _uiState.value = initial.copy(error = EditorError.EXTRACT_AUDIO_FAILED)
             return
         }
-
         val sourceClipId = location.clip.id
         val trimStartMs = ProjectTimeline.effectiveTrimStartMs(location.clip)
         val trimEndMs = ProjectTimeline.effectiveTrimEndMs(location.clip)
@@ -1751,12 +1819,13 @@ class EditorViewModel(
             audioPreview = null,
             error = null,
         )
-
         extractAudioJob?.cancel()
         extractAudioJob = viewModelScope.launch {
             val newAudioClipId = idProvider()
             val audioRelPath = try {
                 mediaStorage.clipRelativePath(projectId, newAudioClipId, "m4a")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: IllegalArgumentException) {
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
                 _uiState.value = latest.copy(
@@ -1774,7 +1843,6 @@ class EditorViewModel(
                 )
                 return@launch
             }
-
             val extracted = try {
                 extractor.extractAudio(
                     videoFile = sourceFile,
@@ -1785,7 +1853,7 @@ class EditorViewModel(
             } catch (cancelled: CancellationException) {
                 mediaStorage.deleteClipFile(audioRelPath)
                 throw cancelled
-            } catch (_: IOException) {
+            } catch (_: Exception) {
                 mediaStorage.deleteClipFile(audioRelPath)
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
                 _uiState.value = latest.copy(
@@ -1794,7 +1862,6 @@ class EditorViewModel(
                 )
                 return@launch
             }
-
             var saved = false
             try {
                 changeMutex.withLock {
@@ -1893,7 +1960,6 @@ class EditorViewModel(
             _uiState.value = current.copy(error = EditorError.BEATS_DETECT_FAILED)
             return
         }
-
         _uiState.value = current.copy(isDetectingBeats = true, error = null)
         beatJob?.cancel()
         beatJob = viewModelScope.launch {
@@ -1915,7 +1981,6 @@ class EditorViewModel(
                 )
                 return@launch
             }
-
             if (detectedMs.isEmpty()) {
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
                 _uiState.value = latest.copy(
@@ -1924,7 +1989,6 @@ class EditorViewModel(
                 )
                 return@launch
             }
-
             changeMutex.withLock {
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@withLock
                 val previousProject = latest.project
@@ -1947,6 +2011,8 @@ class EditorViewModel(
                         history = history,
                         keepActiveDialog = true,
                     )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: IOException) {
                     _uiState.value = latest.copy(isDetectingBeats = false).withSaveFailedRollback(
                         previousProject = previousProject,
@@ -1987,9 +2053,14 @@ class EditorViewModel(
         )
         val sourceTimeMs = (ProjectTimeline.effectiveTrimStartMs(clip) + sourceOffsetMs).coerceAtLeast(0L)
         val title = current.project.title
-
         snapshotJob?.cancel()
         snapshotJob = viewModelScope.launch {
+            // tempDirectory is otherwise only created by an export run, so on a fresh install
+            // "Save frame" would always fail with FileNotFoundException before the first export.
+            if (!ensureDirectory(tempDirectory)) {
+                reportSnapshotFailure()
+                return@launch
+            }
             val tempPng = File(tempDirectory, "snapshot_${idProvider()}.png")
             try {
                 extractor.extractFrame(
@@ -2004,13 +2075,20 @@ class EditorViewModel(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: IOException) {
-                val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
-                _uiState.value = latest.copy(error = EditorError.SNAPSHOT_FAILED)
+            } catch (_: Exception) {
+                // IOException, SecurityException and IllegalStateException from the extractor or
+                // the MediaStore saver must all surface as a failed snapshot, never escape into
+                // viewModelScope as an uncaught crash.
+                reportSnapshotFailure()
             } finally {
-                runCatching { tempPng.delete() }
+                deleteQuietly(tempPng)
             }
         }
+    }
+
+    private fun reportSnapshotFailure() {
+        val latest = _uiState.value as? EditorUiState.Loaded ?: return
+        _uiState.value = latest.copy(error = EditorError.SNAPSHOT_FAILED)
     }
 
     private fun handleSaveAsTemplate(
@@ -2089,39 +2167,59 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Applies a template's visual style and caption style as one ordered operation.
+     *
+     * The caption document is re-read *after* the project edit commits, so it picks up the timings
+     * produced by `remapCaptionDocumentForTimelineChange` instead of overwriting them with a
+     * pre-edit snapshot. The success banner is only shown when the project edit succeeded and the
+     * caption style (if any) was actually persisted.
+     */
     private fun handleApplyTemplateStyle(templateId: String) {
         val current = _uiState.value as? EditorUiState.Loaded ?: return
         if (current.isBusy) return
         val template = current.availableTemplates.firstOrNull { it.id == templateId } ?: return
         _uiState.value = current.copy(activeDialog = null)
-
-        commitUndoableEdit(preferredSelectedClipId = current.selectedClipId) { previous ->
-            TemplateStyleApplier.applyStyle(previous, template).project
-        }
-
-        val decoded = CaptionStyle.decodeFromJsonOrNull(template.captionStyleJson)
-        if (decoded != null && captionRepository != null) {
-                val existingDoc = current.captionDocument ?: CaptionDocument(projectId = current.project.id, rawWords = emptyList(), lines = emptyList())
-                val updatedDoc = existingDoc.copy(style = decoded)
-                viewModelScope.launch {
-                    try {
-                        captionRepository.saveCaptions(updatedDoc)
-                        val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
-                        _uiState.value = latest.copy(
-                            captionDocument = updatedDoc,
-                            appliedStyleTemplateName = template.name,
-                        )
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
-                        _uiState.value = latest.copy(appliedStyleTemplateName = template.name)
-                    }
+        val decodedStyle = CaptionStyle.decodeFromJsonOrNull(template.captionStyleJson)
+        viewModelScope.launch {
+            val outcome = applyProjectTransition(
+                preferredSelectedClipId = current.selectedClipId,
+                prepareTarget = { previous ->
+                    val updated = TemplateStyleApplier.applyStyle(previous, template).project
+                    if (updated == previous) null else updated
+                },
+                onSaveSuccess = { updated -> history.pushState(updated) },
+            )
+            if (outcome == ProjectEditOutcome.FAILED) return@launch
+            val repo = captionRepository
+            if (decodedStyle == null || repo == null) {
+                val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
+                _uiState.value = latest.copy(appliedStyleTemplateName = template.name)
+                return@launch
+            }
+            changeMutex.withLock {
+                val latest = _uiState.value as? EditorUiState.Loaded ?: return@withLock
+                val existingDoc = latest.captionDocument ?: CaptionDocument(
+                    projectId = latest.project.id,
+                    rawWords = emptyList(),
+                    lines = emptyList(),
+                )
+                val updatedDoc = existingDoc.copy(style = decodedStyle)
+                try {
+                    repo.saveCaptions(updatedDoc)
+                    val afterSave = _uiState.value as? EditorUiState.Loaded ?: return@withLock
+                    _uiState.value = afterSave.copy(
+                        captionDocument = updatedDoc,
+                        appliedStyleTemplateName = template.name,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    val afterFailure = _uiState.value as? EditorUiState.Loaded ?: return@withLock
+                    _uiState.value = afterFailure.copy(error = EditorError.SAVE_FAILED)
                 }
-                return
+            }
         }
-        val latest = _uiState.value as? EditorUiState.Loaded ?: return
-        _uiState.value = latest.copy(appliedStyleTemplateName = template.name)
     }
 
     private fun handleCreateRemixDraft(preset: RemixPreset) {
@@ -2202,9 +2300,8 @@ class EditorViewModel(
         val clip = location.clip
         val clipDurationMs = ProjectTimeline.effectiveDurationMs(clip)
         val file = mediaStorage.resolve(clip.mediaUri)
-        if (file == null || !file.exists()) return
+        if (file == null || !file.isFile) return
         val extractor = pcmAudioExtractor ?: return
-
         silenceScanJob?.cancel()
         val initialScan = SilenceScanUiState(
             clipId = clip.id,
@@ -2217,7 +2314,6 @@ class EditorViewModel(
             audioPreview = null,
             error = null,
         )
-
         val trimStartMs = ProjectTimeline.effectiveTrimStartMs(clip)
         val trimEndMs = ProjectTimeline.effectiveTrimEndMs(clip)
         val sourceSpanMs = (trimEndMs - trimStartMs).coerceAtLeast(0L)
@@ -2225,17 +2321,16 @@ class EditorViewModel(
         silenceScanJob = viewModelScope.launch {
             try {
                 val samples = cachedSilencePcm?.takeIf { it.first == cacheKey }?.second
-                    ?: withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    ?: withContext(Dispatchers.Default) {
                         extractor.extractMono16kPcm(
                             file = file,
                             trimStartUs = trimStartMs * 1_000L,
                             trimEndUs = trimEndMs * 1_000L,
                         ).samples
                     }.also { cachedSilencePcm = cacheKey to it }
-
                 val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
                 val scan = latest.silenceScan ?: return@launch
-                val detected = withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val detected = withContext(Dispatchers.Default) {
                     detectAndMapSilences(
                         samples = samples,
                         clip = clip,
@@ -2244,8 +2339,11 @@ class EditorViewModel(
                         minSilenceMs = scan.minSilenceMs,
                     )
                 }
-                _uiState.value = latest.copy(
-                    silenceScan = scan.copy(segments = detected, isScanning = false),
+                val afterDetect = _uiState.value as? EditorUiState.Loaded ?: return@launch
+                val latestScan = afterDetect.silenceScan ?: return@launch
+                if (latestScan.clipId != scan.clipId) return@launch
+                _uiState.value = afterDetect.copy(
+                    silenceScan = latestScan.copy(segments = detected, isScanning = false),
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -2258,6 +2356,38 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Applies the selected silence removals, then closes the sheet. Both steps run in one
+     * coroutine so the dialog/scan teardown cannot land on a pre-edit snapshot and be resurrected
+     * by the async project transition.
+     */
+    private fun handleApplySilenceCut() {
+        val current = _uiState.value as? EditorUiState.Loaded ?: return
+        val scan = current.silenceScan ?: return
+        val selected = scan.segments.filter { it.selected }
+        if (selected.isEmpty()) return
+        silenceScanJob?.cancel()
+        silenceScanJob = null
+        cachedSilencePcm = null
+        viewModelScope.launch {
+            applyProjectTransition(
+                preferredSelectedClipId = scan.clipId,
+                prepareTarget = { project ->
+                    val updated = ProjectTimeline.removeSilencesFromVideoClip(
+                        project = project,
+                        clipId = scan.clipId,
+                        silences = selected,
+                        idProvider = idProvider,
+                    )
+                    if (updated == project) null else updated
+                },
+                onSaveSuccess = { updated -> history.pushState(updated) },
+            )
+            val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
+            _uiState.value = latest.copy(activeDialog = null, silenceScan = null)
+        }
+    }
+
     private fun handleUpdateSilenceConfig(thresholdDb: Float?, minSilenceMs: Long?) {
         val current = _uiState.value as? EditorUiState.Loaded ?: return
         val scan = current.silenceScan ?: return
@@ -2266,7 +2396,6 @@ class EditorViewModel(
         val protectedRanges = scan.segments.filter { !it.selected }.map { it.startMs to it.endMs }
         val updatedScan = scan.copy(thresholdDb = nextThreshold, minSilenceMs = nextMinMs)
         _uiState.value = current.copy(silenceScan = updatedScan)
-
         val location = current.project.findClipLocation(scan.clipId) ?: return
         val clip = location.clip
         val trimStartMs = ProjectTimeline.effectiveTrimStartMs(clip)
@@ -2274,12 +2403,11 @@ class EditorViewModel(
         val sourceSpanMs = (trimEndMs - trimStartMs).coerceAtLeast(0L)
         val cacheKey = "${clip.id}_${clip.mediaUri}_${trimStartMs}_${trimEndMs}"
         val samples = cachedSilencePcm?.takeIf { it.first == cacheKey }?.second ?: return
-
         silenceScanJob?.cancel()
         val revision = ++silenceConfigRevision
         silenceScanJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(80L)
-            val mapped = withContext(kotlinx.coroutines.Dispatchers.Default) {
+            delay(80L)
+            val mapped = withContext(Dispatchers.Default) {
                 detectAndMapSilences(
                     samples = samples,
                     clip = clip,
@@ -2296,6 +2424,7 @@ class EditorViewModel(
             if (revision != silenceConfigRevision) return@launch
             val latest = _uiState.value as? EditorUiState.Loaded ?: return@launch
             val latestScan = latest.silenceScan ?: return@launch
+            if (latestScan.clipId != scan.clipId) return@launch
             _uiState.value = latest.copy(silenceScan = latestScan.copy(segments = mapped))
         }
     }
@@ -2333,6 +2462,20 @@ class EditorViewModel(
         }
     }
 
+    /** Creates [directory] if needed, tolerating a concurrent creator. */
+    private fun ensureDirectory(directory: File): Boolean =
+        directory.isDirectory || directory.mkdirs() || directory.isDirectory
+
+    private fun deleteQuietly(file: File) {
+        try {
+            file.delete()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: SecurityException) {
+            // Best-effort cleanup of a temporary export/snapshot file.
+        }
+    }
+
     override fun onCleared() {
         silenceScanJob?.cancel()
         cachedSilencePcm = null
@@ -2344,7 +2487,8 @@ class EditorViewModel(
         captionJob?.cancel()
         com.projectmediapro.feature.captions.WhisperNativeBridge.requestAbort()
         exportJob?.cancel()
-        activeExportTempFile?.delete()
+        activeExportTempFile?.let { deleteQuietly(it) }
+        activeExportTempFile = null
         super.onCleared()
     }
 

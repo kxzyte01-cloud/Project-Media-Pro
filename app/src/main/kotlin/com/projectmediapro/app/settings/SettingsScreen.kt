@@ -236,7 +236,9 @@ private fun WhisperModelCard(
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
             ) {
                 WhisperModelVariant.entries.forEach { variant ->
                     val isSelected = variant == selectedVariant
@@ -258,7 +260,13 @@ private fun WhisperModelCard(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(enabled = !isDownloading) { onSelectVariant(variant) },
+                            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
+                            .selectable(
+                                selected = isSelected,
+                                enabled = !isDownloading,
+                                role = Role.RadioButton,
+                                onClick = { onSelectVariant(variant) },
+                            ),
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,

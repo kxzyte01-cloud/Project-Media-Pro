@@ -5,9 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
-import androidx.annotation.OptIn
 import androidx.media3.common.util.Size
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 import com.projectmediapro.core.model.NewsOverlayItem
@@ -15,10 +13,8 @@ import com.projectmediapro.core.model.NewsOverlayLayout
 
 /**
  * Media3 1.4.1 [BitmapOverlay] for all 10 customizable animated news/creator broadcast overlays.
- *
- * Ping-pong double-buffering + quantized dirty-state caching (zero per-frame allocations, zero non-null assertions).
  */
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class NewsBitmapOverlay(
     private val overlays: List<NewsOverlayItem>,
     private val captionsActive: Boolean = false,
@@ -38,7 +34,6 @@ class NewsBitmapOverlay(
     private var isPortraitVideo: Boolean = false
     private var overlaySettings: OverlaySettings = OverlaySettings.Builder().build()
 
-    // Dirty-state tracking (fixed-size, zero per-frame allocation).
     private val slotIdxCur = IntArray(overlays.size.coerceAtLeast(1))
     private val slotBucketCur = IntArray(overlays.size.coerceAtLeast(1))
     private val slotIdxLast = IntArray(overlays.size.coerceAtLeast(1))
@@ -183,12 +178,12 @@ class NewsBitmapOverlay(
     }
 
     companion object {
-        private const val MAX_OVERLAY_LONG_SIDE_PX = 1080
+        private const val MAX_OVERLAY_LONG_SIDE_PX = 1920
     }
 }
 
 object NewsOverlayEffectFactory {
-    @OptIn(UnstableApi::class)
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun createOverlay(
         overlays: List<NewsOverlayItem>,
         captionsActive: Boolean = false,

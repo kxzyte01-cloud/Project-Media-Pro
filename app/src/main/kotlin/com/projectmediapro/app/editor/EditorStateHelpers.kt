@@ -72,12 +72,16 @@ internal fun resolvePreviewClips(
     project: Project,
     mediaStorage: ProjectMediaStorage,
 ): List<PreviewClip> =
-    project.videoClips().mapNotNull { clip ->
+    project.videoClips().map { clip ->
         val file = mediaStorage.resolve(clip.mediaUri)
-        if (file == null || !ProjectMediaHealthChecker.isHealthyMediaFile(file)) return@mapNotNull null
+        val healthyPath = if (file != null && ProjectMediaHealthChecker.isHealthyMediaFile(file)) {
+            file.absolutePath
+        } else {
+            ""
+        }
         val (trimStartMs, trimEndMs) = ProjectTimeline.resolvedTrimBounds(clip)
         PreviewClip(
-            path = file.absolutePath,
+            path = healthyPath,
             durationMs = ProjectTimeline.effectiveDurationMs(clip),
             trimStartMs = trimStartMs,
             trimEndMs = trimEndMs,
@@ -100,12 +104,16 @@ internal fun resolvePreviewAudioClips(
     project: Project,
     mediaStorage: ProjectMediaStorage,
 ): List<PreviewClip> =
-    project.audioClips().mapNotNull { clip ->
+    project.audioClips().map { clip ->
         val file = mediaStorage.resolve(clip.mediaUri)
-        if (file == null || !ProjectMediaHealthChecker.isHealthyMediaFile(file)) return@mapNotNull null
+        val healthyPath = if (file != null && ProjectMediaHealthChecker.isHealthyMediaFile(file)) {
+            file.absolutePath
+        } else {
+            ""
+        }
         val (trimStartMs, trimEndMs) = ProjectTimeline.resolvedTrimBounds(clip)
         PreviewClip(
-            path = file.absolutePath,
+            path = healthyPath,
             durationMs = ProjectTimeline.effectiveDurationMs(clip),
             trimStartMs = trimStartMs,
             trimEndMs = trimEndMs,

@@ -1,6 +1,7 @@
 package com.projectmediapro.feature.news
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,10 +22,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -100,6 +102,10 @@ import com.projectmediapro.core.model.NewsThemeVariant
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val BRAND_SWATCHES: List<Pair<Long, String>> = listOf(
     0xFFD91E2AL to "Crimson",
@@ -133,6 +139,10 @@ private val SHEET_EFFECT_LIST: List<NewsTemplateId> = listOf(
  * Dark-studio 3-tab Quick-Fill Inspector Bottom Sheet (Content | Style | Motion & Audio)
  * with live animated Canvas preview, drag-to-place callouts, custom hex color input,
  * persistable OpenDocument pickers, TalkBack accessibility, and 1-tap Channel Brand Presets.
+ *
+ * Threading: the preview clock re-enters the draw pass every frame, so the draw-time bitmap loader
+ * is strictly a lookup into [previewBitmaps] — never a decode. OTS photos and channel logos are
+ * decoded on [Dispatchers.IO] into that map, and the brand-preset store is read/written on IO too.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,17 +156,27 @@ fun NewsQuickFillSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val presetStore = remember(context) { NewsBrandPresetStore(context) }
     val bitmapCache = remember(context) { NewsOverlayBitmapCache(context) }
     DisposableEffect(bitmapCache) {
         onDispose { bitmapCache.clear() }
     }
-
-    var presets by remember { mutableStateOf(presetStore.loadAll()) }
+    var presets by remember { mutableStateOf(NewsBrandPreset.BUILT_IN_PRESETS) }
+    LaunchedEffect(presetStore) {
+        presets = withContext(Dispatchers.IO) {
+            try {
+                presetStore.loadAll()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                NewsBrandPreset.BUILT_IN_PRESETS
+            }
+        }
+    }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var newPresetName by remember { mutableStateOf("") }
-
     var editingId by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var draft by remember {
@@ -166,6 +186,37 @@ fun NewsQuickFillSheet(
                 startTimeMs = timelinePositionMs,
             ),
         )
+    }
+
+    // Resolved overlay bitmaps, keyed by URI. Populated off the UI thread; the draw pass only reads.
+    var previewBitmaps by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+    val draftImageUri = draft.content.imageUri
+    val draftLogoUri = draft.content.logoUri
+    LaunchedEffect(draftImageUri, draftLogoUri) {
+        val uris = listOf(draftImageUri, draftLogoUri)
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (uris.isEmpty()) {
+            previewBitmaps = emptyMap()
+            return@LaunchedEffect
+        }
+        val resolved = withContext(Dispatchers.IO) {
+            val out = HashMap<String, Bitmap>(uris.size)
+            uris.forEach { uri ->
+                val bitmap = try {
+                    bitmapCache.load(uri)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (bitmap != null && !bitmap.isRecycled) {
+                    out[uri] = bitmap
+                }
+            }
+            out
+        }
+        previewBitmaps = resolved
     }
 
     // Drift-free live preview clock driven by real frame nanos
@@ -182,30 +233,32 @@ fun NewsQuickFillSheet(
     // Persistable OpenDocument pickers so URIs survive process restart before export (P1-10)
     val otsImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
+            try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
+            } catch (_: SecurityException) {
+                // Picker withheld persistable permission; the URI still resolves for this session.
             }
             draft = draft.copy(content = draft.content.copy(imageUri = uri.toString()))
         }
     }
     val logoImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
+            try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
+            } catch (_: SecurityException) {
+                // Picker withheld persistable permission; the URI still resolves for this session.
             }
             draft = draft.copy(content = draft.content.copy(logoUri = uri.toString()))
         }
     }
-
     val activeBrandLabel = stringResource(R.string.news_preset_active_name)
     val defaultPresetLabel = stringResource(R.string.news_preset_default_name)
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -215,7 +268,6 @@ fun NewsQuickFillSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .imePadding()
@@ -249,7 +301,6 @@ fun NewsQuickFillSheet(
             val previewCd = stringResource(R.string.cd_news_preview, stringResource(labelForTemplate(draft.templateId)))
             val isPortraitPreview = draft.content.aspectModePortrait ||
                 draft.templateId == NewsTemplateId.BREAKING_SHORTS_9_16
-
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
@@ -296,7 +347,9 @@ fun NewsQuickFillSheet(
                                     overlays = previewList,
                                     timeMs = previewTickMs,
                                     captionsActive = false,
-                                    bitmapLoader = { uri -> bitmapCache.load(uri) },
+                                    bitmapLoader = { uri ->
+                                        previewBitmaps[uri]?.takeIf { !it.isRecycled }
+                                    },
                                 )
                             }
                         }
@@ -385,7 +438,12 @@ fun NewsQuickFillSheet(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(start = 10.dp, end = if (preset.builtIn) 10.dp else 2.dp, top = 4.dp, bottom = 4.dp),
+                            modifier = Modifier.padding(
+                                start = 10.dp,
+                                end = if (preset.builtIn) 10.dp else 2.dp,
+                                top = 4.dp,
+                                bottom = 4.dp,
+                            ),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -401,7 +459,21 @@ fun NewsQuickFillSheet(
                             )
                             if (!preset.builtIn) {
                                 IconButton(
-                                    onClick = { presets = presetStore.deleteCustom(preset.id) },
+                                    onClick = {
+                                        val targetId = preset.id
+                                        val fallback = presets
+                                        scope.launch {
+                                            presets = withContext(Dispatchers.IO) {
+                                                try {
+                                                    presetStore.deleteCustom(targetId)
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    fallback
+                                                }
+                                            }
+                                        }
+                                    },
                                     modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
@@ -475,7 +547,6 @@ fun NewsQuickFillSheet(
                     text = { Text(stringResource(R.string.news_tab_motion), maxLines = 1) },
                 )
             }
-
             when (selectedTab) {
                 0 -> ContentTabSection(
                     draft = draft,
@@ -627,7 +698,6 @@ fun NewsQuickFillSheet(
             }
         }
     }
-
     if (showSavePresetDialog) {
         AlertDialog(
             onDismissRequest = { showSavePresetDialog = false },
@@ -657,8 +727,19 @@ fun NewsQuickFillSheet(
                             themeVariant = draft.theme,
                             builtIn = false,
                         )
-                        presets = presetStore.saveCustom(custom)
                         showSavePresetDialog = false
+                        val fallback = presets
+                        scope.launch {
+                            presets = withContext(Dispatchers.IO) {
+                                try {
+                                    presetStore.saveCustom(custom)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    fallback
+                                }
+                            }
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.news_preset_save_confirm))
@@ -690,7 +771,6 @@ private fun ContentTabSection(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-
         if (draft.templateId in setOf(
                 NewsTemplateId.BREAKING_DESK_16_9,
                 NewsTemplateId.OTS_TOPIC_CARD,
@@ -707,7 +787,6 @@ private fun ContentTabSection(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-
         OutlinedTextField(
             value = draft.badgeLabel,
             onValueChange = { onDraftChange(draft.copy(badgeLabel = it)) },
@@ -715,7 +794,6 @@ private fun ContentTabSection(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-
         if (draft.templateId == NewsTemplateId.BREAKING_DESK_16_9) {
             Row(horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small)) {
                 OutlinedTextField(
@@ -749,7 +827,6 @@ private fun ContentTabSection(
                 onCheckedChange = { onDraftChange(draft.copy(content = draft.content.copy(aspectModePortrait = it))) },
             )
         }
-
         if (draft.templateId == NewsTemplateId.BREAKING_DESK_16_9 || draft.templateId == NewsTemplateId.DATA_TICKER_DESK) {
             OutlinedTextField(
                 value = draft.tickerText,
@@ -782,7 +859,6 @@ private fun ContentTabSection(
                 }
             }
         }
-
         if (draft.templateId == NewsTemplateId.LIVE_BUG_CLOCK) {
             OutlinedTextField(
                 value = draft.content.locationLabel,
@@ -821,7 +897,6 @@ private fun ContentTabSection(
                 }
             }
         }
-
         if (draft.templateId == NewsTemplateId.OTS_TOPIC_CARD) {
             Row(horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small)) {
                 OutlinedButton(onClick = onPickOtsImage) {
@@ -834,7 +909,6 @@ private fun ContentTabSection(
                 }
             }
         }
-
         if (draft.templateId == NewsTemplateId.STINGER_WIPE) {
             ToggleRow(
                 label = stringResource(R.string.news_toggle_wipe_rtl),
@@ -842,7 +916,6 @@ private fun ContentTabSection(
                 onCheckedChange = { onDraftChange(draft.copy(content = draft.content.copy(wipeRightToLeft = it))) },
             )
         }
-
         if (draft.templateId == NewsTemplateId.CALLOUT_ANNOTATOR) {
             Text(text = stringResource(R.string.news_callout_mode), style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small)) {
@@ -859,7 +932,6 @@ private fun ContentTabSection(
                 }
             }
         }
-
         if (draft.templateId == NewsTemplateId.SOURCE_ARCHIVE_HUD) {
             OutlinedTextField(
                 value = draft.content.yearTag,
@@ -885,7 +957,7 @@ private fun StyleTabSection(
     Column(verticalArrangement = Arrangement.spacedBy(MediaProSpacing.Small)) {
         Text(text = stringResource(R.string.news_section_theme), style = MaterialTheme.typography.labelMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small)) {
-            items(items = NewsThemeVariant.values().toList(), key = { it.name }) { variant ->
+            items(items = NewsThemeVariant.entries.toList(), key = { it.name }) { variant ->
                 FilterChip(
                     selected = draft.theme == variant && !draft.style.useCustomColors,
                     onClick = {
@@ -900,7 +972,6 @@ private fun StyleTabSection(
                 )
             }
         }
-
         ColorSwatchRow(
             title = stringResource(R.string.news_color_primary),
             selectedArgb = draft.style.primaryColorArgb,
@@ -929,7 +1000,6 @@ private fun StyleTabSection(
                 onDraftChange(draft.copy(style = draft.style.copy(highlightColorArgb = argb, useCustomColors = true)))
             },
         )
-
         SliderRow(
             label = stringResource(R.string.news_slider_font_scale, (draft.style.fontScale * 100f).roundToInt()),
             value = draft.style.fontScale,
@@ -991,14 +1061,12 @@ private fun MotionAudioTabSection(
                 )
             }
         }
-
         SliderRow(
             label = stringResource(R.string.news_slider_anim_speed, draft.motion.animationSpeed),
             value = draft.motion.animationSpeed,
             range = 0.5f..2.2f,
             onValueChange = { onDraftChange(draft.copy(motion = draft.motion.copy(animationSpeed = it))) },
         )
-
         if (draft.templateId == NewsTemplateId.DATA_TICKER_DESK || draft.templateId == NewsTemplateId.BREAKING_DESK_16_9) {
             SliderRow(
                 label = stringResource(R.string.news_slider_ticker_speed, draft.motion.tickerSpeedPxPerSec.roundToInt()),
@@ -1007,7 +1075,6 @@ private fun MotionAudioTabSection(
                 onValueChange = { onDraftChange(draft.copy(motion = draft.motion.copy(tickerSpeedPxPerSec = it))) },
             )
         }
-
         if (draft.templateId == NewsTemplateId.EDITORIAL_QUOTE_CARD) {
             SliderRow(
                 label = stringResource(R.string.news_slider_stagger, draft.motion.lineStaggerMs.toInt()),
@@ -1016,7 +1083,6 @@ private fun MotionAudioTabSection(
                 onValueChange = { onDraftChange(draft.copy(motion = draft.motion.copy(lineStaggerMs = it.toLong()))) },
             )
         }
-
         val startSecText = stringResource(R.string.news_time_seconds, timelinePositionMs.coerceAtLeast(0L) / 1_000f)
         Text(
             text = stringResource(R.string.news_timing_start, startSecText),
@@ -1039,7 +1105,6 @@ private fun MotionAudioTabSection(
                 onDraftChange(draft.copy(durationMs = snapped.coerceIn(durRange.start.toLong(), durRange.endInclusive.toLong())))
             },
         )
-
         if (draft.templateId in setOf(
                 NewsTemplateId.LIVE_BUG_CLOCK,
                 NewsTemplateId.OTS_TOPIC_CARD,
@@ -1067,7 +1132,6 @@ private fun MotionAudioTabSection(
                 }
             }
         }
-
         if (draft.templateId == NewsTemplateId.CALLOUT_ANNOTATOR) {
             SliderRow(
                 label = stringResource(R.string.news_slider_anchor_x, (draft.motion.anchorX * 100f).roundToInt()),
@@ -1090,13 +1154,11 @@ private fun MotionAudioTabSection(
                 onValueChange = { onDraftChange(draft.copy(motion = draft.motion.copy(scale = it))) },
             )
         }
-
         ToggleRow(
             label = stringResource(R.string.news_toggle_safe_zone),
             checked = draft.motion.safeZoneLock,
             onCheckedChange = { onDraftChange(draft.copy(motion = draft.motion.copy(safeZoneLock = it))) },
         )
-
         Text(text = stringResource(R.string.news_sfx_label), style = MaterialTheme.typography.labelMedium)
         val cues = listOf(
             NewsSfxCue.NONE to R.string.news_sfx_none,
@@ -1135,7 +1197,6 @@ private fun ColorSwatchRow(
         mutableStateOf(String.format(Locale.US, "#%06X", selectedArgb.toInt() and 0xFFFFFF))
     }
     var hexError by remember(selectedArgb) { mutableStateOf(false) }
-
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(text = title, style = MaterialTheme.typography.labelMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

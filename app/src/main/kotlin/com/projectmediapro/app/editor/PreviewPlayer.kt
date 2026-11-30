@@ -29,20 +29,26 @@ import androidx.media3.ui.PlayerView
 import com.projectmediapro.app.R
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.AudioEnhanceConfig
-import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ProjectTimeline
+import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val POSITION_POLL_INTERVAL_MS = 25L
+private const val AUDIO_DRIFT_RESYNC_THRESHOLD_MS = 120L
 
 /**
  * One resolved clip for preview playback. A [trimEndMs] of 0 means play the whole file.
+ * A blank [path] represents a missing or unhealthy media slot whose [durationMs] is still
+ * preserved for 1:1 timeline index and playhead alignment.
  */
 data class PreviewClip(
     val path: String,
@@ -72,7 +78,7 @@ data class PreviewSeekRequest(
 /**
  * Plays the project's resolved video clips in sequence using [ExoPlayer], applying per-clip
  * playback speed, volume/mute, and live TextureView rotation/flip while synchronizing an optional
- * companion audio-track [ExoPlayer] for play/pause, seek, speed, and volume.
+ * companion audio-track [ExoPlayer] for play/pause, seek, speed, drift correction, and volume.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -110,24 +116,63 @@ fun PreviewPlayer(
             }
     }
 
-    val activeVideoClips = remember(previewClips) {
-        previewClips.filter { File(it.path).isFile }
+    var pathAvailability by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    LaunchedEffect(previewClips, audioClips) {
+        val uniquePaths = buildSet {
+            for (clip in previewClips) {
+                if (clip.path.isNotBlank()) add(clip.path)
+            }
+            for (clip in audioClips) {
+                if (clip.path.isNotBlank()) add(clip.path)
+            }
+        }
+        val resolved = withContext(Dispatchers.IO) {
+            uniquePaths.associateWith { path -> File(path).isFile }
+        }
+        pathAvailability = resolved
     }
-    val activeClipDurations = remember(activeVideoClips) {
-        activeVideoClips.map { it.durationMs.coerceAtLeast(0L) }
+
+    val videoTimelineDurations = remember(previewClips) {
+        previewClips.map { it.durationMs.coerceAtLeast(0L) }
     }
-    val activeAudioClips = remember(audioClips) {
-        audioClips.filter { File(it.path).isFile }
+    val playableVideoIndices = remember(previewClips, pathAvailability) {
+        previewClips.indices.filter { idx ->
+            val path = previewClips[idx].path
+            path.isNotBlank() && pathAvailability[path] == true
+        }
     }
-    val activeAudioDurations = remember(activeAudioClips) {
-        activeAudioClips.map { it.durationMs.coerceAtLeast(0L) }
+    val videoPlayerIndexByProjectIndex = remember(playableVideoIndices) {
+        buildMap(playableVideoIndices.size) {
+            playableVideoIndices.forEachIndexed { playerIdx, projectIdx ->
+                put(projectIdx, playerIdx)
+            }
+        }
     }
+
+    val audioTimelineDurations = remember(audioClips) {
+        audioClips.map { it.durationMs.coerceAtLeast(0L) }
+    }
+    val playableAudioIndices = remember(audioClips, pathAvailability) {
+        audioClips.indices.filter { idx ->
+            val path = audioClips[idx].path
+            path.isNotBlank() && pathAvailability[path] == true
+        }
+    }
+    val audioPlayerIndexByProjectIndex = remember(playableAudioIndices) {
+        buildMap(playableAudioIndices.size) {
+            playableAudioIndices.forEachIndexed { playerIdx, projectIdx ->
+                put(projectIdx, playerIdx)
+            }
+        }
+    }
+
     var isPlaying by remember { mutableStateOf(false) }
     LaunchedEffect(isPlaying) { latestOnIsPlayingChanged(isPlaying) }
-    var currentVideoIndex by remember(activeVideoClips) { mutableIntStateOf(0) }
+    var currentVideoProjectIndex by remember(previewClips) { mutableIntStateOf(0) }
 
-    fun applyActiveVideoParams(index: Int) {
-        val clip = activeVideoClips.getOrNull(index) ?: return
+    fun applyActiveVideoParams(playerIndex: Int) {
+        val projectIndex = playableVideoIndices.getOrNull(playerIndex) ?: return
+        val clip = previewClips.getOrNull(projectIndex) ?: return
         val targetVolume = if (clip.isStillImage || clip.muted) 0f else ProjectTimeline.sanitizeVolume(clip.volume)
         if (player.volume != targetVolume) {
             player.volume = targetVolume
@@ -165,8 +210,9 @@ fun PreviewPlayer(
     }
 
     fun currentTimelinePositionMs(): Long {
-        val index = player.currentMediaItemIndex
-        val activeClip = activeVideoClips.getOrNull(index)
+        val playerIndex = player.currentMediaItemIndex
+        val projectIndex = playableVideoIndices.getOrNull(playerIndex) ?: return 0L
+        val activeClip = previewClips.getOrNull(projectIndex)
         val mediaPosMs = player.currentPosition.coerceAtLeast(0L)
         val positionInTimelineMs = if (activeClip != null && activeClip.sourceSpanMs > 0L && activeClip.speedRamp != SpeedRampPreset.NONE) {
             SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
@@ -181,14 +227,38 @@ fun PreviewPlayer(
             (mediaPosMs / activeSpeed).roundToLong()
         }
         return TimelineClock.playerToTimelineMs(
-            clipDurationsMs = activeClipDurations,
-            mediaItemIndex = index,
+            clipDurationsMs = videoTimelineDurations,
+            mediaItemIndex = projectIndex,
             positionInItemMs = positionInTimelineMs,
         )
     }
 
-    fun applyActiveAudioParams(index: Int, timelineMs: Long): Float {
-        val clip = activeAudioClips.getOrNull(index)
+    fun currentAudioTimelinePositionMs(): Long? {
+        val audioPlayerIndex = audioPlayer.currentMediaItemIndex
+        val audioProjectIndex = playableAudioIndices.getOrNull(audioPlayerIndex) ?: return null
+        val activeClip = audioClips.getOrNull(audioProjectIndex)
+        val mediaPosMs = audioPlayer.currentPosition.coerceAtLeast(0L)
+        val positionInTimelineMs = if (activeClip != null && activeClip.sourceSpanMs > 0L && activeClip.speedRamp != SpeedRampPreset.NONE) {
+            SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                sourceOffsetMs = mediaPosMs,
+                sourceSpanMs = activeClip.sourceSpanMs,
+                baseSpeed = activeClip.playbackSpeed,
+                preset = activeClip.speedRamp,
+            )
+        } else {
+            val activeSpeed = activeClip?.let { ProjectTimeline.sanitizeSpeed(it.playbackSpeed) }
+                ?: Clip.DEFAULT_PLAYBACK_SPEED
+            (mediaPosMs / activeSpeed).roundToLong()
+        }
+        return TimelineClock.playerToTimelineMs(
+            clipDurationsMs = audioTimelineDurations,
+            mediaItemIndex = audioProjectIndex,
+            positionInItemMs = positionInTimelineMs,
+        )
+    }
+
+    fun applyActiveAudioParams(audioProjectIndex: Int, timelineMs: Long): Float {
+        val clip = audioClips.getOrNull(audioProjectIndex)
         val baseVol = clip?.let { if (it.muted) 0f else ProjectTimeline.sanitizeVolume(it.volume) } ?: 1f
         val duckMult = if (clip?.audioEnhance?.autoDuckMusicEnabled == true && speechWindowsMs.isNotEmpty()) {
             AudioDuckingEnvelope.gainAt(timelineMs, speechWindowsMs).toFloat()
@@ -205,7 +275,7 @@ fun PreviewPlayer(
         } else {
             clip?.let { ProjectTimeline.sanitizeSpeed(it.playbackSpeed) } ?: Clip.DEFAULT_PLAYBACK_SPEED
         }
-        val audioClipPosMs = TimelineClock.timelineToPlayerPosition(activeAudioDurations, timelineMs)?.second
+        val audioClipPosMs = TimelineClock.timelineToPlayerPosition(audioTimelineDurations, timelineMs)?.second
             ?: audioPlayer.currentPosition.coerceAtLeast(0L)
         trackAudioProcessor.updatePositionMs(audioClipPosMs)
         if (effectiveVol <= 0f) {
@@ -226,18 +296,20 @@ fun PreviewPlayer(
     }
 
     fun syncAudioToTimeline(timelineMs: Long, shouldPlay: Boolean) {
-        if (activeAudioDurations.isEmpty() || audioPlayer.mediaItemCount == 0) {
+        if (audioTimelineDurations.isEmpty() || audioPlayer.mediaItemCount == 0) {
             audioPlayer.playWhenReady = false
             return
         }
-        val totalAudioMs = activeAudioDurations.sum()
+        val totalAudioMs = audioTimelineDurations.sum()
         if (timelineMs >= totalAudioMs) {
             audioPlayer.playWhenReady = false
             return
         }
-        val mapped = TimelineClock.timelineToPlayerPosition(activeAudioDurations, timelineMs)
-        if (mapped != null && mapped.first in 0 until audioPlayer.mediaItemCount) {
-            val audioClip = activeAudioClips.getOrNull(mapped.first)
+        val mapped = TimelineClock.timelineToPlayerPosition(audioTimelineDurations, timelineMs)
+        val audioProjectIndex = mapped?.first
+        val audioPlayerIndex = audioProjectIndex?.let { audioPlayerIndexByProjectIndex[it] }
+        if (mapped != null && audioPlayerIndex != null && audioPlayerIndex in 0 until audioPlayer.mediaItemCount) {
+            val audioClip = audioClips.getOrNull(audioProjectIndex)
             val sourceSeekMs = if (audioClip != null && audioClip.sourceSpanMs > 0L && audioClip.speedRamp != SpeedRampPreset.NONE) {
                 SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
                     timelineOffsetMs = mapped.second,
@@ -250,41 +322,83 @@ fun PreviewPlayer(
                     ?: Clip.DEFAULT_PLAYBACK_SPEED
                 (mapped.second * clipSpeed).roundToLong().coerceAtLeast(0L)
             }
-            audioPlayer.seekTo(mapped.first, sourceSeekMs)
-            applyActiveAudioParams(mapped.first, timelineMs)
+            audioPlayer.seekTo(audioPlayerIndex, sourceSeekMs)
+            applyActiveAudioParams(audioProjectIndex, timelineMs)
             audioPlayer.playWhenReady = shouldPlay
         } else {
             audioPlayer.playWhenReady = false
         }
     }
 
-    fun reportPosition(syncAudioSeek: Boolean = false) {
-        val index = player.currentMediaItemIndex
-        if (index in activeVideoClips.indices && currentVideoIndex != index) {
-            currentVideoIndex = index
+    fun correctAudioDrift(timelineMs: Long) {
+        if (audioTimelineDurations.isEmpty() || audioPlayer.mediaItemCount == 0) {
+            return
         }
-        applyActiveVideoParams(index)
+        val totalAudioMs = audioTimelineDurations.sum()
+        if (timelineMs >= totalAudioMs) {
+            if (audioPlayer.playWhenReady) {
+                audioPlayer.playWhenReady = false
+            }
+            return
+        }
+        val expectedProjectIndex = TimelineClock.timelineToPlayerPosition(audioTimelineDurations, timelineMs)?.first
+        val expectedPlayerIndex = expectedProjectIndex?.let { audioPlayerIndexByProjectIndex[it] }
+        if (expectedProjectIndex == null || expectedPlayerIndex == null || expectedPlayerIndex !in 0 until audioPlayer.mediaItemCount) {
+            if (audioPlayer.playWhenReady) {
+                audioPlayer.playWhenReady = false
+            }
+            return
+        }
+        if (player.isPlaying) {
+            if (!audioPlayer.playWhenReady) {
+                syncAudioToTimeline(timelineMs, shouldPlay = true)
+                return
+            }
+            val actualAudioTimelineMs = currentAudioTimelinePositionMs()
+            if (actualAudioTimelineMs == null || abs(actualAudioTimelineMs - timelineMs) > AUDIO_DRIFT_RESYNC_THRESHOLD_MS) {
+                syncAudioToTimeline(timelineMs, shouldPlay = true)
+                return
+            }
+        }
+        val currentAudioProjectIndex = playableAudioIndices.getOrNull(audioPlayer.currentMediaItemIndex)
+            ?: expectedProjectIndex
+        applyActiveAudioParams(currentAudioProjectIndex, timelineMs)
+    }
+
+    fun reportPosition(syncAudioSeek: Boolean = false) {
+        val playerIndex = player.currentMediaItemIndex
+        val projectIndex = playableVideoIndices.getOrNull(playerIndex)
+        if (projectIndex != null && currentVideoProjectIndex != projectIndex) {
+            currentVideoProjectIndex = projectIndex
+        }
+        applyActiveVideoParams(playerIndex)
         val timelineMs = currentTimelinePositionMs()
         latestOnPosition(timelineMs)
         if (syncAudioSeek) {
             syncAudioToTimeline(timelineMs, player.isPlaying)
-        } else if (activeAudioClips.isNotEmpty() && audioPlayer.mediaItemCount > 0) {
-            applyActiveAudioParams(audioPlayer.currentMediaItemIndex, timelineMs)
+        } else {
+            correctAudioDrift(timelineMs)
         }
     }
 
-    val videoStructureKey = remember(activeVideoClips) {
-        activeVideoClips.map { listOf(it.path, it.isStillImage, it.durationMs, it.trimStartMs, it.trimEndMs) }
+    val videoStructureKey = remember(previewClips, playableVideoIndices) {
+        playableVideoIndices.map { idx ->
+            val clip = previewClips[idx]
+            listOf(idx, clip.path, clip.isStillImage, clip.durationMs, clip.trimStartMs, clip.trimEndMs)
+        }
     }
-    val audioStructureKey = remember(activeAudioClips) {
-        activeAudioClips.map { listOf(it.path, it.durationMs, it.trimStartMs, it.trimEndMs) }
+    val audioStructureKey = remember(audioClips, playableAudioIndices) {
+        playableAudioIndices.map { idx ->
+            val clip = audioClips[idx]
+            listOf(idx, clip.path, clip.durationMs, clip.trimStartMs, clip.trimEndMs)
+        }
     }
 
     LaunchedEffect(videoStructureKey) {
-        val mediaItems = buildPreviewMediaItems(activeVideoClips)
+        val mediaItems = buildPreviewMediaItems(previewClips, playableVideoIndices)
         player.playWhenReady = false
         audioPlayer.playWhenReady = false
-        currentVideoIndex = 0
+        currentVideoProjectIndex = playableVideoIndices.firstOrNull() ?: 0
         if (mediaItems.isEmpty()) {
             videoAudioProcessor.update(Clip.DEFAULT_AUDIO_BOOST, null)
             player.clearMediaItems()
@@ -298,7 +412,7 @@ fun PreviewPlayer(
     }
 
     LaunchedEffect(audioStructureKey) {
-        val mediaItems = buildPreviewMediaItems(activeAudioClips)
+        val mediaItems = buildPreviewMediaItems(audioClips, playableAudioIndices)
         audioPlayer.playWhenReady = false
         if (mediaItems.isEmpty()) {
             trackAudioProcessor.update(Clip.DEFAULT_AUDIO_BOOST, null)
@@ -311,12 +425,12 @@ fun PreviewPlayer(
     }
 
     // Apply live volume, boost, EQ, and speed changes in place without tearing down ExoPlayer or resetting to 0:00.
-    LaunchedEffect(activeVideoClips, activeAudioClips) {
-        if (activeVideoClips.isNotEmpty()) {
-            val idx = player.currentMediaItemIndex.coerceIn(0, activeVideoClips.lastIndex)
+    LaunchedEffect(previewClips, audioClips, playableVideoIndices, playableAudioIndices) {
+        if (playableVideoIndices.isNotEmpty()) {
+            val idx = player.currentMediaItemIndex.coerceIn(0, playableVideoIndices.lastIndex)
             applyActiveVideoParams(idx)
         }
-        if (activeAudioClips.isNotEmpty()) {
+        if (playableAudioIndices.isNotEmpty()) {
             reportPosition(syncAudioSeek = false)
         }
     }
@@ -337,13 +451,16 @@ fun PreviewPlayer(
     LaunchedEffect(seekRequest?.requestId) {
         val request = seekRequest ?: return@LaunchedEffect
         val mapped = TimelineClock.timelineToPlayerPosition(
-            clipDurationsMs = activeClipDurations,
+            clipDurationsMs = videoTimelineDurations,
             timelinePositionMs = request.timelinePositionMs,
         ) ?: return@LaunchedEffect
-        if (mapped.first in 0 until player.mediaItemCount) {
-            currentVideoIndex = mapped.first
-            applyActiveVideoParams(mapped.first)
-            val videoClip = activeVideoClips.getOrNull(mapped.first)
+        val projectIndex = mapped.first
+        val playerIndex = videoPlayerIndexByProjectIndex[projectIndex]
+        val clampedMs = request.timelinePositionMs.coerceAtLeast(0L)
+        currentVideoProjectIndex = projectIndex
+        if (playerIndex != null && playerIndex in 0 until player.mediaItemCount) {
+            applyActiveVideoParams(playerIndex)
+            val videoClip = previewClips.getOrNull(projectIndex)
             val sourcePosMs = if (videoClip != null && videoClip.sourceSpanMs > 0L && videoClip.speedRamp != SpeedRampPreset.NONE) {
                 SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
                     timelineOffsetMs = mapped.second,
@@ -365,14 +482,19 @@ fun PreviewPlayer(
             } else {
                 player.setSeekParameters(SeekParameters.EXACT)
             }
-            player.seekTo(mapped.first, sourcePosMs)
-            val clampedMs = request.timelinePositionMs.coerceAtLeast(0L)
+            player.seekTo(playerIndex, sourcePosMs)
             latestOnPosition(clampedMs)
             syncAudioToTimeline(clampedMs, shouldPlay = !request.isScrubbing && player.isPlaying)
+        } else {
+            if (player.isPlaying) {
+                player.pause()
+            }
+            latestOnPosition(clampedMs)
+            syncAudioToTimeline(clampedMs, shouldPlay = false)
         }
     }
 
-    DisposableEffect(player, audioPlayer, activeVideoClips, activeAudioClips) {
+    DisposableEffect(player, audioPlayer, previewClips, audioClips, playableVideoIndices, playableAudioIndices) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -411,7 +533,7 @@ fun PreviewPlayer(
         }
     }
 
-    LaunchedEffect(player, isPlaying, activeVideoClips) {
+    LaunchedEffect(player, isPlaying, previewClips, playableVideoIndices) {
         if (!isPlaying) return@LaunchedEffect
         while (true) {
             reportPosition()
@@ -439,7 +561,7 @@ fun PreviewPlayer(
         }
     }
 
-    val activeClip = activeVideoClips.getOrNull(currentVideoIndex)
+    val activeClip = previewClips.getOrNull(currentVideoProjectIndex)
     val activeRotation = activeClip?.rotationDegrees ?: 0
     val activeFlipH = activeClip?.flipHorizontal == true
     val activeFlipV = activeClip?.flipVertical == true
@@ -479,11 +601,14 @@ fun PreviewPlayer(
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun buildPreviewMediaItems(clips: List<PreviewClip>): List<MediaItem> =
-    clips.mapNotNull { clip ->
-        val file = File(clip.path)
-        if (!file.isFile) return@mapNotNull null
-        val uri = Uri.fromFile(file)
+private fun buildPreviewMediaItems(
+    clips: List<PreviewClip>,
+    playableIndices: List<Int>,
+): List<MediaItem> =
+    playableIndices.mapNotNull { index ->
+        val clip = clips.getOrNull(index) ?: return@mapNotNull null
+        if (clip.path.isBlank()) return@mapNotNull null
+        val uri = Uri.fromFile(File(clip.path))
         if (clip.isStillImage) {
             MediaItem.Builder()
                 .setUri(uri)

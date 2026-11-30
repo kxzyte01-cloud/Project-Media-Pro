@@ -3,9 +3,9 @@ package com.projectmediapro.app.editor
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.CanvasAspect
+import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
-import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
@@ -17,10 +17,10 @@ import com.projectmediapro.core.model.OverlayKeyframe
 import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.RemixPreset
-import com.projectmediapro.core.model.Template
 import com.projectmediapro.core.model.SilenceDetectionConfig
 import com.projectmediapro.core.model.SilenceSegment
 import com.projectmediapro.core.model.SpeedRampPreset
+import com.projectmediapro.core.model.Template
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.feature.captions.CaptionDocument
@@ -109,6 +109,7 @@ sealed interface EditorUiState {
     data object Loading : EditorUiState
     data object NotFound : EditorUiState
     data object Error : EditorUiState
+
     data class Loaded(
         val project: Project,
         val previewClips: List<PreviewClip> = emptyList(),
@@ -141,12 +142,30 @@ sealed interface EditorUiState {
     ) : EditorUiState {
         val isImporting: Boolean
             get() = importingTrack != null
+
         val isImportingAudio: Boolean
             get() = importingTrack == TrackType.AUDIO
+
         val isImportingOverlay: Boolean
             get() = importingTrack == TrackType.OVERLAY
+
+        /**
+         * Long-running media analysis that reads a snapshot of the project's clip lists and is
+         * about to write a derived document (captions) or a derived marker set (beats).
+         */
+        val isBackgroundProcessing: Boolean
+            get() = isTranscribingCaptions || isDetectingBeats
+
+        /**
+         * True while any operation owns the project or its derived documents. Includes
+         * [isBackgroundProcessing]: transcription and beat detection must block export and
+         * destructive edits for the same reason an import does.
+         */
         val isBusy: Boolean
-            get() = importingTrack != null || export is ExportUiState.Running || isSavingTemplate
+            get() = importingTrack != null ||
+                export is ExportUiState.Running ||
+                isSavingTemplate ||
+                isBackgroundProcessing
     }
 }
 

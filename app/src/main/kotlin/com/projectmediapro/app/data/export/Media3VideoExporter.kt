@@ -8,10 +8,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.audio.SpeedChangingAudioProcessor
 import androidx.media3.common.util.Size
@@ -47,9 +49,11 @@ import com.projectmediapro.core.model.ResolvedOverlayTransform
 import com.projectmediapro.feature.captions.CaptionOverlayEffectFactory
 import com.projectmediapro.feature.news.NewsOverlayEffectFactory
 import java.io.File
+import java.nio.ByteBuffer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -57,9 +61,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * [VideoExporter] built on Media3 Transformer: H.264 video and AAC audio, mixing the video track's
- * audio with an optional second [EditedMediaItemSequence] for music clips, per-clip transforms,
- * speed changes, volume/mute, GPU filters, color adjustments, and fades via [VideoEffectFactory],
- * plus a single composition-level [OverlayEffect] for timed picture and styled text/lyric overlays.
+ * audio with an optional second [EditedMediaItemSequence] for music clips and one additional
+ * audio-only sequence per unmuted video PiP overlay, per-clip transforms, speed changes,
+ * volume/mute, GPU filters, color adjustments, and fades via [VideoEffectFactory], plus a single
+ * composition-level [OverlayEffect] for timed picture and styled text/lyric overlays.
  * Transformer must be created, started and queried on the main thread.
  * Media3 1.4.1 [Presentation.LAYOUT_SCALE_TO_FIT] renders letterbox/pillarbox bars in black.
  */
@@ -189,7 +194,6 @@ class Media3VideoExporter(
                 ExportFrameRate.FPS_60 -> listOf(FrameDropEffect.createDefaultFrameDropEffect(60f))
             }
         }
-
         val editedVideoItems = plan.clips.map { clip ->
             val cropEffects = VideoEffectFactory.buildCropEffects(clip.crop)
             val transformEffects = VideoEffectFactory.buildTransformEffects(
@@ -239,7 +243,6 @@ class Media3VideoExporter(
                     .build()
             }
         }
-
         val sequences = mutableListOf(EditedMediaItemSequence(editedVideoItems))
         if (plan.audioClips.isNotEmpty()) {
             val editedAudioItems = plan.audioClips.map { audioClip ->
@@ -272,7 +275,11 @@ class Media3VideoExporter(
             }
             sequences.add(EditedMediaItemSequence(editedAudioItems))
         }
-
+        if (!useTransmuxFastPath) {
+            plan.overlays.forEach { overlay ->
+                buildPipAudioSequence(overlay)?.let { sequences.add(it) }
+            }
+        }
         val builder = Composition.Builder(sequences)
             .experimentalSetForceAudioTrack(true)
         val compositionVideoEffects = buildList<Effect> {
@@ -307,6 +314,50 @@ class Media3VideoExporter(
             builder.setEffects(Effects(emptyList(), compositionVideoEffects))
         }
         return builder.build()
+    }
+
+    /**
+     * Builds one audio-only sequence carrying an unmuted video PiP overlay's soundtrack, delayed to
+     * the overlay's timeline start via chunked streaming silence.
+     */
+    private fun buildPipAudioSequence(overlay: ExportOverlay): EditedMediaItemSequence? {
+        if (!overlay.isVideo || overlay.muted) return null
+        val volume = ProjectTimeline.sanitizeVolume(overlay.volume)
+        if (volume <= 0f) return null
+        val windowMs = overlay.endTimeMs - overlay.startTimeMs
+        if (windowMs <= 0L) return null
+        val leadMs = overlay.startTimeMs.coerceAtLeast(0L)
+        val spanMs = pipTrimSpanMs(overlay)
+        val speed = pipPlaybackSpeed(overlay)
+        val sourceUsedMs = if (spanMs > 0L) {
+            (windowMs.toDouble() * speed.toDouble())
+                .roundToLong()
+                .coerceIn(1L, spanMs)
+        } else {
+            0L
+        }
+        val mediaItem = buildClippedMediaItem(
+            path = overlay.path,
+            trimStartMs = if (sourceUsedMs > 0L) overlay.trimStartMs else 0L,
+            trimEndMs = if (sourceUsedMs > 0L) overlay.trimStartMs + sourceUsedMs else 0L,
+        )
+        val audioProcessors = buildList<AudioProcessor> {
+            addAll(
+                buildAudioProcessors(
+                    volume = volume,
+                    clipDurationMs = windowMs,
+                    playbackSpeed = speed,
+                ),
+            )
+            if (leadMs > 0L) {
+                add(SilenceLeadAudioProcessor(leadMs))
+            }
+        }
+        val item = EditedMediaItem.Builder(mediaItem)
+            .setRemoveVideo(true)
+            .setEffects(Effects(audioProcessors, emptyList()))
+            .build()
+        return EditedMediaItemSequence(listOf(item))
     }
 
     private fun buildClippedMediaItem(
@@ -354,8 +405,6 @@ class Media3VideoExporter(
         val hasFades = fadeInMs > 0L || fadeOutMs > 0L
         val hasEnhance = audioEnhance != null && !audioEnhance.isIdentity
         if (kotlin.math.abs(effectiveGain - 1.0f) >= 0.001f || hasFades || hasEnhance) {
-            // SoftClipAudioProcessor handles arbitrary channel counts (mono, stereo, 5.1/7.1)
-            // cleanly without throwing UnhandledAudioFormatException on surround tracks.
             add(
                 SoftClipAudioProcessor(
                     gain = effectiveGain,
@@ -381,10 +430,8 @@ class Media3VideoExporter(
         suspendCancellableCoroutine<Unit> { continuation ->
             mainHandler.post {
                 if (!continuation.isActive) return@post
-
                 val holder = ProgressHolder()
                 var transformer: Transformer? = null
-
                 val poller = object : Runnable {
                     override fun run() {
                         val active = transformer ?: return
@@ -395,7 +442,6 @@ class Media3VideoExporter(
                         mainHandler.postDelayed(this, POLL_INTERVAL_MS)
                     }
                 }
-
                 val listener = object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         mainHandler.removeCallbacks(poller)
@@ -419,7 +465,6 @@ class Media3VideoExporter(
                         }
                     }
                 }
-
                 continuation.invokeOnCancellation {
                     mainHandler.post {
                         mainHandler.removeCallbacks(poller)
@@ -427,7 +472,6 @@ class Media3VideoExporter(
                         outputFile.delete()
                     }
                 }
-
                 try {
                     val transformerBuilder = Transformer.Builder(context)
                         .setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -500,11 +544,115 @@ class Media3VideoExporter(
     }
 }
 
+private const val BYTES_PER_PCM16_SAMPLE: Int = 2
+
+private fun pipTrimSpanMs(overlay: ExportOverlay): Long {
+    val fromBounds = overlay.trimEndMs - overlay.trimStartMs
+    return if (fromBounds > 0L) fromBounds else overlay.sourceSpanMs.coerceAtLeast(0L)
+}
+
+private fun pipWindowDurationMs(overlay: ExportOverlay): Long =
+    overlay.animationDurationMs
+        .coerceAtLeast(overlay.endTimeMs - overlay.startTimeMs)
+        .coerceAtLeast(1L)
+
+private fun pipPlaybackSpeed(overlay: ExportOverlay): Float {
+    val spanMs = pipTrimSpanMs(overlay)
+    if (spanMs <= 0L) return Clip.DEFAULT_PLAYBACK_SPEED
+    val windowMs = pipWindowDurationMs(overlay)
+    return (spanMs.toDouble() / windowMs.toDouble())
+        .toFloat()
+        .coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
+}
+
+/**
+ * Emits [leadMs] of PCM-16 silence ahead of the first real input buffer in bounded streaming chunks
+ * (~16 KB max per chunk), avoiding large single-shot direct ByteBuffer allocations while supporting
+ * arbitrary timeline offsets.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class SilenceLeadAudioProcessor(
+    private val leadMs: Long,
+) : BaseAudioProcessor() {
+
+    private var leadFramesTotal: Long = 0L
+    private var leadFramesRemaining: Long = 0L
+    private var isFormatSupported: Boolean = false
+    private val zeroScratch = ByteArray(ZERO_CHUNK_BYTES)
+
+    override fun onConfigure(
+        inputAudioFormat: AudioProcessor.AudioFormat,
+    ): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
+            inputAudioFormat.sampleRate <= 0 ||
+            inputAudioFormat.channelCount <= 0
+        ) {
+            isFormatSupported = false
+            leadFramesTotal = 0L
+            leadFramesRemaining = 0L
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        isFormatSupported = true
+        leadFramesTotal = (leadMs.coerceAtLeast(0L) * inputAudioFormat.sampleRate.toLong()) / 1_000L
+        leadFramesRemaining = leadFramesTotal
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining <= 0) return
+        if (!isFormatSupported) {
+            val passThrough = replaceOutputBuffer(remaining)
+            passThrough.put(inputBuffer)
+            passThrough.flip()
+            return
+        }
+        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val bytesPerFrame = channels * BYTES_PER_PCM16_SAMPLE
+        if (leadFramesRemaining > 0L) {
+            val chunkFrames = minOf(leadFramesRemaining, MAX_SILENCE_CHUNK_FRAMES)
+            val chunkBytes = (chunkFrames * bytesPerFrame.toLong()).toInt()
+            val outBuffer = replaceOutputBuffer(chunkBytes)
+            var silenceLeft = chunkBytes
+            while (silenceLeft > 0) {
+                val writeNow = minOf(silenceLeft, zeroScratch.size)
+                outBuffer.put(zeroScratch, 0, writeNow)
+                silenceLeft -= writeNow
+            }
+            leadFramesRemaining -= chunkFrames
+            outBuffer.flip()
+            return
+        }
+        val consumableBytes = (remaining / bytesPerFrame) * bytesPerFrame
+        val outBuffer = replaceOutputBuffer(consumableBytes)
+        if (consumableBytes > 0) {
+            val savedLimit = inputBuffer.limit()
+            inputBuffer.limit(inputBuffer.position() + consumableBytes)
+            outBuffer.put(inputBuffer)
+            inputBuffer.limit(savedLimit)
+        }
+        inputBuffer.position(inputBuffer.limit())
+        outBuffer.flip()
+    }
+
+    override fun onFlush() {
+        leadFramesRemaining = leadFramesTotal
+    }
+
+    override fun onReset() {
+        leadFramesTotal = 0L
+        leadFramesRemaining = 0L
+        isFormatSupported = false
+    }
+
+    private companion object {
+        const val ZERO_CHUNK_BYTES = 8_192
+        const val MAX_SILENCE_CHUNK_FRAMES = 4_096L
+    }
+}
+
 /**
  * Shared timed [BitmapOverlay] lifecycle for Media3 1.4.1.
- * Builds a single output-resolution bitmap inside [configure], hides outside
- * `[startTimeUs, endTimeUs)` via alpha 0, and recycles deterministically in [configure] & [release].
- * Media3 OverlaySettings.setRotationDegrees is counter-clockwise, so clockwise model degrees are negated.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private abstract class TimedCanvasBitmapOverlay(
@@ -524,7 +672,6 @@ private abstract class TimedCanvasBitmapOverlay(
         .coerceAtLeast(1L) * 1_000L
     private val sanitizedKeyframes: List<OverlayKeyframe> =
         KeyframeInterpolator.sanitizeList(keyframes, baseCenterX, baseCenterY)
-
     private val staticVisibleSettings: OverlaySettings = buildOverlaySettings(
         KeyframeInterpolator.evaluateSanitized(
             baseCenterX = baseCenterX,
@@ -533,11 +680,9 @@ private abstract class TimedCanvasBitmapOverlay(
             progress = 0f,
         ),
     )
-
     private val hiddenSettings: OverlaySettings = OverlaySettings.Builder()
         .setAlphaScale(0f)
         .build()
-
     private var cachedBitmap: Bitmap? = null
 
     protected abstract fun buildBitmap(videoSize: Size): Bitmap?
@@ -643,7 +788,6 @@ private fun decodeScaledOverlayBitmap(path: String, targetWidthPx: Int): Bitmap?
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
     var sampleSize = 1
     while (bounds.outWidth / (sampleSize * 2) >= targetWidthPx) {
         sampleSize *= 2
@@ -665,14 +809,16 @@ private fun decodeScaledOverlayBitmap(path: String, targetWidthPx: Int): Bitmap?
     return scaled
 }
 
-
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private class TimedVideoOverlay(
     private val overlay: ExportOverlay,
 ) : BitmapOverlay() {
+
     private val startTimeUs = overlay.startTimeMs * 1_000L
     private val endTimeUs = overlay.endTimeMs * 1_000L
     private val animationDurationMs = overlay.animationDurationMs.coerceAtLeast(1L)
+    private val trimSpanMs = pipTrimSpanMs(overlay)
+    private val playbackSpeed = pipPlaybackSpeed(overlay)
     private val hiddenSettings = OverlaySettings.Builder().setAlphaScale(0f).build()
     private var retriever: MediaMetadataRetriever? = null
     private var frameW = 1
@@ -690,14 +836,28 @@ private class TimedVideoOverlay(
 
     override fun configure(videoSize: Size) {
         super.configure(videoSize)
-        release()
+        releaseResources()
         frameW = (videoSize.width * overlay.widthFraction).roundToInt().coerceAtLeast(2)
-        val r = MediaMetadataRetriever()
-        runCatching { r.setDataSource(overlay.path) }
-        retriever = r
-        val vw = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: frameW
-        val vh = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: frameW
-        frameH = if (vw > 0) (frameW * vh / vw).coerceAtLeast(2) else frameW
+        frameH = frameW
+        val candidate = MediaMetadataRetriever()
+        val dataSourceReady = runCatching { candidate.setDataSource(overlay.path) }.isSuccess
+        if (!dataSourceReady) {
+            runCatching { candidate.release() }
+            retriever = null
+        } else {
+            val vw = runCatching {
+                candidate.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            }.getOrNull()
+            val vh = runCatching {
+                candidate.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            }.getOrNull()
+            if (vw != null && vh != null && vw > 0 && vh > 0) {
+                frameH = (frameW.toLong() * vh.toLong() / vw.toLong())
+                    .toInt()
+                    .coerceAtLeast(2)
+            }
+            retriever = candidate
+        }
         blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     }
 
@@ -723,11 +883,20 @@ private class TimedVideoOverlay(
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         if (presentationTimeUs !in startTimeUs until endTimeUs) return blank ?: fallback()
-        val localMs = (presentationTimeUs - startTimeUs) / 1_000L
-        val bucket = (localMs / FRAME_INTERVAL_MS) * FRAME_INTERVAL_MS
+        val localMs = ((presentationTimeUs - startTimeUs) / 1_000L).coerceAtLeast(0L)
+        val rawSourceOffsetMs = (localMs.toDouble() * playbackSpeed.toDouble())
+            .roundToLong()
+            .coerceAtLeast(0L)
+        val maxSourceOffsetMs = if (trimSpanMs > 0L) {
+            (trimSpanMs - 1L).coerceAtLeast(0L)
+        } else {
+            Long.MAX_VALUE
+        }
+        val sourceOffsetMs = rawSourceOffsetMs.coerceAtMost(maxSourceOffsetMs)
+        val bucket = (sourceOffsetMs / FRAME_INTERVAL_MS) * FRAME_INTERVAL_MS
         cache[bucket]?.let { if (!it.isRecycled) return it }
         val r = retriever ?: return blank ?: fallback()
-        val sourceMs = overlay.trimStartMs + bucket
+        val sourceMs = (overlay.trimStartMs + bucket).coerceAtLeast(0L)
         val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             runCatching {
                 r.getScaledFrameAtTime(
@@ -779,6 +948,10 @@ private class TimedVideoOverlay(
 
     override fun release() {
         super.release()
+        releaseResources()
+    }
+
+    private fun releaseResources() {
         cache.values.forEach { if (!it.isRecycled) it.recycle() }
         cache.clear()
         runCatching { retriever?.release() }

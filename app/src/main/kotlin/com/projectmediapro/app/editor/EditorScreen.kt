@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,7 +97,9 @@ import com.projectmediapro.feature.captions.CaptionsEditorSheet
 import com.projectmediapro.feature.captions.SrtCaptionCodec
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun EditorScreen(
@@ -414,6 +417,7 @@ private fun LoadedStudioWorkspace(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val latestState by rememberUpdatedState(state)
     var pendingSnapshotPositionMs by rememberSaveable { mutableStateOf<Long?>(null) }
     val createSnapshotLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("image/png"),
@@ -444,15 +448,15 @@ private fun LoadedStudioWorkspace(
                 } catch (_: Exception) {
                     null
                 }
-                val currentDoc = state.captionDocument
-                if (importedFile != null && currentDoc != null) {
-                    onEvent(
+                val currentDoc = latestState.captionDocument
+                when {
+                    importedFile == null -> onEvent(EditorEvent.ReportCaptionError)
+                    currentDoc == null -> withContext(Dispatchers.IO) { importedFile.delete() }
+                    else -> onEvent(
                         EditorEvent.UpdateCaptionStyle(
                             currentDoc.style.copy(customFontPath = importedFile.absolutePath),
                         ),
                     )
-                } else {
-                    onEvent(EditorEvent.ReportCaptionError)
                 }
             }
         }
@@ -478,7 +482,7 @@ private fun LoadedStudioWorkspace(
     val exportSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
     ) { uri ->
-        val doc = state.captionDocument ?: return@rememberLauncherForActivityResult
+        val doc = latestState.captionDocument ?: return@rememberLauncherForActivityResult
         if (uri == null || doc.lines.isEmpty()) return@rememberLauncherForActivityResult
         val srt = SrtCaptionCodec.exportSrt(doc)
         if (srt.isEmpty()) return@rememberLauncherForActivityResult
@@ -528,6 +532,9 @@ private fun LoadedStudioWorkspace(
     Column(modifier = Modifier.fillMaxSize()) {
         StudioStatusBanners(
             exportState = state.export,
+            isBackgroundProcessing = state.isBackgroundProcessing,
+            isTranscribingCaptions = state.isTranscribingCaptions,
+            canRunBannerActions = editsEnabled,
             savedTemplateName = state.savedTemplateName,
             appliedStyleTemplateName = state.appliedStyleTemplateName,
             createdRemixProjectId = state.createdRemixProjectId,
@@ -1144,6 +1151,9 @@ private fun LoadedStudioWorkspace(
 @Composable
 private fun StudioStatusBanners(
     exportState: ExportUiState,
+    isBackgroundProcessing: Boolean,
+    isTranscribingCaptions: Boolean,
+    canRunBannerActions: Boolean,
     savedTemplateName: String?,
     appliedStyleTemplateName: String?,
     createdRemixProjectId: String?,
@@ -1160,12 +1170,45 @@ private fun StudioStatusBanners(
     onCleanupMissingMedia: () -> Unit,
     onOpenCaptions: () -> Unit,
 ) {
+    if (isBackgroundProcessing) {
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MediaProSpacing.Medium, vertical = MediaProSpacing.Small),
+            ) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(
+                        if (isTranscribingCaptions) {
+                            R.string.captions_generating
+                        } else {
+                            R.string.editor_loading
+                        },
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
+    }
     var captionHintDismissed by remember { mutableStateOf(false) }
     if (hasPendingCaptionStyle && !captionHintDismissed) {
         StudioInfoBanner(
             message = stringResource(R.string.editor_captions_ready_banner),
-            actionLabel = stringResource(R.string.editor_captions_ready_open),
-            onAction = onOpenCaptions,
+            actionLabel = if (canRunBannerActions) stringResource(R.string.editor_captions_ready_open) else null,
+            onAction = if (canRunBannerActions) onOpenCaptions else null,
             onDismiss = { captionHintDismissed = true },
         )
     }
@@ -1188,7 +1231,10 @@ private fun StudioStatusBanners(
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onCleanupMissingMedia) {
+                TextButton(
+                    onClick = onCleanupMissingMedia,
+                    enabled = canRunBannerActions,
+                ) {
                     Text(
                         text = stringResource(R.string.editor_missing_media_cleanup),
                         color = MaterialTheme.colorScheme.onErrorContainer,

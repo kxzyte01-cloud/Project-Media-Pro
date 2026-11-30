@@ -50,6 +50,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+private const val CLIP_EFFECTS_SAVER_FIELD_COUNT = 9
+
 private val ClipVisualEffectsSaver: Saver<ClipVisualEffects, Any> = listSaver(
     save = { e ->
         listOf(
@@ -65,22 +67,32 @@ private val ClipVisualEffectsSaver: Saver<ClipVisualEffects, Any> = listSaver(
         )
     },
     restore = { raw ->
-        val filter = runCatching { VideoFilterPreset.valueOf(raw[0] as String) }
-            .getOrDefault(VideoFilterPreset.NONE)
-        val transitionIn = runCatching { ClipTransition.valueOf(raw[5] as String) }
-            .getOrDefault(ClipTransition.NONE)
-        val transitionOut = runCatching { ClipTransition.valueOf(raw[7] as String) }
-            .getOrDefault(ClipTransition.NONE)
+        if (raw.size < CLIP_EFFECTS_SAVER_FIELD_COUNT) return@listSaver null
+        val filterName = raw[0] as? String
+        val filter = VideoFilterPreset.entries.firstOrNull { it.name == filterName }
+            ?: VideoFilterPreset.NONE
+        val brightness = raw[1] as? Float ?: 0f
+        val contrast = raw[2] as? Float ?: 0f
+        val saturation = raw[3] as? Float ?: 0f
+        val warmth = raw[4] as? Float ?: 0f
+        val transitionInName = raw[5] as? String
+        val transitionIn = ClipTransition.entries.firstOrNull { it.name == transitionInName }
+            ?: ClipTransition.NONE
+        val fadeInMs = raw[6] as? Long ?: 0L
+        val transitionOutName = raw[7] as? String
+        val transitionOut = ClipTransition.entries.firstOrNull { it.name == transitionOutName }
+            ?: ClipTransition.NONE
+        val fadeOutMs = raw[8] as? Long ?: 0L
         ClipVisualEffects(
             filter = filter,
-            brightness = raw[1] as Float,
-            contrast = raw[2] as Float,
-            saturation = raw[3] as Float,
-            warmth = raw[4] as Float,
+            brightness = brightness,
+            contrast = contrast,
+            saturation = saturation,
+            warmth = warmth,
             transitionIn = transitionIn,
-            fadeInMs = raw[6] as Long,
+            fadeInMs = fadeInMs,
             transitionOut = transitionOut,
-            fadeOutMs = raw[8] as Long,
+            fadeOutMs = fadeOutMs,
         ).sanitized()
     },
 )

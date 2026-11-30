@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.core.designsystem.theme.MediaProSpacing
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * In-app voiceover recorder sheet. Requests RECORD_AUDIO at runtime with a clear denied
@@ -68,6 +70,7 @@ fun VoiceoverSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val recorder = remember(projectId) { VoiceoverRecorder(context, storage, projectId) }
     DisposableEffect(recorder) { onDispose { recorder.release() } }
@@ -88,6 +91,7 @@ fun VoiceoverSheet(
 
     var countdownEnabled by remember { mutableStateOf(true) }
     var countdown by remember { mutableIntStateOf(0) }
+    var isTransitioning by remember { mutableStateOf(false) }
     var recordStartPlayheadMs by remember { mutableLongStateOf(playheadMs) }
     val bars = remember { mutableStateListOf<Float>() }
     val state by recorder.state.collectAsStateWithLifecycle()
@@ -104,7 +108,12 @@ fun VoiceoverSheet(
             countdown -= 1
             if (countdown == 0) {
                 recordStartPlayheadMs = playheadMs
-                recorder.start()
+                isTransitioning = true
+                try {
+                    recorder.start()
+                } finally {
+                    isTransitioning = false
+                }
             }
         }
     }
@@ -161,7 +170,7 @@ fun VoiceoverSheet(
                         Switch(
                             checked = countdownEnabled,
                             onCheckedChange = { countdownEnabled = it },
-                            enabled = recording == null,
+                            enabled = recording == null && !isTransitioning,
                         )
                     }
                     val errorState = state as? VoiceoverRecorder.State.Error
@@ -175,13 +184,22 @@ fun VoiceoverSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small)) {
                         if (recording == null) {
                             Button(
+                                enabled = !isTransitioning,
                                 onClick = {
+                                    if (isTransitioning) return@Button
                                     bars.clear()
                                     if (countdownEnabled) {
                                         countdown = 3
                                     } else {
                                         recordStartPlayheadMs = playheadMs
-                                        recorder.start()
+                                        scope.launch {
+                                            isTransitioning = true
+                                            try {
+                                                recorder.start()
+                                            } finally {
+                                                isTransitioning = false
+                                            }
+                                        }
                                     }
                                 },
                                 modifier = Modifier
@@ -190,11 +208,20 @@ fun VoiceoverSheet(
                             ) { Text(stringResource(R.string.voiceover_record)) }
                         } else {
                             Button(
+                                enabled = !isTransitioning,
                                 onClick = {
-                                    val result = recorder.stop()
-                                    result.getOrNull()?.let {
-                                        onInsert(it, recordStartPlayheadMs)
-                                        onDismiss()
+                                    if (isTransitioning) return@Button
+                                    scope.launch {
+                                        isTransitioning = true
+                                        try {
+                                            val result = recorder.stop()
+                                            result.getOrNull()?.let {
+                                                onInsert(it, recordStartPlayheadMs)
+                                                onDismiss()
+                                            }
+                                        } finally {
+                                            isTransitioning = false
+                                        }
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -203,6 +230,7 @@ fun VoiceoverSheet(
                                     .defaultMinSize(minHeight = 48.dp),
                             ) { Text(stringResource(R.string.voiceover_stop)) }
                             OutlinedButton(
+                                enabled = !isTransitioning,
                                 onClick = {
                                     recorder.cancel()
                                     bars.clear()

@@ -8,13 +8,12 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,7 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -67,7 +68,6 @@ import androidx.compose.ui.unit.dp
 import com.projectmediapro.app.R
 import com.projectmediapro.core.designsystem.theme.MediaProShapes
 import com.projectmediapro.core.designsystem.theme.MediaProSpacing
-import androidx.compose.ui.graphics.Path
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ProjectTimeline
@@ -81,9 +81,15 @@ private val VIDEO_LANE_HEIGHT_DP = 56.dp
 private val AUDIO_LANE_HEIGHT_DP = 48.dp
 private val TIMED_LANE_HEIGHT_DP = 44.dp
 private val TRIM_HANDLE_WIDTH_DP = 14.dp
-private val TIMELINE_TRAILING_PAD_DP = 64.dp
 private const val ZOOM_STEP_FACTOR = 1.35f
 
+/**
+ * Multi-track timeline with a fixed centre playhead.
+ *
+ * All dp<->ms conversion goes through [TimelineGeometry], which is strictly linear. Blocks are
+ * drawn at their true duration width; narrow blocks suppress their label, duration readout and trim
+ * handles instead of inflating, so the ruler, playhead, lanes and drag deltas can never disagree.
+ */
 @Composable
 fun TimelineStrip(
     clips: List<Clip>,
@@ -113,37 +119,37 @@ fun TimelineStrip(
 ) {
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(TimelineScale.DEFAULT_DP_PER_SECOND) }
     val scrollState = rememberScrollState()
-    val effectiveTotalMs = remember(totalDurationMs, clips, audioClips, overlayClips, textClips) {
-        val computed = maxOf(
-            totalDurationMs,
-            clips.sumOf { it.durationMs.coerceAtLeast(0L) },
-            audioClips.sumOf { it.durationMs.coerceAtLeast(0L) },
-            overlayClips.maxOfOrNull { it.startTimeMs + it.durationMs } ?: 0L,
-            textClips.maxOfOrNull { it.startTimeMs + it.durationMs } ?: 0L,
+    val geometry = remember(clips, audioClips, overlayClips, textClips, totalDurationMs, dpPerSecond) {
+        TimelineGeometry.build(
+            dpPerSecond = dpPerSecond,
+            videoClips = clips,
+            audioClips = audioClips,
+            overlayClips = overlayClips,
+            textClips = textClips,
+            projectDurationMs = totalDurationMs,
         )
-        computed.coerceAtLeast(1_000L)
     }
+    val overlayRows = remember(geometry, overlayClips) { geometry.packTimedRows(overlayClips) }
+    val textRows = remember(geometry, textClips) { geometry.packTimedRows(textClips) }
+    val effectiveTotalMs = geometry.totalDurationMs
+    val contentWidthDp = geometry.contentWidthDp.dp
+
     val density = LocalDensity.current
-    val contentWidthDp = remember(effectiveTotalMs, dpPerSecond) {
-        (TimelineScale.msToDp(effectiveTotalMs, dpPerSecond).coerceAtLeast(240f)).dp + TIMELINE_TRAILING_PAD_DP
-    }
     val isDragged by scrollState.interactionSource.collectIsDraggedAsState()
     var isUserScrubbing by remember { mutableStateOf(false) }
     val latestOnScrub by rememberUpdatedState(onScrubTimeline)
 
     LaunchedEffect(isDragged) {
-        if (isDragged) {
-            isUserScrubbing = true
-        }
+        if (isDragged) isUserScrubbing = true
     }
 
-    LaunchedEffect(scrollState, dpPerSecond, effectiveTotalMs, isEnabled) {
+    LaunchedEffect(scrollState, geometry, isEnabled) {
         var lastEmittedMs = -1L
         snapshotFlow { Triple(scrollState.value, scrollState.isScrollInProgress, isUserScrubbing) }
             .collect { (scrollPx, inProgress, userScrubbing) ->
                 if (!isEnabled || !userScrubbing) return@collect
                 val scrolledDp = with(density) { scrollPx.toDp().value }
-                val targetMs = TimelineScale.dpToMs(scrolledDp, dpPerSecond).coerceIn(0L, effectiveTotalMs)
+                val targetMs = geometry.dpToMs(scrolledDp)
                 if (inProgress) {
                     if (lastEmittedMs < 0L || abs(targetMs - lastEmittedMs) >= 16L) {
                         lastEmittedMs = targetMs
@@ -157,10 +163,10 @@ fun TimelineStrip(
             }
     }
 
-    LaunchedEffect(timelinePositionMs, dpPerSecond, effectiveTotalMs, isUserScrubbing) {
+    LaunchedEffect(timelinePositionMs, geometry, isUserScrubbing) {
         if (isUserScrubbing) return@LaunchedEffect
         val targetPx = with(density) {
-            TimelineScale.msToDp(timelinePositionMs.coerceIn(0L, effectiveTotalMs), dpPerSecond).dp.toPx()
+            geometry.msToDp(timelinePositionMs.coerceIn(0L, effectiveTotalMs)).dp.toPx()
         }.roundToInt().coerceIn(0, scrollState.maxValue)
         if (abs(scrollState.value - targetPx) > 2) {
             scrollState.scrollTo(targetPx)
@@ -197,7 +203,10 @@ fun TimelineStrip(
                 onClick = { dpPerSecond = TimelineScale.clampZoom(dpPerSecond / ZOOM_STEP_FACTOR) },
             )
             Text(
-                text = stringResource(R.string.editor_timeline_zoom_percent, TimelineScale.zoomPercent(dpPerSecond)),
+                text = stringResource(
+                    R.string.editor_timeline_zoom_percent,
+                    TimelineScale.zoomPercent(dpPerSecond),
+                ),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -207,36 +216,38 @@ fun TimelineStrip(
                 onClick = { dpPerSecond = TimelineScale.clampZoom(dpPerSecond * ZOOM_STEP_FACTOR) },
             )
             if (showHistoryControls) {
-            IconButton(
-                onClick = onUndo,
-                enabled = isEnabled && canUndo,
-                modifier = Modifier.defaultMinSize(
-                    minWidth = MediaProSpacing.MinTouchTarget,
-                    minHeight = MediaProSpacing.MinTouchTarget,
-                ),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_undo),
-                    contentDescription = stringResource(R.string.cd_undo),
-                )
-            }
-            IconButton(
-                onClick = onRedo,
-                enabled = isEnabled && canRedo,
-                modifier = Modifier.defaultMinSize(
-                    minWidth = MediaProSpacing.MinTouchTarget,
-                    minHeight = MediaProSpacing.MinTouchTarget,
-                ),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_redo),
-                    contentDescription = stringResource(R.string.cd_redo),
-                )
-            }
+                IconButton(
+                    onClick = onUndo,
+                    enabled = isEnabled && canUndo,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MediaProSpacing.MinTouchTarget,
+                        minHeight = MediaProSpacing.MinTouchTarget,
+                    ),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_undo),
+                        contentDescription = stringResource(R.string.cd_undo),
+                    )
+                }
+                IconButton(
+                    onClick = onRedo,
+                    enabled = isEnabled && canRedo,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = MediaProSpacing.MinTouchTarget,
+                        minHeight = MediaProSpacing.MinTouchTarget,
+                    ),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_redo),
+                        contentDescription = stringResource(R.string.cd_redo),
+                    )
+                }
             }
         }
 
-        if (clips.isNotEmpty() && (onSplitAtPlayhead != null || onTrimLeftToPlayhead != null || onTrimRightToPlayhead != null)) {
+        if (clips.isNotEmpty() &&
+            (onSplitAtPlayhead != null || onTrimLeftToPlayhead != null || onTrimRightToPlayhead != null)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
@@ -294,14 +305,12 @@ fun TimelineStrip(
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val halfViewportDp = (maxWidth / 2f).coerceAtLeast(1.dp)
                 val halfViewportPx = with(density) { halfViewportDp.toPx() }
-                val visibleStartMs = TimelineScale.dpToMs(
+                val visibleStartMs = geometry.dpToMs(
                     with(density) { (scrollState.value - halfViewportPx).coerceAtLeast(0f).toDp().value },
-                    dpPerSecond,
-                ).coerceIn(0L, effectiveTotalMs)
-                val visibleEndMs = TimelineScale.dpToMs(
+                )
+                val visibleEndMs = geometry.dpToMs(
                     with(density) { (scrollState.value + halfViewportPx).coerceAtLeast(0f).toDp().value },
-                    dpPerSecond,
-                ).coerceIn(visibleStartMs, effectiveTotalMs)
+                ).coerceAtLeast(visibleStartMs)
 
                 Box(
                     modifier = Modifier
@@ -319,8 +328,7 @@ fun TimelineStrip(
                         modifier = Modifier.width(contentWidthDp),
                     ) {
                         TimelineRuler(
-                            totalDurationMs = effectiveTotalMs,
-                            dpPerSecond = dpPerSecond,
+                            geometry = geometry,
                             isEnabled = isEnabled,
                             visibleStartMs = visibleStartMs,
                             visibleEndMs = visibleEndMs,
@@ -334,115 +342,112 @@ fun TimelineStrip(
                                 .height(RULER_HEIGHT_DP),
                         )
 
-                    if (clips.isNotEmpty()) {
-                        TimelineLaneHeader(text = stringResource(R.string.editor_lane_video))
-                        TimelineSequentialLane(
-                            clips = clips,
-                            dpPerSecond = dpPerSecond,
-                            laneHeight = VIDEO_LANE_HEIGHT_DP,
-                            selectedClipId = selectedClipId,
-                            isEnabled = isEnabled,
-                            isAudioLane = false,
-                            clipFilePaths = clipFilePaths,
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedContentColor = MaterialTheme.colorScheme.onPrimary,
-                            unselectedContainerColor = MaterialTheme.colorScheme.surface,
-                            unselectedContentColor = MaterialTheme.colorScheme.onSurface,
-                            blockLabel = { number, clip ->
-                                when {
-                                    clip.isStillImage -> "$number · Freeze"
-                                    ProjectTimeline.effectiveSpeed(clip) != Clip.DEFAULT_PLAYBACK_SPEED ->
-                                        "$number · ${String.format(Locale.US, "%.1fx", ProjectTimeline.effectiveSpeed(clip))}"
-                                    else -> number.toString()
-                                }
-                            },
-                            accessibilityLabel = { number, formattedDuration ->
-                                stringResource(R.string.cd_timeline_clip, number, formattedDuration)
-                            },
-                            onSelectClip = onSelectClip,
-                            onTrimClip = onTrimClip,
-                        )
-                    }
+                        if (geometry.videoSpans.isNotEmpty()) {
+                            TimelineLaneHeader(text = stringResource(R.string.editor_lane_video))
+                            TimelineSequentialLane(
+                                spans = geometry.videoSpans,
+                                geometry = geometry,
+                                laneHeight = VIDEO_LANE_HEIGHT_DP,
+                                selectedClipId = selectedClipId,
+                                isEnabled = isEnabled,
+                                isAudioLane = false,
+                                clipFilePaths = clipFilePaths,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedContentColor = MaterialTheme.colorScheme.onPrimary,
+                                unselectedContainerColor = MaterialTheme.colorScheme.surface,
+                                unselectedContentColor = MaterialTheme.colorScheme.onSurface,
+                                blockLabel = { number, clip ->
+                                    when {
+                                        clip.isStillImage -> "$number · Freeze"
+                                        ProjectTimeline.effectiveSpeed(clip) != Clip.DEFAULT_PLAYBACK_SPEED ->
+                                            "$number · ${String.format(Locale.US, "%.1fx", ProjectTimeline.effectiveSpeed(clip))}"
+                                        else -> number.toString()
+                                    }
+                                },
+                                accessibilityLabel = { number, formattedDuration ->
+                                    stringResource(R.string.cd_timeline_clip, number, formattedDuration)
+                                },
+                                onSelectClip = onSelectClip,
+                                onTrimClip = onTrimClip,
+                            )
+                        }
 
-                    if (audioClips.isNotEmpty()) {
-                        TimelineLaneHeader(text = stringResource(R.string.editor_lane_music))
-                        TimelineSequentialLane(
-                            clips = audioClips,
-                            dpPerSecond = dpPerSecond,
-                            laneHeight = AUDIO_LANE_HEIGHT_DP,
-                            selectedClipId = selectedClipId,
-                            isEnabled = isEnabled,
-                            isAudioLane = true,
-                            clipFilePaths = clipFilePaths,
-                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                            selectedContentColor = MaterialTheme.colorScheme.onSecondary,
-                            unselectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            unselectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            blockLabel = { number, _ -> "A$number" },
-                            accessibilityLabel = { number, formattedDuration ->
-                                stringResource(R.string.cd_timeline_audio_clip, number, formattedDuration)
-                            },
-                            onSelectClip = onSelectClip,
-                            onTrimClip = onTrimClip,
-                        )
-                    }
+                        if (geometry.audioSpans.isNotEmpty()) {
+                            TimelineLaneHeader(text = stringResource(R.string.editor_lane_music))
+                            TimelineSequentialLane(
+                                spans = geometry.audioSpans,
+                                geometry = geometry,
+                                laneHeight = AUDIO_LANE_HEIGHT_DP,
+                                selectedClipId = selectedClipId,
+                                isEnabled = isEnabled,
+                                isAudioLane = true,
+                                clipFilePaths = clipFilePaths,
+                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                selectedContentColor = MaterialTheme.colorScheme.onSecondary,
+                                unselectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                unselectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                blockLabel = { number, _ -> "A$number" },
+                                accessibilityLabel = { number, formattedDuration ->
+                                    stringResource(R.string.cd_timeline_audio_clip, number, formattedDuration)
+                                },
+                                onSelectClip = onSelectClip,
+                                onTrimClip = onTrimClip,
+                            )
+                        }
 
-                    if (overlayClips.isNotEmpty()) {
-                        TimelineLaneHeader(text = stringResource(R.string.editor_lane_overlays))
-                        TimelineTimedLane(
-                            clips = overlayClips,
-                            dpPerSecond = dpPerSecond,
-                            totalWidthDp = contentWidthDp,
-                            selectedClipId = selectedClipId,
-                            isEnabled = isEnabled,
-                            selectedContainerColor = MaterialTheme.colorScheme.tertiary,
-                            selectedContentColor = MaterialTheme.colorScheme.onTertiary,
-                            unselectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            unselectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            blockLabel = { number, _ -> "O$number" },
-                            accessibilityLabel = { number, _, formattedDuration ->
-                                stringResource(R.string.cd_timeline_overlay_clip, number, formattedDuration)
-                            },
-                            totalVideoDurationMs = effectiveTotalMs,
-                            onSelectClip = onSelectClip,
-                            onResizeTimedClip = onResizeTimedClip,
-                        )
-                    }
+                        if (overlayRows.isNotEmpty()) {
+                            TimelineLaneHeader(text = stringResource(R.string.editor_lane_overlays))
+                            TimelineTimedLane(
+                                rows = overlayRows,
+                                geometry = geometry,
+                                totalWidthDp = contentWidthDp,
+                                selectedClipId = selectedClipId,
+                                isEnabled = isEnabled,
+                                selectedContainerColor = MaterialTheme.colorScheme.tertiary,
+                                selectedContentColor = MaterialTheme.colorScheme.onTertiary,
+                                unselectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                unselectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                blockLabel = { number, _ -> "O$number" },
+                                accessibilityLabel = { number, _, formattedDuration ->
+                                    stringResource(R.string.cd_timeline_overlay_clip, number, formattedDuration)
+                                },
+                                onSelectClip = onSelectClip,
+                                onResizeTimedClip = onResizeTimedClip,
+                            )
+                        }
 
-                    if (textClips.isNotEmpty()) {
-                        TimelineLaneHeader(text = stringResource(R.string.editor_lane_text))
-                        TimelineTimedLane(
-                            clips = textClips,
-                            dpPerSecond = dpPerSecond,
-                            totalWidthDp = contentWidthDp,
-                            selectedClipId = selectedClipId,
-                            isEnabled = isEnabled,
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedContentColor = MaterialTheme.colorScheme.onPrimary,
-                            unselectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            unselectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            blockLabel = { number, clip ->
-                                val snippet = clip.textContent.trim().replace('\n', ' ').take(10)
-                                if (snippet.isNotEmpty()) "T$number · $snippet" else "T$number"
-                            },
-                            accessibilityLabel = { number, clip, formattedDuration ->
-                                stringResource(
-                                    R.string.cd_timeline_text_clip,
-                                    number,
-                                    clip.textContent.trim().take(24),
-                                    formattedDuration,
-                                )
-                            },
-                            totalVideoDurationMs = effectiveTotalMs,
-                            onSelectClip = onSelectClip,
-                            onResizeTimedClip = onResizeTimedClip,
-                        )
+                        if (textRows.isNotEmpty()) {
+                            TimelineLaneHeader(text = stringResource(R.string.editor_lane_text))
+                            TimelineTimedLane(
+                                rows = textRows,
+                                geometry = geometry,
+                                totalWidthDp = contentWidthDp,
+                                selectedClipId = selectedClipId,
+                                isEnabled = isEnabled,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedContentColor = MaterialTheme.colorScheme.onPrimary,
+                                unselectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                blockLabel = { number, clip ->
+                                    val snippet = clip.textContent.trim().replace('\n', ' ').take(10)
+                                    if (snippet.isNotEmpty()) "T$number · $snippet" else "T$number"
+                                },
+                                accessibilityLabel = { number, clip, formattedDuration ->
+                                    stringResource(
+                                        R.string.cd_timeline_text_clip,
+                                        number,
+                                        clip.textContent.trim().take(24),
+                                        formattedDuration,
+                                    )
+                                },
+                                onSelectClip = onSelectClip,
+                                onResizeTimedClip = onResizeTimedClip,
+                            )
+                        }
                     }
                 }
 
-                }
-
-                // CapCut / Vita Fixed Center Playhead Indicator
+                // CapCut / Vita fixed centre playhead indicator.
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -560,35 +565,40 @@ private fun TimelineLaneHeader(text: String) {
 
 @Composable
 private fun TimelineRuler(
-    totalDurationMs: Long,
-    dpPerSecond: Float,
+    geometry: TimelineGeometry,
     isEnabled: Boolean,
-    visibleStartMs: Long = 0L,
-    visibleEndMs: Long = totalDurationMs,
-    beatMarkers: List<BeatMarker> = emptyList(),
+    visibleStartMs: Long,
+    visibleEndMs: Long,
+    beatMarkers: List<BeatMarker>,
     onSeekTimeline: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val stepMs = remember(dpPerSecond, totalDurationMs) { TimelineScale.rulerStepMs(dpPerSecond, totalDurationMs) }
+    val totalDurationMs = geometry.totalDurationMs
+    val dpPerSecond = geometry.dpPerSecond
+    val stepMs = remember(dpPerSecond, totalDurationMs) {
+        TimelineScale.rulerStepMs(dpPerSecond, totalDurationMs)
+    }
+    // BeatEffectEvaluator explicitly tolerates unsorted markers (manual taps can land earlier than
+    // an existing marker), so the binary search below must not assume project order.
+    val orderedMarkers = remember(beatMarkers) { beatMarkers.sortedBy { it.timeMs } }
     val latestOnSeek by rememberUpdatedState(onSeekTimeline)
     val diamondPath = remember { Path() }
 
     fun seekForPx(xPx: Float) {
         val xDp = with(density) { xPx.toDp().value }
-        val ms = TimelineScale.dpToMs(xDp, dpPerSecond).coerceIn(0L, totalDurationMs)
-        latestOnSeek(ms)
+        latestOnSeek(geometry.dpToMs(xDp))
     }
 
     Box(
         modifier = modifier
-            .pointerInput(isEnabled, dpPerSecond, totalDurationMs) {
+            .pointerInput(isEnabled, geometry) {
                 if (!isEnabled) return@pointerInput
                 detectTapGestures { offset -> seekForPx(offset.x) }
             }
-            .pointerInput(isEnabled, dpPerSecond, totalDurationMs) {
+            .pointerInput(isEnabled, geometry) {
                 if (!isEnabled) return@pointerInput
                 detectHorizontalDragGestures { change, _ ->
                     change.consume()
@@ -598,12 +608,11 @@ private fun TimelineRuler(
     ) {
         val cullStartMs = (visibleStartMs - stepMs).coerceAtLeast(0L)
         val cullEndMs = (visibleEndMs + stepMs).coerceAtMost(totalDurationMs)
-
         Canvas(modifier = Modifier.fillMaxSize()) {
             val minorStepMs = (stepMs / 2L).coerceAtLeast(500L)
             var tMs = (cullStartMs / minorStepMs) * minorStepMs
             while (tMs <= cullEndMs) {
-                val xPx = with(density) { TimelineScale.msToDp(tMs, dpPerSecond).dp.toPx() }
+                val xPx = with(density) { geometry.msToDp(tMs).dp.toPx() }
                 if (xPx > size.width) break
                 val isMajor = tMs % stepMs == 0L
                 val tickHeight = if (isMajor) size.height * 0.45f else size.height * 0.25f
@@ -615,20 +624,19 @@ private fun TimelineRuler(
                 )
                 tMs += minorStepMs
             }
-
             val diamondRadius = 5.dp.toPx()
             val diamondY = size.height - diamondRadius - 2f
-            if (beatMarkers.isNotEmpty()) {
+            if (orderedMarkers.isNotEmpty()) {
                 var lo = 0
-                var hi = beatMarkers.size
+                var hi = orderedMarkers.size
                 while (lo < hi) {
                     val mid = (lo + hi) ushr 1
-                    if (beatMarkers[mid].timeMs < cullStartMs) lo = mid + 1 else hi = mid
+                    if (orderedMarkers[mid].timeMs < cullStartMs) lo = mid + 1 else hi = mid
                 }
-                for (idx in lo until beatMarkers.size) {
-                    val marker = beatMarkers[idx]
+                for (idx in lo until orderedMarkers.size) {
+                    val marker = orderedMarkers[idx]
                     if (marker.timeMs > cullEndMs) break
-                    val bx = with(density) { TimelineScale.msToDp(marker.timeMs, dpPerSecond).dp.toPx() }
+                    val bx = with(density) { geometry.msToDp(marker.timeMs).dp.toPx() }
                     if (bx in 0f..size.width) {
                         diamondPath.reset()
                         diamondPath.moveTo(bx, diamondY - diamondRadius)
@@ -641,10 +649,9 @@ private fun TimelineRuler(
                 }
             }
         }
-
         var labelMs = (cullStartMs / stepMs) * stepMs
         while (labelMs <= cullEndMs) {
-            val xDp = TimelineScale.msToDp(labelMs, dpPerSecond).dp
+            val xDp = geometry.msToDp(labelMs).dp
             Text(
                 text = ProjectTimeline.formatDuration(labelMs),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -658,8 +665,8 @@ private fun TimelineRuler(
 
 @Composable
 private fun TimelineSequentialLane(
-    clips: List<Clip>,
-    dpPerSecond: Float,
+    spans: List<TimelineClipSpan>,
+    geometry: TimelineGeometry,
     laneHeight: Dp,
     selectedClipId: String?,
     isEnabled: Boolean,
@@ -674,48 +681,41 @@ private fun TimelineSequentialLane(
     onSelectClip: (String) -> Unit,
     onTrimClip: (clipId: String, startMs: Long, endMs: Long) -> Unit,
 ) {
+    // No minimum-width clamp and no inter-block spacer: the sum of block widths is exactly
+    // msToDp(totalDurationMs), which is what the ruler and playhead assume.
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.height(laneHeight),
     ) {
-        clips.forEachIndexed { index, clip ->
-            val clipNumber = index + 1
-            val isSelected = clip.id == selectedClipId
-            val blockWidthDp = TimelineScale.msToDp(clip.durationMs, dpPerSecond)
-                .coerceAtLeast(TimelineScale.MIN_BLOCK_WIDTH_DP)
-                .dp
-            val formattedDuration = ProjectTimeline.formatDuration(clip.durationMs)
-            val filePath = clipFilePaths[clip.id]
-
+        spans.forEach { span ->
+            val isSelected = span.clipId == selectedClipId
+            val formattedDuration = ProjectTimeline.formatDuration(span.durationMs)
             TimelineRichClipBlock(
-                clip = clip,
-                filePath = filePath,
+                span = span,
+                geometry = geometry,
+                filePath = clipFilePaths[span.clipId],
                 isAudioLane = isAudioLane,
-                dpPerSecond = dpPerSecond,
-                blockWidth = blockWidthDp,
                 laneHeight = laneHeight,
-                label = blockLabel(clipNumber, clip),
+                label = blockLabel(span.number, span.clip),
                 formattedDuration = formattedDuration,
-                accessibilityLabel = accessibilityLabel(clipNumber, formattedDuration),
+                accessibilityLabel = accessibilityLabel(span.number, formattedDuration),
                 isSelected = isSelected,
                 isEnabled = isEnabled,
                 containerColor = if (isSelected) selectedContainerColor else unselectedContainerColor,
                 contentColor = if (isSelected) selectedContentColor else unselectedContentColor,
-                onClick = { onSelectClip(clip.id) },
-                onTrimCommit = { startMs, endMs -> onTrimClip(clip.id, startMs, endMs) },
+                onClick = { onSelectClip(span.clipId) },
+                onTrimCommit = { startMs, endMs -> onTrimClip(span.clipId, startMs, endMs) },
             )
-            Spacer(modifier = Modifier.width(2.dp))
         }
     }
 }
 
 @Composable
 private fun TimelineRichClipBlock(
-    clip: Clip,
+    span: TimelineClipSpan,
+    geometry: TimelineGeometry,
     filePath: String?,
     isAudioLane: Boolean,
-    dpPerSecond: Float,
-    blockWidth: Dp,
     laneHeight: Dp,
     label: String,
     formattedDuration: String,
@@ -727,12 +727,15 @@ private fun TimelineRichClipBlock(
     onClick: () -> Unit,
     onTrimCommit: (startMs: Long, endMs: Long) -> Unit,
 ) {
-    val canDragTrim = isSelected && isEnabled && ProjectTimeline.canTrimClip(clip)
+    val clip = span.clip
+    val blockWidthDp = span.widthDp.dp
+    val canDragTrim = isSelected && isEnabled &&
+        ProjectTimeline.canTrimClip(clip) &&
+        span.widthDp >= TimelineGeometry.MIN_TRIM_WIDTH_DP
     val density = LocalDensity.current
     val latestOnTrim by rememberUpdatedState(onTrimCommit)
-    var dragDeltaDp by remember(clip.id) { mutableFloatStateOf(0f) }
-    var activeTrimEdge by remember(clip.id) { mutableStateOf<TimelineTrimEdge?>(null) }
-
+    var dragDeltaDp by remember(span.clipId) { mutableFloatStateOf(0f) }
+    var activeTrimEdge by remember(span.clipId) { mutableStateOf<TimelineTrimEdge?>(null) }
     var filmstrip by remember(filePath, clip.trimStartMs, clip.trimEndMs, clip.isStillImage) {
         mutableStateOf<List<Bitmap>>(emptyList())
     }
@@ -741,7 +744,7 @@ private fun TimelineRichClipBlock(
     }
 
     if (!isAudioLane && filePath != null) {
-        val frameCount = TimelineScale.desiredThumbnailCount(blockWidth.value, maxFrames = 6)
+        val frameCount = TimelineScale.desiredThumbnailCount(span.widthDp, maxFrames = 6)
         LaunchedEffect(filePath, clip.isStillImage, clip.trimStartMs, clip.trimEndMs, frameCount) {
             filmstrip = TimelineMediaCache.loadVideoFilmstrip(
                 filePath = filePath,
@@ -752,7 +755,6 @@ private fun TimelineRichClipBlock(
             )
         }
     }
-
     if (isAudioLane && filePath != null) {
         LaunchedEffect(filePath, clip.trimStartMs, clip.trimEndMs) {
             waveform = TimelineMediaCache.loadAudioWaveform(
@@ -777,7 +779,7 @@ private fun TimelineRichClipBlock(
         contentColor = contentColor,
         border = borderStroke,
         modifier = Modifier
-            .width(blockWidth)
+            .width(blockWidthDp)
             .height(laneHeight)
             .clearAndSetSemantics {
                 contentDescription = accessibilityLabel
@@ -790,14 +792,13 @@ private fun TimelineRichClipBlock(
                 val imageBitmaps = remember(filmstrip) { filmstrip.map { it.asImageBitmap() } }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val tileSize = size.height.toInt().coerceAtLeast(1)
-                    val totalW = size.width.toInt().coerceAtLeast(tileSize)
+                    val totalW = size.width.toInt().coerceAtLeast(1)
                     val tileCount = ((totalW + tileSize - 1) / tileSize).coerceAtLeast(1)
                     val frameCount = imageBitmaps.size
                     for (i in 0 until tileCount) {
                         val frameIdx = ((i * frameCount) / tileCount).coerceIn(0, frameCount - 1)
                         val x = i * tileSize
-                        val drawW = (totalW - x).coerceAtMost(tileSize)
-                        if (drawW > 0) {
+                        if (x < totalW) {
                             drawImage(
                                 image = imageBitmaps[frameIdx],
                                 dstOffset = IntOffset(x, 0),
@@ -807,8 +808,29 @@ private fun TimelineRichClipBlock(
                     }
                 }
             }
+            if (isAudioLane && waveform.isNotEmpty()) {
+                val waveColor = contentColor.copy(alpha = 0.28f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val barCount = waveform.size
+                    val step = size.width / barCount.toFloat()
+                    val barWidth = (step * 0.62f).coerceAtLeast(1f)
+                    val midY = size.height / 2f
+                    for (i in 0 until barCount) {
+                        val amplitude = waveform[i].coerceIn(0f, 1f)
+                        val halfHeight = (size.height * 0.40f * amplitude).coerceAtLeast(0.75f)
+                        val x = i * step + ((step - barWidth) / 2f)
+                        drawRect(
+                            color = waveColor,
+                            topLeft = Offset(x, midY - halfHeight),
+                            size = Size(barWidth, halfHeight * 2f),
+                        )
+                    }
+                }
+            }
 
-            if (clip.muted) {
+            val badgeTextColor = if (!isAudioLane && filmstrip.isNotEmpty()) Color.White else contentColor
+
+            if (clip.muted && span.widthDp >= TimelineGeometry.MIN_BADGE_WIDTH_DP) {
                 val mutedLabel = stringResource(R.string.cd_muted_clip)
                 Surface(
                     shape = MediaProShapes.Small,
@@ -826,42 +848,55 @@ private fun TimelineRichClipBlock(
                     )
                 }
             }
-            val badgeTextColor = if (!isAudioLane && filmstrip.isNotEmpty()) Color.White else contentColor
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = if (canDragTrim) TRIM_HANDLE_WIDTH_DP + 2.dp else 4.dp),
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = badgeTextColor,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val displayDuration = if (activeTrimEdge != null) {
-                    val deltaMs = TimelineScale.signedDpToMs(dragDeltaDp, dpPerSecond)
-                    val edge = activeTrimEdge ?: TimelineTrimEdge.END
-                    val (previewStart, previewEnd) = TimelineScale.computeDragTrimBounds(clip, edge, deltaMs)
-                    val previewTimelineMs = SpeedRampEvaluator.scaledDurationMs(
-                        sourceSpanMs = previewEnd - previewStart,
-                        baseSpeed = clip.playbackSpeed,
-                        preset = clip.speedRamp,
-                    )
-                    ProjectTimeline.formatDuration(previewTimelineMs)
-                } else {
-                    formattedDuration
+
+            // Suppress text on narrow blocks rather than widening the block past its true duration.
+            val innerPaddingDp = if (canDragTrim) TRIM_HANDLE_WIDTH_DP.value + 2f else 2f
+            val availableTextDp = (span.widthDp - innerPaddingDp * 2f).coerceAtLeast(0f)
+            val showLabel = availableTextDp >= TimelineGeometry.MIN_LABEL_WIDTH_DP
+            val showDuration = availableTextDp >= TimelineGeometry.MIN_DURATION_WIDTH_DP
+
+            if (showLabel || showDuration) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = innerPaddingDp.dp),
+                ) {
+                    if (showLabel) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = badgeTextColor,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (showDuration) {
+                        val displayDuration = if (activeTrimEdge != null) {
+                            val deltaMs = geometry.signedDpToMs(dragDeltaDp)
+                            val edge = activeTrimEdge ?: TimelineTrimEdge.END
+                            val (previewStart, previewEnd) =
+                                TimelineScale.computeDragTrimBounds(clip, edge, deltaMs)
+                            val previewTimelineMs = SpeedRampEvaluator.scaledDurationMs(
+                                sourceSpanMs = previewEnd - previewStart,
+                                baseSpeed = clip.playbackSpeed,
+                                preset = clip.speedRamp,
+                            )
+                            ProjectTimeline.formatDuration(previewTimelineMs)
+                        } else {
+                            formattedDuration
+                        }
+                        Text(
+                            text = displayDuration,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = badgeTextColor.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                        )
+                    }
                 }
-                Text(
-                    text = displayDuration,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = badgeTextColor.copy(alpha = 0.9f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                )
             }
 
             if (canDragTrim) {
@@ -874,7 +909,7 @@ private fun TimelineRichClipBlock(
                         handleColor = contentColor,
                         modifier = Modifier
                             .align(alignment)
-                            .pointerInput(clip, dpPerSecond, edge) {
+                            .pointerInput(clip, geometry, edge) {
                                 detectHorizontalDragGestures(
                                     onDragStart = {
                                         activeTrimEdge = edge
@@ -885,7 +920,7 @@ private fun TimelineRichClipBlock(
                                         dragDeltaDp += with(density) { dragAmountPx.toDp().value }
                                     },
                                     onDragEnd = {
-                                        val deltaMs = TimelineScale.signedDpToMs(dragDeltaDp, dpPerSecond)
+                                        val deltaMs = geometry.signedDpToMs(dragDeltaDp)
                                         val (newStart, newEnd) = TimelineScale.computeDragTrimBounds(
                                             clip = clip,
                                             edge = edge,
@@ -938,8 +973,8 @@ private fun TrimDragHandle(
 
 @Composable
 private fun TimelineTimedLane(
-    clips: List<Clip>,
-    dpPerSecond: Float,
+    rows: List<List<TimelineClipSpan>>,
+    geometry: TimelineGeometry,
     totalWidthDp: Dp,
     selectedClipId: String?,
     isEnabled: Boolean,
@@ -949,14 +984,13 @@ private fun TimelineTimedLane(
     unselectedContentColor: Color,
     blockLabel: (Int, Clip) -> String,
     accessibilityLabel: @Composable (Int, Clip, String) -> String,
-    totalVideoDurationMs: Long,
     onSelectClip: (String) -> Unit,
     onResizeTimedClip: (clipId: String, startTimeMs: Long, durationMs: Long) -> Unit,
 ) {
     val density = LocalDensity.current
-    val rows = remember(clips, dpPerSecond) { packOverlayRows(clips, dpPerSecond) }
     val currentOnResize by rememberUpdatedState(onResizeTimedClip)
-    val maxTimelineMs = totalVideoDurationMs.coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
+    val maxTimelineMs = geometry.totalDurationMs.coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
+
     Column(
         verticalArrangement = Arrangement.spacedBy(MediaProSpacing.ExtraSmall),
         modifier = Modifier.width(totalWidthDp),
@@ -967,26 +1001,39 @@ private fun TimelineTimedLane(
                     .width(totalWidthDp)
                     .height(TIMED_LANE_HEIGHT_DP),
             ) {
-                rowEntries.forEach { (clipNumber, clip) ->
-                    val isSelected = clip.id == selectedClipId
-                    var dragEdge by remember(clip.id) { mutableStateOf<TimelineTrimEdge?>(null) }
-                    var dragStartMs by remember(clip.id, clip.startTimeMs) { mutableStateOf(clip.startTimeMs) }
-                    var dragDurationMs by remember(clip.id, clip.durationMs) { mutableStateOf(clip.durationMs) }
-
-                    val displayStartMs = if (dragEdge != null) dragStartMs else clip.startTimeMs
-                    val displayDurationMs = if (dragEdge != null) dragDurationMs else clip.durationMs
+                rowEntries.forEach { span ->
+                    val clip = span.clip
+                    val isSelected = span.clipId == selectedClipId
+                    var dragEdge by remember(span.clipId) { mutableStateOf<TimelineTrimEdge?>(null) }
+                    var dragStartMs by remember(span.clipId, clip.startTimeMs) {
+                        mutableStateOf(clip.startTimeMs)
+                    }
+                    var dragDurationMs by remember(span.clipId, clip.durationMs) {
+                        mutableStateOf(clip.durationMs)
+                    }
+                    val displayStartMs = if (dragEdge != null) dragStartMs else span.startMs
+                    val displayDurationMs = if (dragEdge != null) dragDurationMs else span.durationMs
                     val formattedDuration = ProjectTimeline.formatDuration(displayDurationMs)
-                    val clipContentDescription = accessibilityLabel(clipNumber, clip, formattedDuration)
-                    val startOffsetDp = TimelineScale.msToDp(displayStartMs, dpPerSecond).dp
-                    val blockWidthDp = TimelineScale.msToDp(displayDurationMs, dpPerSecond)
-                        .coerceAtLeast(TimelineScale.MIN_BLOCK_WIDTH_DP)
-                        .dp
+                    val clipContentDescription = accessibilityLabel(span.number, clip, formattedDuration)
+                    val startOffsetDp = geometry.msToDp(displayStartMs).dp
+                    val blockWidthDp = geometry.msToDp(displayDurationMs).dp
+                    val blockWidthValue = blockWidthDp.value
                     val borderStroke = if (isSelected) {
                         BorderStroke(MediaProSpacing.BorderSelected, selectedContentColor.copy(alpha = 0.85f))
                     } else {
                         BorderStroke(MediaProSpacing.BorderThin, MaterialTheme.colorScheme.outline)
                     }
-                    val canDragResize = isSelected && isEnabled && totalVideoDurationMs >= ProjectTimeline.MIN_CLIP_DURATION_MS
+                    val canDragResize = isSelected && isEnabled &&
+                        geometry.totalDurationMs >= ProjectTimeline.MIN_CLIP_DURATION_MS &&
+                        blockWidthValue >= TimelineGeometry.MIN_TRIM_WIDTH_DP
+                    val innerPaddingDp = if (canDragResize) {
+                        TRIM_HANDLE_WIDTH_DP.value + 2f
+                    } else {
+                        MediaProSpacing.ExtraSmall.value
+                    }
+                    val availableTextDp = (blockWidthValue - innerPaddingDp * 2f).coerceAtLeast(0f)
+                    val showLabel = availableTextDp >= TimelineGeometry.MIN_LABEL_WIDTH_DP
+                    val showDuration = availableTextDp >= TimelineGeometry.MIN_DURATION_WIDTH_DP
 
                     Box(
                         modifier = Modifier
@@ -995,7 +1042,7 @@ private fun TimelineTimedLane(
                             .height(TIMED_LANE_HEIGHT_DP),
                     ) {
                         Surface(
-                            onClick = { onSelectClip(clip.id) },
+                            onClick = { onSelectClip(span.clipId) },
                             enabled = isEnabled,
                             shape = MediaProShapes.Small,
                             color = if (isSelected) selectedContainerColor else unselectedContainerColor,
@@ -1009,37 +1056,50 @@ private fun TimelineTimedLane(
                                     selected = isSelected
                                 },
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(
-                                    horizontal = if (canDragResize) TRIM_HANDLE_WIDTH_DP + 2.dp else MediaProSpacing.ExtraSmall,
-                                ),
-                            ) {
-                                Text(
-                                    text = blockLabel(clipNumber, clip),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = formattedDuration,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Clip,
-                                )
+                            if (showLabel || showDuration) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = innerPaddingDp.dp),
+                                ) {
+                                    if (showLabel) {
+                                        Text(
+                                            text = blockLabel(span.number, clip),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (showDuration) {
+                                        Text(
+                                            text = formattedDuration,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Clip,
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         if (canDragResize) {
-                            val clipEndMs = ProjectTimeline.saturatingAdd(clip.startTimeMs, clip.durationMs).coerceAtMost(maxTimelineMs)
+                            val clipEndMs = ProjectTimeline.saturatingAdd(clip.startTimeMs, clip.durationMs)
+                                .coerceAtMost(maxTimelineMs)
                             TrimDragHandle(
                                 edge = TimelineTrimEdge.START,
                                 handleColor = selectedContentColor,
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
-                                    .pointerInput(clip.id, clip.startTimeMs, clip.durationMs, dpPerSecond, maxTimelineMs) {
+                                    .pointerInput(
+                                        span.clipId,
+                                        clip.startTimeMs,
+                                        clip.durationMs,
+                                        geometry,
+                                        maxTimelineMs,
+                                    ) {
                                         var accDp = 0f
                                         detectHorizontalDragGestures(
                                             onDragStart = {
@@ -1051,22 +1111,25 @@ private fun TimelineTimedLane(
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 accDp += with(density) { dragAmount.toDp().value }
-                                                val deltaMs = TimelineScale.signedDpToMs(accDp, dpPerSecond)
-                                                val maxStart = (clipEndMs - ProjectTimeline.MIN_CLIP_DURATION_MS).coerceAtLeast(0L)
+                                                val deltaMs = geometry.signedDpToMs(accDp)
+                                                val maxStart = (clipEndMs - ProjectTimeline.MIN_CLIP_DURATION_MS)
+                                                    .coerceAtLeast(0L)
                                                 val nextStart = if (deltaMs >= 0L) {
-                                                    ProjectTimeline.saturatingAdd(clip.startTimeMs, deltaMs).coerceIn(0L, maxStart)
+                                                    ProjectTimeline.saturatingAdd(clip.startTimeMs, deltaMs)
+                                                        .coerceIn(0L, maxStart)
                                                 } else {
                                                     (clip.startTimeMs + deltaMs).coerceIn(0L, maxStart)
                                                 }
                                                 dragStartMs = nextStart
-                                                dragDurationMs = (clipEndMs - nextStart).coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
+                                                dragDurationMs = (clipEndMs - nextStart)
+                                                    .coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
                                             },
                                             onDragEnd = {
                                                 val finalStart = dragStartMs
                                                 val finalDuration = dragDurationMs
                                                 dragEdge = null
                                                 if (finalStart != clip.startTimeMs || finalDuration != clip.durationMs) {
-                                                    currentOnResize(clip.id, finalStart, finalDuration)
+                                                    currentOnResize(span.clipId, finalStart, finalDuration)
                                                 }
                                             },
                                             onDragCancel = { dragEdge = null },
@@ -1078,7 +1141,13 @@ private fun TimelineTimedLane(
                                 handleColor = selectedContentColor,
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .pointerInput(clip.id, clip.startTimeMs, clip.durationMs, dpPerSecond, maxTimelineMs) {
+                                    .pointerInput(
+                                        span.clipId,
+                                        clip.startTimeMs,
+                                        clip.durationMs,
+                                        geometry,
+                                        maxTimelineMs,
+                                    ) {
                                         var accDp = 0f
                                         detectHorizontalDragGestures(
                                             onDragStart = {
@@ -1090,12 +1159,15 @@ private fun TimelineTimedLane(
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 accDp += with(density) { dragAmount.toDp().value }
-                                                val deltaMs = TimelineScale.signedDpToMs(accDp, dpPerSecond)
-                                                val maxDuration = (maxTimelineMs - clip.startTimeMs).coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
+                                                val deltaMs = geometry.signedDpToMs(accDp)
+                                                val maxDuration = (maxTimelineMs - clip.startTimeMs)
+                                                    .coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
                                                 dragDurationMs = if (deltaMs >= 0L) {
-                                                    ProjectTimeline.saturatingAdd(clip.durationMs, deltaMs).coerceIn(ProjectTimeline.MIN_CLIP_DURATION_MS, maxDuration)
+                                                    ProjectTimeline.saturatingAdd(clip.durationMs, deltaMs)
+                                                        .coerceIn(ProjectTimeline.MIN_CLIP_DURATION_MS, maxDuration)
                                                 } else {
-                                                    (clip.durationMs + deltaMs).coerceIn(ProjectTimeline.MIN_CLIP_DURATION_MS, maxDuration)
+                                                    (clip.durationMs + deltaMs)
+                                                        .coerceIn(ProjectTimeline.MIN_CLIP_DURATION_MS, maxDuration)
                                                 }
                                             },
                                             onDragEnd = {
@@ -1103,7 +1175,7 @@ private fun TimelineTimedLane(
                                                 val finalDuration = dragDurationMs
                                                 dragEdge = null
                                                 if (finalDuration != clip.durationMs) {
-                                                    currentOnResize(clip.id, finalStart, finalDuration)
+                                                    currentOnResize(span.clipId, finalStart, finalDuration)
                                                 }
                                             },
                                             onDragCancel = { dragEdge = null },
@@ -1116,27 +1188,4 @@ private fun TimelineTimedLane(
             }
         }
     }
-}
-
-private fun packOverlayRows(
-    clips: List<Clip>,
-    dpPerSecond: Float,
-): List<List<Pair<Int, Clip>>> {
-    val rows = mutableListOf<MutableList<Pair<Int, Clip>>>()
-    val rowRightEdgesDp = mutableListOf<Float>()
-    clips.forEachIndexed { index, clip ->
-        val startDp = TimelineScale.msToDp(clip.startTimeMs, dpPerSecond)
-        val widthDp = TimelineScale.msToDp(clip.durationMs, dpPerSecond)
-            .coerceAtLeast(TimelineScale.MIN_BLOCK_WIDTH_DP)
-        val endDp = startDp + widthDp
-        val targetRow = rowRightEdgesDp.indexOfFirst { rightEdge -> startDp >= rightEdge + 6f }
-        if (targetRow >= 0) {
-            rows[targetRow].add((index + 1) to clip)
-            rowRightEdgesDp[targetRow] = endDp
-        } else {
-            rows.add(mutableListOf((index + 1) to clip))
-            rowRightEdgesDp.add(endDp)
-        }
-    }
-    return rows
 }
