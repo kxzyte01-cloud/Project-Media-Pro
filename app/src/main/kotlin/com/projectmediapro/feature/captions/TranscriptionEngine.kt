@@ -48,11 +48,9 @@ class OfflineHeuristicTranscriptionEngine(
                 if (samples.isEmpty()) {
                     return@withContext TranscriptionResult(emptyList(), 0f, usedPlaceholderTokens = false)
                 }
-
                 val hopSamples = max(1, (sampleRate * HOP_MS) / 1_000)
                 val frameSamples = max(1, (sampleRate * FRAME_MS) / 1_000)
                 val totalFrames = max(1, (samples.size - frameSamples) / hopSamples + 1)
-
                 val energies = FloatArray(totalFrames)
                 var maxEnergy = 0f
                 for (frameIdx in 0 until totalFrames) {
@@ -70,15 +68,12 @@ class OfflineHeuristicTranscriptionEngine(
                     energies[frameIdx] = rms
                     if (rms > maxEnergy) maxEnergy = rms
                 }
-
                 if (maxEnergy < SILENCE_FLOOR) {
                     return@withContext TranscriptionResult(emptyList(), 0f, usedPlaceholderTokens = false)
                 }
-
+                val energyProfile = LyricAudioEnergyAnalyzer.analyzeShortPcm(samples, sampleRate)
                 val parsedScript = parseScriptTokens(request.providedScript)
                 if (parsedScript.isNotEmpty()) {
-                    // Use a gentle audible floor for pasted lyrics so quiet verses are never
-                    // dropped in favor of loud chorus peaks (which crams words too fast).
                     val scriptThreshold = max(SILENCE_FLOOR, maxEnergy * SCRIPT_AUDIBLE_RATIO)
                     val scriptSegments = detectActiveRegions(
                         energies = energies,
@@ -87,25 +82,24 @@ class OfflineHeuristicTranscriptionEngine(
                     ).ifEmpty { listOf(0 until totalFrames) }
                     val activeFrames = energies.count { it >= scriptThreshold }
                     val activityRatio = (activeFrames.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f)
+                    val alignedWords = alignScriptToActiveRegions(
+                        clipId = request.clipId,
+                        tokens = parsedScript,
+                        segments = scriptSegments,
+                        energies = energies,
+                        maxEnergy = maxEnergy,
+                    )
                     return@withContext TranscriptionResult(
-                        words = alignScriptToActiveRegions(
-                            clipId = request.clipId,
-                            tokens = parsedScript,
-                            segments = scriptSegments,
-                            energies = energies,
-                            maxEnergy = maxEnergy,
-                        ),
+                        words = LyricAudioEnergyAnalyzer.annotate(alignedWords, energyProfile),
                         detectedActivityRatio = activityRatio,
                         usedPlaceholderTokens = false,
                     )
                 }
-
                 val sortedEnergies = energies.copyOf().apply { sort() }
                 val noiseIdx = (sortedEnergies.size * 0.25f).toInt().coerceIn(0, sortedEnergies.lastIndex)
                 val noiseFloor = sortedEnergies[noiseIdx]
                 val adaptiveThreshold = min(maxEnergy * 0.55f, max(noiseFloor * 2.2f, maxEnergy * 0.14f))
                 val activityThreshold = max(SILENCE_FLOOR, adaptiveThreshold)
-
                 val segments = detectActiveRegions(
                     energies = energies,
                     threshold = activityThreshold,
@@ -116,10 +110,8 @@ class OfflineHeuristicTranscriptionEngine(
                 if (segments.isEmpty()) {
                     return@withContext TranscriptionResult(emptyList(), activityRatio, usedPlaceholderTokens = false)
                 }
-
                 val words = mutableListOf<WordTiming>()
                 var wordCounter = 0
-
                 for (segment in segments) {
                     coroutineContext.ensureActive()
                     val onsets = detectWordOnsetsInRegion(energies, segment.first, segment.last + 1)
@@ -133,7 +125,6 @@ class OfflineHeuristicTranscriptionEngine(
                         )
                         val durationMs = (endUs - startUs) / CaptionTime.MICROS_PER_MS
                         val markerNumber = wordCounter + 1
-
                         words.add(
                             WordTiming(
                                 id = "${request.clipId}-w-${wordCounter++}",
@@ -147,9 +138,8 @@ class OfflineHeuristicTranscriptionEngine(
                         )
                     }
                 }
-
                 TranscriptionResult(
-                    words = words,
+                    words = LyricAudioEnergyAnalyzer.annotate(words, energyProfile),
                     detectedActivityRatio = activityRatio,
                     usedPlaceholderTokens = words.isNotEmpty(),
                 )
@@ -161,11 +151,9 @@ class OfflineHeuristicTranscriptionEngine(
     private fun parseScriptTokens(providedScript: String?): List<ScriptToken> {
         val raw = providedScript?.trim().orEmpty()
         if (raw.isEmpty()) return emptyList()
-
         val lines = raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')
         val tokens = mutableListOf<ScriptToken>()
         var pendingBlankLines = 0
-
         for (lineIndex in lines.indices) {
             val words = lines[lineIndex]
                 .trim()
@@ -183,7 +171,6 @@ class OfflineHeuristicTranscriptionEngine(
                 )
             }
             pendingBlankLines = 0
-
             for (word in words) {
                 val syllables = SyllableEstimator.estimateSyllables(word)
                 val lastChar = word.lastOrNull()
@@ -219,24 +206,19 @@ class OfflineHeuristicTranscriptionEngine(
         val totalWeight = tokens.fold(0.0) { acc, token ->
             acc + token.wordWeight.toDouble() + token.trailingPauseWeight.toDouble()
         }.coerceAtLeast(1.0)
-
         val result = ArrayList<WordTiming>(tokens.size)
         var cumulativeWeight = 0.0
-
         for (i in tokens.indices) {
             val token = tokens[i]
             val startActiveOffsetUs = ((cumulativeWeight / totalWeight) * totalActiveUs).roundToLong()
             val wordEndWeight = cumulativeWeight + token.wordWeight.toDouble()
             val endActiveOffsetUs = ((wordEndWeight / totalWeight) * totalActiveUs).roundToLong()
             cumulativeWeight = wordEndWeight + token.trailingPauseWeight.toDouble()
-
             val startUs = mapActiveOffsetToTimelineUs(startActiveOffsetUs, segments, segmentDurationsUs)
             val rawEndUs = mapActiveOffsetToTimelineUs(endActiveOffsetUs, segments, segmentDurationsUs)
             val endUs = max(startUs + MIN_ALIGNED_WORD_US, rawEndUs)
-
             val startFrame = (startUs / (HOP_MS * CaptionTime.MICROS_PER_MS)).toInt()
             val endFrame = (endUs / (HOP_MS * CaptionTime.MICROS_PER_MS)).toInt().coerceAtLeast(startFrame + 1)
-
             result.add(
                 WordTiming(
                     id = "$clipId-w-$i",
@@ -287,7 +269,6 @@ class OfflineHeuristicTranscriptionEngine(
                 lastTrue = i
             }
         }
-
         val regions = mutableListOf<IntRange>()
         var start = -1
         for (i in rawActive.indices) {
@@ -314,18 +295,15 @@ class OfflineHeuristicTranscriptionEngine(
         val onsets = mutableListOf(startFrame)
         val minWordFrames = MIN_ONSET_SPACING_MS / HOP_MS
         val maxWordFrames = MAX_WORD_SPAN_MS / HOP_MS
-
         var lastOnset = startFrame
         for (f in (startFrame + 1) until endFrameExclusive) {
             val framesSinceLast = f - lastOnset
             if (framesSinceLast < minWordFrames) continue
-
             val prevEnergy = energies[f - 1]
             val currEnergy = energies[f]
             val delta = currEnergy - prevEnergy
             val isPeakOnset = delta > max(0.015f, prevEnergy * 0.45f) &&
                 (f + 1 >= endFrameExclusive || currEnergy >= energies[f + 1] * 0.9f)
-
             if (isPeakOnset || framesSinceLast >= maxWordFrames) {
                 onsets.add(f)
                 lastOnset = f

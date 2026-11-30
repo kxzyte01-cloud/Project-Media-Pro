@@ -14,18 +14,28 @@ import com.google.common.collect.ImmutableList
 import com.projectmediapro.core.model.NewsOverlayItem
 import com.projectmediapro.core.model.NewsOverlayLayout
 
-/**
- * Pure-JVM visual equality comparator for [CaptionFrameState].
- */
 internal object CaptionFrameVisualEquality {
     fun isVisuallyIdentical(
         previous: CaptionFrameState?,
         current: CaptionFrameState,
     ): Boolean {
         if (previous == null) return false
+        if (current.style.rainFontEnabled || previous.style.rainFontEnabled) return false
         if (!previous.hasVisibleContent && !current.hasVisibleContent) return true
         if (previous.hasVisibleContent != current.hasVisibleContent) return false
-        if (current.style.rainFontEnabled) return false
+        if (previous.style != current.style) return false
+        val previousGap = previous.words.isEmpty() && previous.hasStationaryBackdrop
+        val currentGap = current.words.isEmpty() && current.hasStationaryBackdrop
+        if (previousGap != currentGap) return false
+        if (currentGap) {
+            return previous.activeLineIndex == current.activeLineIndex &&
+                previous.totalLines == current.totalLines &&
+                previous.previousLineText == current.previousLineText &&
+                previous.nextLineText == current.nextLineText &&
+                previous.lineAlpha == current.lineAlpha &&
+                previous.hasStationaryBackdrop == current.hasStationaryBackdrop &&
+                previous.isInterLineGap == current.isInterLineGap
+        }
         when (current.style.templateId) {
             CaptionTemplateId.KINETIC_GRUNGE,
             CaptionTemplateId.EDITORIAL_SCRATCH,
@@ -39,13 +49,13 @@ internal object CaptionFrameVisualEquality {
             CaptionTemplateId.ACID_WATER_REFLECT,
             CaptionTemplateId.WINE_CREAM_SERIF,
             CaptionTemplateId.MAUVE_ZINE_SPLIT,
+            CaptionTemplateId.TYPEWRITER,
+            CaptionTemplateId.CODE_POEM,
+            CaptionTemplateId.MUSIC_PLAYER,
+            CaptionTemplateId.KNOCKOUT_MASK,
             -> return false
             else -> Unit
         }
-        val usesSongProgress = current.style.templateId == CaptionTemplateId.MUSIC_PLAYER ||
-            current.style.templateId == CaptionTemplateId.CODE_POEM
-        val songProgressMatches = !usesSongProgress ||
-            previous.songProgressFraction == current.songProgressFraction
         return previous.activeLineId == current.activeLineId &&
             previous.lineAlpha == current.lineAlpha &&
             previous.showCursor == current.showCursor &&
@@ -53,16 +63,12 @@ internal object CaptionFrameVisualEquality {
             previous.totalLines == current.totalLines &&
             previous.previousLineText == current.previousLineText &&
             previous.nextLineText == current.nextLineText &&
-            songProgressMatches &&
-            previous.style == current.style &&
+            previous.hasStationaryBackdrop == current.hasStationaryBackdrop &&
+            previous.isInterLineGap == current.isInterLineGap &&
             previous.words == current.words
     }
 }
 
-/**
- * Media3 1.4.1 [BitmapOverlay] that renders animated captions using ping-pong double-buffering,
- * suppressing captions during active STINGER_WIPE news overlays for 1:1 preview/export parity.
- */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class CaptionBitmapOverlay(
     private val document: CaptionDocument,
@@ -162,22 +168,14 @@ class CaptionBitmapOverlay(
         val useA = nextIsA
         nextIsA = !nextIsA
         return if (useA) {
-            val bitmap = bufferA?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
-                1,
-                1,
-                Bitmap.Config.ARGB_8888,
-            ).also {
+            val bitmap = bufferA?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).also {
                 bufferA = it
                 canvasA = Canvas(it)
             }
             val canvas = canvasA ?: Canvas(bitmap).also { canvasA = it }
             bitmap to canvas
         } else {
-            val bitmap = bufferB?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
-                1,
-                1,
-                Bitmap.Config.ARGB_8888,
-            ).also {
+            val bitmap = bufferB?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).also {
                 bufferB = it
                 canvasB = Canvas(it)
             }

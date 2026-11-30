@@ -11,7 +11,6 @@ object SyllableEstimator {
     fun estimateSyllables(word: String): Int {
         val cleaned = word.lowercase(Locale.US).filter { it.isLetter() }
         if (cleaned.isEmpty()) return 1
-
         var count = 0
         var prevWasVowel = false
         for (ch in cleaned) {
@@ -41,7 +40,6 @@ object TimelineMapper {
         val trimStartUs = max(0L, trimStartMs) * CaptionTime.MICROS_PER_MS
         val hasTrimEnd = trimEndMs > trimStartMs
         val trimEndUs = if (hasTrimEnd) trimEndMs * CaptionTime.MICROS_PER_MS else Long.MAX_VALUE
-
         return words.mapNotNull { word ->
             if (word.endUs <= trimStartUs || word.startUs >= trimEndUs) {
                 return@mapNotNull null
@@ -49,7 +47,6 @@ object TimelineMapper {
             val clampedStart = max(word.startUs, trimStartUs) - trimStartUs
             val clampedEnd = min(word.endUs, trimEndUs) - trimStartUs
             if (clampedEnd <= clampedStart) return@mapNotNull null
-
             val timelineStartUs = clipStartUs + (clampedStart / safeSpeed).roundToLong()
             val timelineEndUs = max(
                 timelineStartUs + CaptionTime.MIN_DURATION_US,
@@ -65,6 +62,8 @@ object TimelineMapper {
 
 object LyricsPacingEngine {
     private const val MIN_HARD_WORD_US = 50_000L
+    private const val CONTINUOUS_BRIDGE_US = 450_000L
+    private const val TINY_GROUP_CHARS = 10
     private val SENTENCE_END_CHARS = setOf('.', '!', '?')
 
     fun buildLines(
@@ -73,27 +72,22 @@ object LyricsPacingEngine {
     ): List<CaptionLine> {
         val normalized = normalizeAndClampWords(rawWords, preset)
         if (normalized.isEmpty()) return emptyList()
-
         val groups = mutableListOf<MutableList<WordTiming>>()
         var currentGroup = mutableListOf<WordTiming>()
         var currentChars = 0
-
         for (word in normalized) {
             if (currentGroup.isEmpty()) {
                 currentGroup.add(word)
                 currentChars = word.text.length
                 continue
             }
-
             val prevWord = currentGroup.last()
             val gapUs = word.startUs - prevWord.endUs
             val projectedChars = currentChars + 1 + word.text.length
             val prevEndsSentence = prevWord.text.lastOrNull() in SENTENCE_END_CHARS
-
             val exceedsWords = currentGroup.size >= preset.maxWordsPerLine
             val exceedsChars = projectedChars > preset.maxCharsPerLine
             val exceedsGap = gapUs > preset.maxLineGapUs
-
             if (exceedsWords || exceedsChars || exceedsGap || prevEndsSentence) {
                 groups.add(currentGroup)
                 currentGroup = mutableListOf(word)
@@ -106,7 +100,6 @@ object LyricsPacingEngine {
         if (currentGroup.isNotEmpty()) {
             groups.add(currentGroup)
         }
-
         if (preset.joinShortOrphans && groups.size >= 2) {
             var i = 1
             while (i < groups.size) {
@@ -123,8 +116,48 @@ object LyricsPacingEngine {
                 }
                 i++
             }
+            val bridgeUs = max(preset.maxLineGapUs, CONTINUOUS_BRIDGE_US)
+            var j = 0
+            while (j < groups.size && groups.size >= 2) {
+                val group = groups[j]
+                val groupChars = group.sumOf { it.text.length }
+                val isTiny = group.size <= 2 && groupChars <= TINY_GROUP_CHARS
+                if (!isTiny) {
+                    j++
+                    continue
+                }
+                val prev = groups.getOrNull(j - 1)
+                val next = groups.getOrNull(j + 1)
+                val gapPrev = if (prev != null) group.first().startUs - prev.last().endUs else Long.MAX_VALUE
+                val gapNext = if (next != null) next.first().startUs - group.last().endUs else Long.MAX_VALUE
+                val prevBlocks = prev == null || prev.last().text.lastOrNull() in SENTENCE_END_CHARS
+                val mergeIntoPrev = prev != null && !prevBlocks && gapPrev <= bridgeUs && gapPrev <= gapNext
+                val mergeIntoNext = !mergeIntoPrev && next != null && gapNext <= bridgeUs
+                var merged = false
+                if (mergeIntoPrev && prev != null) {
+                    val combinedChars = prev.sumOf { it.text.length + 1 } + groupChars
+                    if (prev.size + group.size <= preset.maxWordsPerLine + 1 &&
+                        combinedChars <= preset.maxCharsPerLine + 8
+                    ) {
+                        prev.addAll(group)
+                        groups.removeAt(j)
+                        merged = true
+                    }
+                } else if (mergeIntoNext && next != null) {
+                    val combinedChars = next.sumOf { it.text.length + 1 } + groupChars
+                    if (next.size + group.size <= preset.maxWordsPerLine + 1 &&
+                        combinedChars <= preset.maxCharsPerLine + 8
+                    ) {
+                        next.addAll(0, group)
+                        groups.removeAt(j)
+                        merged = true
+                    }
+                }
+                if (!merged) {
+                    j++
+                }
+            }
         }
-
         return enforceNonOverlappingLines(groups, preset)
     }
 
@@ -149,10 +182,11 @@ object LyricsPacingEngine {
                 }
             }
         }
+        val rescored = LyricAudioEnergyAnalyzer.rescoreEmphasis(updatedRaw)
         val preset = LyricsPresetRegistry.byId(document.presetId)
         return document.copy(
-            rawWords = updatedRaw,
-            lines = buildLines(updatedRaw, preset),
+            rawWords = rescored,
+            lines = buildLines(rescored, preset),
         )
     }
 
@@ -177,19 +211,15 @@ object LyricsPacingEngine {
             }
             .sortedWith(compareBy<WordTiming>({ it.startUs }, { it.endUs }))
             .toList()
-
         if (sorted.isEmpty()) return emptyList()
-
         val result = ArrayList<WordTiming>(sorted.size)
         var prevEndUs = 0L
-
         for (index in sorted.indices) {
             val current = sorted[index]
             val startUs = max(current.startUs, prevEndUs)
             val densityFloorUs = current.syllableCount.toLong() * preset.syllableDensityFloorUsPerSyllable
             val minRequiredUs = max(preset.minWordDurationUs, densityFloorUs)
             val desiredEndUs = max(current.endUs, startUs + minRequiredUs)
-
             val nextRawStartUs = if (index + 1 < sorted.size) sorted[index + 1].startUs else Long.MAX_VALUE
             val hardFloorEndUs = startUs + min(MIN_HARD_WORD_US, preset.minWordDurationUs)
             val cappedEndUs = if (nextRawStartUs < Long.MAX_VALUE) {
@@ -198,12 +228,10 @@ object LyricsPacingEngine {
             } else {
                 desiredEndUs
             }
-
             val finalEndUs = max(startUs + CaptionTime.MIN_DURATION_US, cappedEndUs)
             result.add(current.copy(startUs = startUs, endUs = finalEndUs))
             prevEndUs = finalEndUs
         }
-
         return result
     }
 
@@ -218,7 +246,6 @@ object LyricsPacingEngine {
             val naturalEndUs = words.last().endUs
             val minEndUs = lineStartUs + preset.minLineDurationUs
             val desiredEndUs = max(naturalEndUs, minEndUs)
-
             val nextLineStartUs = if (index + 1 < groups.size) {
                 groups[index + 1].first().startUs
             } else {
@@ -229,7 +256,6 @@ object LyricsPacingEngine {
             } else {
                 desiredEndUs
             }
-
             lines.add(
                 CaptionLine(
                     id = "line-$index-${words.first().id}",

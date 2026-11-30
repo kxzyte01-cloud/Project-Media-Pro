@@ -28,6 +28,9 @@ data class WordTiming(
     val syllableCount: Int = 1,
     val confidence: Float = 1.0f,
     val isPlaceholder: Boolean = false,
+    val rmsEnergy: Float = 0.5f,
+    val beatPeak: Float = 0f,
+    val emphasis: Float = 0.5f,
 ) {
     init {
         require(startUs >= 0L) { "startUs must be non-negative: $startUs" }
@@ -144,6 +147,24 @@ enum class CaptionTemplateId {
     WINE_CREAM_SERIF,
     MAUVE_ZINE_SPLIT,
 }
+
+val CaptionTemplateId.hasStationaryBackdrop: Boolean
+    get() = when (this) {
+        CaptionTemplateId.KNOCKOUT_MASK,
+        CaptionTemplateId.CRIMSON_ZINE,
+        CaptionTemplateId.COLD_INVERT,
+        CaptionTemplateId.CODE_POEM,
+        CaptionTemplateId.BLACKOUT_KINETIC,
+        CaptionTemplateId.MONITOR_CONTRAST,
+        CaptionTemplateId.POV_CRIMSON_MASK,
+        CaptionTemplateId.DARK_AGE_IDE,
+        CaptionTemplateId.ACID_WATER_REFLECT,
+        CaptionTemplateId.WINE_CREAM_SERIF,
+        CaptionTemplateId.MAUVE_ZINE_SPLIT,
+        CaptionTemplateId.MUSIC_PLAYER,
+        -> true
+        else -> false
+    }
 
 data class CaptionTemplate(
     val id: CaptionTemplateId,
@@ -378,7 +399,14 @@ data class CaptionStyle(
             templateId = newTemplateId,
             backgroundBoxEnabled = template.defaultBackgroundBox,
             position = adjustedPosition,
-            rainFontEnabled = if (newTemplateId == CaptionTemplateId.MUSIC_PLAYER) true else rainFontEnabled,
+            rainFontEnabled = if (
+                newTemplateId == CaptionTemplateId.MUSIC_PLAYER ||
+                newTemplateId == CaptionTemplateId.KINETIC_COLLAGE
+            ) {
+                true
+            } else {
+                rainFontEnabled
+            },
         )
     }
 
@@ -414,6 +442,7 @@ data class CaptionDocument(
     val globalOffsetUs: Long = 0L,
     val style: CaptionStyle = CaptionStyle.default(),
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val moodTag: String? = null,
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1

@@ -139,7 +139,11 @@ class Viral6NewTemplatesTest {
             assertEquals("TWO", first.nextLineText?.uppercase(Locale.US)?.trim())
 
             val gap = CaptionFrameEvaluator.evaluate(doc, 2_500_000L)
-            assertFalse("$templateId gap should be hidden", gap.hasVisibleContent)
+            assertTrue("$templateId stationary backdrop should persist across gap", gap.hasStationaryBackdrop)
+            assertTrue("$templateId gap should hold no active words", gap.words.isEmpty())
+            val transparentDoc = doc.copy(style = doc.style.copy(transparentBackground = true))
+            val transparentGap = CaptionFrameEvaluator.evaluate(transparentDoc, 2_500_000L)
+            assertFalse("$templateId transparent gap should be hidden", transparentGap.hasVisibleContent)
 
             val second = CaptionFrameEvaluator.evaluate(doc, 3_500_000L)
             assertTrue("$templateId line 2 should be visible", second.hasVisibleContent)

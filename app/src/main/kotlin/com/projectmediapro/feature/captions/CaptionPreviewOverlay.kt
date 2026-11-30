@@ -38,10 +38,8 @@ fun computeFittedVideoRect(
     if (videoWidth <= 0 || videoHeight <= 0) {
         return FittedVideoRect(0, 0, containerWidthPx, containerHeightPx)
     }
-
     val containerAspect = containerWidthPx.toFloat() / containerHeightPx.toFloat()
     val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
-
     return if (videoAspect > containerAspect) {
         val fittedHeight = (containerWidthPx / videoAspect).roundToInt().coerceIn(1, containerHeightPx)
         val top = (containerHeightPx - fittedHeight) / 2
@@ -64,10 +62,7 @@ fun CaptionPreviewOverlay(
 ) {
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
-
-    Box(
-        modifier = modifier.onSizeChanged { containerSize = it },
-    ) {
+    Box(modifier = modifier.onSizeChanged { containerSize = it }) {
         if (document != null && containerSize.width > 0 && containerSize.height > 0) {
             val rect = remember(containerSize, videoWidth, videoHeight) {
                 computeFittedVideoRect(
@@ -83,7 +78,6 @@ fun CaptionPreviewOverlay(
             if (frameState.hasVisibleContent && rect.widthPx > 0 && rect.heightPx > 0) {
                 val widthDp = with(density) { rect.widthPx.toDp() }
                 val heightDp = with(density) { rect.heightPx.toDp() }
-
                 Canvas(
                     modifier = Modifier
                         .offset { IntOffset(rect.leftPx, rect.topPx) }

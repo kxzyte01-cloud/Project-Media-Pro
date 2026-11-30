@@ -9,13 +9,6 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToLong
 
-/**
- * On-device Open Whisper (`whisper.cpp`) [TranscriptionEngine] that listens to 16 kHz mono PCM,
- * transcribes real spoken/sung words completely offline when the optional model is installed,
- * distributes segment timing smoothly into word-level [WordTiming] entries, and falls back
- * cleanly to [OfflineHeuristicTranscriptionEngine] when a custom script is pasted or when the
- * Whisper model is not yet downloaded.
- */
 class WhisperTranscriptionEngine(
     private val modelManager: WhisperModelManager,
     private val fallbackEngine: TranscriptionEngine = OfflineHeuristicTranscriptionEngine(),
@@ -25,14 +18,11 @@ class WhisperTranscriptionEngine(
 ) : TranscriptionEngine {
 
     override suspend fun transcribe(request: TranscriptionRequest): TranscriptionResult {
-        // When the user explicitly pasted a script/lyrics, align their exact text directly.
         if (!request.providedScript.isNullOrBlank()) {
             return fallbackEngine.transcribe(request)
         }
-
         val modelFile = modelManager.installedModelFileOrNull()
             ?: return fallbackEngine.transcribe(request)
-
         return withContext(defaultDispatcher) {
             try {
                 val samples = request.pcmAudio.samples
@@ -41,8 +31,6 @@ class WhisperTranscriptionEngine(
                 }
                 val sampleRate = request.pcmAudio.sampleRateHz.coerceAtLeast(1)
                 val totalDurationMs = (samples.size.toLong() * 1_000L) / sampleRate.toLong()
-                // Speech-Only Whisper Fast-Pass: on clips >= 10s with >= 15% silence, compact out
-                // dead air before whisper.cpp runs and remap returned timestamps to original time.
                 val compacted = if (totalDurationMs >= 10_000L) {
                     val silences = SilenceDetector.detectSilences(
                         samples = samples,
@@ -64,7 +52,6 @@ class WhisperTranscriptionEngine(
                 } else {
                     null
                 }
-
                 val floatPcm = compacted?.floatPcm ?: ShortArrayToFloatConverter.toNormalizedFloat(samples)
                 val rawSegments = transcribeInvoker(modelFile.absolutePath, floatPcm)
                 if (rawSegments.isNullOrEmpty()) {
@@ -87,8 +74,9 @@ class WhisperTranscriptionEngine(
                 if (words.isEmpty()) {
                     fallbackEngine.transcribe(request)
                 } else {
+                    val energyProfile = LyricAudioEnergyAnalyzer.analyzeShortPcm(samples, sampleRate)
                     TranscriptionResult(
-                        words = words,
+                        words = LyricAudioEnergyAnalyzer.annotate(words, energyProfile),
                         detectedActivityRatio = 1.0f,
                         usedPlaceholderTokens = false,
                     )
@@ -114,10 +102,6 @@ internal object ShortArrayToFloatConverter {
     }
 }
 
-/**
- * Pure-JVM mapper converting Whisper time-stamped segments into monotonic word-level [WordTiming]
- * entries ready for [LyricsPacingEngine] and all 8 viral kinetic lyric templates.
- */
 object WhisperSegmentMapper {
     private val NON_SPEECH_BRACKETS = Regex("\\[[^\\]]*\\]|\\([^)]*\\)")
     private val WHITESPACE = Regex("\\s+")
@@ -129,26 +113,21 @@ object WhisperSegmentMapper {
         val result = mutableListOf<WordTiming>()
         var wordCounter = 0
         var lastEndUs = 0L
-
         for (segment in segments) {
             val cleaned = segment.text
                 .replace(NON_SPEECH_BRACKETS, " ")
                 .trim()
             if (cleaned.isEmpty()) continue
-
             val tokens = cleaned.split(WHITESPACE).filter { it.isNotBlank() }
             if (tokens.isEmpty()) continue
-
             val segStartUs = max(lastEndUs, segment.startMs.coerceAtLeast(0L) * CaptionTime.MICROS_PER_MS)
             val rawSegEndUs = segment.endMs.coerceAtLeast(segment.startMs) * CaptionTime.MICROS_PER_MS
             val minSpanUs = tokens.size * CaptionTime.MIN_DURATION_US
             val segEndUs = max(segStartUs + minSpanUs, rawSegEndUs)
             val totalSpanUs = segEndUs - segStartUs
-
             val weights = tokens.map { token -> max(1, token.length) }
             val totalWeight = weights.sum().coerceAtLeast(1)
             var cursorUs = segStartUs
-
             tokens.forEachIndexed { idx, token ->
                 val wordStartUs = cursorUs
                 val wordEndUs = if (idx == tokens.lastIndex) {
