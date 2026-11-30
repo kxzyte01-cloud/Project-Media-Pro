@@ -47,7 +47,7 @@ class ViralLyricTemplatesTest {
         assertTrue(CaptionTemplateId.COLD_INVERT in ids)
         assertTrue(CaptionTemplateId.CODE_POEM in ids)
         assertTrue(CaptionTemplateId.BLACKOUT_KINETIC in ids)
-        assertEquals(14, ids.size)
+        assertEquals(CaptionTemplateId.entries.size, ids.size)
     }
 
     @Test
