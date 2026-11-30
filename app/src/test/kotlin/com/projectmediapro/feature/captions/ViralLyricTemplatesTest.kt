@@ -14,14 +14,17 @@ class ViralLyricTemplatesTest {
             WordTiming(id = "w1", text = "first", startUs = 0L, endUs = 500_000L),
             WordTiming(id = "w2", text = "line", startUs = 500_000L, endUs = 1_000_000L),
         )
+
         val line2Words = listOf(
             WordTiming(id = "w3", text = "second", startUs = 1_000_000L, endUs = 1_500_000L),
             WordTiming(id = "w4", text = "verse", startUs = 1_500_000L, endUs = 2_000_000L),
         )
+
         val line3Words = listOf(
             WordTiming(id = "w5", text = "final", startUs = 2_000_000L, endUs = 2_500_000L),
             WordTiming(id = "w6", text = "drop", startUs = 2_500_000L, endUs = 3_000_000L),
         )
+
         return CaptionDocument(
             projectId = "proj-viral",
             rawWords = line1Words + line2Words + line3Words,
@@ -35,8 +38,11 @@ class ViralLyricTemplatesTest {
     }
 
     @Test
-    fun `registry exposes all 8 templates including 4 viral kinetic styles`() {
-        val ids = CaptionTemplateRegistry.all.map { it.id }.toSet()
+    fun `registry exposes every declared caption template exactly once`() {
+        val registryIdList = CaptionTemplateRegistry.all.map { it.id }
+        val ids = registryIdList.toSet()
+        val declaredIds = CaptionTemplateId.values().toSet()
+
         assertTrue(CaptionTemplateId.KINETIC_GRUNGE in ids)
         assertTrue(CaptionTemplateId.EDITORIAL_SCRATCH in ids)
         assertTrue(CaptionTemplateId.NEON_GLOW_STACK in ids)
@@ -47,7 +53,17 @@ class ViralLyricTemplatesTest {
         assertTrue(CaptionTemplateId.COLD_INVERT in ids)
         assertTrue(CaptionTemplateId.CODE_POEM in ids)
         assertTrue(CaptionTemplateId.BLACKOUT_KINETIC in ids)
-        assertEquals(14, ids.size)
+
+        assertTrue(CaptionTemplateId.MONITOR_CONTRAST in ids)
+        assertTrue(CaptionTemplateId.POV_CRIMSON_MASK in ids)
+        assertTrue(CaptionTemplateId.DARK_AGE_IDE in ids)
+        assertTrue(CaptionTemplateId.ACID_WATER_REFLECT in ids)
+        assertTrue(CaptionTemplateId.WINE_CREAM_SERIF in ids)
+        assertTrue(CaptionTemplateId.MAUVE_ZINE_SPLIT in ids)
+
+        assertEquals(registryIdList.size, ids.size)
+        assertEquals(declaredIds, ids)
+        assertEquals(CaptionTemplateId.values().size, registryIdList.size)
     }
 
     @Test
