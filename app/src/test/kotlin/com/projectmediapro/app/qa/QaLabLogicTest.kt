@@ -32,13 +32,38 @@ class QaLabLogicTest {
     @Test
     fun defaultChecklistHasUniqueIdsAndNonEmptyTitles() {
         val items = QaLabDefaults.defaultChecklist()
-        assertTrue(items.size >= 8)
+        assertTrue(items.size >= 12)
         assertEquals(items.size, items.map { it.id }.toSet().size)
         for (item in items) {
             assertTrue(item.title.isNotBlank())
             assertTrue(item.category.isNotBlank())
             assertEquals(QaFeatureStatus.UNTESTED, item.status)
         }
+    }
+
+    @Test
+    fun checklistSerializeDeserializePreservesStatusesAndNotes() {
+        val edited = QaLabDefaults.defaultChecklist().mapIndexed { index, item ->
+            when (index) {
+                0 -> item.copy(status = QaFeatureStatus.PASS, note = "Crisp export")
+                1 -> item.copy(status = QaFeatureStatus.NEEDS_FIX, note = "Line 1
+Line 2")
+                else -> item
+            }
+        }
+        val raw = QaLabDefaults.serializeChecklist(edited)
+        val restored = QaLabDefaults.deserializeChecklist(raw)
+        assertEquals(edited, restored)
+    }
+
+    @Test
+    fun buildDemoBeatWavBytesProducesValid16BitMonoRiffWaveHeader() {
+        val wav = QaLabDemoAudioGenerator.buildDemoBeatWavBytes(2_000L)
+        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+        assertEquals("data", String(wav, 36, 4, Charsets.US_ASCII))
+        val expectedDataBytes = 2 * QaLabDemoAudioGenerator.SAMPLE_RATE_HZ * 2
+        assertEquals(44 + expectedDataBytes, wav.size)
     }
 
     @Test

@@ -24,7 +24,7 @@ data class QaChecklistItem(
 
 object QaLabDefaults {
     const val SECRET_TAP_THRESHOLD: Int = 5
-    const val DEMO_DURATION_US: Long = 12_000_000L
+    const val DEMO_DURATION_US: Long = 16_000_000L
 
     fun buildDemoCaptionDocument(
         projectId: String,
@@ -34,16 +34,16 @@ object QaLabDefaults {
     ): CaptionDocument {
         val lineDefs = listOf(
             Triple("qa_l0", 300_000L, listOf("if", "you", "get", "out", "of", "bed")),
-            Triple("qa_l1", 3_200_000L, listOf("my", "little", "dark", "age")),
-            Triple("qa_l2", 6_100_000L, listOf("take", "my", "picture", "now")),
-            Triple("qa_l3", 9_000_000L, listOf("girl", "i'm", "beggin'", "you")),
+            Triple("qa_l1", 4_200_000L, listOf("my", "little", "dark", "age")),
+            Triple("qa_l2", 8_200_000L, listOf("take", "my", "picture", "now")),
+            Triple("qa_l3", 12_200_000L, listOf("girl", "i'm", "beggin'", "you")),
         )
         val allWords = mutableListOf<WordTiming>()
         val lines = mutableListOf<CaptionLine>()
         var wordCounter = 0
 
         for ((lineId, lineStartUs, tokens) in lineDefs) {
-            val lineSpanUs = 2_700_000L
+            val lineSpanUs = 3_400_000L
             val stepUs = lineSpanUs / tokens.size.toLong()
             val lineWords = tokens.mapIndexed { idx, token ->
                 val startUs = lineStartUs + idx * stepUs
@@ -104,19 +104,39 @@ object QaLabDefaults {
             category = "Export",
         ),
         QaChecklistItem(
-            id = "timeline_controls",
-            title = "Timeline Play/Pause Button & Touch Pinch-Zoom",
-            category = "Editor",
+            id = "color_luts",
+            title = "Color Grading Before/After (Clip 1 Original vs Clip 2 Cinema)",
+            category = "Visuals",
+        ),
+        QaChecklistItem(
+            id = "motion_optical_flow",
+            title = "Motion Blur / Optical Flow & Zoom Keyframe (Clip 3)",
+            category = "Visuals",
+        ),
+        QaChecklistItem(
+            id = "beat_sync_reactive",
+            title = "Beat Sync Markers & Sound-Reactive Pulse (Clip 3)",
+            category = "Visuals",
+        ),
+        QaChecklistItem(
+            id = "muffled_audio_sweep",
+            title = "Muffled Audio Sweep & Demo Beat Music (0:08–0:13 Underwater)",
+            category = "Audio",
         ),
         QaChecklistItem(
             id = "news_studio",
-            title = "News Studio Lower-Thirds & Ticker Overlays",
+            title = "News Studio Lower-Third & Ticker Overlay (Clip 4)",
             category = "Overlays",
         ),
         QaChecklistItem(
-            id = "color_luts",
-            title = "Color Grading & Viral LUT Presets",
-            category = "Visuals",
+            id = "pip_chroma_overlay",
+            title = "PiP Image Overlay & Green-Screen Chroma Key Swatch (Clip 4)",
+            category = "Overlays",
+        ),
+        QaChecklistItem(
+            id = "timeline_controls",
+            title = "Timeline Play/Pause, Scrubbing & Audio Sync",
+            category = "Editor",
         ),
         QaChecklistItem(
             id = "audio_voiceover",
@@ -124,16 +144,43 @@ object QaLabDefaults {
             category = "Audio",
         ),
         QaChecklistItem(
-            id = "keyframes_transform",
-            title = "Keyframes, Transform, Crop & Freeze Frame",
-            category = "Editor",
-        ),
-        QaChecklistItem(
             id = "project_templates",
             title = "Project Templates & Save-as-Template Flow",
             category = "Templates",
         ),
     )
+
+    fun serializeChecklist(items: List<QaChecklistItem>): String =
+        items.joinToString(separator = "
+") { item ->
+            val safeNote = item.note.replace("
+", "\n").replace("|", "/")
+            "${item.id}|${item.status.name}|$safeNote"
+        }
+
+    fun deserializeChecklist(
+        raw: String?,
+        defaults: List<QaChecklistItem> = defaultChecklist(),
+    ): List<QaChecklistItem> {
+        if (raw.isNullOrBlank()) return defaults
+        val savedById = mutableMapOf<String, Pair<QaFeatureStatus, String>>()
+        for (line in raw.lineSequence()) {
+            val parts = line.split("|", limit = 3)
+            if (parts.size < 2) continue
+            val id = parts[0].trim()
+            val status = QaFeatureStatus.entries.firstOrNull { it.name == parts[1].trim() }
+                ?: QaFeatureStatus.UNTESTED
+            val note = if (parts.size >= 3) parts[2].replace("\n", "
+") else ""
+            if (id.isNotEmpty()) {
+                savedById[id] = status to note
+            }
+        }
+        return defaults.map { base ->
+            val saved = savedById[base.id]
+            if (saved != null) base.copy(status = saved.first, note = saved.second) else base
+        }
+    }
 
     fun formatTimecode(timeUs: Long): String {
         val clampedMs = (timeUs.coerceAtLeast(0L) / 1_000L)

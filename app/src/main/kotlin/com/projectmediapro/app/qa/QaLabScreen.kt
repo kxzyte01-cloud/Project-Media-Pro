@@ -1,6 +1,7 @@
 package com.projectmediapro.app.qa
 
 import androidx.compose.foundation.BorderStroke
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,9 +42,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -75,42 +74,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Persists QA verdicts and notes across rotation and process death.
- *
- * Only `id / status / note` are saved, as a flat `List<String>` (Bundle-safe). On restore the saved
- * verdicts are re-applied by id onto [QaLabDefaults.defaultChecklist], so adding, removing or
- * rewording checklist entries in a future build degrades gracefully instead of resurrecting stale
- * titles or crashing on a short list.
- */
-private val QaChecklistStateSaver: Saver<List<QaChecklistItem>, Any> = listSaver<List<QaChecklistItem>, String>(
-    save = { items ->
-        buildList {
-            add(items.size.toString())
-            items.forEach { item ->
-                add(item.id)
-                add(item.status.name)
-                add(item.note)
-            }
-        }
-    },
-    restore = { raw ->
-        val count = raw.firstOrNull()?.toIntOrNull() ?: return@listSaver null
-        if (count < 0 || raw.size < 1 + count * 3) return@listSaver null
-        val saved = HashMap<String, Pair<QaFeatureStatus, String>>(count)
-        for (index in 0 until count) {
-            val base = 1 + index * 3
-            val status = QaFeatureStatus.entries.firstOrNull { it.name == raw[base + 1] }
-                ?: QaFeatureStatus.UNTESTED
-            saved[raw[base]] = status to raw[base + 2]
-        }
-        QaLabDefaults.defaultChecklist().map { item ->
-            val hit = saved[item.id]
-            if (hit == null) item else item.copy(status = hit.first, note = hit.second)
-        }
-    },
-)
-
 @Composable
 fun QaLabScreen(
     appVersionName: String,
@@ -120,21 +83,28 @@ fun QaLabScreen(
     modifier: Modifier = Modifier,
 ) {
     val templates = CaptionTemplateRegistry.all
-    var selectedTemplateIndex by rememberSaveable {
-        mutableIntStateOf(templates.lastIndex.coerceAtLeast(0))
-    }
-    var transparentBackground by rememberSaveable { mutableStateOf(false) }
-    var fontScale by rememberSaveable { mutableFloatStateOf(1.0f) }
-    // Playback is transient: it must not resume on its own after process death.
+    var selectedTemplateIndex by remember { mutableIntStateOf(templates.lastIndex.coerceAtLeast(0)) }
+    var transparentBackground by remember { mutableStateOf(false) }
+    var fontScale by remember { mutableFloatStateOf(1.0f) }
     var isPlaying by remember { mutableStateOf(true) }
-    var playbackUs by rememberSaveable { mutableLongStateOf(500_000L) }
-    var checklist by rememberSaveable(stateSaver = QaChecklistStateSaver) {
-        mutableStateOf(QaLabDefaults.defaultChecklist())
+    var playbackUs by remember { mutableLongStateOf(500_000L) }
+    val context = LocalContext.current
+    val checklistPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("qa_lab_checklist_v1", Context.MODE_PRIVATE)
+    }
+    var checklist by remember {
+        val saved = checklistPrefs.getString("checklist_data", null)
+        mutableStateOf(QaLabDefaults.deserializeChecklist(saved))
+    }
+    LaunchedEffect(checklist) {
+        checklistPrefs.edit().putString("checklist_data", QaLabDefaults.serializeChecklist(checklist)).apply()
     }
     var isLaunchingDemo by remember { mutableStateOf(false) }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
+
     val activeTemplate = templates[selectedTemplateIndex.coerceIn(0, templates.lastIndex)]
     val demoDocument = remember(activeTemplate.id, transparentBackground, fontScale) {
         QaLabDefaults.buildDemoCaptionDocument(
@@ -144,17 +114,21 @@ fun QaLabScreen(
             fontScale = fontScale,
         )
     }
+
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         isPlaying = false
     }
+
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
             delay(33L)
             playbackUs = (playbackUs + 33_000L) % QaLabDefaults.DEMO_DURATION_US
         }
     }
+
     val copiedMessage = stringResource(R.string.qa_lab_report_copied)
     val demoErrorMessage = stringResource(R.string.qa_lab_demo_project_error)
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -198,6 +172,7 @@ fun QaLabScreen(
                     )
                 }
             }
+
             item(key = "lyric_stage_header") {
                 SectionHeader(
                     title = stringResource(
@@ -207,6 +182,7 @@ fun QaLabScreen(
                     ),
                 )
             }
+
             item(key = "lyric_stage") {
                 Surface(
                     shape = MediaProShapes.Medium,
@@ -242,6 +218,7 @@ fun QaLabScreen(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
+
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -257,14 +234,14 @@ fun QaLabScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = "${QaLabDefaults.formatTimecode(playbackUs)} / " +
-                                    QaLabDefaults.formatTimecode(QaLabDefaults.DEMO_DURATION_US),
+                                text = "${QaLabDefaults.formatTimecode(playbackUs)} / ${QaLabDefaults.formatTimecode(QaLabDefaults.DEMO_DURATION_US)}",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFeatureSettings = "tnum",
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+
                         Slider(
                             value = playbackUs.toFloat(),
                             onValueChange = { value ->
@@ -273,6 +250,7 @@ fun QaLabScreen(
                             },
                             valueRange = 0f..(QaLabDefaults.DEMO_DURATION_US - 1L).toFloat(),
                         )
+
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
                             modifier = Modifier.fillMaxWidth(),
@@ -317,6 +295,7 @@ fun QaLabScreen(
                                 Text(text = stringResource(R.string.qa_lab_next))
                             }
                         }
+
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -334,6 +313,7 @@ fun QaLabScreen(
                                 onCheckedChange = { transparentBackground = it },
                             )
                         }
+
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -357,6 +337,7 @@ fun QaLabScreen(
                             onValueChange = { fontScale = it },
                             valueRange = CaptionStyleBounds.FONT_SCALE_RANGE,
                         )
+
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
                             modifier = Modifier.fillMaxWidth(),
@@ -379,6 +360,7 @@ fun QaLabScreen(
                     }
                 }
             }
+
             item(key = "demo_launcher") {
                 Button(
                     onClick = {
@@ -418,9 +400,11 @@ fun QaLabScreen(
                     }
                 }
             }
+
             item(key = "checklist_header") {
                 SectionHeader(title = stringResource(R.string.qa_lab_section_checklist))
             }
+
             items(
                 items = checklist,
                 key = { it.id },
@@ -439,6 +423,7 @@ fun QaLabScreen(
                     },
                 )
             }
+
             item(key = "copy_report") {
                 Button(
                     onClick = {
@@ -543,7 +528,7 @@ private fun QaChecklistCard(
                 horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                QaFeatureStatus.entries.forEach { status ->
+                QaFeatureStatus.values().forEach { status ->
                     QaSelectablePill(
                         label = status.label,
                         isSelected = item.status == status,

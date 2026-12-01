@@ -1,11 +1,11 @@
 package com.projectmediapro.app.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -14,15 +14,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.projectmediapro.app.BuildConfig
 import com.projectmediapro.app.di.AppContainer
+import com.projectmediapro.app.BuildConfig
+import com.projectmediapro.app.qa.QaLabDemoProjectBuilder
+import com.projectmediapro.app.qa.QaLabScreen
 import com.projectmediapro.app.editor.EditorScreen
 import com.projectmediapro.app.editor.EditorViewModel
 import com.projectmediapro.app.home.HomeEffect
 import com.projectmediapro.app.home.HomeScreen
 import com.projectmediapro.app.home.HomeViewModel
-import com.projectmediapro.app.qa.QaLabDefaults
-import com.projectmediapro.app.qa.QaLabScreen
 import com.projectmediapro.app.settings.SettingsScreen
 import com.projectmediapro.app.settings.SettingsViewModel
 import com.projectmediapro.app.template.TemplateBuilderScreen
@@ -33,8 +33,6 @@ import com.projectmediapro.app.template.TemplatesViewModel
 import com.projectmediapro.app.template.UseTemplateEffect
 import com.projectmediapro.app.template.UseTemplateScreen
 import com.projectmediapro.app.template.UseTemplateViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 object AppRoutes {
     const val HOME = "home"
@@ -286,17 +284,14 @@ fun AppNavHost(
                 QaLabScreen(
                     appVersionName = container.appVersionName,
                     onCreateDemoProject = { templateId, transparentBg, fontScale ->
-                        withContext(Dispatchers.IO) {
-                            val created = container.projectRepository.createProject("QA Lab Showcase")
-                            val demoCaptions = QaLabDefaults.buildDemoCaptionDocument(
-                                projectId = created.id,
-                                templateId = templateId,
-                                transparentBackground = transparentBg,
-                                fontScale = fontScale,
-                            )
-                            container.captionRepository.saveCaptions(demoCaptions)
-                            created.id
-                        }
+                        QaLabDemoProjectBuilder.buildAndSave(
+                            projectRepository = container.projectRepository,
+                            captionRepository = container.captionRepository,
+                            mediaStorage = container.mediaStorage,
+                            templateId = templateId,
+                            transparentBackground = transparentBg,
+                            fontScale = fontScale,
+                        )
                     },
                     onOpenEditor = { projectId ->
                         navController.navigate(AppRoutes.editorRoute(projectId)) {
