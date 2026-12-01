@@ -151,10 +151,11 @@ object QaLabDefaults {
     )
 
     fun serializeChecklist(items: List<QaChecklistItem>): String =
-        items.joinToString(separator = "
-") { item ->
-            val safeNote = item.note.replace("
-", "\n").replace("|", "/")
+        items.joinToString(separator = "\n") { item ->
+            val safeNote = item.note
+                .replace("\r", "")
+                .replace("\n", "\\n")
+                .replace("|", "/")
             "${item.id}|${item.status.name}|$safeNote"
         }
 
@@ -170,8 +171,7 @@ object QaLabDefaults {
             val id = parts[0].trim()
             val status = QaFeatureStatus.entries.firstOrNull { it.name == parts[1].trim() }
                 ?: QaFeatureStatus.UNTESTED
-            val note = if (parts.size >= 3) parts[2].replace("\n", "
-") else ""
+            val note = if (parts.size >= 3) parts[2].replace("\\n", "\n") else ""
             if (id.isNotEmpty()) {
                 savedById[id] = status to note
             }

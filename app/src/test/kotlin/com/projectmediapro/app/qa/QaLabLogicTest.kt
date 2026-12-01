@@ -46,8 +46,7 @@ class QaLabLogicTest {
         val edited = QaLabDefaults.defaultChecklist().mapIndexed { index, item ->
             when (index) {
                 0 -> item.copy(status = QaFeatureStatus.PASS, note = "Crisp export")
-                1 -> item.copy(status = QaFeatureStatus.NEEDS_FIX, note = "Line 1
-Line 2")
+                1 -> item.copy(status = QaFeatureStatus.NEEDS_FIX, note = "Line 1\nLine 2")
                 else -> item
             }
         }

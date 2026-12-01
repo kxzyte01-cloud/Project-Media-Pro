@@ -37,9 +37,13 @@ import com.projectmediapro.feature.captions.CaptionTemplateId
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -147,7 +151,7 @@ object QaLabDemoProjectBuilder {
     ): String = withContext(Dispatchers.IO) {
         val created = projectRepository.createProject("QA All-Feature Demo")
         val projectId = created.id
-
+        try {
         val clip1Rel = mediaStorage.clipRelativePath(projectId, "qa-clip-1", "png")
         val clip2Rel = mediaStorage.clipRelativePath(projectId, "qa-clip-2", "png")
         val clip3Rel = mediaStorage.clipRelativePath(projectId, "qa-clip-3", "png")
@@ -314,7 +318,7 @@ object QaLabDemoProjectBuilder {
         val newsOverlays = listOf(
             NewsOverlayItem(
                 id = "qa_news_1",
-                templateId = NewsTemplateId.BREAKING_DESK_16_9,
+                templateId = NewsTemplateId.BREAKING_SHORTS_9_16,
                 headline = "QA LAB LIVE TEST — EXPORT PARITY",
                 subline = "Color Grade • Motion • Muffled Sweep • Lyrics",
                 badgeLabel = "BREAKING",
@@ -348,6 +352,15 @@ object QaLabDemoProjectBuilder {
         )
         captionRepository.saveCaptions(demoCaptions)
         projectId
+        } catch (cancelled: CancellationException) {
+            runCatching { projectRepository.deleteProject(projectId) }
+            runCatching { mediaStorage.deleteProjectMedia(projectId) }
+            throw cancelled
+        } catch (err: Throwable) {
+            runCatching { projectRepository.deleteProject(projectId) }
+            runCatching { mediaStorage.deleteProjectMedia(projectId) }
+            throw err
+        }
     }
 
     private enum class CardMode {
@@ -529,11 +542,7 @@ object QaLabDemoProjectBuilder {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                 out.fd.sync()
             }
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
+            moveAtomically(tmp, target)
         } catch (t: Throwable) {
             runCatching { tmp.delete() }
             throw t
@@ -549,14 +558,27 @@ object QaLabDemoProjectBuilder {
                 out.write(data)
                 out.fd.sync()
             }
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
+            moveAtomically(tmp, target)
         } catch (t: Throwable) {
             runCatching { tmp.delete() }
             throw t
+        }
+    }
+
+    private fun moveAtomically(tempFile: File, targetFile: File) {
+        try {
+            Files.move(
+                tempFile.toPath(),
+                targetFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                tempFile.toPath(),
+                targetFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
         }
     }
 }
