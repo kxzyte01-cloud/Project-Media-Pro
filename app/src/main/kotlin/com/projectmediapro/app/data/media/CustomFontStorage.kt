@@ -1,23 +1,18 @@
 package com.projectmediapro.app.data.media
 
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
-import kotlinx.coroutines.ensureActive
-import java.nio.file.StandardCopyOption
-import java.nio.file.Files
-import java.nio.file.AtomicMoveNotSupportedException
-import android.content.ContentResolver
+import com.projectmediapro.app.data.AtomicFileStore
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/**
- * Pure-JVM validator for TrueType (`.ttf`) and OpenType (`.otf`) font binary headers.
- */
 object FontHeaderValidator {
     fun isValidFontHeader(header: ByteArray): Boolean {
         if (header.size < 4) return false
@@ -25,32 +20,43 @@ object FontHeaderValidator {
         val b1 = header[1].toInt() and 0xFF
         val b2 = header[2].toInt() and 0xFF
         val b3 = header[3].toInt() and 0xFF
-        // TrueType: 0x00010000
         if (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return true
-        // OpenType CFF: "OTTO"
         if (b0 == 'O'.code && b1 == 'T'.code && b2 == 'T'.code && b3 == 'O'.code) return true
-        // Apple TrueType: "true"
         if (b0 == 't'.code && b1 == 'r'.code && b2 == 'u'.code && b3 == 'e'.code) return true
-        // TrueType Collection: "ttcf"
         if (b0 == 't'.code && b1 == 't'.code && b2 == 'c'.code && b3 == 'f'.code) return true
         return false
     }
+
+    fun isOpenType(header: ByteArray): Boolean {
+        if (header.size < 4) return false
+        return (header[0].toInt() and 0xFF) == 'O'.code &&
+            (header[1].toInt() and 0xFF) == 'T'.code &&
+            (header[2].toInt() and 0xFF) == 'T'.code &&
+            (header[3].toInt() and 0xFF) == 'O'.code
+    }
 }
 
-/**
- * Imports and stores user-picked `.ttf`/`.otf` fonts inside app-private storage (zero extra permissions).
- */
 class CustomFontStorage(
     private val fontsDirectory: File,
 ) {
+    fun listInstalledFonts(): List<File> {
+        if (!fontsDirectory.isDirectory) return emptyList()
+        return fontsDirectory.listFiles { file ->
+            file.isFile && (file.extension.equals("ttf", ignoreCase = true) || file.extension.equals("otf", ignoreCase = true))
+        }?.sortedBy { it.name }.orEmpty()
+    }
+
+    fun deleteFont(file: File): Boolean = runCatching {
+        val rootPrefix = fontsDirectory.canonicalPath.let { if (it.endsWith(File.separator)) it else "$it${File.separator}" }
+        if (file.canonicalPath.startsWith(rootPrefix) && file.isFile) file.delete() else false
+    }.getOrDefault(false)
+
     @Throws(IOException::class)
     suspend fun importFontFromUri(
         context: Context,
         sourceUriString: String,
     ): File = withContext(Dispatchers.IO) {
-        if (!fontsDirectory.isDirectory && !fontsDirectory.mkdirs() && !fontsDirectory.isDirectory) {
-            throw IOException("Could not create custom fonts directory")
-        }
+        AtomicFileStore.ensureDirectory(fontsDirectory, "custom fonts")
         val uri = Uri.parse(sourceUriString)
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
             throw IOException("Only content:// font URIs are supported")
@@ -60,7 +66,6 @@ class CustomFontStorage(
             val header = ByteArray(4)
             var headerFilled = 0
             var totalBytes = 0L
-
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw IOException("Could not open selected font file")
             input.use { stream ->
@@ -81,30 +86,16 @@ class CustomFontStorage(
                         }
                         out.write(buf, 0, read)
                     }
+                    out.flush()
                     out.fd.sync()
                 }
             }
-
             if (headerFilled < 4 || !FontHeaderValidator.isValidFontHeader(header)) {
                 throw IOException("Selected file is not a valid .ttf or .otf font")
             }
-
-            val ext = if (header[0].toInt() == 'O'.code) "otf" else "ttf"
+            val ext = if (FontHeaderValidator.isOpenType(header)) "otf" else "ttf"
             val finalFile = File(fontsDirectory, "custom_${UUID.randomUUID()}.$ext")
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    finalFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tempFile.toPath(),
-                    finalFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            }
+            AtomicFileStore.atomicMove(tempFile, finalFile)
             finalFile
         } catch (cancelled: CancellationException) {
             tempFile.delete()

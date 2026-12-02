@@ -128,7 +128,7 @@ class TemplatesViewModel(
     private suspend fun refreshInternal() {
         try {
             val saved = withContext(ioDispatcher) { templateRepository.listTemplates() }
-            val starters = StarterTemplates.all
+            val starters = StarterTemplates.all()
             _uiState.update {
                 it.copy(
                     starterTemplates = starters,

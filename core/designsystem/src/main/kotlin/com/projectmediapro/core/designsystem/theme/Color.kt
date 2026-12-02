@@ -2,7 +2,7 @@ package com.projectmediapro.core.designsystem.theme
 
 import androidx.compose.ui.graphics.Color
 
-// OLED Studio Dark palette — true deep black canvas with crisp electric cyan-blue accents
+/** OLED Dark Studio palette — true deep black canvas with crisp electric cyan-blue accents. */
 val DarkPrimary = Color(0xFF38BDF8)
 val DarkOnPrimary = Color(0xFF041A29)
 val DarkPrimaryContainer = Color(0xFF0C3B5E)
@@ -21,12 +21,14 @@ val DarkSurface = Color(0xFF0D1119)
 val DarkOnSurface = Color(0xFFF8FAFC)
 val DarkSurfaceVariant = Color(0xFF161D2B)
 val DarkOnSurfaceVariant = Color(0xFFCBD5E1)
+val DarkSurfaceElevated = Color(0xFF1B2434)
 val DarkOutline = Color(0xFF3D4B63)
 val DarkOutlineVariant = Color(0xFF232C3D)
 val DarkAccentRed = Color(0xFFFB7185)
 val DarkOnError = Color(0xFF3B0610)
 val DarkErrorContainer = Color(0xFF7F1D1D)
 val DarkOnErrorContainer = Color(0xFFFFE4E6)
+val DarkScrim = Color(0xCC02040A)
 
 val LightPrimary = Color(0xFF2563EB)
 val LightOnPrimary = Color(0xFFFFFFFF)
@@ -46,9 +48,11 @@ val LightSurface = Color(0xFFFFFFFF)
 val LightOnSurface = Color(0xFF0F172A)
 val LightSurfaceVariant = Color(0xFFE2E8F0)
 val LightOnSurfaceVariant = Color(0xFF334155)
+val LightSurfaceElevated = Color(0xFFF1F5F9)
 val LightOutline = Color(0xFF64748B)
 val LightOutlineVariant = Color(0xFFCBD5E1)
 val LightAccentRed = Color(0xFFDC2626)
 val LightOnError = Color(0xFFFFFFFF)
 val LightErrorContainer = Color(0xFFFEE2E2)
 val LightOnErrorContainer = Color(0xFF7F1D1D)
+val LightScrim = Color(0x990F172A)

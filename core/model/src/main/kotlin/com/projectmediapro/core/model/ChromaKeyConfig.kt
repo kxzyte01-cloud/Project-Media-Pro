@@ -4,10 +4,6 @@ import kotlinx.serialization.Serializable
 import kotlin.math.max
 import kotlin.math.sqrt
 
-/**
- * Opt-in GLSL chroma-key configuration for video PiP overlays.
- * Backward-compatible: every field defaults so schemaVersion = 1 projects deserialize cleanly.
- */
 @Serializable
 data class ChromaKeyConfig(
     val enabled: Boolean = false,
@@ -29,13 +25,11 @@ data class ChromaKeyConfig(
         )
     }
 
-    /** Parsed 0xFFRRGGBB key color, falling back to green on malformed input. */
     fun keyColorArgb(): Int =
         ChromaKeyMath.parseHexColor(keyColorHex)
             ?: ChromaKeyMath.parseHexColor(DEFAULT_KEY_HEX)
             ?: 0xFF00FF00.toInt()
 
-    /** (Cb, Cr) chroma of the key color in normalized 0..1 space. */
     fun keyChroma(): Pair<Float, Float> {
         val argb = keyColorArgb()
         val r = ((argb ushr 16) and 0xFF) / 255f
@@ -64,10 +58,6 @@ data class ChromaKeyConfig(
     }
 }
 
-/**
- * Pure-JVM chroma-key math shared 1:1 between the GLSL shader (ChromaKeyGlEffect),
- * the CPU PiP export path, and unit tests. No Android imports.
- */
 object ChromaKeyMath {
     fun sanitizeFinite(value: Float, fallback: Float): Float =
         if (value.isNaN() || value.isInfinite()) fallback else value
@@ -78,7 +68,6 @@ object ChromaKeyMath {
         return (0xFF000000L or rgb).toInt()
     }
 
-    /** BT.601 normalized chroma. Inputs r,g,b in 0..1. Returns (Cb, Cr) in 0..1. */
     fun rgbToCbCr(r: Float, g: Float, b: Float): Pair<Float, Float> {
         val cb = (-0.168736f * r - 0.331264f * g + 0.5f * b) + 0.5f
         val cr = (0.5f * r - 0.418688f * g - 0.081312f * b) + 0.5f
@@ -97,14 +86,9 @@ object ChromaKeyMath {
         return t * t * (3f - 2f * t)
     }
 
-    /** 0 = fully keyed (transparent), 1 = fully kept. Matches GLSL smoothstep gate. */
     fun keyAlpha(distance: Float, similarity: Float, smoothness: Float): Float =
         smoothstep(similarity, similarity + max(smoothness, 1e-4f), distance)
 
-    /**
-     * CPU keyer for PiP bitmaps. Mutates [pixels] (ARGB_8888) in place.
-     * Despill pulls fringe pixels toward luma, identical math to the GLSL path.
-     */
     fun applyToPixels(
         pixels: IntArray,
         keyCb: Float,

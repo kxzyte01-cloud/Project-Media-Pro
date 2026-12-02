@@ -21,23 +21,17 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
-/**
- * Carries the exact [trackType] and [reason] of a failed template slot import so callers map the right error.
- */
 class TemplateSlotImportException(
     val trackType: TrackType,
     val reason: Reason,
     cause: Throwable? = null,
 ) : Exception("${trackType.name}:${reason.name}", cause)
 
-/**
- * Materializes a [Template] plus user-picked replacement URIs into a standalone saved [Project].
- * Locked template files are copied atomically into project storage so the project stays self-contained.
- */
 class TemplateProjectCreator(
     private val projectRepository: ProjectRepository,
     private val projectMediaStorage: ProjectMediaStorage,
@@ -49,6 +43,7 @@ class TemplateProjectCreator(
     private val idProvider: () -> String = { UUID.randomUUID().toString() },
     private val captionRepository: CaptionRepository? = null,
 ) {
+    private val captionStyleJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     suspend fun createProjectFromTemplate(
         template: Template,
@@ -69,11 +64,11 @@ class TemplateProjectCreator(
                         resolvedMedia[slot.id] = ResolvedTemplateMedia(
                             relativePath = copiedPath,
                             durationMs = slot.durationMs,
+                            isVideo = slot.isVideo,
                         )
                     }
                 }
             }
-
             val assembled = TemplateApplier.buildProjectFromTemplate(
                 baseProject = created,
                 template = template,
@@ -84,23 +79,18 @@ class TemplateProjectCreator(
             applyTemplateCaptionStyle(assembled.id, template.captionStyleJson)
             return assembled.id
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) {
-                try {
-                    projectRepository.deleteProject(created.id)
-                } catch (_: Exception) {
-                    // Best-effort rollback of incomplete record.
-                }
-            }
+            rollback(created.id)
             throw cancelled
         } catch (failure: Exception) {
-            withContext(NonCancellable) {
-                try {
-                    projectRepository.deleteProject(created.id)
-                } catch (_: Exception) {
-                    // Best-effort rollback of incomplete record.
-                }
-            }
+            rollback(created.id)
             throw failure
+        }
+    }
+
+    private suspend fun rollback(projectId: String) {
+        withContext(NonCancellable) {
+            runCatching { projectRepository.deleteProject(projectId) }
+            runCatching { projectMediaStorage.deleteProjectMedia(projectId) }
         }
     }
 
@@ -108,27 +98,25 @@ class TemplateProjectCreator(
         projectId: String,
         trackType: TrackType,
         sourceUri: String,
-    ): ResolvedTemplateMedia {
-        return try {
-            when (trackType) {
-                TrackType.AUDIO -> {
-                    val imported = audioImporter.importAudio(projectId, sourceUri)
-                    ResolvedTemplateMedia(imported.relativePath, imported.durationMs)
-                }
-                TrackType.OVERLAY -> {
-                    val imported = overlayImporter.importOverlay(projectId, sourceUri)
-                    ResolvedTemplateMedia(imported.relativePath, 0L)
-                }
-                else -> {
-                    val imported = videoImporter.importVideo(projectId, sourceUri)
-                    ResolvedTemplateMedia(imported.relativePath, imported.durationMs)
-                }
+    ): ResolvedTemplateMedia = try {
+        when (trackType) {
+            TrackType.AUDIO -> {
+                val imported = audioImporter.importAudio(projectId, sourceUri)
+                ResolvedTemplateMedia(imported.relativePath, imported.durationMs, isVideo = false)
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: VideoImportException) {
-            throw TemplateSlotImportException(trackType, failure.reason, failure)
+            TrackType.OVERLAY -> {
+                val imported = overlayImporter.importOverlay(projectId, sourceUri)
+                ResolvedTemplateMedia(imported.relativePath, imported.durationMs, isVideo = imported.isVideo)
+            }
+            else -> {
+                val imported = videoImporter.importVideo(projectId, sourceUri)
+                ResolvedTemplateMedia(imported.relativePath, imported.durationMs, isVideo = true)
+            }
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: VideoImportException) {
+        throw TemplateSlotImportException(trackType, failure.reason, failure)
     }
 
     private suspend fun copyLockedTemplateFile(
@@ -161,9 +149,12 @@ class TemplateProjectCreator(
         }
     }
 
-    private suspend fun applyTemplateCaptionStyle(projectId: String, captionStyleJson: String?) {
+    private suspend fun applyTemplateCaptionStyle(projectId: String, rawJson: String?) {
         val repo = captionRepository ?: return
-        val decodedStyle = CaptionStyle.decodeFromJsonOrNull(captionStyleJson) ?: return
+        if (rawJson.isNullOrBlank()) return
+        val decodedStyle = runCatching {
+            captionStyleJson.decodeFromString(CaptionStyle.serializer(), rawJson)
+        }.getOrNull() ?: return
         try {
             repo.saveCaptions(
                 CaptionDocument(
@@ -176,7 +167,7 @@ class TemplateProjectCreator(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Best-effort caption style prefill must not fail project creation.
+            // Best-effort caption style prefill.
         }
     }
 }

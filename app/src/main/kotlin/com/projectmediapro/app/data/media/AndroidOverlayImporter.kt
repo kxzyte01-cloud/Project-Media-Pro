@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.projectmediapro.app.data.media.VideoImportException.Reason
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ class AndroidOverlayImporter(
             val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
                 ?: throw VideoImportException(Reason.UNREADABLE)
             val reported = runCatching { appContext.contentResolver.getType(uri) }
-                .getOrNull()?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+                .getOrNull()?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
 
 
             val isVideo = when {
@@ -43,7 +44,7 @@ class AndroidOverlayImporter(
                     // extension, never the content:// URI tail (which is usually a numeric ID).
                     val hint = queryDisplayName(appContext.contentResolver, uri)
                         .substringAfterLast('.', "")
-                        .lowercase()
+                        .lowercase(Locale.US)
                     videoMimeFromExtension(hint) != null
                 }
                 else -> throw VideoImportException(Reason.NOT_A_VIDEO)

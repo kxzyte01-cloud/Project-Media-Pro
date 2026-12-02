@@ -25,12 +25,14 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = DarkOnSurface,
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = DarkOnSurfaceVariant,
+    surfaceBright = DarkSurfaceElevated,
     outline = DarkOutline,
     outlineVariant = DarkOutlineVariant,
     error = DarkAccentRed,
     onError = DarkOnError,
     errorContainer = DarkErrorContainer,
     onErrorContainer = DarkOnErrorContainer,
+    scrim = DarkScrim,
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -52,12 +54,14 @@ private val LightColorScheme = lightColorScheme(
     onSurface = LightOnSurface,
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightOnSurfaceVariant,
+    surfaceBright = LightSurfaceElevated,
     outline = LightOutline,
     outlineVariant = LightOutlineVariant,
     error = LightAccentRed,
     onError = LightOnError,
     errorContainer = LightErrorContainer,
     onErrorContainer = LightOnErrorContainer,
+    scrim = LightScrim,
 )
 
 @Composable
@@ -65,10 +69,16 @@ fun MediaProTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
         typography = MediaProTypography,
+        shapes = androidx.compose.material3.Shapes(
+            extraSmall = MediaProShapes.Small,
+            small = MediaProShapes.Small,
+            medium = MediaProShapes.Medium,
+            large = MediaProShapes.Large,
+            extraLarge = MediaProShapes.ExtraLarge,
+        ),
         content = content,
     )
 }

@@ -1,7 +1,7 @@
 package com.projectmediapro.app.data.media
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
+import com.projectmediapro.app.data.media.VideoImportException.Reason
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -9,8 +9,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * Android [AudioImporter] reusing the shared atomic media import pipeline.
- * Never calls takePersistableUriPermission and never retains the source URI.
+ * Android [AudioImporter] with guaranteed non-zero duration recovery via [MediaProbe.probeAudio].
  */
 class AndroidAudioImporter(
     context: Context,
@@ -21,24 +20,30 @@ class AndroidAudioImporter(
 
     private val appContext = context.applicationContext
 
-    override suspend fun importAudio(
-        projectId: String,
-        sourceUri: String,
-    ): ImportedAudio = withContext(ioDispatcher) {
-        val imported = importMediaFromContentUri(
-            appContext = appContext,
-            storage = storage,
-            projectId = projectId,
-            sourceUri = sourceUri,
-            requiredMimePrefix = "audio/",
-            requiredMetadataKey = MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO,
-            clipIdProvider = idProvider,
-            extensionForMime = ::audioExtensionFor,
-            checkActive = { ensureActive() },
-        )
-        ImportedAudio(
-            relativePath = imported.relativePath,
-            durationMs = imported.durationMs,
-        )
-    }
+    override suspend fun importAudio(projectId: String, sourceUri: String): ImportedAudio =
+        withContext(ioDispatcher) {
+            val (relativePath, info) = copyValidatedMediaFromContentUri(
+                appContext = appContext,
+                storage = storage,
+                projectId = projectId,
+                sourceUri = sourceUri,
+                allowedMimePrefixes = listOf("audio/"),
+                fallbackExtension = "m4a",
+                clipIdProvider = idProvider,
+                extensionForMime = ::audioExtensionFor,
+                sniffMime = ::audioMimeFromExtension,
+                checkActive = { ensureActive() },
+                validateFile = { file ->
+                    val probed = MediaProbe.probeAudio(file) ?: throw VideoImportException(Reason.NOT_A_VIDEO)
+                    if (probed.durationMs <= 0L) throw VideoImportException(Reason.NOT_A_VIDEO)
+                    probed
+                },
+            )
+            ImportedAudio(
+                relativePath = relativePath,
+                durationMs = info.durationMs,
+                sampleRateHz = info.sampleRateHz,
+                channelCount = info.channelCount,
+            )
+        }
 }

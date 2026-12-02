@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.LyricDanceSettings
 import com.projectmediapro.core.model.LyricMetaphorAnalyzer
+import com.projectmediapro.core.model.LyricMotif
 import com.projectmediapro.core.model.MotionCurves
 import java.util.Locale
 import kotlin.math.ceil
@@ -29,10 +30,6 @@ private const val MARKER_FADE_MS: Float = 200f
 private const val MAX_SHADOW_BLUR_PX: Float = 25f
 private const val MIN_WRAP_TEXT_PX: Float = 12f
 private const val PAUSE_ALPHA_FLOOR: Float = 0.28f
-private val DANCE_DISABLED_REGEX = Regex("(?:^|[,(\\s])(?:ENABLED=FALSE|INTENSITY=OFF|INTENSITY=NONE)(?=[,)\\s]|$)")
-private val DANCE_SUBTLE_REGEX = Regex("(?:^|[,(\\s=])(?:SUBTLE|LOW)(?=[,)\\s]|$)")
-private val DANCE_STRONG_REGEX = Regex("(?:^|[,(\\s=])(?:STRONG|HIGH|INTENSE)(?=[,)\\s]|$)")
-private val ZERO_FIELD_REGEX = Regex("\\b[A-Z0-9_]+=(?:0(?:\\.0+)?|FALSE|NONE|NULL)\\b")
 private const val ARGB_CYAN: Int = 0xFF22E5FF.toInt()
 private const val ARGB_MAGENTA: Int = 0xFFFF2BD6.toInt()
 private const val ARGB_PANEL: Int = 0xFF0E1526.toInt()
@@ -118,6 +115,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
     @Volatile private var document: CaptionDocument? = null
     @Volatile private var beatGlowValue: Float = 0f
+    @Volatile private var danceSettings: LyricDanceSettings = LyricDanceSettings()
     @Volatile private var danceGain: Float = 1f
     @Volatile private var customTypeface: Typeface? = null
 
@@ -189,7 +187,12 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     }
 
     fun updateDanceSettings(settings: LyricDanceSettings) {
+        danceSettings = settings
         danceGain = resolveDanceGain(settings)
+        synchronized(drawLock) {
+            cachedLayoutPrimary = null
+            cachedLayoutSecondary = null
+        }
         revisionState.update { it + 1L }
     }
 
@@ -204,6 +207,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
      */
     fun snapshotForExport(): CaptionCanvasRenderer = CaptionCanvasRenderer().also { copy ->
         copy.document = this.document
+        copy.danceSettings = this.danceSettings
         copy.danceGain = this.danceGain
         copy.customTypeface = this.customTypeface
         copy.beatGlowValue = 0f
@@ -1121,32 +1125,25 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     // ------------------------------------------------------------------------------------
     // Metaphor + dance adapters
     //
-    // LyricMetaphorAnalyzer / LyricDanceSettings are read by name rather than by field so this
-    // file keeps compiling against the locked :core:model contract; swap in typed field access
-    // here if the exact model shapes are known.
+    // Typed adapters over :core:model LyricMetaphorAnalyzer & LyricDanceSettings.
     // ------------------------------------------------------------------------------------
 
     private fun resolveDanceGain(settings: LyricDanceSettings): Float {
-        val tag = settings.toString().uppercase(Locale.ROOT)
-        return when {
-            DANCE_DISABLED_REGEX.containsMatchIn(tag) -> 0f
-            DANCE_SUBTLE_REGEX.containsMatchIn(tag) -> 0.6f
-            DANCE_STRONG_REGEX.containsMatchIn(tag) -> 1.35f
-            else -> 1f
-        }
+        if (!settings.autoDanceEnabled) return 0f
+        return settings.intensity.scale.coerceIn(0f, 1.5f)
     }
 
     private fun resolveFeel(text: String): MetaphorFeel {
-        val analysis = try {
-            ZERO_FIELD_REGEX.replace(LyricMetaphorAnalyzer.analyze(text).toString().uppercase(Locale.ROOT), "")
-        } catch (e: RuntimeException) {
-            ""
-        }
-        val tag = "$analysis ${text.uppercase(Locale.ROOT)}"
-        val speed = containsAny(tag, "SPEED", "FAST", "RACE", "ROAD", "RIDE", "DRIVE", "HIGHWAY", "WIND", "RUSH")
-        val buoyant = containsAny(tag, "FLOAT", "SKY", "CLOUD", "DREAM", "WING", "SOAR", "DRIFT", "OCEAN", "FLY")
-        val thump = containsAny(tag, "BASS", "DRUM", "THUNDER", "HEART", "BEAT", "POUND", "BOOM", "PULSE", "STOMP")
-        val warm = containsAny(tag, "WARM", "SUN", "LIGHT", "LOVE", "GOLD", "FIRE", "GLOW", "SHINE", "STAR", "FLAME")
+        val match = LyricMetaphorAnalyzer.analyzeLine(text, settings = danceSettings)
+        val upper = text.uppercase(Locale.ROOT)
+        val speed = match.motif == LyricMotif.BREAK_GLITCH ||
+            containsAny(upper, "SPEED", "FAST", "RACE", "ROAD", "RIDE", "DRIVE", "HIGHWAY", "WIND", "RUSH")
+        val buoyant = match.motif == LyricMotif.SKY_FLOAT || match.motif == LyricMotif.FADE_GHOST ||
+            containsAny(upper, "FLOAT", "SKY", "CLOUD", "DREAM", "WING", "SOAR", "DRIFT", "OCEAN", "FLY")
+        val thump = match.motif == LyricMotif.HEART_PULSE || match.motif == LyricMotif.GRAVITY_FALL ||
+            containsAny(upper, "BASS", "DRUM", "THUNDER", "HEART", "BEAT", "POUND", "BOOM", "PULSE", "STOMP")
+        val warm = match.motif == LyricMotif.FIRE_HEAT || match.motif == LyricMotif.WATER_RAIN ||
+            containsAny(upper, "WARM", "SUN", "LIGHT", "LOVE", "GOLD", "FIRE", "GLOW", "SHINE", "STAR", "FLAME")
         return MetaphorFeel(
             skew = if (speed) 1f else 0f,
             buoyancy = if (buoyant) 1f else 0f,

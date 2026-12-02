@@ -16,9 +16,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 
-/**
- * File-backed [TemplateRepository] storing one `<id>.pmt.json` file per template in [directory].
- */
 class FileTemplateRepository(
     private val directory: File,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -35,39 +32,28 @@ class FileTemplateRepository(
             val files = directory.listFiles()
                 ?: throw IOException("Could not list template directory: ${directory.absolutePath}")
             val templates = mutableListOf<Template>()
-
             for (file in files) {
                 if (!file.isFile || !file.name.endsWith(FILE_SUFFIX)) continue
                 val fileId = file.name.removeSuffix(FILE_SUFFIX)
                 if (!FileProjectRepository.isValidId(fileId)) continue
-
                 val template = readTemplateSafely(file) ?: continue
-                if (template.id != fileId) continue
-                if (template.schemaVersion != Template.CURRENT_SCHEMA_VERSION) continue
+                if (template.id != fileId || template.schemaVersion != Template.CURRENT_SCHEMA_VERSION) continue
                 templates.add(template)
             }
-
-            templates.sortedWith(
-                compareByDescending<Template> { it.updatedAt }.thenBy { it.id },
-            )
+            templates.sortedWith(compareByDescending<Template> { it.updatedAt }.thenBy { it.id })
         }
     }
 
     override suspend fun getTemplate(id: String): Template? {
         if (!FileProjectRepository.isValidId(id)) return null
-
         return runOnIo {
             mutex.withLock {
                 if (!directory.exists()) return@withLock null
                 AtomicFileStore.ensureDirectory(directory, "templates")
-
                 val file = templateFile(id)
                 if (!file.isFile) return@withLock null
-
                 val template = readTemplateSafely(file) ?: return@withLock null
-                if (template.id != id || template.schemaVersion != Template.CURRENT_SCHEMA_VERSION) {
-                    return@withLock null
-                }
+                if (template.id != id || template.schemaVersion != Template.CURRENT_SCHEMA_VERSION) return@withLock null
                 template
             }
         }
@@ -76,7 +62,6 @@ class FileTemplateRepository(
     override suspend fun createTemplate(name: String): Template = runOnIo {
         mutex.withLock {
             AtomicFileStore.ensureDirectory(directory, "templates")
-
             val templateId = idProvider()
             val introId = idProvider()
             val videoId = idProvider()
@@ -87,16 +72,11 @@ class FileTemplateRepository(
             if (templateFile(templateId).exists()) {
                 throw IOException("Generated template ID already exists: $templateId")
             }
-
             val now = clock()
             val template = Template(
                 id = templateId,
                 name = normalizeName(name),
-                slots = TemplateBuilder.createDefaultSlots(
-                    introId = introId,
-                    mainVideoId = videoId,
-                    outroId = outroId,
-                ),
+                slots = TemplateBuilder.createDefaultSlots(introId, videoId, outroId),
                 createdAt = now,
                 updatedAt = now,
                 schemaVersion = Template.CURRENT_SCHEMA_VERSION,
@@ -113,24 +93,17 @@ class FileTemplateRepository(
         if (template.schemaVersion != Template.CURRENT_SCHEMA_VERSION) {
             throw IOException("Unsupported template schema version: ${template.schemaVersion}")
         }
-
         runOnIo {
             mutex.withLock {
                 AtomicFileStore.ensureDirectory(directory, "templates")
-                val updated = template.copy(
-                    name = normalizeName(template.name),
-                    updatedAt = clock(),
-                )
+                val updated = template.copy(name = normalizeName(template.name), updatedAt = clock())
                 writeTemplateAtomically(updated)
             }
         }
     }
 
     override suspend fun deleteTemplate(id: String) {
-        if (!FileProjectRepository.isValidId(id)) {
-            throw IOException("Invalid template id: $id")
-        }
-
+        if (!FileProjectRepository.isValidId(id)) throw IOException("Invalid template id: $id")
         runOnIo {
             mutex.withLock {
                 AtomicFileStore.ensureDirectory(directory, "templates")
@@ -144,7 +117,7 @@ class FileTemplateRepository(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Best-effort cleanup so media deletion failure does not fail deleteTemplate.
+                // Best-effort cleanup.
             }
         }
     }
@@ -157,16 +130,14 @@ class FileTemplateRepository(
 
     private fun templateFile(id: String): File = File(directory, "$id$FILE_SUFFIX")
 
-    private fun readTemplateSafely(file: File): Template? {
-        return try {
-            TemplateSerializer.deserialize(file.readText(Charsets.UTF_8))
-        } catch (_: IOException) {
-            null
-        } catch (_: SerializationException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        }
+    private fun readTemplateSafely(file: File): Template? = try {
+        TemplateSerializer.deserialize(file.readText(Charsets.UTF_8))
+    } catch (_: IOException) {
+        null
+    } catch (_: SerializationException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     private fun writeTemplateAtomically(template: Template) {

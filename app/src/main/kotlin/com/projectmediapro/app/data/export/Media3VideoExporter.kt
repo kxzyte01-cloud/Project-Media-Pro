@@ -202,7 +202,7 @@ class Media3VideoExporter(
         var activeCompositor: ExportOverlayCompositor? = null
         if (hasOverlays) {
             val exportCaptionSource = if (captionDocument != null) {
-                val exportRenderer = CaptionCanvasRenderer().apply { updateDocument(captionDocument) }
+                val exportRenderer = CaptionCanvasRenderer().apply { updateDanceSettings(project.lyricDanceSettings); updateDocument(captionDocument) }
                 CaptionFrameSource { canvas, w, h, posMs ->
                     val glow = EditorPlaybackMapper.evaluateBeatFx(project, posMs).reactiveGlow
                     exportRenderer.drawFrame(canvas, w, h, posMs, glow)

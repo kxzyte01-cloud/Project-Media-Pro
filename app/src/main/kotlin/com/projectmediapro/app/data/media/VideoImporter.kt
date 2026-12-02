@@ -1,24 +1,20 @@
 package com.projectmediapro.app.data.media
 
+import com.projectmediapro.app.data.AtomicFileStore
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.io.InputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
-/**
- * Result of copying and validating a video in app-private storage.
- */
 data class ImportedVideo(
     val relativePath: String,
     val durationMs: Long,
+    val width: Int = 0,
+    val height: Int = 0,
+    val rotationDegrees: Int = 0,
+    val frameRate: Float = 30f,
+    val hasAudio: Boolean = true,
 )
 
-/**
- * Categorized failure thrown by [VideoImporter.importVideo].
- */
 class VideoImportException(
     val reason: Reason,
     cause: Throwable? = null,
@@ -31,9 +27,6 @@ class VideoImportException(
     }
 }
 
-/**
- * Copies a user-selected video into app-private storage and reads its duration.
- */
 interface VideoImporter {
     suspend fun importVideo(
         projectId: String,
@@ -43,10 +36,6 @@ interface VideoImporter {
 
 private const val BUFFER_SIZE_BYTES = 64 * 1024
 
-/**
- * Copies [input] with a 64 KB buffer to [partFile] and atomically moves it to [finalFile].
- * Cleans up [partFile] on any failure and never overwrites [finalFile] if the stream fails midway.
- */
 fun copyStreamAtomically(
     input: InputStream,
     partFile: File,
@@ -54,13 +43,9 @@ fun copyStreamAtomically(
     onChunk: () -> Unit = {},
 ) {
     val finalParent = finalFile.parentFile
-    if (finalParent != null && !finalParent.exists() && !finalParent.mkdirs() && !finalParent.isDirectory) {
-        throw IOException("Could not create parent directory: ${finalParent.absolutePath}")
-    }
+    if (finalParent != null) AtomicFileStore.ensureDirectory(finalParent, "media destination")
     val partParent = partFile.parentFile
-    if (partParent != null && !partParent.exists() && !partParent.mkdirs() && !partParent.isDirectory) {
-        throw IOException("Could not create staging directory: ${partParent.absolutePath}")
-    }
+    if (partParent != null) AtomicFileStore.ensureDirectory(partParent, "media staging")
 
     var moved = false
     try {
@@ -77,19 +62,7 @@ fun copyStreamAtomically(
             output.fd.sync()
         }
         onChunk()
-        try {
-            Files.move(
-                partFile.toPath(),
-                finalFile.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(
-                partFile.toPath(),
-                finalFile.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        }
+        AtomicFileStore.atomicMove(partFile, finalFile)
         moved = true
     } finally {
         if (!moved && partFile.exists()) {

@@ -106,7 +106,7 @@ class UseTemplateViewModel(
             try {
                 val loaded = withContext(ioDispatcher) {
                     templateRepository.getTemplate(templateId)
-                        ?: StarterTemplates.all.firstOrNull { it.id == templateId }
+                        ?: StarterTemplates.all().firstOrNull { it.id == templateId }
                 }
                 _uiState.update {
                     it.copy(

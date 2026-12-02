@@ -60,10 +60,6 @@ data class ClipCrop(
         const val MIN_SPAN: Float = 0.2f
         private const val EPSILON: Float = 0.001f
 
-        /**
-         * Returns a centered crop box whose relative width/height ratio matches [targetAspect]
-         * assuming a reference source aspect ratio [sourceAspect] (defaults to `16:9`).
-         */
         fun centeredForAspect(
             targetAspect: Float,
             sourceAspect: Float = 16f / 9f,

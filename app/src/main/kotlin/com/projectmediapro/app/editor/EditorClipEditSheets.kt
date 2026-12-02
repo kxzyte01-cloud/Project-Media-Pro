@@ -385,7 +385,7 @@ internal fun TextEditSheet(
         LabeledSlider("Font Size", "${fontSize.roundToInt()} sp", fontSize, 14f..48f) { fontSize = it }
         Button(
             onClick = {
-                onEvent(EditorEvent.ApplyText(text.trim(), initStyle.copy(fontSizeSp = fontSize)))
+                onEvent(EditorEvent.ApplyText(text.trim(), initStyle.copy(textSizeFraction = (fontSize / 360f).coerceIn(TextOverlayStyle.MIN_TEXT_SIZE_FRACTION, TextOverlayStyle.MAX_TEXT_SIZE_FRACTION))))
             },
             enabled = text.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),

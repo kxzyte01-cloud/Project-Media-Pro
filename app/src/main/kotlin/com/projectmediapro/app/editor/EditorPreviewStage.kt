@@ -96,7 +96,8 @@ fun EditorPreviewStage(
 ) {
     val project = loaded.project
     val captionRenderer = remember { CaptionCanvasRenderer() }
-    LaunchedEffect(loaded.captionDocument) {
+    LaunchedEffect(loaded.captionDocument, project.lyricDanceSettings) {
+        captionRenderer.updateDanceSettings(project.lyricDanceSettings)
         captionRenderer.updateDocument(loaded.captionDocument)
     }
     val totalMs = remember(project) {

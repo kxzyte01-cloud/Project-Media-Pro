@@ -2,6 +2,7 @@ package com.projectmediapro.app.data.media
 
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import com.projectmediapro.app.data.AtomicFileStore
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -9,9 +10,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Extracts a single frame from a local video file and writes it as a PNG for freeze-frame clips.
- */
 interface FreezeFrameExtractor {
     @Throws(IOException::class)
     suspend fun extractFrame(
@@ -28,14 +26,8 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
         timeUs: Long,
         outputFile: File,
     ) = withContext(Dispatchers.IO) {
-        if (!videoFile.isFile) {
-            throw IOException("Source video file not found")
-        }
-        val parent = outputFile.parentFile
-        if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
-            throw IOException("Could not create freeze-frame directory")
-        }
-
+        if (!videoFile.isFile) throw IOException("Source video file not found")
+        outputFile.parentFile?.let { AtomicFileStore.ensureDirectory(it, "freeze-frame") }
         val retriever = MediaMetadataRetriever()
         var frame: Bitmap? = null
         try {
@@ -45,11 +37,12 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
                 ?: retriever.getFrameAtTime(clampedTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                 ?: retriever.frameAtTime
                 ?: throw IOException("Could not decode video frame")
-
             FileOutputStream(outputFile).use { stream ->
                 if (!frame.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
                     throw IOException("Could not encode freeze-frame PNG")
                 }
+                stream.flush()
+                stream.fd.sync()
             }
         } catch (cancelled: CancellationException) {
             outputFile.delete()
