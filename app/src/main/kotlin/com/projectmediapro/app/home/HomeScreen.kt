@@ -1,7 +1,5 @@
 package com.projectmediapro.app.home
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,46 +15,223 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.projectmediapro.app.R
-import com.projectmediapro.app.editor.TimelineMediaCache
-import com.projectmediapro.core.designsystem.component.MediaProTopBar
-import com.projectmediapro.core.designsystem.theme.MediaProShapes
-import com.projectmediapro.core.designsystem.theme.MediaProSpacing
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.project.ProjectRepository
+import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.Project
-import com.projectmediapro.core.model.videoClips
-import java.text.DateFormat
-import java.util.Date
+import com.projectmediapro.core.model.TimeFormat
+import com.projectmediapro.core.model.TimelineSanitizer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+sealed interface HomeEffect {
+    data class OpenProject(val projectId: String) : HomeEffect
+}
+
+sealed interface HomeEvent {
+    data class CreateProject(val title: String) : HomeEvent
+    data class RenameProject(val projectId: String, val newTitle: String) : HomeEvent
+    data class DuplicateProject(val projectId: String) : HomeEvent
+    data class DeleteProject(val projectId: String) : HomeEvent
+    data object DismissError : HomeEvent
+}
+
+data class HomeUiState(
+    val projects: List<Project> = emptyList(),
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
+)
+
+class HomeViewModel(
+    private val projectRepository: ProjectRepository,
+    @Suppress("UNUSED_PARAMETER")
+    private val mediaStorage: ProjectMediaStorage,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HomeUiState())
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val _effects = Channel<HomeEffect>(Channel.BUFFERED)
+    val effects: Flow<HomeEffect> = _effects.receiveAsFlow()
+
+    private var refreshJob: Job? = null
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            refreshInternal()
+        }
+    }
+
+    private suspend fun refreshInternal() {
+        try {
+            val list = withContext(ioDispatcher) {
+                projectRepository.listProjects().sortedByDescending { it.updatedAt }
+            }
+            _uiState.update { it.copy(projects = list, isLoading = false, errorMessage = null) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            _uiState.update { it.copy(isLoading = false, errorMessage = "Could not load projects.") }
+        }
+    }
+
+    fun onEvent(event: HomeEvent) {
+        when (event) {
+            is HomeEvent.CreateProject -> createProject(event.title)
+            is HomeEvent.RenameProject -> renameProject(event.projectId, event.newTitle)
+            is HomeEvent.DuplicateProject -> duplicateProject(event.projectId)
+            is HomeEvent.DeleteProject -> deleteProject(event.projectId)
+            HomeEvent.DismissError -> _uiState.update { it.copy(errorMessage = null) }
+        }
+    }
+
+    private fun createProject(rawTitle: String) {
+        viewModelScope.launch {
+            val title = rawTitle.trim().ifBlank { "Untitled Edit" }
+            try {
+                val created = withContext(ioDispatcher) { projectRepository.createProject(title) }
+                refreshInternal()
+                _effects.send(HomeEffect.OpenProject(created.id))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not create project.") }
+            }
+        }
+    }
+
+    private fun renameProject(projectId: String, rawTitle: String) {
+        val clean = rawTitle.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val renamed = withContext(ioDispatcher) {
+                    projectRepository.renameProject(projectId, clean)
+                }
+                if (renamed == null) {
+                    _uiState.update { it.copy(errorMessage = "Project no longer exists.") }
+                }
+                refreshInternal()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not rename project.") }
+            }
+        }
+    }
+
+    private fun duplicateProject(projectId: String) {
+        viewModelScope.launch {
+            try {
+                val duplicated = withContext(ioDispatcher) {
+                    projectRepository.duplicateProject(projectId)
+                }
+                if (duplicated == null) {
+                    _uiState.update { it.copy(errorMessage = "Could not duplicate project.") }
+                }
+                refreshInternal()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not duplicate project.") }
+            }
+        }
+    }
+
+    private fun deleteProject(projectId: String) {
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    projectRepository.deleteProject(projectId)
+                }
+                refreshInternal()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not delete project.") }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        refreshJob?.cancel()
+        _effects.close()
+        super.onCleared()
+    }
+
+    companion object {
+        fun provideFactory(
+            projectRepository: ProjectRepository,
+            mediaStorage: ProjectMediaStorage,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                HomeViewModel(
+                    projectRepository = projectRepository,
+                    mediaStorage = mediaStorage,
+                    ioDispatcher = ioDispatcher,
+                ) as T
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,149 +241,126 @@ fun HomeScreen(
     onOpenProject: (String) -> Unit,
     onOpenTemplates: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val defaultTitle = stringResource(
-        R.string.home_default_project_title,
-        uiState.projects.size + 1,
-    )
-    val visibleProjects = remember(uiState.projects, uiState.searchQuery, uiState.sortOrder) {
-        uiState.visibleProjects
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val renameTarget = renameTargetId?.let { id -> uiState.projects.firstOrNull { it.id == id } }
+    val deleteTarget = deleteTargetId?.let { id -> uiState.projects.firstOrNull { it.id == id } }
+
+    LaunchedEffect(uiState.errorMessage) {
+        val msg = uiState.errorMessage
+        if (msg != null) {
+            try {
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                onEvent(HomeEvent.DismissError)
+            }
+        }
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            MediaProTopBar(
-                title = stringResource(R.string.app_name),
-                actionIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings),
-                        contentDescription = stringResource(R.string.cd_open_settings),
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                title = {
+                    Text(
+                        text = "Project Media Pro",
+                        style = MaterialTheme.typography.titleLarge,
                     )
                 },
-                onActionClick = onOpenSettings,
+                actions = {
+                    IconButton(onClick = onOpenTemplates) {
+                        Icon(
+                            imageVector = Icons.Rounded.DashboardCustomize,
+                            contentDescription = "Templates",
+                        )
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                        )
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showCreateDialog = true },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("New Project") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
             )
         },
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = MediaProSpacing.Medium),
+                .padding(innerPadding),
         ) {
-            Spacer(modifier = Modifier.height(MediaProSpacing.Medium))
-            Text(
-                text = stringResource(R.string.home_projects_heading),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            if (uiState.error != null) {
-                Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
-                Text(
-                    text = stringResource(errorStringRes(uiState.error)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
+            if (uiState.isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.primary,
                 )
-            }
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Button(
-                    onClick = { onEvent(HomeEvent.ShowCreateDialog(defaultTitle)) },
-                    shape = MediaProShapes.Small,
+            } else if (uiState.projects.isEmpty()) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget),
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(text = stringResource(R.string.home_new_project))
-                }
-                OutlinedButton(
-                    onClick = onOpenTemplates,
-                    shape = MediaProShapes.Small,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget),
-                ) {
-                    Text(text = stringResource(R.string.templates_title))
-                }
-            }
-            if (uiState.projects.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = { onEvent(HomeEvent.UpdateSearchQuery(it)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    placeholder = { Text(text = stringResource(R.string.home_search_hint)) },
-                    trailingIcon = if (uiState.searchQuery.isNotEmpty()) {
-                        {
-                            TextButton(onClick = { onEvent(HomeEvent.UpdateSearchQuery("")) }) {
-                                Text(text = stringResource(R.string.home_search_clear))
-                            }
+                    Icon(
+                        imageVector = Icons.Rounded.Movie,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(56.dp),
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "No projects yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "100% offline studio editor. Create a project or start from a template.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { showCreateDialog = true }) {
+                            Text("Create Project")
                         }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilterChip(
-                        selected = uiState.sortOrder == HomeSortOrder.RECENT,
-                        onClick = { onEvent(HomeEvent.SelectSortOrder(HomeSortOrder.RECENT)) },
-                        label = { Text(text = stringResource(R.string.home_sort_recent)) },
-                    )
-                    FilterChip(
-                        selected = uiState.sortOrder == HomeSortOrder.TITLE_ASC,
-                        onClick = { onEvent(HomeEvent.SelectSortOrder(HomeSortOrder.TITLE_ASC)) },
-                        label = { Text(text = stringResource(R.string.home_sort_title)) },
-                    )
+                        TextButton(onClick = onOpenTemplates) {
+                            Text("Browse Templates")
+                        }
+                    }
                 }
-            }
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            if (uiState.projects.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.home_projects_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (visibleProjects.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.home_search_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             } else {
-                val copySuffix = stringResource(R.string.home_copy_suffix)
-                val isAnyDuplicating = uiState.duplicatingProjectId != null
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                    contentPadding = PaddingValues(bottom = MediaProSpacing.Large),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(
-                        items = visibleProjects,
-                        key = { it.id },
-                    ) { project ->
-                        ProjectRowCard(
+                    items(items = uiState.projects, key = { it.id }) { project ->
+                        ProjectListCard(
                             project = project,
-                            thumbnailTarget = uiState.thumbnailTargets[project.id],
-                            isDuplicating = uiState.duplicatingProjectId == project.id,
-                            duplicateEnabled = !isAnyDuplicating,
                             onClick = { onOpenProject(project.id) },
-                            onRenameClick = { onEvent(HomeEvent.RequestRename(project.id)) },
-                            onDuplicateClick = {
-                                onEvent(HomeEvent.DuplicateProject(project.id, copySuffix))
-                            },
-                            onDeleteClick = { onEvent(HomeEvent.RequestDelete(project.id)) },
+                            onRename = { renameTargetId = project.id },
+                            onDuplicate = { onEvent(HomeEvent.DuplicateProject(project.id)) },
+                            onDelete = { deleteTargetId = project.id },
                         )
                     }
                 }
@@ -217,332 +368,155 @@ fun HomeScreen(
         }
     }
 
-    if (uiState.isCreateDialogVisible) {
-        CreateProjectDialog(
-            draftTitle = uiState.draftTitle,
-            onTitleChange = { onEvent(HomeEvent.UpdateDraftTitle(it)) },
-            onConfirm = { onEvent(HomeEvent.ConfirmCreate(defaultTitle)) },
-            onDismiss = { onEvent(HomeEvent.DismissCreateDialog) },
+    if (showCreateDialog) {
+        var draftTitle by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("New Project") },
+            text = {
+                OutlinedTextField(
+                    value = draftTitle,
+                    onValueChange = { draftTitle = it },
+                    label = { Text("Project title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCreateDialog = false
+                        onEvent(HomeEvent.CreateProject(draftTitle))
+                    },
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text("Cancel")
+                }
+            },
         )
     }
 
-    if (uiState.pendingRenameId != null) {
-        RenameProjectDialog(
-            draftTitle = uiState.renameDraftTitle,
-            onTitleChange = { onEvent(HomeEvent.UpdateRenameTitle(it)) },
-            onConfirm = { onEvent(HomeEvent.ConfirmRename) },
-            onDismiss = { onEvent(HomeEvent.DismissRenameDialog) },
+    if (renameTarget != null) {
+        var nextTitle by rememberSaveable(renameTarget.id) { mutableStateOf(renameTarget.title) }
+        AlertDialog(
+            onDismissRequest = { renameTargetId = null },
+            title = { Text("Rename Project") },
+            text = {
+                OutlinedTextField(
+                    value = nextTitle,
+                    onValueChange = { nextTitle = it },
+                    label = { Text("Project title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = nextTitle.isNotBlank(),
+                    onClick = {
+                        onEvent(HomeEvent.RenameProject(renameTarget.id, nextTitle))
+                        renameTargetId = null
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTargetId = null }) {
+                    Text("Cancel")
+                }
+            },
         )
     }
 
-    val pendingDeleteProject = uiState.projects.firstOrNull { it.id == uiState.pendingDeleteId }
-    if (pendingDeleteProject != null) {
-        DeleteProjectDialog(
-            projectTitle = pendingDeleteProject.title,
-            onConfirm = { onEvent(HomeEvent.ConfirmDelete) },
-            onDismiss = { onEvent(HomeEvent.CancelDelete) },
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTargetId = null },
+            title = { Text("Delete \"${deleteTarget.title}\"?") },
+            text = { Text("This deletes the project and its private copied media files permanently.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onEvent(HomeEvent.DeleteProject(deleteTarget.id))
+                        deleteTargetId = null
+                    },
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetId = null }) {
+                    Text("Cancel")
+                }
+            },
         )
     }
 }
 
 @Composable
-private fun ProjectRowCard(
+private fun ProjectListCard(
     project: Project,
-    thumbnailTarget: HomeThumbnailTarget?,
-    isDuplicating: Boolean,
-    duplicateEnabled: Boolean,
     onClick: () -> Unit,
-    onRenameClick: () -> Unit,
-    onDuplicateClick: () -> Unit,
-    onDeleteClick: () -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
 ) {
-    val formattedDate = remember(project.updatedAt) {
-        DateFormat
-            .getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-            .format(Date(project.updatedAt))
-    }
-
+    val durMs = TimelineSanitizer.latestClipEndMs(project.tracks).coerceAtLeast(project.durationMs)
+    val clipsCount = project.tracks.sumOf { it.clips.size }
     Surface(
-        shape = MediaProShapes.Medium,
         color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    start = MediaProSpacing.Medium,
-                    top = MediaProSpacing.Small,
-                    end = MediaProSpacing.Small,
-                    bottom = MediaProSpacing.ExtraSmall,
-                ),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val clipCount = remember(project) { project.videoClips().size }
-            val durationText = remember(project.durationMs) { HomeMetadataFormatter.formatDuration(project.durationMs) }
-            val aspectText = remember(project.canvasAspect) { HomeMetadataFormatter.formatAspect(project.canvasAspect) }
-            val clipCountText = when (clipCount) {
-                0 -> stringResource(R.string.home_project_clip_count_zero)
-                1 -> stringResource(R.string.home_project_clip_count_one)
-                else -> stringResource(R.string.home_project_clip_count_many, clipCount)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                ProjectThumbnailBox(thumbnailTarget = thumbnailTarget)
-                Spacer(modifier = Modifier.width(MediaProSpacing.Small))
-                Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = project.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = project.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        text = TimeFormat.standard(durMs),
+                        style = MediaProTimecodeStyle,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.ExtraSmall),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ProjectMetaPill(text = aspectText)
-                        ProjectMetaPill(text = durationText)
-                        ProjectMetaPill(text = clipCountText)
-                    }
-                    Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
                     Text(
-                        text = stringResource(R.string.home_project_edited, formattedDate),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
+                        text = "$clipsCount clip(s) · ${project.canvasAspect.displayLabel}",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                IconButton(
-                    onClick = onRenameClick,
-                    enabled = !isDuplicating,
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_rename),
-                        contentDescription = stringResource(R.string.cd_rename_project),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = onDuplicateClick,
-                    enabled = duplicateEnabled,
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
-                ) {
-                    if (isDuplicating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_duplicate),
-                            contentDescription = stringResource(R.string.cd_duplicate_project),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = onDeleteClick,
-                    enabled = !isDuplicating,
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_delete),
-                        contentDescription = stringResource(R.string.cd_delete_project),
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
+            Spacer(modifier = Modifier.width(6.dp))
+            IconButton(onClick = onRename) {
+                Icon(Icons.Rounded.Edit, contentDescription = "Rename project")
             }
-        }
-    }
-}
-
-@Composable
-private fun CreateProjectDialog(
-    draftTitle: String,
-    onTitleChange: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.home_new_project)) },
-        text = {
-            OutlinedTextField(
-                value = draftTitle,
-                onValueChange = onTitleChange,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onConfirm() }),
-                label = { Text(text = stringResource(R.string.home_project_title_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(text = stringResource(R.string.home_create_confirm))
+            IconButton(onClick = onDuplicate) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate project")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.home_cancel))
-            }
-        },
-    )
-}
-
-@Composable
-private fun RenameProjectDialog(
-    draftTitle: String,
-    onTitleChange: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val canSave = draftTitle.trim().isNotEmpty()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.home_rename_title)) },
-        text = {
-            OutlinedTextField(
-                value = draftTitle,
-                onValueChange = onTitleChange,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (canSave) onConfirm()
-                    },
-                ),
-                label = { Text(text = stringResource(R.string.home_project_title_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                enabled = canSave,
-            ) {
-                Text(text = stringResource(R.string.home_rename_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.home_cancel))
-            }
-        },
-    )
-}
-
-@Composable
-private fun DeleteProjectDialog(
-    projectTitle: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.home_delete_title)) },
-        text = { Text(text = stringResource(R.string.home_delete_message, projectTitle)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    text = stringResource(R.string.home_delete_confirm),
-                    color = MaterialTheme.colorScheme.error,
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Delete project",
+                    tint = MaterialTheme.colorScheme.error,
                 )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.home_cancel))
-            }
-        },
-    )
-}
-
-private fun errorStringRes(error: HomeError): Int = when (error) {
-    HomeError.LOAD_FAILED -> R.string.error_load_failed
-    HomeError.SAVE_FAILED -> R.string.error_save_failed
-    HomeError.DELETE_FAILED -> R.string.error_delete_failed
-}
-
-@Composable
-private fun ProjectMetaPill(text: String) {
-    Surface(
-        shape = MediaProShapes.Small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
-
-@Composable
-private fun ProjectThumbnailBox(
-    thumbnailTarget: HomeThumbnailTarget?,
-) {
-    val thumbnail by produceState<ImageBitmap?>(initialValue = null, key1 = thumbnailTarget) {
-        value = if (thumbnailTarget == null) {
-            null
-        } else {
-            TimelineMediaCache.loadVideoFilmstrip(
-                filePath = thumbnailTarget.filePath,
-                isStillImage = thumbnailTarget.isStillImage,
-                trimStartMs = thumbnailTarget.trimStartMs,
-                trimEndMs = thumbnailTarget.trimEndMs,
-                frameCount = 1,
-            ).firstOrNull()?.asImageBitmap()
-        }
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(64.dp)
-            .clip(MediaProShapes.Small)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        val bmp = thumbnail
-        if (bmp != null) {
-            Image(
-                bitmap = bmp,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(
-                painter = painterResource(R.drawable.ic_project_placeholder),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp),
-            )
         }
     }
 }

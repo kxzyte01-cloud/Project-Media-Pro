@@ -1,9 +1,11 @@
 package com.projectmediapro.app.data.media
 
+
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.projectmediapro.app.data.media.VideoImportException.Reason
 import java.io.File
 import java.util.UUID
@@ -12,75 +14,98 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+
+/** Imports still images AND video PiP overlays (including external green-screen packs). */
 class AndroidOverlayImporter(
     context: Context,
     private val storage: ProjectMediaStorage,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val idProvider: () -> String = { UUID.randomUUID().toString() },
 ) : OverlayImporter {
+
+
     private val appContext = context.applicationContext
+
 
     override suspend fun importOverlay(projectId: String, sourceUri: String): ImportedOverlay =
         withContext(ioDispatcher) {
-            val mime = runCatching {
-                appContext.contentResolver.getType(Uri.parse(sourceUri))
-            }.getOrNull().orEmpty()
-            val isVideo = mime.startsWith("video/")
-            if (!isVideo && !mime.startsWith("image/") && mime.isNotEmpty() && mime != "application/octet-stream") {
-                throw VideoImportException(Reason.NOT_A_VIDEO)
+            val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
+                ?: throw VideoImportException(Reason.UNREADABLE)
+            val reported = runCatching { appContext.contentResolver.getType(uri) }
+                .getOrNull()?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+
+
+            val isVideo = when {
+                reported.startsWith("video/") -> true
+                reported.startsWith("image/") -> false
+                reported.isEmpty() || reported == OCTET_STREAM -> {
+                    // SAF providers that report null/octet-stream: sniff the real DISPLAY_NAME
+                    // extension, never the content:// URI tail (which is usually a numeric ID).
+                    val hint = queryDisplayName(appContext.contentResolver, uri)
+                        .substringAfterLast('.', "")
+                        .lowercase()
+                    videoMimeFromExtension(hint) != null
+                }
+                else -> throw VideoImportException(Reason.NOT_A_VIDEO)
             }
+
+
             val (relativePath, bounds) = copyValidatedMediaFromContentUri(
                 appContext = appContext,
                 storage = storage,
                 projectId = projectId,
                 sourceUri = sourceUri,
-                requiredMimePrefix = if (isVideo) "video/" else "image/",
+                allowedMimePrefixes = if (isVideo) listOf("video/") else listOf("image/"),
+                fallbackExtension = if (isVideo) "mp4" else "png",
                 clipIdProvider = idProvider,
                 extensionForMime = if (isVideo) ::videoExtensionFor else ::imageExtensionFor,
+                sniffMime = if (isVideo) ::videoMimeFromExtension else ::imageMimeFromExtension,
                 checkActive = { ensureActive() },
-                validateFile = { file -> if (isVideo) readValidVideoBounds(file) else readValidImageBounds(file) },
+                validateFile = { file -> if (isVideo) validateVideoOverlay(file) else validateImage(file) },
             )
-            if (isVideo) {
-                val durationMs = probeVideoDurationMs(File(bounds.third))
-                ImportedOverlay(relativePath, bounds.first, bounds.second, isVideo = true, durationMs = durationMs)
-            } else {
-                ImportedOverlay(relativePath, bounds.first, bounds.second, isVideo = false, durationMs = 0L)
-            }
+            ImportedOverlay(
+                relativePath = relativePath,
+                width = bounds.first,
+                height = bounds.second,
+                isVideo = isVideo,
+                durationMs = if (isVideo) bounds.third else 0L,
+            )
         }
 
-    private fun readValidImageBounds(file: File): Triple<Int, Int, String> {
+
+    /** Pre-flight SAF display-name query used only to choose the image vs. video MIME family. */
+    private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String = try {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use ""
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index < 0 || cursor.isNull(index)) "" else cursor.getString(index).orEmpty()
+        }.orEmpty()
+    } catch (_: RuntimeException) {
+        ""
+    }
+
+
+    private fun validateImage(file: File): Triple<Int, Int, Long> {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, options)
         if (options.outWidth <= 0 || options.outHeight <= 0) {
             throw VideoImportException(Reason.NOT_A_VIDEO)
         }
-        return Triple(options.outWidth, options.outHeight, file.absolutePath)
+        return Triple(options.outWidth, options.outHeight, 0L)
     }
 
-    private fun readValidVideoBounds(file: File): Triple<Int, Int, String> {
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(file.absolutePath)
-            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            if (w <= 0 || h <= 0) throw VideoImportException(Reason.NOT_A_VIDEO)
-            return Triple(w, h, file.absolutePath)
-        } catch (_: RuntimeException) {
-            throw VideoImportException(Reason.NOT_A_VIDEO)
-        } finally {
-            runCatching { retriever.release() }
-        }
+
+    private fun validateVideoOverlay(file: File): Triple<Int, Int, Long> {
+        val info = MediaProbe.probeVideo(file) ?: throw VideoImportException(Reason.NOT_A_VIDEO)
+        if (info.durationMs <= 0L) throw VideoImportException(Reason.NOT_A_VIDEO)
+        val rotated = info.rotationDegrees == 90 || info.rotationDegrees == 270
+        val width = if (rotated) info.height else info.width
+        val height = if (rotated) info.width else info.height
+        return Triple(width, height, info.durationMs)
     }
 
-    private fun probeVideoDurationMs(file: File): Long {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(file.absolutePath)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        } catch (_: RuntimeException) {
-            0L
-        } finally {
-            runCatching { retriever.release() }
-        }
+
+    private companion object {
+        const val OCTET_STREAM = "application/octet-stream"
     }
 }

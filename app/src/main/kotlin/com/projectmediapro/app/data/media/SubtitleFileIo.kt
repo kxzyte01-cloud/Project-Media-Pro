@@ -1,48 +1,90 @@
 package com.projectmediapro.app.data.media
 
+
 import android.content.Context
 import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+
 /**
- * Offline SAF helper for reading and writing `.srt` caption files without storage permissions.
- * Caps reads at [MAX_SRT_BYTES] to avoid OOM on accidentally picked binary files.
+ * Offline SAF helper for reading/writing `.srt` and `.lrc` lyric files with zero storage
+ * permissions. Reads are hard-capped so accidentally picking a binary file can never OOM.
+ * A leading UTF-8 BOM is stripped so the first cue/timestamp parses correctly.
  */
 object SubtitleFileIo {
+    const val MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
+    private const val BUFFER_BYTES = 8 * 1024
+    private const val UTF8_BOM = "\uFEFF"
 
-    private const val MAX_SRT_BYTES = 2 * 1024 * 1024
 
-    suspend fun readSrtText(context: Context, uri: Uri): String =
-        withContext(Dispatchers.IO) {
-            val input = context.contentResolver.openInputStream(uri)
-                ?: throw IOException("Unable to open SRT stream")
-            val buffer = ByteArrayOutputStream()
+    suspend fun readSrtText(context: Context, uri: Uri): String = readSubtitleText(context, uri, Dispatchers.IO)
+
+
+    suspend fun readSubtitleText(
+        context: Context,
+        uri: Uri,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): String = withContext(ioDispatcher) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open subtitle stream")
+        val buffer = ByteArrayOutputStream()
+        try {
             input.use { stream ->
-                val chunk = ByteArray(8 * 1024)
+                val chunk = ByteArray(BUFFER_BYTES)
                 var total = 0
                 while (true) {
+                    ensureActive()
                     val read = stream.read(chunk)
-                    if (read <= 0) break
+                    if (read < 0) break
+                    if (read == 0) continue
                     total += read
-                    if (total > MAX_SRT_BYTES) {
-                        throw IOException("SRT file exceeds 2 MB limit")
-                    }
+                    if (total > MAX_SUBTITLE_BYTES) throw IOException("Subtitle file exceeds 2 MB limit")
                     buffer.write(chunk, 0, read)
                 }
             }
-            buffer.toString(Charsets.UTF_8.name())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IOException) {
+            throw error
+        } catch (error: RuntimeException) {
+            throw IOException("Could not read subtitle file", error)
         }
+        buffer.toString(Charsets.UTF_8.name()).removePrefix(UTF8_BOM)
+    }
 
-    suspend fun writeSrtText(context: Context, uri: Uri, srtContent: String) =
-        withContext(Dispatchers.IO) {
+
+    suspend fun writeSrtText(context: Context, uri: Uri, srtContent: String) {
+        writeSubtitleText(context, uri, srtContent, Dispatchers.IO)
+    }
+
+
+    suspend fun writeSubtitleText(
+        context: Context,
+        uri: Uri,
+        content: String,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) {
+        withContext(ioDispatcher) {
             val output = context.contentResolver.openOutputStream(uri, "wt")
-                ?: throw IOException("Unable to open output stream for SRT export")
-            output.use { stream ->
-                stream.write(srtContent.toByteArray(Charsets.UTF_8))
-                stream.flush()
+                ?: throw IOException("Unable to open output stream for subtitle export")
+            try {
+                output.use { stream ->
+                    stream.write(content.toByteArray(Charsets.UTF_8))
+                    stream.flush()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: IOException) {
+                throw error
+            } catch (error: RuntimeException) {
+                throw IOException("Could not write subtitle file", error)
             }
         }
+    }
 }

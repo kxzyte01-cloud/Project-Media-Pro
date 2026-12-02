@@ -1,0 +1,791 @@
+package com.projectmediapro.app.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.media.VoiceoverRecorder
+import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.core.model.BeatEffectKind
+import com.projectmediapro.core.model.ChromaKeyConfig
+import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.MotionBlurConfig
+import com.projectmediapro.core.model.RainGlassConfig
+import com.projectmediapro.core.model.RainGlassLayer
+import com.projectmediapro.core.model.RainGlassPreset
+import com.projectmediapro.core.model.TimeFormat
+import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.VideoFilterPreset
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.roundToInt
+
+/**
+ * Exhaustive modal sheet router for all 21 [EditorDialog] states.
+ * - Resolves clip-scoped targets BEFORE rendering [ModalBottomSheet] so a deleted clip never
+ *   leaves an empty ghost sheet on screen.
+ * - Passes live [playheadFlow] into sheets that need up-to-date playhead tracking.
+ * - Uses a low-alpha scrim on visual tuning sheets (Chroma Key, Effects, Position) so the
+ *   preview stays visible while adjusting sliders.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorDialogHost(
+    loaded: EditorUiState.Loaded,
+    playheadFlow: StateFlow<Long>,
+    mediaStorage: ProjectMediaStorage,
+    onEvent: (EditorEvent) -> Unit,
+    onImportSrt: () -> Unit = {},
+    newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
+) {
+    val dialog = loaded.activeDialog ?: return
+    val dismiss = { onEvent(EditorEvent.DismissDialog) }
+
+    // Resolve required clip before opening ModalBottomSheet to avoid empty ghost sheets.
+    val requiredClipId: String? = when (dialog) {
+        is EditorDialog.ChromaKey -> dialog.clipId
+        is EditorDialog.ClipEffects -> dialog.clipId
+        is EditorDialog.Volume -> dialog.clipId
+        is EditorDialog.Trim -> dialog.clipId
+        is EditorDialog.Split -> dialog.clipId
+        is EditorDialog.Speed -> dialog.clipId
+        is EditorDialog.Transform -> dialog.clipId
+        is EditorDialog.Crop -> dialog.clipId
+        is EditorDialog.FreezeFrame -> dialog.clipId
+        is EditorDialog.OverlayPosition -> dialog.clipId
+        is EditorDialog.OverlayTiming -> dialog.clipId
+        is EditorDialog.TextPosition -> dialog.clipId
+        is EditorDialog.TextTiming -> dialog.clipId
+        is EditorDialog.Keyframes -> dialog.clipId
+        is EditorDialog.SilenceCut -> dialog.clipId
+        is EditorDialog.TextEdit -> null
+        EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
+        EditorDialog.Canvas, EditorDialog.Captions -> null
+    }
+    val resolvedClip: Clip? = requiredClipId?.let { loaded.clipFor(it) }
+    if (requiredClipId != null && resolvedClip == null) {
+        LaunchedEffect(requiredClipId) { onEvent(EditorEvent.DismissDialog) }
+        return
+    }
+
+    val isVisualTuningSheet = dialog is EditorDialog.ChromaKey ||
+        dialog is EditorDialog.ClipEffects ||
+        dialog is EditorDialog.OverlayPosition ||
+        dialog is EditorDialog.TextPosition
+    val projectDurationMs = remember(loaded.project) {
+        TimelineSanitizer.latestClipEndMs(loaded.project.tracks)
+            .coerceAtLeast(loaded.project.durationMs)
+            .coerceAtLeast(60_000L)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = dismiss,
+        scrimColor = if (isVisualTuningSheet) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.52f),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        when (dialog) {
+            EditorDialog.Beats -> BeatsSheet(
+                loaded = loaded,
+                playheadFlow = playheadFlow,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.ChromaKey -> ChromaKeySheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.ClipEffects -> ClipEffectsSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.Volume -> VolumeSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.SilenceCut -> SilenceCutSheet(
+                loaded = loaded,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            EditorDialog.Voiceover -> VoiceoverSheet(
+                projectId = loaded.project.id,
+                playheadFlow = playheadFlow,
+                mediaStorage = mediaStorage,
+                newVoiceoverRecorder = newVoiceoverRecorder,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            EditorDialog.ExportQuality -> ExportQualitySheet(
+                loaded = loaded,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            EditorDialog.Canvas -> CanvasSheet(
+                loaded = loaded,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.Trim -> TrimSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.Split -> SplitSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.Speed -> SpeedSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.Transform -> TransformSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.Crop -> CropSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.FreezeFrame -> FreezeFrameSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.OverlayPosition -> OverlayPositionSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.OverlayTiming -> OverlayTimingSheet(
+                clip = requireNotNull(resolvedClip),
+                projectDurationMs = projectDurationMs,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.TextEdit -> {
+                val existing = dialog.clipId?.let { loaded.clipFor(it) }
+                TextEditSheet(existing = existing, onEvent = onEvent, onDismiss = dismiss)
+            }
+            is EditorDialog.TextPosition -> TextPositionSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.TextTiming -> TextTimingSheet(
+                clip = requireNotNull(resolvedClip),
+                projectDurationMs = projectDurationMs,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.Keyframes -> KeyframesSheet(
+                clip = requireNotNull(resolvedClip),
+                playheadFlow = playheadFlow,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            EditorDialog.Captions -> CaptionsSheet(
+                loaded = loaded,
+                onEvent = onEvent,
+                onImportSrt = onImportSrt,
+                onDismiss = dismiss,
+            )
+        }
+    }
+}
+
+/**
+ * Redesigned paused-friendly Beat Sync sheet:
+ * - Collects live [playheadFlow] so tapping any beat timestamp updates "Add at ..." immediately.
+ * - Tap any beat marker while paused to change its effect (`None / Zoom / Flash / Shake / Glitch`),
+ *   jump playhead straight to that beat, or delete it.
+ * - One-tap "Apply Effect to All Beats" row + Auto-Cut on Beats + Snap Cuts to Beats.
+ */
+@Composable
+internal fun BeatsSheet(
+    loaded: EditorUiState.Loaded,
+    playheadFlow: StateFlow<Long>,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val markers = loaded.project.beatMarkers
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SheetHeaderRow(title = "Beat Sync (${markers.size})", onDismiss = onDismiss)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = { onEvent(EditorEvent.AutoDetectBeats) },
+                enabled = !loaded.isDetectingBeats,
+                modifier = Modifier.weight(1f),
+            ) {
+                if (loaded.isDetectingBeats) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Auto Detect")
+            }
+            OutlinedButton(
+                onClick = { onEvent(EditorEvent.TapBeatMarker(playheadMs, BeatEffectKind.NONE)) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add at ${TimeFormat.standard(playheadMs)}")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { onEvent(EditorEvent.AutoCutOnBeats) },
+                enabled = markers.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Auto-Cut")
+            }
+            OutlinedButton(
+                onClick = { onEvent(EditorEvent.SnapCutsToBeats) },
+                enabled = markers.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Snap Cuts")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Sound-Reactive FX", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Triggers each beat's assigned effect during playback & export",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = loaded.project.soundReactiveEnabled,
+                onCheckedChange = { onEvent(EditorEvent.ToggleSoundReactive(it)) },
+            )
+        }
+
+        if (markers.isNotEmpty()) {
+            Text(
+                text = "Apply Effect to All Beats",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+            ) {
+                items(items = BeatEffectKind.entries, key = { "bulk_${it.name}" }) { kind ->
+                    val allMatch = markers.all { it.effect == kind }
+                    FilterChip(
+                        selected = allMatch,
+                        onClick = { onEvent(EditorEvent.ApplyBeatEffectToAll(kind)) },
+                        label = { Text(beatEffectLabel(kind)) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Tap any beat to change its effect (works paused)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { onEvent(EditorEvent.ClearBeatMarkers) }) {
+                    Text("Clear All", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(items = markers, key = { it.id }) { marker ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                TextButton(
+                                    onClick = { onEvent(EditorEvent.SeekTimeline(marker.timeMs, isScrubbing = false)) },
+                                ) {
+                                    Text(
+                                        text = TimeFormat.precise(marker.timeMs),
+                                        style = MediaProTimecodeStyle,
+                                    )
+                                }
+                                IconButton(onClick = { onEvent(EditorEvent.RemoveBeatMarker(marker.id)) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete beat",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(items = BeatEffectKind.entries, key = { "${marker.id}_${it.name}" }) { kind ->
+                                    FilterChip(
+                                        selected = marker.effect == kind,
+                                        onClick = { onEvent(EditorEvent.UpdateBeatMarkerEffect(marker.id, kind)) },
+                                        label = { Text(beatEffectLabel(kind), style = MaterialTheme.typography.labelSmall) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Live GPU Chroma Key sheet (low-alpha scrim keeps preview visible; Reset button included).
+ */
+@Composable
+internal fun ChromaKeySheet(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initial = clip.chromaKey ?: ChromaKeyConfig()
+    var enabled by remember(clip.id) { mutableStateOf(initial.enabled) }
+    var keyColorHex by remember(clip.id) { mutableLongStateOf(initial.keyColorHex) }
+    var similarity by remember(clip.id) { mutableFloatStateOf(initial.similarity) }
+    var smoothness by remember(clip.id) { mutableFloatStateOf(initial.smoothness) }
+    var spill by remember(clip.id) { mutableFloatStateOf(initial.spillSuppression) }
+
+    val colorPresets = remember {
+        listOf(
+            "Green" to 0xFF00FF00L,
+            "Studio Green" to 0xFF00B140L,
+            "Blue" to 0xFF0047BBL,
+            "Cyan" to 0xFF00D4FFL,
+            "Red" to 0xFFE11D48L,
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SheetHeaderRow(title = "Chroma Key (Green Screen)", onDismiss = onDismiss)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Enable Chroma Key", style = MaterialTheme.typography.bodyLarge)
+            Switch(checked = enabled, onCheckedChange = { enabled = it })
+        }
+
+        Text("Key Color", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items = colorPresets, key = { it.first }) { (label, hex) ->
+                val selected = keyColorHex == hex
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { keyColorHex = hex }
+                        .padding(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(hex.toInt()))
+                            .border(
+                                width = if (selected) 3.dp else 1.dp,
+                                color = if (selected) Color.White else Color.Gray,
+                                shape = CircleShape,
+                            ),
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(label, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        LabeledSlider(
+            label = "Similarity",
+            valueText = "${(similarity * 100f).roundToInt()}%",
+            value = similarity,
+            range = 0.02f..0.75f,
+            onValueChange = { similarity = it },
+        )
+        LabeledSlider(
+            label = "Edge Smoothness",
+            valueText = "${(smoothness * 100f).roundToInt()}%",
+            value = smoothness,
+            range = 0.01f..0.40f,
+            onValueChange = { smoothness = it },
+        )
+        LabeledSlider(
+            label = "Spill Suppression",
+            valueText = "${(spill * 100f).roundToInt()}%",
+            value = spill,
+            range = 0f..1f,
+            onValueChange = { spill = it },
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val defaults = ChromaKeyConfig(enabled = false)
+                    enabled = defaults.enabled
+                    keyColorHex = defaults.keyColorHex
+                    similarity = defaults.similarity
+                    smoothness = defaults.smoothness
+                    spill = defaults.spillSuppression
+                    onEvent(EditorEvent.ApplyChromaKey(defaults))
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Reset")
+            }
+            Button(
+                onClick = {
+                    onEvent(
+                        EditorEvent.ApplyChromaKey(
+                            ChromaKeyConfig(
+                                enabled = enabled,
+                                keyColorHex = keyColorHex,
+                                similarity = similarity,
+                                smoothness = smoothness,
+                                spillSuppression = spill,
+                            ),
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Apply Chroma Key")
+            }
+        }
+    }
+}
+
+/**
+ * Visual Effects sheet: Color Grade (ranges aligned 1:1 with EditorPlaybackMapper),
+ * Upgraded Raindrop Glass (preset chips auto-fill all 6 numeric sliders), and Motion Blur.
+ */
+@Composable
+internal fun ClipEffectsSheet(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val init = clip.visualEffects ?: ClipVisualEffects()
+    val initRain = init.rainGlass ?: RainGlassConfig()
+    val initBlur = init.motionBlur ?: MotionBlurConfig()
+
+    var filter by remember(clip.id) { mutableStateOf(init.filter) }
+    var brightness by remember(clip.id) { mutableFloatStateOf(init.brightness) }
+    var contrast by remember(clip.id) { mutableFloatStateOf(init.contrast) }
+    var saturation by remember(clip.id) { mutableFloatStateOf(init.saturation) }
+    var warmth by remember(clip.id) { mutableFloatStateOf(init.warmth) }
+
+    var rainEnabled by remember(clip.id) { mutableStateOf(initRain.enabled) }
+    var rainPreset by remember(clip.id) { mutableStateOf(initRain.preset) }
+    var rainDensity by remember(clip.id) { mutableFloatStateOf(initRain.density) }
+    var rainDropSize by remember(clip.id) { mutableFloatStateOf(initRain.dropSize) }
+    var rainFallSpeed by remember(clip.id) { mutableFloatStateOf(initRain.fallSpeed) }
+    var rainRefraction by remember(clip.id) { mutableFloatStateOf(initRain.refraction) }
+    var rainFogBlur by remember(clip.id) { mutableFloatStateOf(initRain.fogBlur) }
+    var rainGloss by remember(clip.id) { mutableFloatStateOf(initRain.gloss) }
+    var rainLayer by remember(clip.id) { mutableStateOf(initRain.layer) }
+
+    var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
+
+    fun applyRainPreset(preset: RainGlassPreset) {
+        rainPreset = preset
+        when (preset) {
+            RainGlassPreset.SOFT_MIST -> {
+                rainDensity = 0.35f; rainDropSize = 0.75f; rainFallSpeed = 0.45f
+                rainRefraction = 0.45f; rainFogBlur = 0.65f; rainGloss = 0.55f
+            }
+            RainGlassPreset.MIDNIGHT_RAIN -> {
+                rainDensity = 0.62f; rainDropSize = 1.05f; rainFallSpeed = 0.85f
+                rainRefraction = 0.80f; rainFogBlur = 0.45f; rainGloss = 0.95f
+            }
+            RainGlassPreset.HEAVY_STORM -> {
+                rainDensity = 0.92f; rainDropSize = 1.35f; rainFallSpeed = 1.45f
+                rainRefraction = 1.00f; rainFogBlur = 0.55f; rainGloss = 1.15f
+            }
+            RainGlassPreset.CLEAR_DROPS -> {
+                rainDensity = 0.50f; rainDropSize = 1.10f; rainFallSpeed = 0.65f
+                rainRefraction = 0.90f; rainFogBlur = 0.05f; rainGloss = 1.05f
+            }
+        }
+    }
+
+    fun buildEffects(): ClipVisualEffects = init.copy(
+        filter = filter,
+        brightness = brightness,
+        contrast = contrast,
+        saturation = saturation,
+        warmth = warmth,
+        rainGlass = RainGlassConfig(
+            enabled = rainEnabled,
+            preset = rainPreset,
+            density = rainDensity,
+            dropSize = rainDropSize,
+            fallSpeed = rainFallSpeed,
+            refraction = rainRefraction,
+            fogBlur = rainFogBlur,
+            gloss = rainGloss,
+            layer = rainLayer,
+        ),
+        motionBlur = MotionBlurConfig(
+            intensity = blurIntensity,
+            angleDegrees = initBlur.angleDegrees,
+            adaptiveDirection = initBlur.adaptiveDirection,
+        ),
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SheetHeaderRow(title = "Effects & Color", onDismiss = onDismiss)
+
+        Text("Color Look", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = VideoFilterPreset.entries, key = { it.name }) { preset ->
+                FilterChip(
+                    selected = filter == preset,
+                    onClick = { filter = preset },
+                    label = { Text(preset.name.replace('_', ' ')) },
+                )
+            }
+        }
+
+        // Ranges aligned 1:1 with EditorPlaybackMapper.toColorGradeParams
+        LabeledSlider("Brightness", "${(brightness * 100).roundToInt()}%", brightness, -0.5f..0.5f) { brightness = it }
+        LabeledSlider("Contrast", "${(contrast * 200).roundToInt()}%", contrast, -0.5f..0.5f) { contrast = it }
+        LabeledSlider("Saturation", "${saturation.roundToInt()}%", saturation, -100f..100f) { saturation = it }
+        LabeledSlider("Warmth", "${(warmth * 100).roundToInt()}%", warmth, -0.5f..0.5f) { warmth = it }
+        LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f) { blurIntensity = it }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Raindrop Glass", style = MaterialTheme.typography.titleSmall)
+            Switch(checked = rainEnabled, onCheckedChange = { rainEnabled = it })
+        }
+
+        if (rainEnabled) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = RainGlassPreset.entries, key = { it.name }) { preset ->
+                    FilterChip(
+                        selected = rainPreset == preset,
+                        onClick = { applyRainPreset(preset) },
+                        label = { Text(preset.name.replace('_', ' ')) },
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (layerOption in RainGlassLayer.entries) {
+                    FilterChip(
+                        selected = rainLayer == layerOption,
+                        onClick = { rainLayer = layerOption },
+                        label = { Text(layerOption.name.replace('_', ' ')) },
+                    )
+                }
+            }
+            LabeledSlider("Density", "${(rainDensity * 100).roundToInt()}%", rainDensity, 0.05f..1f) { rainDensity = it }
+            LabeledSlider("Drop Size", "${(rainDropSize * 100).roundToInt()}%", rainDropSize, 0.4f..1.8f) { rainDropSize = it }
+            LabeledSlider("Fall Speed", "${(rainFallSpeed * 100).roundToInt()}%", rainFallSpeed, 0.1f..2.0f) { rainFallSpeed = it }
+            LabeledSlider("Refraction", "${(rainRefraction * 100).roundToInt()}%", rainRefraction, 0.1f..1.5f) { rainRefraction = it }
+            LabeledSlider("Fog Blur", "${(rainFogBlur * 100).roundToInt()}%", rainFogBlur, 0f..1f) { rainFogBlur = it }
+            LabeledSlider("Gloss", "${(rainGloss * 100).roundToInt()}%", rainGloss, 0f..1.5f) { rainGloss = it }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { onEvent(EditorEvent.ApplyClipEffectsToAll(buildEffects())) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Apply to All")
+            }
+            Button(
+                onClick = { onEvent(EditorEvent.ApplyClipEffects(buildEffects())) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Apply")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SheetHeaderRow(
+    title: String,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = onDismiss) {
+            Text("Close")
+        }
+    }
+}
+
+@Composable
+internal fun LabeledSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChangeFinished: (() -> Unit)? = null,
+    onValueChange: (Float) -> Unit,
+) {
+    val safeRange = if (range.endInclusive > range.start) range else range.start..(range.start + 1f)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = valueText,
+                style = MediaProTimecodeStyle,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = value.coerceIn(safeRange.start, safeRange.endInclusive),
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = safeRange,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+private fun beatEffectLabel(kind: BeatEffectKind): String = when (kind) {
+    BeatEffectKind.NONE -> "None"
+    BeatEffectKind.ZOOM_PULSE -> "Zoom"
+    BeatEffectKind.FLASH -> "Flash"
+    BeatEffectKind.SHAKE -> "Shake"
+    BeatEffectKind.GLITCH -> "Glitch"
+}

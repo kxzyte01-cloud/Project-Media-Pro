@@ -1,0 +1,199 @@
+package com.projectmediapro.app.playback.effects
+
+
+import android.content.Context
+import android.opengl.GLES20
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.GlShaderProgram
+import kotlin.math.cos
+import kotlin.math.sin
+
+
+/**
+ * ONE persistent lock-free live grade attached to preview ExoPlayer exactly once. Looks, LUT-style
+ * lift/gain, brightness/contrast/saturation/warmth, directional shutter motion blur, transition
+ * scrims and beat flash/glitch/glow all update through immutable @Volatile snapshots — zero
+ * pipeline rebuilds, zero freezes, 60 FPS WYSIWYG identical to the export grade pass.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class LiveColorGradeGlEffect : GlEffect {
+
+
+    @Volatile
+    private var params: ColorGradeParams = ColorGradeParams()
+
+
+    @Volatile
+    private var beat: BeatFxSnapshot = BeatFxSnapshot()
+
+
+    fun update(params: ColorGradeParams) {
+        this.params = params.sanitized()
+    }
+
+
+    fun updateBeat(beat: BeatFxSnapshot) {
+        this.beat = beat.sanitized()
+    }
+
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
+        Program(useHdr)
+
+
+    private inner class Program(useHdr: Boolean) :
+        BaseGlShaderProgram(useHdr, /* texturePoolCapacity= */ 1) {
+
+
+        private val glProgram: GlProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER).apply {
+            setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+            )
+            setBufferAttribute(
+                "aTexCoords",
+                TEXTURE_COORDS,
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+            )
+        }
+
+
+        override fun configure(inputWidth: Int, inputHeight: Int): Size =
+            Size(inputWidth, inputHeight)
+
+
+        override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+            val p = params
+            val fx = beat
+            val angleRad = Math.toRadians(p.motionBlurAngleDegrees.toDouble())
+            val blurScale = p.motionBlurIntensity * 0.012f
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatsUniform("uLift", p.lookLift())
+            glProgram.setFloatsUniform("uGain", p.lookGain())
+            glProgram.setFloatUniform("uLookSat", p.lookSaturation())
+            glProgram.setFloatUniform("uLookContrast", p.lookContrast())
+            glProgram.setFloatUniform("uBrightness", p.brightness)
+            glProgram.setFloatUniform("uContrast", p.contrast)
+            glProgram.setFloatUniform("uSaturation", p.saturation)
+            glProgram.setFloatUniform("uWarmth", p.warmth)
+            glProgram.setFloatsUniform(
+                "uBlurVec",
+                floatArrayOf(
+                    (cos(angleRad) * blurScale).toFloat(),
+                    (sin(angleRad) * blurScale).toFloat(),
+                ),
+            )
+            glProgram.setFloatUniform("uBlurIntensity", p.motionBlurIntensity)
+            glProgram.setFloatUniform("uScrimAlpha", p.fadeScrimAlpha)
+            glProgram.setFloatUniform("uScrimWhite", if (p.fadeScrimWhite) 1f else 0f)
+            glProgram.setFloatUniform("uFlash", fx.flashAlpha)
+            glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
+            glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
+            glProgram.setFloatUniform("uTimeSec", RainGlassTimeline.shaderTimeSeconds(presentationTimeUs))
+            glProgram.bindAttributesAndUniforms()
+            GlUtil.clearFocusedBuffers()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        }
+
+
+        override fun release() {
+            glProgram.delete()
+            super.release()
+        }
+    }
+
+
+    companion object {
+        internal val TEXTURE_COORDS: FloatArray = floatArrayOf(
+            0f, 0f, 0f, 1f,
+            1f, 0f, 0f, 1f,
+            0f, 1f, 0f, 1f,
+            1f, 1f, 0f, 1f,
+        )
+
+
+        const val VERTEX_SHADER: String =
+            "attribute vec4 aFramePosition;\n" +
+                "attribute vec4 aTexCoords;\n" +
+                "varying vec2 vTexCoord;\n" +
+                "void main() {\n" +
+                "  gl_Position = aFramePosition;\n" +
+                "  vTexCoord = aTexCoords.xy;\n" +
+                "}\n"
+
+
+        const val FRAGMENT_SHADER: String =
+            "precision mediump float;\n" +
+                "varying vec2 vTexCoord;\n" +
+                "uniform sampler2D uTexSampler;\n" +
+                "uniform vec3 uLift;\n" +
+                "uniform vec3 uGain;\n" +
+                "uniform float uLookSat;\n" +
+                "uniform float uLookContrast;\n" +
+                "uniform float uBrightness;\n" +
+                "uniform float uContrast;\n" +
+                "uniform float uSaturation;\n" +
+                "uniform float uWarmth;\n" +
+                "uniform vec2 uBlurVec;\n" +
+                "uniform float uBlurIntensity;\n" +
+                "uniform float uScrimAlpha;\n" +
+                "uniform float uScrimWhite;\n" +
+                "uniform float uFlash;\n" +
+                "uniform float uGlitch;\n" +
+                "uniform float uGlow;\n" +
+                "uniform float uTimeSec;\n" +
+                "vec3 sampleGrade(vec2 uv) {\n" +
+                "  vec3 c = texture2D(uTexSampler, clamp(uv, 0.001, 0.999)).rgb;\n" +
+                "  c = c * uGain + uLift;\n" +
+                "  float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+                "  c = mix(vec3(luma), c, uLookSat);\n" +
+                "  c = (c - 0.5) * uLookContrast + 0.5;\n" +
+                "  return c;\n" +
+                "}\n" +
+                "void main() {\n" +
+                "  vec2 uv = vTexCoord;\n" +
+                "  vec2 glitchOff = vec2(sin(uv.y * 90.0 + uTimeSec * 40.0) * uGlitch * 0.012, 0.0);\n" +
+                "  vec3 c;\n" +
+                "  if (uGlitch > 0.001) {\n" +
+                "    c.r = sampleGrade(uv + glitchOff).r;\n" +
+                "    c.g = sampleGrade(uv).g;\n" +
+                "    c.b = sampleGrade(uv - glitchOff).b;\n" +
+                "  } else if (uBlurIntensity > 0.001) {\n" +
+                "    c = vec3(0.0);\n" +
+                "    c += sampleGrade(uv - 2.0 * uBlurVec) * 0.15;\n" +
+                "    c += sampleGrade(uv - uBlurVec) * 0.20;\n" +
+                "    c += sampleGrade(uv) * 0.30;\n" +
+                "    c += sampleGrade(uv + uBlurVec) * 0.20;\n" +
+                "    c += sampleGrade(uv + 2.0 * uBlurVec) * 0.15;\n" +
+                "  } else {\n" +
+                "    c = sampleGrade(uv);\n" +
+                "  }\n" +
+                "  c += uBrightness * 0.35;\n" +
+                "  c = (c - 0.5) * (1.0 + uContrast) + 0.5;\n" +
+                "  float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+                "  c = mix(vec3(luma), c, clamp(1.0 + uSaturation, 0.0, 2.0));\n" +
+                "  c.r += uWarmth * 0.08;\n" +
+                "  c.b -= uWarmth * 0.08;\n" +
+                "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
+                "  c += vec3(uFlash * 0.9);\n" +
+                "  vec3 scrim = mix(vec3(0.0), vec3(1.0), uScrimWhite);\n" +
+                "  c = mix(c, scrim, clamp(uScrimAlpha, 0.0, 1.0));\n" +
+                "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);\n" +
+                "}\n"
+
+
+        val FRAGMENT_UNIFORMS: Set<String> = setOf(
+            "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uBrightness",
+            "uContrast", "uSaturation", "uWarmth", "uBlurVec", "uBlurIntensity",
+            "uScrimAlpha", "uScrimWhite", "uFlash", "uGlitch", "uGlow", "uTimeSec",
+        )
+    }
+}

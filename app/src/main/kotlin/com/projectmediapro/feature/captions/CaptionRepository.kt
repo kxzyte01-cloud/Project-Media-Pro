@@ -1,13 +1,15 @@
 package com.projectmediapro.feature.captions
 
-import com.projectmediapro.app.data.AtomicFileStore
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
-import kotlinx.coroutines.CoroutineDispatcher
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.SerializationException
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 interface CaptionRepository {
@@ -16,81 +18,104 @@ interface CaptionRepository {
     suspend fun deleteCaptions(projectId: String)
 }
 
-class FileCaptionRepository(
-    private val directory: File,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : CaptionRepository {
+class FileCaptionRepository(private val directory: File) : CaptionRepository {
 
-    private val mutex = Mutex()
     private val json = Json {
-        prettyPrint = true
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
-    override suspend fun loadCaptions(projectId: String): CaptionDocument? {
-        if (!isValidId(projectId)) return null
-        return runOnIo {
-            mutex.withLock {
-                val target = captionFile(projectId)
-                if (!target.isFile) return@withLock null
-                try {
-                    val decoded = json.decodeFromString(
-                        CaptionDocument.serializer(),
-                        target.readText(Charsets.UTF_8),
-                    )
-                    decoded.takeIf { it.schemaVersion == CaptionDocument.CURRENT_SCHEMA_VERSION }
-                } catch (_: SerializationException) {
-                    null
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
-            }
+    private val mutex = Mutex()
+
+    override suspend fun loadCaptions(projectId: String): CaptionDocument? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock { readDocument(fileFor(projectId)) }
         }
-    }
 
     override suspend fun saveCaptions(document: CaptionDocument) {
-        if (!isValidId(document.projectId)) {
-            throw IOException("Invalid projectId for captions: ${document.projectId}")
-        }
-        runOnIo {
+        withContext(Dispatchers.IO) {
             mutex.withLock {
-                AtomicFileStore.ensureDirectory(directory, "captions")
-                AtomicFileStore.writeUtf8Atomically(
-                    directory = directory,
-                    targetFile = captionFile(document.projectId),
-                    tempPrefix = "$FILE_SUFFIX.${document.projectId}",
-                    content = json.encodeToString(CaptionDocument.serializer(), document),
-                    failureMessage = "Failed to write captions atomically",
-                )
+                val encoded = json.encodeToString(CaptionDocument.serializer(), document)
+                writeAtomically(fileFor(document.projectId), encoded)
             }
         }
     }
 
     override suspend fun deleteCaptions(projectId: String) {
-        if (!isValidId(projectId)) return
-        runOnIo {
+        withContext(Dispatchers.IO) {
             mutex.withLock {
-                val target = captionFile(projectId)
-                if (target.exists() && !target.delete()) {
-                    throw IOException("Could not delete caption file: ${target.name}")
-                }
+                val target = fileFor(projectId)
+                deleteQuietly(target)
+                deleteQuietly(tempFor(target))
             }
         }
     }
 
-    private suspend fun <T> runOnIo(block: suspend () -> T): T = AtomicFileStore.runOnIo(
-        ioDispatcher = ioDispatcher,
-        accessDeniedMessage = "Caption storage access denied",
-        block = block,
-    )
+    private fun readDocument(file: File): CaptionDocument? {
+        if (!file.isFile) return null
+        return try {
+            json.decodeFromString(CaptionDocument.serializer(), file.readText(Charsets.UTF_8))
+        } catch (e: IllegalArgumentException) {
+            null
+        } catch (e: IOException) {
+            null
+        }
+    }
 
-    private fun captionFile(projectId: String): File = File(directory, "$projectId$FILE_SUFFIX")
+    private fun writeAtomically(target: File, content: String) {
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("Cannot create caption directory: ${directory.absolutePath}")
+        }
+        val temp = tempFor(target)
+        try {
+            FileOutputStream(temp).use { stream ->
+                stream.write(content.toByteArray(Charsets.UTF_8))
+                stream.flush()
+                stream.fd.sync()
+            }
+            moveReplacing(temp, target)
+        } finally {
+            if (temp.exists()) {
+                temp.delete()
+            }
+        }
+    }
+
+    private fun moveReplacing(source: File, destination: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                destination.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun deleteQuietly(file: File) {
+        if (file.exists()) {
+            file.delete()
+        }
+    }
+
+    private fun tempFor(target: File): File = File(directory, target.name + ".tmp")
+
+    private fun fileFor(projectId: String): File {
+        val safe = UNSAFE_CHARS.replace(projectId.trim(), "_").take(MAX_STEM_LENGTH)
+        val stem = if (safe == projectId) {
+            safe
+        } else {
+            val base = safe.ifEmpty { "project" }
+            base + "-" + Integer.toHexString(projectId.hashCode())
+        }
+        return File(directory, "$stem.captions.json")
+    }
 
     private companion object {
-        const val FILE_SUFFIX = ".captions.json"
-        val ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
-
-        fun isValidId(id: String): Boolean = ID_REGEX.matches(id)
+        val UNSAFE_CHARS = Regex("[^A-Za-z0-9._-]")
+        const val MAX_STEM_LENGTH = 80
     }
 }

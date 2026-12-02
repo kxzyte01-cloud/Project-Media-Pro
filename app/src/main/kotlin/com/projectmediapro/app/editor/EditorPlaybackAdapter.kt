@@ -1,0 +1,395 @@
+package com.projectmediapro.app.editor
+
+import androidx.lifecycle.Lifecycle
+import androidx.media3.common.util.UnstableApi
+import com.projectmediapro.app.playback.AudioLaneKind
+import com.projectmediapro.app.playback.CaptionFrameSource
+import com.projectmediapro.app.playback.PlaybackAudioClip
+import com.projectmediapro.app.playback.PlaybackDiagnostic
+import com.projectmediapro.app.playback.PlaybackLane
+import com.projectmediapro.app.playback.PlaybackPipClip
+import com.projectmediapro.app.playback.PlaybackTimeline
+import com.projectmediapro.app.playback.PlaybackVideoSegment
+import com.projectmediapro.app.playback.StudioPlaybackEngine
+import com.projectmediapro.app.playback.dsp.AudioDspConfig
+import com.projectmediapro.app.playback.dsp.DspEqPreset
+import com.projectmediapro.app.playback.dsp.DspMuffledSweep
+import com.projectmediapro.app.playback.dsp.DspSweepMode
+import com.projectmediapro.app.playback.effects.BeatFxSnapshot
+import com.projectmediapro.app.playback.effects.ChromaKeyParams
+import com.projectmediapro.app.playback.effects.ColorGradeParams
+import com.projectmediapro.app.playback.effects.RainGlassParams
+import com.projectmediapro.app.playback.effects.RainLayerOrder
+import com.projectmediapro.app.playback.effects.StudioLook
+import com.projectmediapro.core.model.AudioEnhanceConfig
+import com.projectmediapro.core.model.AudioEqPreset
+import com.projectmediapro.core.model.AudioLane
+import com.projectmediapro.core.model.BeatEffectEvaluator
+import com.projectmediapro.core.model.ChromaKeyConfig
+import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.ExportFrameRate
+import com.projectmediapro.core.model.MuffledSweepConfig
+import com.projectmediapro.core.model.MuffledSweepMode
+import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.RainGlassConfig
+import com.projectmediapro.core.model.RainGlassLayer
+import com.projectmediapro.core.model.SpeechWindowMs
+import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.TrackType
+import com.projectmediapro.core.model.VideoFilterPreset
+import com.projectmediapro.core.model.overlayClips
+import com.projectmediapro.core.model.tracksOf
+import com.projectmediapro.core.model.videoClips
+import com.projectmediapro.feature.captions.CaptionDocument
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Pure-JVM mapper from `:core:model` [Project] + resolved media paths onto Chunk 3's
+ * [PlaybackTimeline] snapshot. Keeps the playback engine decoupled from project persistence
+ * while preserving 1:1 WYSIWYG parity for color grade, motion blur, raindrop glass, chroma key,
+ * positioned multi-lane audio, and DSP audio enhance.
+ */
+object EditorPlaybackMapper {
+
+    fun buildPlaybackTimeline(
+        project: Project,
+        clipFilePaths: Map<String, String>,
+        overlayFilePaths: Map<String, String>,
+        captionDocument: CaptionDocument?,
+    ): PlaybackTimeline {
+        val videoSegments = project.videoClips().map { clip ->
+            val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
+            val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
+            val sourceDuration = TimelineSanitizer.effectiveSourceDurationMs(clip)
+            val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+            PlaybackVideoSegment(
+                clipId = clip.id,
+                path = clipFilePaths[clip.id].orEmpty(),
+                trimStartMs = trimStart,
+                trimEndMs = trimEnd,
+                sourceDurationMs = sourceDuration,
+                isStillImage = clip.isStillImage,
+                stillDurationMs = if (clip.isStillImage) durMs else 0L,
+                playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
+                speedRamp = clip.speedRamp,
+                audio = toAudioDspConfig(clip, durMs),
+                grade = toColorGradeParams(clip.visualEffects),
+                rain = toRainGlassParams(clip.visualEffects?.rainGlass),
+            )
+        }
+
+        val groupedAudio = LinkedHashMap<AudioLaneKind, MutableList<PlaybackAudioClip>>()
+        for (track in project.tracksOf(TrackType.AUDIO)) {
+            val kind = toAudioLaneKind(track.audioLane)
+            val bucket = groupedAudio.getOrPut(kind) { mutableListOf() }
+            for (clip in track.clips) {
+                val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+                bucket.add(
+                    PlaybackAudioClip(
+                        clipId = clip.id,
+                        path = clipFilePaths[clip.id].orEmpty(),
+                        startTimeMs = clip.startTimeMs.coerceAtLeast(0L),
+                        trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip),
+                        trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip),
+                        playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
+                        speedRamp = clip.speedRamp,
+                        audio = toAudioDspConfig(clip, durMs),
+                    ),
+                )
+            }
+        }
+        val audioLanes = groupedAudio.entries.map { (kind, clips) ->
+            PlaybackLane(kind = kind, clips = clips.sortedBy { it.startTimeMs })
+        }
+
+        val pips = project.overlayClips()
+            .filter { it.isVideo }
+            .map { clip ->
+                val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+                PlaybackPipClip(
+                    clipId = clip.id,
+                    path = overlayFilePaths[clip.id] ?: clipFilePaths[clip.id].orEmpty(),
+                    startTimeMs = clip.startTimeMs.coerceAtLeast(0L),
+                    durationMs = durMs,
+                    trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip),
+                    trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip),
+                    playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
+                    volume = TimelineSanitizer.sanitizeVolume(clip.volume),
+                    muted = clip.muted,
+                    chroma = toChromaKeyParams(clip.chromaKey),
+                )
+            }
+
+        val speechWindows = captionDocument?.lines
+            ?.filter { it.endTimeUs > it.startTimeUs }
+            ?.map { line ->
+                SpeechWindowMs(
+                    startMs = (line.startTimeUs / 1_000L).coerceAtLeast(0L),
+                    endMs = (line.endTimeUs / 1_000L).coerceAtLeast(0L),
+                )
+            }
+            .orEmpty()
+
+        val fps = when (project.exportFrameRate) {
+            ExportFrameRate.FPS_60 -> 60f
+            ExportFrameRate.FPS_30, ExportFrameRate.AUTO -> 30f
+        }
+
+        return PlaybackTimeline(
+            videoSegments = videoSegments,
+            audioLanes = audioLanes,
+            pips = pips,
+            totalDurationMs = TimelineSanitizer.latestClipEndMs(project.tracks),
+            frameRate = fps,
+            speechWindows = speechWindows,
+        )
+    }
+
+    fun toAudioLaneKind(lane: AudioLane): AudioLaneKind = when (lane) {
+        AudioLane.MUSIC, AudioLane.EXTRACTED -> AudioLaneKind.MUSIC
+        AudioLane.VOICEOVER -> AudioLaneKind.VOICEOVER
+        AudioLane.SFX -> AudioLaneKind.SFX
+    }
+
+    fun toColorGradeParams(effects: ClipVisualEffects?): ColorGradeParams {
+        if (effects == null) return ColorGradeParams()
+        val safe = effects.sanitized()
+        val blur = safe.motionBlur?.sanitized()
+        return ColorGradeParams(
+            look = toStudioLook(safe.filter),
+            brightness = (safe.brightness * 2f).coerceIn(-1f, 1f),
+            contrast = (safe.contrast * 2f).coerceIn(-1f, 1f),
+            saturation = (safe.saturation / 100f).coerceIn(-1f, 1f),
+            warmth = (safe.warmth * 2f).coerceIn(-1f, 1f),
+            motionBlurIntensity = blur?.intensity ?: 0f,
+            motionBlurAngleDegrees = blur?.angleDegrees ?: 0f,
+        ).sanitized()
+    }
+
+    fun toStudioLook(preset: VideoFilterPreset): StudioLook = when (preset) {
+        VideoFilterPreset.NONE -> StudioLook.NONE
+        VideoFilterPreset.CINEMA -> StudioLook.CINEMA
+        VideoFilterPreset.VINTAGE, VideoFilterPreset.RETRO_FILM -> StudioLook.VINTAGE
+        VideoFilterPreset.BW, VideoFilterPreset.NOIR_PUNCH -> StudioLook.NOIR
+        VideoFilterPreset.CYBER_NEON -> StudioLook.CYBER_NEON
+        VideoFilterPreset.MOODY, VideoFilterPreset.MISTY_MOSS, VideoFilterPreset.CRIMSON_MOOD -> StudioLook.MOODY
+        VideoFilterPreset.WARM, VideoFilterPreset.GOLDEN_SUNSET, VideoFilterPreset.DREAMY_GLOW -> StudioLook.WARM
+        VideoFilterPreset.COOL -> StudioLook.COOL
+        VideoFilterPreset.VIVID -> StudioLook.VIVID
+        VideoFilterPreset.MATTE, VideoFilterPreset.FADE_FILM -> StudioLook.MATTE
+    }
+
+    fun toRainGlassParams(config: RainGlassConfig?): RainGlassParams {
+        if (config == null || !config.enabled) return RainGlassParams(enabled = false)
+        val safe = config.sanitized()
+        return RainGlassParams(
+            enabled = true,
+            density = safe.density,
+            dropSize = safe.dropSize,
+            fallSpeed = safe.fallSpeed,
+            refraction = safe.refraction,
+            fogBlur = safe.fogBlur,
+            gloss = safe.gloss,
+            layerOrder = when (safe.layer) {
+                RainGlassLayer.BEHIND_LYRICS -> RainLayerOrder.BEHIND_LYRICS
+                RainGlassLayer.OVER_LYRICS -> RainLayerOrder.OVER_LYRICS
+            },
+        ).sanitized()
+    }
+
+    fun toChromaKeyParams(config: ChromaKeyConfig): ChromaKeyParams {
+        val safe = config.sanitized()
+        return ChromaKeyParams(
+            enabled = safe.enabled,
+            keyColorArgb = safe.keyColorArgb(),
+            similarity = safe.similarity,
+            smoothness = safe.smoothness,
+            spillSuppression = safe.spillSuppression,
+        ).sanitized()
+    }
+
+    fun toAudioDspConfig(clip: Clip, clipDurationMs: Long): AudioDspConfig {
+        val enhance: AudioEnhanceConfig? = clip.audioEnhance
+        val eq = when (enhance?.eqPreset ?: AudioEqPreset.NONE) {
+            AudioEqPreset.NONE -> DspEqPreset.NONE
+            AudioEqPreset.VOCAL_CLARITY -> DspEqPreset.VOCAL_CLARITY
+            AudioEqPreset.BASS_BOOST -> DspEqPreset.BASS_BOOST
+            AudioEqPreset.STUDIO_WARMTH -> DspEqPreset.WARM
+            AudioEqPreset.LOFI_RADIO -> DspEqPreset.PODCAST
+        }
+        val sweep = toDspSweep(enhance?.muffledSweep)
+        return AudioDspConfig(
+            volume = TimelineSanitizer.sanitizeVolume(clip.volume),
+            muted = clip.muted,
+            boost = TimelineSanitizer.sanitizeAudioBoost(clip.audioBoost),
+            fadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, clipDurationMs),
+            fadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, clipDurationMs),
+            clipDurationMs = clipDurationMs.coerceAtLeast(0L),
+            eqPreset = eq,
+            noiseGateEnabled = enhance?.noiseGateEnabled == true,
+            sweep = sweep,
+            autoDuckEnabled = enhance?.autoDuckMusicEnabled == true,
+        )
+    }
+
+    fun toDspSweep(config: MuffledSweepConfig?): DspMuffledSweep? {
+        if (config == null || !config.isActive) return null
+        val mode = when (config.mode) {
+            MuffledSweepMode.OFF -> DspSweepMode.OFF
+            MuffledSweepMode.INTRO -> DspSweepMode.INTRO
+            MuffledSweepMode.MIDDLE -> DspSweepMode.MIDDLE
+            MuffledSweepMode.FULL -> DspSweepMode.FULL
+            MuffledSweepMode.CUSTOM -> DspSweepMode.CUSTOM
+        }
+        return DspMuffledSweep(
+            mode = mode,
+            customStartMs = config.startMs.coerceAtLeast(0L),
+            customEndMs = config.endMs.coerceAtLeast(0L),
+            cutoffHz = config.cutoffHz.toFloat(),
+        ).sanitized()
+    }
+
+    fun evaluateBeatFx(project: Project, timelineMs: Long): BeatFxSnapshot {
+        val sample = BeatEffectEvaluator.evaluate(
+            markers = project.beatMarkers,
+            timeMs = timelineMs,
+            soundReactiveEnabled = project.soundReactiveEnabled,
+        )
+        return BeatFxSnapshot(
+            flashAlpha = sample.flashAlpha,
+            glitchAmount = sample.glitchAmount,
+            reactiveGlow = sample.reactiveGlow,
+        ).sanitized()
+    }
+}
+
+/**
+ * Thin controller binding [StudioPlaybackEngine] to [EditorProjectStore].
+ * High-frequency playhead reads stay inside the engine's isolated [StateFlow] and never
+ * write back into [EditorUiState.Loaded].
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class EditorPlaybackCoordinator {
+
+    private var engine: StudioPlaybackEngine? = null
+    private var lastLoaded: EditorUiState.Loaded? = null
+    private var captionSource: CaptionFrameSource? = null
+
+    private val fallbackPlayhead = MutableStateFlow(0L)
+    private val fallbackPlaying = MutableStateFlow(false)
+    private val fallbackMuted = MutableStateFlow(false)
+    private val fallbackDiagnostic = MutableStateFlow<PlaybackDiagnostic?>(null)
+    private val fallbackAuditionId = MutableStateFlow<String?>(null)
+
+    val playheadMs: StateFlow<Long> get() = engine?.playheadMs ?: fallbackPlayhead.asStateFlow()
+    val isPlaying: StateFlow<Boolean> get() = engine?.isPlaying ?: fallbackPlaying.asStateFlow()
+    val masterMuted: StateFlow<Boolean> get() = engine?.masterMuted ?: fallbackMuted.asStateFlow()
+    val diagnostic: StateFlow<PlaybackDiagnostic?> get() = engine?.diagnostic ?: fallbackDiagnostic.asStateFlow()
+    val auditionClipId: StateFlow<String?> get() = engine?.auditionClipId ?: fallbackAuditionId.asStateFlow()
+
+    val attachedEngine: StudioPlaybackEngine? get() = engine
+
+    fun attachEngine(playbackEngine: StudioPlaybackEngine, lifecycle: Lifecycle? = null) {
+        if (engine === playbackEngine) return
+        engine?.release()
+        engine = playbackEngine
+        lifecycle?.let { playbackEngine.attachLifecycle(it) }
+        playbackEngine.setCaptionFrameSource(captionSource)
+        lastLoaded?.let { syncFromState(it) }
+    }
+
+    fun setCaptionFrameSource(source: CaptionFrameSource?) {
+        captionSource = source
+        engine?.setCaptionFrameSource(source)
+    }
+
+    fun syncFromState(loaded: EditorUiState.Loaded) {
+        lastLoaded = loaded
+        val activeEngine = engine ?: return
+        val timeline = EditorPlaybackMapper.buildPlaybackTimeline(
+            project = loaded.project,
+            clipFilePaths = loaded.clipFilePaths,
+            overlayFilePaths = loaded.overlayFilePaths,
+            captionDocument = loaded.captionDocument,
+        )
+        val projectSnapshot = loaded.project
+        activeEngine.setBeatFxProvider { timeMs ->
+            EditorPlaybackMapper.evaluateBeatFx(projectSnapshot, timeMs)
+        }
+        activeEngine.submitTimeline(timeline)
+    }
+
+    fun currentPositionMs(): Long = engine?.currentPositionMs() ?: 0L
+
+    fun togglePlayPause() {
+        engine?.togglePlayPause()
+    }
+
+    fun pause() {
+        engine?.pause()
+    }
+
+    fun seekTo(timelineMs: Long, isScrubbing: Boolean = false) {
+        engine?.seekTo(timelineMs, isScrubbing)
+    }
+
+    fun stepFrames(frames: Int) {
+        engine?.stepFrames(frames)
+    }
+
+    fun jumpToStart() {
+        engine?.jumpToStart()
+    }
+
+    fun jumpToEnd() {
+        engine?.jumpToEnd()
+    }
+
+    fun toggleMasterMute() {
+        val activeEngine = engine ?: return
+        activeEngine.setMasterMuted(!activeEngine.masterMuted.value)
+    }
+
+    fun clearDiagnostic() {
+        engine?.clearDiagnostic()
+    }
+
+    fun toggleAuditionSelected(loaded: EditorUiState.Loaded) {
+        val activeEngine = engine ?: return
+        val location = loaded.selectedLocation() ?: return
+        if (location.trackType != TrackType.AUDIO) return
+        val clip = location.clip
+        if (activeEngine.auditionClipId.value == clip.id) {
+            activeEngine.stopAudition()
+            return
+        }
+        val path = loaded.clipFilePaths[clip.id].orEmpty()
+        if (path.isBlank()) return
+        val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+        activeEngine.audition(
+            PlaybackAudioClip(
+                clipId = clip.id,
+                path = path,
+                startTimeMs = clip.startTimeMs.coerceAtLeast(0L),
+                trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip),
+                trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip),
+                playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
+                speedRamp = clip.speedRamp,
+                audio = EditorPlaybackMapper.toAudioDspConfig(clip, durMs),
+            ),
+        )
+    }
+
+    fun stopAudition() {
+        engine?.stopAudition()
+    }
+
+    fun release() {
+        engine?.release()
+        engine = null
+        lastLoaded = null
+    }
+}

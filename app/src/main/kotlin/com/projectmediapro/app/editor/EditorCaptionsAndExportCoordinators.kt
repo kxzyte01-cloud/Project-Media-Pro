@@ -1,0 +1,410 @@
+package com.projectmediapro.app.editor
+
+import android.os.Build
+import com.projectmediapro.app.data.export.ExportSaver
+import com.projectmediapro.app.data.export.VideoExportException
+import com.projectmediapro.app.data.export.VideoExporter
+import com.projectmediapro.app.data.export.buildExportFileName
+import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.core.model.BeatEffectKind
+import com.projectmediapro.core.model.BeatMarker
+import com.projectmediapro.core.model.BeatSyncEngine
+import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportFrameRate
+import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.audioClips
+import com.projectmediapro.core.model.hasVideoContent
+import com.projectmediapro.core.model.videoClips
+import com.projectmediapro.feature.captions.CaptionDocument
+import com.projectmediapro.feature.captions.CaptionPresets
+import com.projectmediapro.feature.captions.CaptionRepository
+import com.projectmediapro.feature.captions.CaptionStyle
+import com.projectmediapro.feature.captions.CaptionTemplateId
+import com.projectmediapro.feature.captions.LyricsPacingEngine
+import com.projectmediapro.feature.captions.PcmAudioExtractor
+import com.projectmediapro.feature.captions.SrtCaptionCodec
+import com.projectmediapro.feature.captions.TranscriptionEngine
+import java.io.File
+import java.util.UUID
+import kotlin.math.sqrt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+
+/**
+ * Handles offline caption generation/editing/SRT import and offline audio-onset beat detection.
+ */
+class EditorCaptionsAndBeatsCoordinator(
+    private val store: EditorProjectStore,
+    private val mediaStorage: ProjectMediaStorage,
+    private val captionRepository: CaptionRepository,
+    private val pcmAudioExtractor: PcmAudioExtractor,
+    private val transcriptionEngine: TranscriptionEngine,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val idProvider: () -> String = { UUID.randomUUID().toString() },
+) {
+    suspend fun generateCaptions(providedScript: String?) {
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        val audioSource = loaded.project.audioClips().firstOrNull()
+            ?: loaded.project.videoClips().firstOrNull { !it.isStillImage }
+            ?: run {
+                store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
+                return
+            }
+        val mediaFile = mediaStorage.resolve(audioSource.mediaUri) ?: run {
+            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
+            return
+        }
+        store.updateLoaded { it.copy(isTranscribingCaptions = true, error = null) }
+        try {
+            val generated = withContext(ioDispatcher) {
+                val pcm = pcmAudioExtractor.extractMono16k(
+                    mediaFile = mediaFile,
+                    trimStartMs = TimelineSanitizer.effectiveTrimStartMs(audioSource),
+                    trimEndMs = TimelineSanitizer.effectiveTrimEndMs(audioSource),
+                )
+                transcriptionEngine.transcribe(
+                    projectId = loaded.project.id,
+                    pcm16k = pcm,
+                    existingStyle = loaded.captionDocument?.style ?: CaptionStyle(),
+                    providedScript = providedScript,
+                )
+            }
+            withContext(ioDispatcher) { captionRepository.saveCaptions(generated) }
+            store.updateLoaded {
+                it.copy(
+                    captionDocument = generated,
+                    isTranscribingCaptions = false,
+                    error = null,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            store.updateLoaded { it.copy(isTranscribingCaptions = false) }
+            throw cancelled
+        } catch (_: Exception) {
+            store.updateLoaded {
+                it.copy(isTranscribingCaptions = false, error = EditorError.CAPTIONS_FAILED)
+            }
+        }
+    }
+
+    suspend fun selectCaptionPreset(presetId: String) {
+        val presetStyle = CaptionPresets.styleForId(presetId) ?: return
+        updateCaptionDocument { doc -> doc.copy(style = presetStyle) }
+    }
+
+    suspend fun selectCaptionTemplate(templateId: CaptionTemplateId) {
+        updateCaptionDocument { doc -> doc.copy(style = doc.style.copy(templateId = templateId)) }
+    }
+
+    suspend fun updateCaptionOffsetUs(offsetUs: Long) {
+        updateCaptionDocument { doc -> doc.copy(globalOffsetUs = offsetUs) }
+    }
+
+    suspend fun updateCaptionStyle(style: CaptionStyle) {
+        updateCaptionDocument { doc -> doc.copy(style = style) }
+    }
+
+    suspend fun updateCaptionWordText(wordId: String, newText: String) {
+        val cleaned = newText.trim()
+        if (cleaned.isEmpty()) return
+        updateCaptionDocument { doc ->
+            val updatedWords = doc.rawWords.map { word ->
+                if (word.id == wordId) word.copy(text = cleaned) else word
+            }
+            val repacedLines = LyricsPacingEngine.buildLines(updatedWords, doc.style)
+            doc.copy(rawWords = updatedWords, lines = repacedLines)
+        }
+    }
+
+    suspend fun importSrtCaptions(srtText: String) {
+        val loaded = store.loadedOrNull ?: return
+        val parsed = SrtCaptionCodec.decode(
+            projectId = loaded.project.id,
+            srtText = srtText,
+            style = loaded.captionDocument?.style ?: CaptionStyle(),
+        )
+        if (parsed.lines.isEmpty()) {
+            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
+            return
+        }
+        withContext(ioDispatcher) { captionRepository.saveCaptions(parsed) }
+        store.updateLoaded { it.copy(captionDocument = parsed, error = null) }
+    }
+
+    suspend fun clearCaptions() {
+        val loaded = store.loadedOrNull ?: return
+        withContext(ioDispatcher) { captionRepository.deleteCaptions(loaded.project.id) }
+        store.updateLoaded { it.copy(captionDocument = null, error = null) }
+    }
+
+    suspend fun autoDetectBeats() {
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        val sourceClip = loaded.project.audioClips().firstOrNull()
+            ?: loaded.project.videoClips().firstOrNull { !it.isStillImage }
+            ?: run {
+                store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
+                return
+            }
+        val mediaFile = mediaStorage.resolve(sourceClip.mediaUri) ?: run {
+            store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
+            return
+        }
+        store.updateLoaded { it.copy(isDetectingBeats = true, error = null) }
+        try {
+            val markers = withContext(ioDispatcher) {
+                val pcm = pcmAudioExtractor.extractMono16k(
+                    mediaFile = mediaFile,
+                    trimStartMs = TimelineSanitizer.effectiveTrimStartMs(sourceClip),
+                    trimEndMs = TimelineSanitizer.effectiveTrimEndMs(sourceClip),
+                )
+                detectOnsetMarkers(
+                    samples = pcm,
+                    sampleRateHz = 16_000,
+                    baseOffsetMs = sourceClip.startTimeMs.coerceAtLeast(0L),
+                    speed = TimelineSanitizer.effectiveSpeed(sourceClip).toDouble(),
+                )
+            }
+            store.updateLoaded { it.copy(isDetectingBeats = false) }
+            if (markers.isEmpty()) {
+                store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
+                return
+            }
+            store.transition(keepActiveDialog = true, undoable = true) { project ->
+                BeatSyncEngine.replaceMarkers(project, markers)
+            }
+        } catch (cancelled: CancellationException) {
+            store.updateLoaded { it.copy(isDetectingBeats = false) }
+            throw cancelled
+        } catch (_: Exception) {
+            store.updateLoaded {
+                it.copy(isDetectingBeats = false, error = EditorError.BEATS_DETECT_FAILED)
+            }
+        }
+    }
+
+    private suspend fun updateCaptionDocument(transform: (CaptionDocument) -> CaptionDocument) {
+        val loaded = store.loadedOrNull ?: return
+        val current = loaded.captionDocument ?: CaptionDocument(
+            projectId = loaded.project.id,
+            rawWords = emptyList(),
+            lines = emptyList(),
+        )
+        val updated = transform(current)
+        if (updated == current) return
+        try {
+            withContext(ioDispatcher) { captionRepository.saveCaptions(updated) }
+            store.updateLoaded { it.copy(captionDocument = updated, error = null) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
+        }
+    }
+
+    /** Lightweight offline energy-flux onset detector (zero network/external libs). */
+    private fun detectOnsetMarkers(
+        samples: ShortArray,
+        sampleRateHz: Int,
+        baseOffsetMs: Long,
+        speed: Double = 1.0,
+    ): List<BeatMarker> {
+        if (samples.isEmpty() || sampleRateHz <= 0) return emptyList()
+        val hopSamples = (sampleRateHz * 20) / 1_000
+        if (hopSamples <= 0) return emptyList()
+        val frameCount = samples.size / hopSamples
+        if (frameCount < 4) return emptyList()
+        val energies = DoubleArray(frameCount)
+        for (f in 0 until frameCount) {
+            val start = f * hopSamples
+            var sumSq = 0.0
+            for (i in start until start + hopSamples) {
+                val v = samples[i].toDouble() / 32768.0
+                sumSq += v * v
+            }
+            energies[f] = sqrt(sumSq / hopSamples.toDouble())
+        }
+        val markers = mutableListOf<BeatMarker>()
+        var lastBeatMs = -MIN_BEAT_SPACING_MS
+        for (f in 2 until frameCount - 1) {
+            val localAvg = (energies[f - 2] + energies[f - 1] + energies[f] + energies[f + 1]) * 0.25
+            val peak = energies[f]
+            if (peak > 0.06 && peak > localAvg * 1.45 && peak >= energies[f - 1] && peak >= energies[f + 1]) {
+                val timeMs = baseOffsetMs + ((f.toDouble() * 20.0) / speed.coerceAtLeast(0.1)).toLong()
+                if (timeMs - lastBeatMs >= MIN_BEAT_SPACING_MS) {
+                    markers.add(BeatMarker(id = idProvider(), timeMs = timeMs, effect = BeatEffectKind.NONE))
+                    lastBeatMs = timeMs
+                }
+            }
+        }
+        return markers
+    }
+
+    private companion object {
+        const val MIN_BEAT_SPACING_MS = 280L
+    }
+}
+
+/**
+ * Owns export preference persistence, pre-flight validation, Media3 export progress + stopwatch
+ * timing, gallery/SAF saving, and clean cancellation.
+ */
+class EditorExportCoordinator(
+    private val store: EditorProjectStore,
+    private val mediaStorage: ProjectMediaStorage,
+    private val videoExporter: VideoExporter,
+    private val exportSaver: ExportSaver,
+    private val cacheSpaceProvider: () -> Long,
+    private val tempDirectory: File,
+    private val emitEffect: suspend (EditorEffect) -> Unit,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val idProvider: () -> String = { UUID.randomUUID().toString() },
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val nanoClock: () -> Long = System::nanoTime,
+) {
+    private var exportJob: Job? = null
+
+    suspend fun selectExportQuality(
+        quality: ExportQuality,
+        frameRate: ExportFrameRate?,
+        bitrate: ExportBitrate?,
+        opticalFlowEnabled: Boolean?,
+    ) {
+        store.transition(keepActiveDialog = true, undoable = false) { project ->
+            val updated = project.copy(
+                exportQuality = quality,
+                exportFrameRate = frameRate ?: project.exportFrameRate,
+                exportBitrate = bitrate ?: project.exportBitrate,
+                opticalFlowEnabled = opticalFlowEnabled ?: project.opticalFlowEnabled,
+            )
+            updated.takeIf { it != project }
+        }
+    }
+
+    suspend fun startExport(
+        destinationUri: String?,
+        quality: ExportQuality?,
+        frameRate: ExportFrameRate?,
+        bitrate: ExportBitrate?,
+        opticalFlowEnabled: Boolean?,
+    ) {
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        if (!loaded.project.hasVideoContent()) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_NOTHING) }
+            return
+        }
+        if (quality != null || frameRate != null || bitrate != null || opticalFlowEnabled != null) {
+            selectExportQuality(
+                quality = quality ?: loaded.project.exportQuality,
+                frameRate = frameRate,
+                bitrate = bitrate,
+                opticalFlowEnabled = opticalFlowEnabled,
+            )
+        }
+        val freshLoaded = store.loadedOrNull ?: return
+        if (destinationUri == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            emitEffect(
+                EditorEffect.RequestExportDocument(
+                    suggestedName = buildExportFileName(freshLoaded.project.title, clockMs()),
+                ),
+            )
+            return
+        }
+        if (cacheSpaceProvider() < MIN_EXPORT_HEADROOM_BYTES) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_NO_SPACE) }
+            return
+        }
+
+        val startNanos = nanoClock()
+        store.updateLoaded {
+            it.copy(
+                activeDialog = null,
+                export = ExportUiState.Running(0),
+                exportStartedAtNanos = startNanos,
+                exportElapsedMs = 0L,
+                error = null,
+            )
+        }
+        val outputFile = File(tempDirectory, "export_${idProvider()}.mp4")
+        try {
+            withContext(ioDispatcher) {
+                outputFile.parentFile?.mkdirs()
+                videoExporter.export(
+                    project = freshLoaded.project,
+                    mediaStorage = mediaStorage,
+                    outputFile = outputFile,
+                    captionDocument = freshLoaded.captionDocument,
+                    onProgress = { percent ->
+                        val elapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                        store.updateLoaded { state ->
+                            if (state.export is ExportUiState.Running) {
+                                state.copy(
+                                    export = ExportUiState.Running(percent.coerceIn(0, 99)),
+                                    exportElapsedMs = elapsedMs,
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                    },
+                )
+            }
+            val saved = withContext(ioDispatcher) {
+                if (destinationUri != null) {
+                    exportSaver.saveToUri(outputFile, destinationUri)
+                    null
+                } else {
+                    exportSaver.saveToGallery(outputFile, freshLoaded.project.title)
+                }
+            }
+            val elapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+            store.updateLoaded {
+                it.copy(
+                    export = ExportUiState.Done(
+                        savedToGallery = destinationUri == null,
+                        shareUri = saved?.contentUri ?: destinationUri,
+                    ),
+                    exportElapsedMs = elapsedMs,
+                    exportFinishedAtEpochMs = clockMs(),
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            store.updateLoaded { it.copy(export = ExportUiState.Idle) }
+            throw cancelled
+        } catch (failure: VideoExportException) {
+            store.updateLoaded {
+                it.copy(export = ExportUiState.Idle, error = mapExportError(failure.reason))
+            }
+        } catch (_: Exception) {
+            store.updateLoaded {
+                it.copy(export = ExportUiState.Idle, error = EditorError.EXPORT_SAVE_FAILED)
+            }
+        } finally {
+            runCatching { if (outputFile.exists()) outputFile.delete() }
+        }
+    }
+
+    fun trackExportJob(job: Job) {
+        exportJob = job
+    }
+
+    fun cancelExport() {
+        exportJob?.cancel()
+        exportJob = null
+        store.updateLoaded { it.copy(export = ExportUiState.Idle) }
+    }
+
+    fun dismissExportDone() {
+        store.updateLoaded { it.copy(export = ExportUiState.Idle) }
+    }
+
+    private companion object {
+        const val MIN_EXPORT_HEADROOM_BYTES = 128L * 1024L * 1024L
+    }
+}
