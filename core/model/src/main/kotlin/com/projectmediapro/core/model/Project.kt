@@ -16,6 +16,8 @@ enum class CanvasBackground {
     BLACK,
     WHITE,
     GREY,
+    BLURRED_FILL,
+    CUSTOM,
 }
 
 @Serializable
@@ -41,6 +43,12 @@ enum class ExportBitrate {
 }
 
 @Serializable
+enum class ExportCodec {
+    H264,
+    HEVC,
+}
+
+@Serializable
 data class Project(
     val id: String,
     val title: String,
@@ -51,15 +59,19 @@ data class Project(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val canvasAspect: CanvasAspect = CanvasAspect.ORIGINAL,
     val canvasBackground: CanvasBackground = CanvasBackground.BLACK,
+    val canvasBackgroundColorArgb: Long = DEFAULT_CANVAS_COLOR_ARGB,
     val exportQuality: ExportQuality = ExportQuality.FULL_HD_1080P,
     val exportFrameRate: ExportFrameRate = ExportFrameRate.AUTO,
     val exportBitrate: ExportBitrate = ExportBitrate.STANDARD,
+    val exportCodec: ExportCodec = ExportCodec.H264,
     val beatMarkers: List<BeatMarker> = emptyList(),
     val soundReactiveEnabled: Boolean = false,
     val opticalFlowEnabled: Boolean = false,
     val newsOverlays: List<NewsOverlayItem> = emptyList(),
+    val lyricDanceSettings: LyricDanceSettings = LyricDanceSettings(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION: Int = 1
+        const val DEFAULT_CANVAS_COLOR_ARGB: Long = 0xFF000000L
     }
 }

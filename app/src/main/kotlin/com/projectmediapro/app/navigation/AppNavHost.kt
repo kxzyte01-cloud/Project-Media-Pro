@@ -1,11 +1,12 @@
 package com.projectmediapro.app.navigation
 
+
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -14,15 +15,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.projectmediapro.app.di.AppContainer
 import com.projectmediapro.app.BuildConfig
-import com.projectmediapro.app.qa.QaLabDemoProjectBuilder
-import com.projectmediapro.app.qa.QaLabScreen
+import com.projectmediapro.app.di.AppContainer
 import com.projectmediapro.app.editor.EditorScreen
 import com.projectmediapro.app.editor.EditorViewModel
 import com.projectmediapro.app.home.HomeEffect
 import com.projectmediapro.app.home.HomeScreen
 import com.projectmediapro.app.home.HomeViewModel
+import com.projectmediapro.app.qa.QaLabDemoProjectBuilder
+import com.projectmediapro.app.qa.QaLabScreen
 import com.projectmediapro.app.settings.SettingsScreen
 import com.projectmediapro.app.settings.SettingsViewModel
 import com.projectmediapro.app.template.TemplateBuilderScreen
@@ -33,6 +34,7 @@ import com.projectmediapro.app.template.TemplatesViewModel
 import com.projectmediapro.app.template.UseTemplateEffect
 import com.projectmediapro.app.template.UseTemplateScreen
 import com.projectmediapro.app.template.UseTemplateViewModel
+
 
 object AppRoutes {
     const val HOME = "home"
@@ -45,10 +47,12 @@ object AppRoutes {
     const val TEMPLATE_BUILDER = "template/{$TEMPLATE_ID_ARG}"
     const val USE_TEMPLATE = "use_template/{$TEMPLATE_ID_ARG}"
 
+
     fun editorRoute(projectId: String): String = "editor/$projectId"
     fun templateBuilderRoute(templateId: String): String = "template/$templateId"
     fun useTemplateRoute(templateId: String): String = "use_template/$templateId"
 }
+
 
 @Composable
 fun AppNavHost(
@@ -69,7 +73,6 @@ fun AppNavHost(
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
             LaunchedEffect(viewModel) {
                 viewModel.effects.collect { effect ->
                     when (effect) {
@@ -81,7 +84,6 @@ fun AppNavHost(
                     }
                 }
             }
-
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
             HomeScreen(
                 uiState = uiState,
@@ -104,6 +106,7 @@ fun AppNavHost(
             )
         }
 
+
         composable(route = AppRoutes.TEMPLATES) {
             val viewModel: TemplatesViewModel = viewModel(
                 factory = TemplatesViewModel.provideFactory(
@@ -112,7 +115,6 @@ fun AppNavHost(
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
             LaunchedEffect(viewModel) {
                 viewModel.effects.collect { effect ->
                     when (effect) {
@@ -124,7 +126,6 @@ fun AppNavHost(
                     }
                 }
             }
-
             TemplatesScreen(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,
@@ -138,16 +139,17 @@ fun AppNavHost(
                         launchSingleTop = true
                     }
                 },
-                onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                onNavigateBack = {
+                    if (navController.previousBackStackEntry != null) navController.popBackStack()
+                },
             )
         }
+
 
         composable(
             route = AppRoutes.TEMPLATE_BUILDER,
             arguments = listOf(
-                navArgument(AppRoutes.TEMPLATE_ID_ARG) {
-                    type = NavType.StringType
-                },
+                navArgument(AppRoutes.TEMPLATE_ID_ARG) { type = NavType.StringType },
             ),
         ) { backStackEntry ->
             val templateId = backStackEntry.arguments?.getString(AppRoutes.TEMPLATE_ID_ARG).orEmpty()
@@ -165,16 +167,17 @@ fun AppNavHost(
             TemplateBuilderScreen(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,
-                onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                onNavigateBack = {
+                    if (navController.previousBackStackEntry != null) navController.popBackStack()
+                },
             )
         }
+
 
         composable(
             route = AppRoutes.USE_TEMPLATE,
             arguments = listOf(
-                navArgument(AppRoutes.TEMPLATE_ID_ARG) {
-                    type = NavType.StringType
-                },
+                navArgument(AppRoutes.TEMPLATE_ID_ARG) { type = NavType.StringType },
             ),
         ) { backStackEntry ->
             val templateId = backStackEntry.arguments?.getString(AppRoutes.TEMPLATE_ID_ARG).orEmpty()
@@ -186,7 +189,6 @@ fun AppNavHost(
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
             LaunchedEffect(viewModel) {
                 viewModel.effects.collect { effect ->
                     when (effect) {
@@ -199,20 +201,20 @@ fun AppNavHost(
                     }
                 }
             }
-
             UseTemplateScreen(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,
-                onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                onNavigateBack = {
+                    if (navController.previousBackStackEntry != null) navController.popBackStack()
+                },
             )
         }
+
 
         composable(
             route = AppRoutes.EDITOR,
             arguments = listOf(
-                navArgument(AppRoutes.PROJECT_ID_ARG) {
-                    type = NavType.StringType
-                },
+                navArgument(AppRoutes.PROJECT_ID_ARG) { type = NavType.StringType },
             ),
         ) { backStackEntry ->
             val projectId = backStackEntry.arguments?.getString(AppRoutes.PROJECT_ID_ARG).orEmpty()
@@ -236,6 +238,8 @@ fun AppNavHost(
                     frameSnapshotSaver = container.frameSnapshotSaver,
                     projectTemplateSaver = container.projectTemplateSaver,
                     templateRepository = container.templateRepository,
+                    customFontStorage = container.customFontStorage,
+                    newVoiceoverRecorder = container::newVoiceoverRecorder,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -243,14 +247,21 @@ fun AppNavHost(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,
                 mediaStorage = container.mediaStorage,
-                onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                onNavigateBack = {
+                    if (navController.previousBackStackEntry != null) navController.popBackStack()
+                },
                 onOpenProject = { nextProjectId ->
                     navController.navigate(AppRoutes.editorRoute(nextProjectId)) {
                         launchSingleTop = true
                     }
                 },
+                playback = viewModel.playback,
+                effects = viewModel.effects,
+                attachPlaybackEngine = viewModel::attachPlaybackEngine,
+                onClearError = viewModel::clearError,
             )
         }
+
 
         composable(route = AppRoutes.SETTINGS) {
             val viewModel: SettingsViewModel = viewModel(
@@ -266,7 +277,9 @@ fun AppNavHost(
             SettingsScreen(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,
-                onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                onNavigateBack = {
+                    if (navController.previousBackStackEntry != null) navController.popBackStack()
+                },
                 onOpenQaLab = if (BuildConfig.DEBUG) {
                     {
                         navController.navigate(AppRoutes.QA_LAB) {
@@ -278,6 +291,7 @@ fun AppNavHost(
                 },
             )
         }
+
 
         if (BuildConfig.DEBUG) {
             composable(route = AppRoutes.QA_LAB) {
@@ -298,7 +312,9 @@ fun AppNavHost(
                             launchSingleTop = true
                         }
                     },
-                    onNavigateBack = { if (navController.previousBackStackEntry != null) navController.popBackStack() },
+                    onNavigateBack = {
+                        if (navController.previousBackStackEntry != null) navController.popBackStack()
+                    },
                 )
             }
         }

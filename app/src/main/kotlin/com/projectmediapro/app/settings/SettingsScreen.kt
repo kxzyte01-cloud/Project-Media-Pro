@@ -1,72 +1,245 @@
 package com.projectmediapro.app.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import com.projectmediapro.feature.captions.WhisperModelState
-import com.projectmediapro.feature.captions.WhisperModelVariant
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.projectmediapro.app.R
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import com.projectmediapro.app.BuildConfig
-import com.projectmediapro.app.qa.QaLabDefaults
-import com.projectmediapro.core.designsystem.component.MediaProTopBar
-import com.projectmediapro.core.designsystem.component.SectionHeader
-import com.projectmediapro.core.designsystem.theme.MediaProShapes
-import com.projectmediapro.core.designsystem.theme.MediaProSpacing
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.projectmediapro.feature.captions.WhisperModelManager
+import com.projectmediapro.feature.captions.WhisperModelState
+import com.projectmediapro.feature.captions.WhisperModelVariant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
+sealed interface SettingsEvent {
+    data class SelectThemePreference(val preference: ThemePreference) : SettingsEvent
+    data class SelectWhisperVariant(val variant: WhisperModelVariant) : SettingsEvent
+    data object DownloadWhisperModel : SettingsEvent
+    data object CancelWhisperDownload : SettingsEvent
+    data object DeleteWhisperModel : SettingsEvent
+    data object ClearExportCache : SettingsEvent
+    data object RefreshStorage : SettingsEvent
+}
+
+data class SettingsUiState(
+    val themePreference: ThemePreference = ThemePreference.DARK,
+    val selectedWhisperVariant: WhisperModelVariant = WhisperModelVariant.TINY,
+    val installedVariants: Set<WhisperModelVariant> = emptySet(),
+    val whisperState: WhisperModelState = WhisperModelState.NotInstalled,
+    val storage: StorageBreakdown = StorageBreakdown(),
+    val privacyPolicyText: String = "",
+    val appVersionName: String = "",
+    val lastStatusMessage: String? = null,
+)
+
+private data class ReactiveSettingsSnapshot(
+    val themePreference: ThemePreference,
+    val selectedVariant: WhisperModelVariant,
+    val installedVariants: Set<WhisperModelVariant>,
+    val whisperState: WhisperModelState,
+)
+
+class SettingsViewModel(
+    private val themePreferencesStore: ThemePreferencesStore,
+    private val privacyPolicyDataSource: PrivacyPolicyDataSource,
+    private val appVersionName: String,
+    private val whisperModelManager: WhisperModelManager,
+    private val storageInspector: AppStorageInspector,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(SettingsUiState(appVersionName = appVersionName))
+    val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+    init {
+        whisperModelManager.refreshState()
+        viewModelScope.launch {
+            combine(
+                themePreferencesStore.themePreference,
+                whisperModelManager.selectedVariant,
+                whisperModelManager.installedVariants,
+                whisperModelManager.state,
+            ) { pref, variant, installed, wState ->
+                ReactiveSettingsSnapshot(pref, variant, installed, wState)
+            }.collect { snap ->
+                _uiState.update { current ->
+                    current.copy(
+                        themePreference = snap.themePreference,
+                        selectedWhisperVariant = snap.selectedVariant,
+                        installedVariants = snap.installedVariants,
+                        whisperState = snap.whisperState,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            try {
+                val policy = withContext(ioDispatcher) { privacyPolicyDataSource.loadPolicyText() }
+                val breakdown = withContext(ioDispatcher) { storageInspector.inspect() }
+                _uiState.update { it.copy(privacyPolicyText = policy, storage = breakdown) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(lastStatusMessage = "Could not inspect local storage.") }
+            }
+        }
+    }
+
+    fun onEvent(event: SettingsEvent) {
+        when (event) {
+            is SettingsEvent.SelectThemePreference -> viewModelScope.launch {
+                themePreferencesStore.setThemePreference(event.preference)
+            }
+            is SettingsEvent.SelectWhisperVariant -> {
+                whisperModelManager.selectVariant(event.variant)
+            }
+            SettingsEvent.DownloadWhisperModel -> viewModelScope.launch {
+                val variant = whisperModelManager.selectedVariant.value
+                try {
+                    withContext(ioDispatcher) { whisperModelManager.downloadModel(variant) }
+                    refreshStorageInternal()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    _uiState.update { it.copy(lastStatusMessage = "Model download failed.") }
+                }
+            }
+            SettingsEvent.CancelWhisperDownload -> {
+                whisperModelManager.cancelActiveDownload()
+            }
+            SettingsEvent.DeleteWhisperModel -> viewModelScope.launch {
+                val variant = whisperModelManager.selectedVariant.value
+                try {
+                    withContext(ioDispatcher) { whisperModelManager.deleteModelAwait(variant) }
+                    refreshStorageInternal()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    _uiState.update { it.copy(lastStatusMessage = "Could not delete model.") }
+                }
+            }
+            SettingsEvent.ClearExportCache -> viewModelScope.launch {
+                try {
+                    val freed = withContext(ioDispatcher) { storageInspector.clearExportCache() }
+                    refreshStorageInternal()
+                    _uiState.update {
+                        it.copy(lastStatusMessage = "Cleared ${formatBytes(freed)} from export cache.")
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    _uiState.update { it.copy(lastStatusMessage = "Could not clear export cache.") }
+                }
+            }
+            SettingsEvent.RefreshStorage -> viewModelScope.launch {
+                refreshStorageInternal()
+            }
+        }
+    }
+
+    private suspend fun refreshStorageInternal() {
+        try {
+            val breakdown = withContext(ioDispatcher) { storageInspector.inspect() }
+            _uiState.update { it.copy(storage = breakdown) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            _uiState.update { it.copy(lastStatusMessage = "Could not refresh storage usage.") }
+        }
+    }
+
+    companion object {
+        fun provideFactory(
+            themePreferencesStore: ThemePreferencesStore,
+            privacyPolicyDataSource: PrivacyPolicyDataSource,
+            appVersionName: String,
+            whisperModelManager: WhisperModelManager,
+            storageInspector: AppStorageInspector,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                SettingsViewModel(
+                    themePreferencesStore = themePreferencesStore,
+                    privacyPolicyDataSource = privacyPolicyDataSource,
+                    appVersionName = appVersionName,
+                    whisperModelManager = whisperModelManager,
+                    storageInspector = storageInspector,
+                    ioDispatcher = ioDispatcher,
+                ) as T
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     uiState: SettingsUiState,
     onEvent: (SettingsEvent) -> Unit,
     onNavigateBack: () -> Unit,
     onOpenQaLab: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
+    val isDownloading = uiState.whisperState is WhisperModelState.Downloading
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            MediaProTopBar(
-                title = stringResource(R.string.settings_title),
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
                 navigationIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = stringResource(R.string.cd_navigate_back),
-                    )
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
                 },
-                onNavigationClick = onNavigateBack,
+                title = { Text("Settings & Privacy") },
             )
         },
     ) { innerPadding ->
@@ -75,430 +248,197 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = MediaProSpacing.Medium),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SectionHeader(title = stringResource(R.string.settings_section_appearance))
-            AppearanceSelector(
-                selected = uiState.themePreference,
-                onSelect = { onEvent(SettingsEvent.SelectTheme(it)) },
-            )
-
-            SectionHeader(title = stringResource(R.string.settings_section_whisper))
-            WhisperModelCard(
-                state = uiState.whisperModelState,
-                selectedVariant = uiState.selectedWhisperVariant,
-                installedVariants = uiState.installedWhisperVariants,
-                onSelectVariant = { onEvent(SettingsEvent.SelectWhisperVariant(it)) },
-                onDownload = { onEvent(SettingsEvent.DownloadWhisperModel) },
-                onCancel = { onEvent(SettingsEvent.CancelWhisperDownload) },
-                onDelete = { onEvent(SettingsEvent.DeleteWhisperModel) },
-            )
-
-            if (uiState.storageSnapshot != null) {
-                SectionHeader(title = stringResource(R.string.settings_section_storage))
-                StorageDiagnosticsCard(
-                    snapshot = uiState.storageSnapshot,
-                    isClearingCache = uiState.isClearingCache,
-                    lastClearedCacheBytes = uiState.lastClearedCacheBytes,
-                    onClearCache = { onEvent(SettingsEvent.ClearExportCache) },
-                )
+            // 1. Theme
+            SettingsSectionCard(title = "Studio Theme") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(items = ThemePreference.entries, key = { it.name }) { pref ->
+                        FilterChip(
+                            selected = uiState.themePreference == pref,
+                            onClick = { onEvent(SettingsEvent.SelectThemePreference(pref)) },
+                            label = { Text(pref.label) },
+                        )
+                    }
+                }
             }
 
-            SectionHeader(title = stringResource(R.string.settings_section_privacy))
-            Surface(
-                shape = MediaProShapes.Medium,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            // 2. Offline Whisper Speech Model
+            SettingsSectionCard(title = "Offline Speech Recognition (Whisper)") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(items = WhisperModelVariant.entries, key = { it.name }) { variant ->
+                        val installedTag = if (variant in uiState.installedVariants) " ✓" else ""
+                        FilterChip(
+                            selected = uiState.selectedWhisperVariant == variant,
+                            enabled = !isDownloading,
+                            onClick = { onEvent(SettingsEvent.SelectWhisperVariant(variant)) },
+                            label = { Text("${variant.name}$installedTag") },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                when (val ws = uiState.whisperState) {
+                    WhisperModelState.NotInstalled -> {
+                        Text(
+                            text = "Model not downloaded. Captions work offline using local fallback until installed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { onEvent(SettingsEvent.DownloadWhisperModel) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download ${uiState.selectedWhisperVariant.name}")
+                        }
+                    }
+                    is WhisperModelState.Downloading -> {
+                        Text("Downloading model... ${ws.percent}%", style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { (ws.percent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onEvent(SettingsEvent.CancelWhisperDownload) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Cancel Download")
+                        }
+                    }
+                    is WhisperModelState.Installed -> {
+                        Text(
+                            text = "Installed locally (${formatBytes(ws.sizeBytes)}) · SHA-256 verified",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onEvent(SettingsEvent.DeleteWhisperModel) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Delete Model")
+                        }
+                    }
+                    is WhisperModelState.Error -> {
+                        Text(
+                            text = ws.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { onEvent(SettingsEvent.DownloadWhisperModel) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Retry Download")
+                        }
+                    }
+                }
+            }
+
+            // 3. Storage
+            SettingsSectionCard(title = "Local Storage") {
+                Text(
+                    text = "Projects & Media: ${formatBytes(uiState.storage.projectsAndMediaBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "Offline Models: ${formatBytes(uiState.storage.whisperModelsBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "Export Cache: ${formatBytes(uiState.storage.exportCacheBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { onEvent(SettingsEvent.ClearExportCache) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.CleaningServices, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Clear Export Cache")
+                }
+                val msg = uiState.lastStatusMessage
+                if (msg != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+
+            // 4. Offline Privacy Guarantee
+            SettingsSectionCard(title = "Offline Privacy") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.PrivacyTip,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Zero Cloud Uploads · Local-Only Processing", style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = uiState.privacyPolicyText,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(MediaProSpacing.Medium),
                 )
             }
 
-            SectionHeader(title = stringResource(R.string.settings_section_about))
-            AboutRow(
-                label = stringResource(R.string.settings_about_app_name_label),
-                value = stringResource(R.string.app_name),
-            )
-            var secretTapCount by remember { mutableIntStateOf(0) }
-            val canOpenQaLab = BuildConfig.DEBUG && onOpenQaLab != null
-            AboutRow(
-                label = stringResource(R.string.settings_about_version_label),
-                value = uiState.appVersionName,
-                onClick = if (canOpenQaLab) {
-                    {
-                        val next = secretTapCount + 1
-                        if (next >= QaLabDefaults.SECRET_TAP_THRESHOLD) {
-                            secretTapCount = 0
-                            onOpenQaLab?.invoke()
-                        } else {
-                            secretTapCount = next
-                        }
+            // 5. Debug QA Lab (debug builds only)
+            if (onOpenQaLab != null) {
+                SettingsSectionCard(title = "Developer Tools") {
+                    Button(
+                        onClick = onOpenQaLab,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.BugReport, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open Debug QA Lab")
                     }
-                } else {
-                    null
-                },
-            )
-            if (canOpenQaLab && secretTapCount in 2 until QaLabDefaults.SECRET_TAP_THRESHOLD) {
-                Text(
-                    text = stringResource(
-                        R.string.qa_lab_secret_tap_hint,
-                        QaLabDefaults.SECRET_TAP_THRESHOLD - secretTapCount,
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = MediaProSpacing.Small),
-                )
+                }
             }
-            AboutRow(
-                label = stringResource(R.string.settings_about_license_label),
-                value = stringResource(R.string.settings_about_license_value),
-            )
-            Spacer(modifier = Modifier.height(MediaProSpacing.ExtraLarge))
-        }
-    }
-}
 
-@Composable
-private fun AppearanceSelector(
-    selected: ThemePreference,
-    onSelect: (ThemePreference) -> Unit,
-) {
-    val options = listOf(
-        ThemePreference.SYSTEM to stringResource(R.string.settings_theme_system),
-        ThemePreference.LIGHT to stringResource(R.string.settings_theme_light),
-        ThemePreference.DARK to stringResource(R.string.settings_theme_dark),
-    )
-
-    Column(modifier = Modifier.selectableGroup()) {
-        options.forEach { (preference, label) ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
-                    .selectable(
-                        selected = (preference == selected),
-                        onClick = { onSelect(preference) },
-                        role = Role.RadioButton,
-                    )
-                    .padding(horizontal = MediaProSpacing.Small),
-            ) {
-                RadioButton(
-                    selected = (preference == selected),
-                    onClick = null,
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = MediaProSpacing.Medium),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WhisperModelCard(
-    state: WhisperModelState,
-    selectedVariant: WhisperModelVariant,
-    installedVariants: Set<WhisperModelVariant>,
-    onSelectVariant: (WhisperModelVariant) -> Unit,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val isDownloading = state is WhisperModelState.Downloading
-    Surface(
-        shape = MediaProShapes.Medium,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MediaProSpacing.Medium),
-        ) {
             Text(
-                text = stringResource(R.string.settings_whisper_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.settings_whisper_description),
-                style = MaterialTheme.typography.bodySmall,
+                text = "Version ${uiState.appVersionName}",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            ) {
-                WhisperModelVariant.entries.forEach { variant ->
-                    val isSelected = variant == selectedVariant
-                    val isReady = variant in installedVariants
-                    Surface(
-                        shape = MediaProShapes.Small,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            width = MediaProSpacing.BorderThin,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
-                            .selectable(
-                                selected = isSelected,
-                                enabled = !isDownloading,
-                                role = Role.RadioButton,
-                                onClick = { onSelectVariant(variant) },
-                            ),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(
-                                horizontal = MediaProSpacing.ExtraSmall,
-                                vertical = MediaProSpacing.Small,
-                            ),
-                        ) {
-                            Text(
-                                text = stringResource(whisperVariantNameRes(variant)),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                            )
-                            Text(
-                                text = if (isReady) {
-                                    stringResource(R.string.settings_whisper_variant_ready)
-                                } else {
-                                    stringResource(R.string.settings_whisper_variant_size, variant.approxMb)
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isReady) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            when (state) {
-                WhisperModelState.NotInstalled -> {
-                    Button(
-                        onClick = onDownload,
-                        shape = MediaProShapes.Small,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                R.string.settings_whisper_download_variant,
-                                stringResource(whisperVariantNameRes(selectedVariant)),
-                                selectedVariant.approxMb,
-                            ),
-                        )
-                    }
-                }
-                is WhisperModelState.Downloading -> {
-                    Text(
-                        text = stringResource(R.string.settings_whisper_downloading, state.percent),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    LinearProgressIndicator(
-                        progress = { (state.percent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedButton(
-                        onClick = onCancel,
-                        shape = MediaProShapes.Small,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(text = stringResource(R.string.settings_whisper_cancel))
-                    }
-                }
-                is WhisperModelState.Installed -> {
-                    val sizeMb = ((state.sizeBytes / (1024L * 1024L)).coerceAtLeast(1L)).toInt()
-                    Text(
-                        text = stringResource(R.string.settings_whisper_installed, sizeMb),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    OutlinedButton(
-                        onClick = onDelete,
-                        shape = MediaProShapes.Small,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_whisper_delete),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-                WhisperModelState.Error -> {
-                    Text(
-                        text = stringResource(R.string.settings_whisper_error),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Button(
-                        onClick = onDownload,
-                        shape = MediaProShapes.Small,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(text = stringResource(R.string.settings_whisper_retry))
-                    }
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun AboutRow(
-    label: String,
-    value: String,
-    onClick: (() -> Unit)? = null,
-) {
-    val rowModifier = if (onClick != null) {
-        Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
-            .clickable(onClick = onClick)
-            .padding(vertical = MediaProSpacing.Small)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget)
-            .padding(vertical = MediaProSpacing.Small)
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = rowModifier,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-
-private fun whisperVariantNameRes(variant: WhisperModelVariant): Int = when (variant) {
-    WhisperModelVariant.TINY -> R.string.settings_whisper_variant_tiny
-    WhisperModelVariant.BASE -> R.string.settings_whisper_variant_base
-    WhisperModelVariant.SMALL -> R.string.settings_whisper_variant_small
-}
-
-@Composable
-private fun StorageDiagnosticsCard(
-    snapshot: AppStorageSnapshot,
-    isClearingCache: Boolean,
-    lastClearedCacheBytes: Long?,
-    onClearCache: () -> Unit,
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable () -> Unit,
 ) {
     Surface(
-        shape = MediaProShapes.Medium,
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MediaProSpacing.Medium),
-        ) {
-            StorageMetricRow(
-                label = stringResource(R.string.settings_storage_projects_label),
-                value = AppStorageInspector.formatBytes(snapshot.projectsMediaBytes),
-            )
-            StorageMetricRow(
-                label = stringResource(R.string.settings_storage_whisper_label),
-                value = AppStorageInspector.formatBytes(snapshot.whisperModelsBytes),
-            )
-            StorageMetricRow(
-                label = stringResource(R.string.settings_storage_cache_label),
-                value = AppStorageInspector.formatBytes(snapshot.exportCacheBytes),
-            )
-            if (lastClearedCacheBytes != null && lastClearedCacheBytes > 0L) {
-                Text(
-                    text = stringResource(
-                        R.string.settings_storage_cache_cleared,
-                        AppStorageInspector.formatBytes(lastClearedCacheBytes),
-                    ),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            OutlinedButton(
-                onClick = onClearCache,
-                enabled = !isClearingCache && snapshot.exportCacheBytes > 0L,
-                shape = MediaProShapes.Small,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget),
-            ) {
-                if (isClearingCache) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Text(text = stringResource(R.string.settings_storage_clear_cache))
-                }
-            }
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(10.dp))
+            content()
         }
     }
 }
 
-@Composable
-private fun StorageMetricRow(
-    label: String,
-    value: String,
-) {
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontFeatureSettings = "tnum",
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
 }

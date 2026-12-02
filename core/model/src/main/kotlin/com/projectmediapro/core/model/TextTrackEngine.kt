@@ -1,0 +1,68 @@
+package com.projectmediapro.core.model
+
+object TextTrackEngine {
+    fun addClip(
+        project: Project, clipId: String, text: String, style: TextOverlayStyle = TextOverlayStyle(),
+        newTrackId: String, startTimeMs: Long = 0L, durationMs: Long = TimelineSanitizer.DEFAULT_TEXT_DURATION_MS,
+        centerX: Float = Clip.DEFAULT_TEXT_CENTER_X, centerY: Float = Clip.DEFAULT_TEXT_CENTER_Y, widthFraction: Float = Clip.DEFAULT_TEXT_WIDTH_FRACTION,
+    ): Project {
+        val cleanedText = text.trim()
+        if (cleanedText.isEmpty()) return project
+        val totalVideoMs = videoDurationMs(project)
+        val (clampedStartMs, clampedDurationMs) = if (totalVideoMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) {
+            TimelineSanitizer.clampTimedRange(totalVideoMs, startTimeMs, durationMs)
+        } else {
+            startTimeMs.coerceAtLeast(0L) to durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+        }
+        val (clampedX, clampedY, clampedWidth) = TimelineSanitizer.sanitizeOverlayTransform(centerX, centerY, widthFraction, Clip.DEFAULT_TEXT_CENTER_X, Clip.DEFAULT_TEXT_CENTER_Y, Clip.DEFAULT_TEXT_WIDTH_FRACTION)
+        val textClip = Clip(id = clipId, mediaUri = "", startTimeMs = clampedStartMs, durationMs = clampedDurationMs, overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, textContent = cleanedText, textStyle = style.sanitized())
+        return TrackMutations.appendClip(project, textClip, newTrackId, TrackType.TEXT)
+    }
+
+    fun updateClip(project: Project, clipId: String, text: String, style: TextOverlayStyle): Project {
+        val cleanedText = text.trim()
+        if (cleanedText.isEmpty()) return project
+        val sanitizedStyle = style.sanitized()
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (clip.textContent == cleanedText && clip.textStyle == sanitizedStyle) return@modifyClipTrack null
+            clips.toMutableList().apply { set(clipIndex, clip.copy(textContent = cleanedText, textStyle = sanitizedStyle)) }
+        }
+    }
+
+    fun updateTransform(project: Project, clipId: String, centerX: Float, centerY: Float, widthFraction: Float): Project {
+        val (clampedX, clampedY, clampedWidth) = TimelineSanitizer.sanitizeOverlayTransform(centerX, centerY, widthFraction, Clip.DEFAULT_TEXT_CENTER_X, Clip.DEFAULT_TEXT_CENTER_Y, Clip.DEFAULT_TEXT_WIDTH_FRACTION)
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth) return@modifyClipTrack null
+            val dx = clampedX - clip.overlayCenterX
+            val dy = clampedY - clip.overlayCenterY
+            val shiftedKeyframes = if (clip.keyframes.isNotEmpty() && (dx != 0f || dy != 0f)) {
+                clip.keyframes.map { kf -> kf.copy(centerX = (kf.centerX + dx).coerceIn(0f, 1f), centerY = (kf.centerY + dy).coerceIn(0f, 1f)) }
+            } else clip.keyframes
+            clips.toMutableList().apply { set(clipIndex, clip.copy(overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, keyframes = shiftedKeyframes)) }
+        }
+    }
+
+    fun updateTiming(project: Project, clipId: String, startTimeMs: Long, durationMs: Long): Project {
+        val totalVideoMs = videoDurationMs(project)
+        if (totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
+        val (clampedStartMs, clampedDurationMs) = TimelineSanitizer.clampTimedRange(totalVideoMs, startTimeMs, durationMs)
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (clip.startTimeMs == clampedStartMs && clip.durationMs == clampedDurationMs) return@modifyClipTrack null
+            clips.toMutableList().apply { set(clipIndex, clip.copy(startTimeMs = clampedStartMs, durationMs = clampedDurationMs)) }
+        }
+    }
+
+    fun removeClip(project: Project, clipId: String): Project =
+        TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
+            clips.toMutableList().apply { removeAt(clipIndex) }
+        }
+
+    private fun videoDurationMs(project: Project): Long {
+        var total = 0L
+        for (clip in project.videoClips()) total = TimelineSanitizer.saturatingAdd(total, TimelineSanitizer.effectiveDurationMs(clip))
+        return total
+    }
+}

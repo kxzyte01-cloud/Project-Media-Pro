@@ -1,0 +1,345 @@
+package com.projectmediapro.app.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FirstPage
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LastPage
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.projectmediapro.core.designsystem.theme.MediaProTimecodeLargeStyle
+import com.projectmediapro.core.model.TimeFormat
+import com.projectmediapro.core.model.TrackType
+
+private data class ToolbarActionItem(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color? = null,
+    val onClick: () -> Unit,
+)
+
+/**
+ * Contextual bottom action strip for the editor.
+ *
+ * - Reads `playheadProvider()` inside click lambdas so 60 Hz playback never recomposes the toolbar.
+ * - Includes a leading `"Done"` chip whenever a clip is selected so `+ Video / + Audio / + Overlay /
+ *   + Text / Voiceover / Canvas` are always 1 tap away.
+ * - Wires `"From Here"` to [EditorEvent.TrimLeftToPlayhead] and `"Till Here"` to
+ *   [EditorEvent.TrimRightToPlayhead] across all track types.
+ * - Gates `Chroma Key` and `Speed` on `OVERLAY` tracks to video PiP clips (`isVideo == true`).
+ */
+@Composable
+fun EditorBottomToolbar(
+    loaded: EditorUiState.Loaded,
+    playheadProvider: () -> Long,
+    onEvent: (EditorEvent) -> Unit,
+    onPickVideo: () -> Unit,
+    onPickAudio: () -> Unit,
+    onPickOverlay: () -> Unit,
+    onReplaceClip: () -> Unit,
+) {
+    val selected = loaded.selectedLocation()
+    val actions = remember(selected?.clip?.id, selected?.clip?.isVideo, selected?.trackType, loaded.isBusy) {
+        buildList {
+            if (selected == null) {
+                add(ToolbarActionItem("add_video", "+ Video", Icons.Rounded.Videocam, Color(0xFF38BDF8), onPickVideo))
+                add(ToolbarActionItem("add_audio", "+ Audio", Icons.Rounded.MusicNote, Color(0xFF34D399), onPickAudio))
+                add(ToolbarActionItem("add_overlay", "+ Overlay", Icons.Rounded.AddPhotoAlternate, Color(0xFF818CF8), onPickOverlay))
+                add(ToolbarActionItem("add_text", "+ Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenAddText) })
+                add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
+                add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
+                add(ToolbarActionItem("voiceover", "Voiceover", Icons.Rounded.Mic, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVoiceover) })
+                add(ToolbarActionItem("canvas", "Canvas", Icons.Rounded.AspectRatio) { onEvent(EditorEvent.OpenCanvas) })
+            } else {
+                add(
+                    ToolbarActionItem("clear_sel", "Done", Icons.Rounded.Close, Color(0xFFCBD5E1)) {
+                        onEvent(EditorEvent.ClearSelection)
+                    },
+                )
+                add(
+                    ToolbarActionItem("from_here", "From Here", Icons.Rounded.FirstPage, Color(0xFF38BDF8)) {
+                        onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider()))
+                    },
+                )
+                add(
+                    ToolbarActionItem("till_here", "Till Here", Icons.Rounded.LastPage, Color(0xFF38BDF8)) {
+                        onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider()))
+                    },
+                )
+                if (selected.trackType == TrackType.VIDEO) {
+                    add(ToolbarActionItem("split", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitAtPlayhead(playheadProvider())) })
+                    add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
+                    add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
+                    add(ToolbarActionItem("volume", "Audio", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
+                    add(ToolbarActionItem("silence", "Silence Cut", Icons.Rounded.GraphicEq) { onEvent(EditorEvent.OpenSilenceCut) })
+                    add(ToolbarActionItem("crop", "Crop", Icons.Rounded.Crop) { onEvent(EditorEvent.OpenCrop) })
+                    add(ToolbarActionItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
+                } else if (selected.trackType == TrackType.AUDIO) {
+                    add(ToolbarActionItem("split_audio", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitSelectedAudioAtPlayhead(playheadProvider())) })
+                    add(ToolbarActionItem("volume", "Audio Mix", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
+                    add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
+                    add(ToolbarActionItem("silence", "Silence Cut", Icons.Rounded.GraphicEq) { onEvent(EditorEvent.OpenSilenceCut) })
+                } else if (selected.trackType == TrackType.OVERLAY) {
+                    if (selected.clip.isVideo) {
+                        add(ToolbarActionItem("chroma", "Chroma Key", Icons.Rounded.Key, Color(0xFF34D399)) { onEvent(EditorEvent.OpenChromaKey) })
+                        add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
+                    }
+                    add(ToolbarActionItem("ov_pos", "Position", Icons.Rounded.Tune) { onEvent(EditorEvent.OpenOverlayPosition) })
+                    add(ToolbarActionItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh) { onEvent(EditorEvent.OpenKeyframes) })
+                } else if (selected.trackType == TrackType.TEXT) {
+                    add(ToolbarActionItem("edit_text", "Edit Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenEditText) })
+                    add(ToolbarActionItem("txt_pos", "Position", Icons.Rounded.Tune) { onEvent(EditorEvent.OpenTextPosition) })
+                    add(ToolbarActionItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh) { onEvent(EditorEvent.OpenKeyframes) })
+                }
+
+                add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
+                add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
+                add(
+                    ToolbarActionItem("delete", "Delete", Icons.Rounded.Delete, Color(0xFFFB7185)) {
+                        onEvent(EditorEvent.RequestRemoveClip(selected.clip.id))
+                    },
+                )
+            }
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp),
+    ) {
+        LazyRow(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(
+                items = actions,
+                key = { it.id },
+            ) { item ->
+                Column(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !loaded.isBusy, onClick = item.onClick)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        tint = item.tint ?: MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MissingMediaBanner(
+    missingCount: Int,
+    onRemoveMissing: () -> Unit,
+) {
+    Surface(
+        color = Color(0xFF3F1D2B),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = Color(0xFFFB7185),
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "$missingCount missing media clip(s)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                )
+            }
+            TextButton(onClick = onRemoveMissing) {
+                Text("Clean Up", color = Color(0xFFFB7185))
+            }
+        }
+    }
+}
+
+@Composable
+fun ConfirmRemoveClipDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete Clip?") },
+        text = { Text("This removes the selected clip from the timeline. You can undo right after.") },
+        confirmButton = {
+            Button(onClick = onConfirm) {
+                Text("Delete")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+fun EditorExportOverlay(
+    loaded: EditorUiState.Loaded,
+    onCancel: () -> Unit,
+    onDismissDone: () -> Unit,
+) {
+    val scrimInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xE605070B))
+            .clickable(interactionSource = scrimInteraction, indication = null) {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                when (val exportState = loaded.export) {
+                    ExportUiState.Idle -> Unit
+                    is ExportUiState.Running -> {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "Exporting ${exportState.percent}%",
+                            style = MediaProTimecodeLargeStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { (exportState.percent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Elapsed: ${TimeFormat.standard(loaded.exportElapsedMs)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        OutlinedButton(onClick = onCancel) {
+                            Text("Cancel Export")
+                        }
+                    }
+                    is ExportUiState.Done -> {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Export complete",
+                            tint = Color(0xFF34D399),
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (exportState.savedToGallery) "Saved to Gallery" else "Export Complete",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Finished in ${TimeFormat.standard(loaded.exportElapsedMs)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(onClick = onDismissDone, modifier = Modifier.fillMaxWidth()) {
+                            Text("Done")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

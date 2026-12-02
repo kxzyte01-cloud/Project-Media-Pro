@@ -1,0 +1,559 @@
+package com.projectmediapro.app.editor
+
+import android.graphics.BitmapFactory
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import com.projectmediapro.app.playback.PlaybackDiagnostic
+import com.projectmediapro.app.playback.StudioPlaybackEngine
+import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.core.model.CanvasAspect
+import com.projectmediapro.core.model.CanvasBackground
+import com.projectmediapro.core.model.TimeFormat
+import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.overlayClips
+import com.projectmediapro.core.model.textClips
+import com.projectmediapro.feature.captions.CaptionCanvasRenderer
+import com.projectmediapro.feature.captions.LiveCaptionPreviewOverlay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+/**
+ * Live video preview stage using HWUI [TextureView] for both main video and transparent
+ * Chroma Key PiP overlays (`isOpaque = false`), eliminating SurfaceView punch-through and
+ * ensuring synchronized clipping, beat transforms, and clean premultiplied alpha compositing.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+fun EditorPreviewStage(
+    loaded: EditorUiState.Loaded,
+    engine: StudioPlaybackEngine,
+    playheadFlow: StateFlow<Long>,
+    isPlayingFlow: StateFlow<Boolean>,
+    masterMutedFlow: StateFlow<Boolean>,
+    diagnosticFlow: StateFlow<PlaybackDiagnostic?>,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val project = loaded.project
+    val captionRenderer = remember { CaptionCanvasRenderer() }
+    LaunchedEffect(loaded.captionDocument, project.lyricDanceSettings) {
+        captionRenderer.updateDanceSettings(project.lyricDanceSettings)
+        captionRenderer.updateDocument(loaded.captionDocument)
+    }
+    val totalMs = remember(project) {
+        TimelineSanitizer.latestClipEndMs(project.tracks).coerceAtLeast(project.durationMs)
+    }
+    val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
+    val masterMuted by masterMutedFlow.collectAsStateWithLifecycle()
+    val diagnostic by diagnosticFlow.collectAsStateWithLifecycle()
+
+    val canvasRatio = when (project.canvasAspect) {
+        CanvasAspect.ORIGINAL -> 16f / 9f
+        CanvasAspect.RATIO_16_9 -> 16f / 9f
+        CanvasAspect.RATIO_9_16 -> 9f / 16f
+        CanvasAspect.RATIO_1_1 -> 1f
+        CanvasAspect.RATIO_4_5 -> 4f / 5f
+    }
+    val canvasColor = when (project.canvasBackground) {
+        CanvasBackground.BLACK -> Color.Black
+        CanvasBackground.WHITE -> Color.White
+        CanvasBackground.GREY -> MaterialTheme.colorScheme.surfaceVariant
+        CanvasBackground.BLURRED_FILL -> MaterialTheme.colorScheme.background
+        CanvasBackground.CUSTOM -> Color(project.canvasBackgroundColorArgb.toInt())
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        // Video Canvas Area
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(canvasRatio, matchHeightConstraintsFirst = true)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(canvasColor),
+            ) {
+                val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+                // 1. Main Video Surface (never recomposes on 60 Hz playhead ticks)
+                MainVideoTextureSurface(
+                    player = engine.videoPlayer,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // 2. Leaf-isolated Overlays, Text & Beat Flash (collects playheadFlow in leaf scope only)
+                PreviewDynamicLayers(
+                    loaded = loaded,
+                    engine = engine,
+                    playheadFlow = playheadFlow,
+                    stageMaxWidth = maxWidth,
+                    stageWidthPx = stageWidthPx,
+                    stageHeightPx = stageHeightPx,
+                )
+
+                // 3. Live Kinetic Captions (draw-only leaf composable; renders while playing AND paused)
+                if (loaded.captionDocument != null) {
+                    LiveCaptionPreviewOverlay(
+                        renderer = captionRenderer,
+                        playheadFlow = playheadFlow,
+                        beatGlowProvider = { ms -> EditorPlaybackMapper.evaluateBeatFx(project, ms).reactiveGlow },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // 4. Playback Diagnostic Pill
+                val diagMsg = diagnostic?.message
+                if (diagMsg != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        ) {
+                            Text(
+                                text = diagMsg,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 2,
+                            )
+                            IconButton(
+                                onClick = { onEvent(EditorEvent.ClearPlaybackDiagnostic) },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss warning",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 360dp-safe Transport Bar: slim single-line timecode row above >= 48dp touch controls
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                PreviewTimecodeRow(
+                    playheadFlow = playheadFlow,
+                    totalMs = totalMs,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onEvent(EditorEvent.JumpToStart) }) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Jump to start")
+                        }
+                        IconButton(onClick = { onEvent(EditorEvent.StepFrames(-1)) }) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous frame")
+                        }
+                        Surface(
+                            onClick = { onEvent(EditorEvent.TogglePlayPause) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onEvent(EditorEvent.StepFrames(1)) }) {
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next frame")
+                        }
+                        IconButton(onClick = { onEvent(EditorEvent.JumpToEnd) }) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Jump to end")
+                        }
+                    }
+
+                    IconButton(onClick = { onEvent(EditorEvent.ToggleMasterMute) }) {
+                        Icon(
+                            imageVector = if (masterMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (masterMuted) "Unmute preview" else "Mute preview",
+                            tint = if (masterMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewTimecodeRow(
+    playheadFlow: StateFlow<Long>,
+    totalMs: Long,
+) {
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = "${TimeFormat.precise(playheadMs)} / ${TimeFormat.standard(totalMs)}",
+            style = MediaProTimecodeStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun PreviewDynamicLayers(
+    loaded: EditorUiState.Loaded,
+    engine: StudioPlaybackEngine,
+    playheadFlow: StateFlow<Long>,
+    stageMaxWidth: Dp,
+    stageWidthPx: Float,
+    stageHeightPx: Float,
+) {
+    val project = loaded.project
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val beatFx = remember(project.beatMarkers, project.soundReactiveEnabled, playheadMs) {
+        EditorPlaybackMapper.evaluateBeatFx(project, playheadMs)
+    }
+    val beatScale = 1f + (beatFx.reactiveGlow * 0.04f).coerceIn(0f, 0.08f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = beatScale
+                scaleY = beatScale
+            },
+    ) {
+        val visibleOverlays = remember(project, playheadMs) {
+            project.overlayClips().filter { clip ->
+                val start = clip.startTimeMs.coerceAtLeast(0L)
+                val end = start + TimelineSanitizer.effectiveDurationMs(clip)
+                end > start && playheadMs >= start && playheadMs < end
+            }
+        }
+        for (overlay in visibleOverlays) {
+            key(overlay.id) {
+                val widthFrac = overlay.overlayWidthFraction.coerceIn(0.15f, 1.0f)
+                val boxW = stageMaxWidth * widthFrac
+                val offsetXPx = ((overlay.overlayCenterX - 0.5f) * stageWidthPx).roundToInt()
+                val offsetYPx = ((overlay.overlayCenterY - 0.5f) * stageHeightPx).roundToInt()
+                val isSelected = overlay.id == loaded.selectedClipId
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset { IntOffset(offsetXPx, offsetYPx) }
+                        .width(boxW)
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(
+                                    width = 1.5.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(4.dp),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (overlay.isVideo) {
+                        val pipPlayer = engine.pipPlayer(overlay.id)
+                        val vs = pipPlayer?.videoSize
+                        val pipRatio = if (vs != null && vs.width > 0 && vs.height > 0) {
+                            (vs.width.toFloat() / vs.height.toFloat()).coerceIn(0.25f, 4f)
+                        } else {
+                            16f / 9f
+                        }
+                        ChromaTransparentPipTexture(
+                            clipId = overlay.id,
+                            player = pipPlayer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(pipRatio),
+                        )
+                    } else {
+                        val imgPath = loaded.overlayFilePaths[overlay.id]
+                        StaticOverlayImage(path = imgPath, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+
+        val visibleText = remember(project, playheadMs) {
+            project.textClips().filter { clip ->
+                val start = clip.startTimeMs.coerceAtLeast(0L)
+                val end = start + TimelineSanitizer.effectiveDurationMs(clip)
+                end > start && playheadMs >= start && playheadMs < end
+            }
+        }
+        for (textClip in visibleText) {
+            key(textClip.id) {
+                val offsetXPx = ((textClip.overlayCenterX - 0.5f) * stageWidthPx).roundToInt()
+                val offsetYPx = ((textClip.overlayCenterY - 0.5f) * stageHeightPx).roundToInt()
+                val isSelected = textClip.id == loaded.selectedClipId
+                val style = textClip.textStyle
+                val textColor = if (style != null) Color(style.textColorArgb.toInt()) else Color.White
+                val fontSp = (style?.fontSizeSp ?: 18f).coerceIn(12f, 44f).sp
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset { IntOffset(offsetXPx, offsetYPx) }
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(1.dp, MaterialTheme.colorScheme.tertiary, RoundedCornerShape(4.dp))
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = textClip.textContent.orEmpty(),
+                        color = textColor,
+                        fontSize = fontSp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+
+        if (beatFx.flashAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = beatFx.flashAlpha.coerceIn(0f, 0.85f))),
+            )
+        }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun MainVideoTextureSurface(
+    player: ExoPlayer,
+    modifier: Modifier = Modifier,
+) {
+    val textureRef = remember { arrayOfNulls<TextureView>(1) }
+    val boundPlayerRef = remember { arrayOfNulls<ExoPlayer>(1) }
+
+    DisposableEffect(player) {
+        onDispose {
+            val tv = textureRef[0]
+            if (tv != null) {
+                boundPlayerRef[0]?.clearVideoTextureView(tv)
+                boundPlayerRef[0] = null
+            }
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                textureRef[0] = this
+                player.setVideoTextureView(this)
+                boundPlayerRef[0] = player
+            }
+        },
+        update = { tv ->
+            textureRef[0] = tv
+            if (boundPlayerRef[0] !== player) {
+                boundPlayerRef[0]?.clearVideoTextureView(tv)
+                player.setVideoTextureView(tv)
+                boundPlayerRef[0] = player
+            }
+        },
+    )
+}
+
+/**
+ * Renders a pooled PiP ExoPlayer into a transparent [TextureView] (`isOpaque = false`) so
+ * [ChromaKeyGlEffect]'s premultiplied alpha keys out green/blue backgrounds cleanly on device.
+ * Deduplicates `setVideoTextureView` calls so 60 Hz playhead ticks never re-attach the surface.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun ChromaTransparentPipTexture(
+    clipId: String,
+    player: ExoPlayer?,
+    modifier: Modifier = Modifier,
+) {
+    val textureRef = remember(clipId) { arrayOfNulls<TextureView>(1) }
+    val boundPlayerRef = remember(clipId) { arrayOfNulls<ExoPlayer>(1) }
+
+    DisposableEffect(clipId, player) {
+        onDispose {
+            val tv = textureRef[0]
+            if (tv != null) {
+                boundPlayerRef[0]?.clearVideoTextureView(tv)
+                boundPlayerRef[0] = null
+            }
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                isOpaque = false
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                textureRef[0] = this
+                if (player != null) {
+                    player.setVideoTextureView(this)
+                    boundPlayerRef[0] = player
+                }
+            }
+        },
+        update = { tv ->
+            tv.isOpaque = false
+            textureRef[0] = tv
+            if (boundPlayerRef[0] !== player) {
+                boundPlayerRef[0]?.clearVideoTextureView(tv)
+                if (player != null) {
+                    player.setVideoTextureView(tv)
+                }
+                boundPlayerRef[0] = player
+            }
+        },
+    )
+}
+
+@Composable
+private fun StaticOverlayImage(
+    path: String?,
+    modifier: Modifier = Modifier,
+) {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path) {
+        value = if (path.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { decodeSampledBitmap(path, maxDimPx = 1024) }
+        }
+    }
+    val img = bitmap
+    if (img != null) {
+        val ratio = (img.width.toFloat() / img.height.toFloat().coerceAtLeast(1f)).coerceIn(0.25f, 4f)
+        Image(
+            bitmap = img,
+            contentDescription = "Overlay image",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.aspectRatio(ratio),
+        )
+    }
+}
+
+private fun decodeSampledBitmap(path: String, maxDimPx: Int): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxDimPx || bounds.outHeight / sampleSize > maxDimPx) {
+        sampleSize *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+}

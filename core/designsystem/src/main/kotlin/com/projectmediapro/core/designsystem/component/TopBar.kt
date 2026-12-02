@@ -9,11 +9,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import com.projectmediapro.core.designsystem.theme.MediaProSpacing
 
-/**
- * Flat, calm top app bar with guaranteed 48dp minimum touch targets for navigation and action buttons.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaProTopBar(
@@ -30,6 +28,8 @@ fun MediaProTopBar(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         navigationIcon = {
@@ -40,9 +40,7 @@ fun MediaProTopBar(
                         minWidth = MediaProSpacing.MinTouchTarget,
                         minHeight = MediaProSpacing.MinTouchTarget,
                     ),
-                ) {
-                    navigationIcon()
-                }
+                ) { navigationIcon() }
             }
         },
         actions = {
@@ -53,11 +51,10 @@ fun MediaProTopBar(
                         minWidth = MediaProSpacing.MinTouchTarget,
                         minHeight = MediaProSpacing.MinTouchTarget,
                     ),
-                ) {
-                    actionIcon()
-                }
+                ) { actionIcon() }
             }
         },
+        windowInsets = TopAppBarDefaults.windowInsets,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background,
             titleContentColor = MaterialTheme.colorScheme.onBackground,

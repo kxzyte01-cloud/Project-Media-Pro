@@ -2,9 +2,6 @@ package com.projectmediapro.core.model
 
 import kotlinx.serialization.Serializable
 
-/**
- * Serializable editable text overlay stored inside a reusable [Template].
- */
 @Serializable
 data class TemplateTextClip(
     val id: String,

@@ -2,57 +2,30 @@ package com.projectmediapro.app.data.media
 
 import android.content.ContentResolver
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.system.ErrnoException
-import android.system.OsConstants
+import com.projectmediapro.app.data.export.isNoSpaceError
 import com.projectmediapro.app.data.media.VideoImportException.Reason
 import java.io.File
+import java.util.Locale
 import java.io.FileNotFoundException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 
 private const val HEADROOM_BYTES = 64L * 1024L * 1024L
-
-internal data class ImportedMediaFile(
-    val relativePath: String,
-    val durationMs: Long,
-)
-
-internal fun importMediaFromContentUri(
-    appContext: Context,
-    storage: ProjectMediaStorage,
-    projectId: String,
-    sourceUri: String,
-    requiredMimePrefix: String,
-    requiredMetadataKey: Int,
-    clipIdProvider: () -> String,
-    extensionForMime: (String) -> String,
-    checkActive: () -> Unit,
-): ImportedMediaFile {
-    val (relativePath, durationMs) = copyValidatedMediaFromContentUri(
-        appContext = appContext,
-        storage = storage,
-        projectId = projectId,
-        sourceUri = sourceUri,
-        requiredMimePrefix = requiredMimePrefix,
-        clipIdProvider = clipIdProvider,
-        extensionForMime = extensionForMime,
-        checkActive = checkActive,
-        validateFile = { file -> readValidMediaDurationMs(file, requiredMetadataKey) },
-    )
-    return ImportedMediaFile(relativePath = relativePath, durationMs = durationMs)
-}
+private const val MAX_IMPORT_BYTES = 4L * 1024L * 1024L * 1024L
+private const val OCTET_STREAM = "application/octet-stream"
 
 internal fun <T> copyValidatedMediaFromContentUri(
     appContext: Context,
     storage: ProjectMediaStorage,
     projectId: String,
     sourceUri: String,
-    requiredMimePrefix: String,
+    allowedMimePrefixes: List<String>,
+    fallbackExtension: String,
     clipIdProvider: () -> String,
-    extensionForMime: (String) -> String,
+    extensionForMime: (String?) -> String,
+    sniffMime: (String?) -> String? = { null },
     checkActive: () -> Unit,
     validateFile: (File) -> T,
 ): Pair<String, T> {
@@ -62,17 +35,21 @@ internal fun <T> copyValidatedMediaFromContentUri(
     }
 
     val resolver = appContext.contentResolver
-    val mimeType = try {
-        resolver.getType(uri)
+    val reportedMime = try {
+        resolver.getType(uri)?.substringBefore(';')?.trim()?.lowercase(Locale.US)
     } catch (denied: SecurityException) {
         throw VideoImportException(Reason.UNREADABLE, denied)
     } catch (missing: FileNotFoundException) {
         throw VideoImportException(Reason.UNREADABLE, missing)
     }
+
     val resolvedMimeType = when {
-        mimeType == null || mimeType == "application/octet-stream" -> null
-        mimeType.startsWith(requiredMimePrefix) ||
-            (requiredMimePrefix == "audio/" && mimeType == "application/ogg") -> mimeType
+        reportedMime == null || reportedMime == OCTET_STREAM -> {
+            val ext = queryDisplayName(resolver, uri).substringAfterLast('.', "").lowercase(Locale.US)
+            sniffMime(ext)
+        }
+        allowedMimePrefixes.any { reportedMime.startsWith(it) } ||
+            (allowedMimePrefixes.contains("audio/") && reportedMime == "application/ogg") -> reportedMime
         else -> throw VideoImportException(Reason.NOT_A_VIDEO)
     }
 
@@ -87,11 +64,7 @@ internal fun <T> copyValidatedMediaFromContentUri(
     val extension = if (resolvedMimeType != null) {
         extensionForMime(resolvedMimeType)
     } else {
-        when (requiredMimePrefix) {
-            "audio/" -> "m4a"
-            "image/" -> "png"
-            else -> "mp4"
-        }
+        fallbackExtension
     }
     val relativePath = try {
         storage.clipRelativePath(projectId, clipIdProvider(), extension)
@@ -99,8 +72,7 @@ internal fun <T> copyValidatedMediaFromContentUri(
         throw VideoImportException(Reason.FAILED, invalidId)
     }
 
-    val finalFile = storage.resolve(relativePath)
-        ?: throw VideoImportException(Reason.FAILED)
+    val finalFile = storage.resolve(relativePath) ?: throw VideoImportException(Reason.FAILED)
     val partFile = File(finalFile.parentFile, "${finalFile.name}.part")
 
     var completed = false
@@ -109,7 +81,6 @@ internal fun <T> copyValidatedMediaFromContentUri(
             val inputStream = resolver.openInputStream(uri)
                 ?: throw VideoImportException(Reason.UNREADABLE)
             inputStream.use { input ->
-                var copiedBytes = 0L
                 var nextSpaceCheckBytes = 4L * 1024L * 1024L
                 copyStreamAtomically(
                     input = input,
@@ -117,10 +88,10 @@ internal fun <T> copyValidatedMediaFromContentUri(
                     finalFile = finalFile,
                     onChunk = {
                         checkActive()
-                        copiedBytes = partFile.length()
+                        val copiedBytes = partFile.length()
                         if (copiedBytes >= nextSpaceCheckBytes) {
                             nextSpaceCheckBytes = copiedBytes + 4L * 1024L * 1024L
-                            if (copiedBytes > 4L * 1024L * 1024L * 1024L || storage.availableBytes() < HEADROOM_BYTES) {
+                            if (copiedBytes > MAX_IMPORT_BYTES || storage.availableBytes() < HEADROOM_BYTES) {
                                 throw VideoImportException(Reason.NO_SPACE)
                             }
                         }
@@ -136,7 +107,7 @@ internal fun <T> copyValidatedMediaFromContentUri(
         } catch (missing: FileNotFoundException) {
             throw VideoImportException(Reason.UNREADABLE, missing)
         } catch (ioError: IOException) {
-            val reason = if (isOutOfSpace(ioError)) Reason.NO_SPACE else Reason.FAILED
+            val reason = if (isNoSpaceError(ioError)) Reason.NO_SPACE else Reason.FAILED
             throw VideoImportException(reason, ioError)
         }
 
@@ -145,66 +116,31 @@ internal fun <T> copyValidatedMediaFromContentUri(
         completed = true
         return relativePath to validated
     } finally {
-        if (partFile.exists()) {
-            partFile.delete()
-        }
-        if (!completed && finalFile.exists()) {
-            finalFile.delete()
-        }
+        if (partFile.exists()) partFile.delete()
+        if (!completed && finalFile.exists()) finalFile.delete()
     }
 }
 
-private fun queryKnownSize(
-    resolver: ContentResolver,
-    uri: Uri,
-): Long? {
-    return try {
-        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (!cursor.moveToFirst()) return null
-            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
-            if (index < 0 || cursor.isNull(index)) null else cursor.getLong(index)
-        }
-    } catch (denied: SecurityException) {
-        throw VideoImportException(Reason.UNREADABLE, denied)
-    } catch (missing: FileNotFoundException) {
-        throw VideoImportException(Reason.UNREADABLE, missing)
-    } catch (_: RuntimeException) {
-        null
+private fun queryKnownSize(resolver: ContentResolver, uri: Uri): Long? = try {
+    resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (!cursor.moveToFirst()) return@use null
+        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (index < 0 || cursor.isNull(index)) null else cursor.getLong(index)
     }
+} catch (denied: SecurityException) {
+    throw VideoImportException(Reason.UNREADABLE, denied)
+} catch (missing: FileNotFoundException) {
+    throw VideoImportException(Reason.UNREADABLE, missing)
+} catch (_: RuntimeException) {
+    null
 }
 
-private fun readValidMediaDurationMs(
-    file: File,
-    requiredMetadataKey: Int,
-): Long {
-    val retriever = MediaMetadataRetriever()
-    try {
-        retriever.setDataSource(file.absolutePath)
-        val hasRequiredTrack = retriever.extractMetadata(requiredMetadataKey)
-        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            ?.toLongOrNull()
-            ?: 0L
-        if (hasRequiredTrack != "yes" || durationMs <= 0L) {
-            throw VideoImportException(Reason.NOT_A_VIDEO)
-        }
-        return durationMs
-    } catch (known: VideoImportException) {
-        throw known
-    } catch (error: RuntimeException) {
-        throw VideoImportException(Reason.NOT_A_VIDEO, error)
-    } finally {
-        try {
-            retriever.release()
-        } catch (_: Exception) {
-            // Some OEM MediaMetadataRetriever implementations throw on release.
-        }
-    }
-}
-
-private fun isOutOfSpace(error: Throwable): Boolean {
-    return generateSequence(error) { it.cause }.any { cause ->
-        (cause is ErrnoException && cause.errno == OsConstants.ENOSPC) ||
-            cause.message?.contains("ENOSPC", ignoreCase = true) == true ||
-            cause.message?.contains("No space left", ignoreCase = true) == true
-    }
+private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String = try {
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (!cursor.moveToFirst()) return@use ""
+        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (index < 0 || cursor.isNull(index)) "" else cursor.getString(index).orEmpty()
+    }.orEmpty()
+} catch (_: RuntimeException) {
+    ""
 }

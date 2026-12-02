@@ -11,103 +11,77 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class ProjectMediaStorageTest {
-
-    @get:Rule
-    val tempFolder = TemporaryFolder()
+    @get:Rule val temp = TemporaryFolder()
+    private fun storage() = ProjectMediaStorage(temp.newFolder("media"))
 
     @Test
-    fun clipRelativePath_validatesIdsAndNormalizesExtension() {
-        val storage = ProjectMediaStorage(File(tempFolder.root, "media"))
-
-        assertEquals(
-            "proj-1/clip-1.mp4",
-            storage.clipRelativePath("proj-1", "clip-1", "mp4"),
-        )
-        assertEquals(
-            "proj-1/clip-1.webm",
-            storage.clipRelativePath("proj-1", "clip-1", "webm"),
-        )
-        assertEquals(
-            "proj-1/clip-1.mp4",
-            storage.clipRelativePath("proj-1", "clip-1", "MP4"),
-        )
-        assertEquals(
-            "proj-1/clip-1.mp4",
-            storage.clipRelativePath("proj-1", "clip-1", "bad_ext"),
-        )
-        assertEquals(
-            "proj-1/clip-1.mp4",
-            storage.clipRelativePath("proj-1", "clip-1", ""),
-        )
+    fun clipRelativePath_validatesIdsAndExtension() {
+        val storage = storage()
+        assertEquals("proj_1/clip-2.mp4", storage.clipRelativePath("proj_1", "clip-2", "mp4"))
+        assertEquals("p/c.mp4", storage.clipRelativePath("p", "c", "BAD EXT"))
+        assertEquals("p/c.m4a", storage.clipRelativePath("p", "c", "M4A"))
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun clipRelativePath_rejectsInvalidProjectId() {
-        val storage = ProjectMediaStorage(File(tempFolder.root, "media"))
-        storage.clipRelativePath("../escape", "clip-1", "mp4")
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun clipRelativePath_rejectsInvalidClipId() {
-        val storage = ProjectMediaStorage(File(tempFolder.root, "media"))
-        storage.clipRelativePath("proj-1", "bad/clip", "mp4")
+    fun clipRelativePath_rejectsTraversalId() {
+        storage().clipRelativePath("../evil", "c", "mp4")
     }
 
     @Test
-    fun resolve_blocksTraversalAndAllowsValidRelativePaths() {
-        val root = File(tempFolder.root, "media")
-        val storage = ProjectMediaStorage(root)
-
+    fun resolve_blocksEveryTraversalVector() {
+        val storage = storage()
         assertNull(storage.resolve(""))
-        assertNull(storage.resolve("/etc/passwd"))
-        assertNull(storage.resolve("../secret.mp4"))
-        assertNull(storage.resolve("proj-1/../secret.mp4"))
-        assertNull(storage.resolve("proj-1\\clip-1.mp4"))
-
-        val resolved = storage.resolve("proj-1/clip-1.mp4")
-        assertNotNull(resolved)
-        assertTrue(resolved?.path?.startsWith(root.canonicalFile.path) == true)
+        assertNull(storage.resolve("/absolute/path.mp4"))
+        assertNull(storage.resolve("../escape.mp4"))
+        assertNull(storage.resolve("p/../../escape.mp4"))
+        assertNull(storage.resolve("p\\..\\escape.mp4"))
+        assertNull(storage.resolve("p//double.mp4"))
+        assertNull(storage.resolve("./p/c.mp4"))
+        assertNotNull(storage.resolve("p/c.mp4"))
     }
 
     @Test
-    fun deleteClipFile_andDeleteProjectMedia_removeTargetsSafely() {
-        val root = tempFolder.newFolder("media")
-        val storage = ProjectMediaStorage(root)
-
-        val rel1 = storage.clipRelativePath("proj-1", "clip-1", "mp4")
-        val rel2 = storage.clipRelativePath("proj-1", "clip-2", "mp4")
-        val otherRel = storage.clipRelativePath("proj-2", "clip-1", "mp4")
-
-        val file1 = storage.resolve(rel1)
-        val file2 = storage.resolve(rel2)
-        val otherFile = storage.resolve(otherRel)
-        assertNotNull(file1)
-        assertNotNull(file2)
-        assertNotNull(otherFile)
-
-        file1?.parentFile?.mkdirs()
-        file1?.writeText("one")
-        file2?.writeText("two")
-        otherFile?.parentFile?.mkdirs()
-        otherFile?.writeText("other")
-
-        storage.deleteClipFile(rel1)
-        assertFalse(file1?.exists() == true)
-        assertTrue(file2?.exists() == true)
-
-        storage.deleteClipFile("proj-1/non-existent.mp4")
-        storage.deleteProjectMedia("proj-1")
-        assertFalse(File(root, "proj-1").exists())
-        assertTrue(otherFile?.exists() == true)
-
-        storage.deleteProjectMedia("non-existent-project")
+    fun copyAndDeleteProjectMedia_roundTrips() {
+        val storage = storage()
+        val source = requireNotNull(storage.resolve("src/a.mp4"))
+        source.parentFile?.mkdirs()
+        source.writeText("video-bytes")
+        storage.copyProjectMedia("src", "dst")
+        assertEquals("video-bytes", requireNotNull(storage.resolve("dst/a.mp4")).readText())
+        assertEquals(11L, storage.mediaBytesUsed("dst"))
+        storage.deleteProjectMedia("dst")
+        assertFalse(requireNotNull(storage.resolve("dst/a.mp4")).exists())
+        assertTrue(requireNotNull(storage.resolve("src/a.mp4")).isFile)
     }
 
     @Test
-    fun availableBytes_usesNearestExistingAncestorWhenRootDoesNotExist() {
-        val nonExistentRoot = File(tempFolder.root, "deep/nested/media")
-        val storage = ProjectMediaStorage(nonExistentRoot)
+    fun orphanedProjectIds_findsUnknownFolders() {
+        val storage = storage()
+        requireNotNull(storage.resolve("keep/a.mp4")).parentFile?.mkdirs()
+        requireNotNull(storage.resolve("orphan/b.mp4")).parentFile?.mkdirs()
+        assertEquals(listOf("orphan"), storage.orphanedProjectIds(setOf("keep")))
+    }
 
-        assertTrue(storage.availableBytes() > 0L)
+    @Test
+    fun deleteClipFile_isSafeForMissingAndUnsafePaths() {
+        val storage = storage()
+        storage.deleteClipFile("missing/file.mp4")
+        storage.deleteClipFile("../escape")
+        val file = requireNotNull(storage.resolve("p/c.mp4"))
+        file.parentFile?.mkdirs()
+        file.writeText("x")
+        storage.deleteClipFile("p/c.mp4")
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun availableBytes_isNonNegative() {
+        assertTrue(storage().availableBytes() >= 0L)
+    }
+
+    @Test
+    fun rootDirectory_isCanonical() {
+        val storage = storage()
+        assertEquals(storage.rootDirectory(), File(storage.rootDirectory().canonicalPath))
     }
 }

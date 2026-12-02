@@ -2,9 +2,6 @@ package com.projectmediapro.app.data.project
 
 import com.projectmediapro.core.model.Project
 
-/**
- * Persistence contract for creating, listing, loading, saving, and deleting [Project] records.
- */
 interface ProjectRepository {
     companion object {
         const val MAX_TITLE_LENGTH = 60
@@ -17,4 +14,9 @@ interface ProjectRepository {
     suspend fun deleteProject(id: String)
     suspend fun duplicateProject(id: String, copySuffix: String = "Copy"): Project? = null
     suspend fun renameProject(id: String, newTitle: String): Project? = null
+    suspend fun saveDraft(project: Project) {}
+    suspend fun loadDraft(projectId: String): Project? = null
+    suspend fun clearDraft(projectId: String) {}
+    suspend fun recoveryCandidate(projectId: String): Project? = null
+    suspend fun listRecoverableDrafts(): List<Project> = emptyList()
 }

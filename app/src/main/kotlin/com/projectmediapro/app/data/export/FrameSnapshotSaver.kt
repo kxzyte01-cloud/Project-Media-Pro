@@ -16,10 +16,12 @@ import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 interface FrameSnapshotSaver {
-    suspend fun savePngToGallery(sourcePng: File, projectTitle: String): SavedExport
+    suspend fun savePngToGallery(sourcePng: File, projectTitle: String): String
     suspend fun savePngToUri(sourcePng: File, destinationUri: String)
 }
 
@@ -28,15 +30,15 @@ fun buildSnapshotFileName(
     timestampMs: Long,
     zone: TimeZone = TimeZone.getDefault(),
 ): String {
-    val format = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
-    format.timeZone = zone
-    return "${sanitizeExportName(title)}-frame-${format.format(Date(timestampMs))}.png"
+    val clean = buildString(title.length) {
+        for (ch in title) {
+            if (ch.isLetterOrDigit() || ch == ' ' || ch == '-' || ch == '_') append(ch)
+        }
+    }.trim().take(40).trim().ifEmpty { "Project" }
+    val format = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).apply { timeZone = zone }
+    return "$clean-frame-${format.format(Date(timestampMs))}.png"
 }
 
-/**
- * Saves 1-tap PNG frame snapshots to Pictures/ProjectMediaPro via MediaStore on API 29+ (zero permissions)
- * or a user-picked SAF URI on API 26-28.
- */
 class AndroidFrameSnapshotSaver(
     context: Context,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
@@ -45,7 +47,7 @@ class AndroidFrameSnapshotSaver(
 
     private val appContext = context.applicationContext
 
-    override suspend fun savePngToGallery(sourcePng: File, projectTitle: String): SavedExport =
+    override suspend fun savePngToGallery(sourcePng: File, projectTitle: String): String =
         withContext(ioDispatcher) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 throw IOException("Saving snapshots directly to Gallery requires Android 10 or newer")
@@ -74,7 +76,7 @@ class AndroidFrameSnapshotSaver(
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private suspend fun insertAndCopyPng(source: File, fileName: String): SavedExport {
+    private suspend fun insertAndCopyPng(source: File, fileName: String): String {
         val resolver = appContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -82,26 +84,39 @@ class AndroidFrameSnapshotSaver(
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ProjectMediaPro")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
-        return savePendingMediaStoreItem(
-            insertItem = { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) },
-            copyToItem = { uri -> copyPngToUri(source, uri) },
-            publishItem = { uri ->
-                val publishValues = ContentValues().apply {
-                    put(MediaStore.Images.Media.IS_PENDING, 0)
-                }
-                resolver.update(uri, publishValues, null, null)
-            },
-            deleteItem = { uri -> resolver.delete(uri, null, null) },
-            locationHint = "Pictures/ProjectMediaPro/$fileName",
-        )
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Could not create gallery entry for snapshot")
+        try {
+            copyPngToUri(source, uri)
+            val publish = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            val updated = resolver.update(uri, publish, null, null)
+            if (updated <= 0) throw IOException("Could not publish snapshot to gallery")
+            return uri.toString()
+        } catch (cancelled: CancellationException) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw cancelled
+        } catch (error: IOException) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw error
+        } catch (error: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw IOException("Could not copy snapshot to gallery", error)
+        }
     }
 
-    private fun copyPngToUri(source: File, uri: Uri) {
+    private suspend fun copyPngToUri(source: File, uri: Uri) {
         val outStream = appContext.contentResolver.openOutputStream(uri)
             ?: throw IOException("Could not open destination for snapshot")
         outStream.use { out ->
             FileInputStream(source).use { input ->
-                input.copyTo(out)
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buf)
+                    if (read < 0) break
+                    out.write(buf, 0, read)
+                }
+                out.flush()
             }
         }
     }
