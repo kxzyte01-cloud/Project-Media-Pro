@@ -219,50 +219,50 @@ object KeyframePresets {
         return when (preset) {
             KeyframePresetId.NONE -> emptyList()
             KeyframePresetId.FADE_IN_OUT -> listOf(
-                OverlayKeyframe(0f, x, y, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(0.18f, x, y, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(0.82f, x, y, opacity = 1f, easing = KeyframeEasing.LINEAR),
-                OverlayKeyframe(1f, x, y, opacity = 0f, easing = KeyframeEasing.EASE_IN),
+                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 0.18f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 0.82f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.LINEAR),
+                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, opacity = 0f, easing = KeyframeEasing.EASE_IN),
             )
             KeyframePresetId.ZOOM_IN -> listOf(
-                OverlayKeyframe(0f, x, y, scale = 0.65f, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(0.25f, x, y, scale = 1.0f, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(1f, x, y, scale = 1.08f, opacity = 1f, easing = KeyframeEasing.LINEAR),
+                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 0.65f, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 0.25f, centerX = x, centerY = y, scale = 1.0f, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.08f, opacity = 1f, easing = KeyframeEasing.LINEAR),
             )
             KeyframePresetId.SLIDE_UP -> listOf(
-                OverlayKeyframe(0f, x, (y + 0.14f).coerceIn(0f, 1f), opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(0.25f, x, y, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(1f, x, y, opacity = 1f, easing = KeyframeEasing.LINEAR),
+                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = (y + 0.14f).coerceIn(0f, 1f), opacity = 0f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 0.25f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.LINEAR),
             )
             KeyframePresetId.POP_SPIN -> listOf(
-                OverlayKeyframe(0f, x, y, scale = 0.45f, rotationDegrees = -14f, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(0.22f, x, y, scale = 1.06f, rotationDegrees = 2f, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(0.36f, x, y, scale = 1.0f, rotationDegrees = 0f, opacity = 1f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 0.45f, rotationDegrees = -14f, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 0.22f, centerX = x, centerY = y, scale = 1.06f, rotationDegrees = 2f, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 0.36f, centerX = x, centerY = y, scale = 1.0f, rotationDegrees = 0f, opacity = 1f, easing = KeyframeEasing.EASE_IN_OUT),
             )
             KeyframePresetId.KEN_BURNS_ZOOM_IN -> listOf(
-                OverlayKeyframe(0f, x, y, scale = 1.0f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(1f, x, y, scale = 1.22f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 1.0f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.22f, easing = KeyframeEasing.EASE_IN_OUT),
             )
             KeyframePresetId.KEN_BURNS_ZOOM_OUT -> listOf(
-                OverlayKeyframe(0f, x, y, scale = 1.22f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(1f, x, y, scale = 1.0f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 1.22f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.0f, easing = KeyframeEasing.EASE_IN_OUT),
             )
             KeyframePresetId.KEN_BURNS_PAN_LEFT -> listOf(
-                OverlayKeyframe(0f, 0.57f, y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(1f, 0.43f, y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 0f, centerX = 0.57f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 1f, centerX = 0.43f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
             )
             KeyframePresetId.KEN_BURNS_PAN_RIGHT -> listOf(
-                OverlayKeyframe(0f, 0.43f, y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(1f, 0.57f, y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 0f, centerX = 0.43f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 1f, centerX = 0.57f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
             )
             KeyframePresetId.DRAMATIC_PUSH_IN -> listOf(
-                OverlayKeyframe(0f, x, y, scale = 1.0f, easing = KeyframeEasing.EASE_IN),
-                OverlayKeyframe(1f, x, y, scale = 1.38f, easing = KeyframeEasing.EASE_OUT),
+                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 1.0f, easing = KeyframeEasing.EASE_IN),
+                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.38f, easing = KeyframeEasing.EASE_OUT),
             )
             KeyframePresetId.FLOATING_DRIFT -> listOf(
-                OverlayKeyframe(0f, (x - 0.03f).coerceIn(0f, 1f), (y + 0.02f).coerceIn(0f, 1f), scale = 1.08f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(0.5f, (x + 0.03f).coerceIn(0f, 1f), (y - 0.02f).coerceIn(0f, 1f), scale = 1.12f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(1f, (x - 0.02f).coerceIn(0f, 1f), (y + 0.01f).coerceIn(0f, 1f), scale = 1.08f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 0f, centerX = (x - 0.03f).coerceIn(0f, 1f), centerY = (y + 0.02f).coerceIn(0f, 1f), scale = 1.08f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 0.5f, centerX = (x + 0.03f).coerceIn(0f, 1f), centerY = (y - 0.02f).coerceIn(0f, 1f), scale = 1.12f, easing = KeyframeEasing.EASE_IN_OUT),
+                OverlayKeyframe(timeFraction = 1f, centerX = (x - 0.02f).coerceIn(0f, 1f), centerY = (y + 0.01f).coerceIn(0f, 1f), scale = 1.08f, easing = KeyframeEasing.EASE_IN_OUT),
             )
         }
     }
