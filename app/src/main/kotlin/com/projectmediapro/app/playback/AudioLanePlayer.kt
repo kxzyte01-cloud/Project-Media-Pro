@@ -5,9 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -77,7 +75,7 @@ class AudioLanePlayer(
         for (slot in slots) {
             when (slot) {
                 is LaneSlot.Silence -> builder.add(
-                    SilenceMediaSource(slot.playerDurationMs.coerceAtLeast(1L) * 1_000L, SILENCE_FORMAT),
+                    SilenceMediaSource(slot.playerDurationMs.coerceAtLeast(1L) * 1_000L),
                 )
                 is LaneSlot.ClipSlot -> {
                     val clip = slot.clip
@@ -192,11 +190,5 @@ class AudioLanePlayer(
 
     companion object {
         const val SPEED_CHANGE_MIN_INTERVAL_MS: Long = 250L
-        private val SILENCE_FORMAT: Format = Format.Builder()
-            .setSampleMimeType(MimeTypes.AUDIO_RAW)
-            .setPcmEncoding(C.ENCODING_PCM_16BIT)
-            .setChannelCount(2)
-            .setSampleRate(48_000)
-            .build()
     }
 }

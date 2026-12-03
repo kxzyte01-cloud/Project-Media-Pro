@@ -43,9 +43,9 @@ internal object MediaProbe {
         return try {
             retriever.setDataSource(file.absolutePath)
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             0L
-        } catch (_: RuntimeException) {
+        } catch (ignored: RuntimeException) {
             0L
         } finally {
             runCatching { retriever.release() }
@@ -84,9 +84,9 @@ internal object MediaProbe {
                 )
             }
             return null
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             return null
-        } catch (_: RuntimeException) {
+        } catch (ignored: RuntimeException) {
             return null
         } finally {
             runCatching { extractor.release() }
@@ -122,9 +122,9 @@ internal object MediaProbe {
                 durationMs = durationMs,
                 hasAudio = hasAudio,
             )
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             return null
-        } catch (_: RuntimeException) {
+        } catch (ignored: RuntimeException) {
             return null
         } finally {
             runCatching { extractor.release() }
@@ -139,9 +139,9 @@ internal object MediaProbe {
             (0 until extractor.trackCount).any { index ->
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             }
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             false
-        } catch (_: RuntimeException) {
+        } catch (ignored: RuntimeException) {
             false
         } finally {
             runCatching { extractor.release() }
@@ -157,9 +157,9 @@ internal object MediaProbe {
             (0 until extractor.trackCount).any { index ->
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             }
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             false
-        } catch (_: RuntimeException) {
+        } catch (ignored: RuntimeException) {
             false
         } finally {
             runCatching { extractor.release() }
@@ -185,9 +185,9 @@ internal object MediaProbe {
                 if (durationUs > bestUs) bestUs = durationUs
             }
             (bestUs / MICROS_PER_MS).coerceAtLeast(0L)
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             0L
-        } catch (_: RuntimeException) {
+        } catch (ignored: RuntimeException) {
             0L
         } finally {
             runCatching { extractor.release() }
@@ -220,9 +220,9 @@ internal object MediaProbe {
                 scanned++
             }
             (lastUs / MICROS_PER_MS).coerceAtLeast(0L)
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             0L
-        } catch (_: RuntimeException) {
+        } catch (ignored: RuntimeException) {
             0L
         } finally {
             runCatching { extractor.release() }

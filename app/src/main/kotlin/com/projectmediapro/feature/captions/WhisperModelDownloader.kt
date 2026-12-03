@@ -285,7 +285,7 @@ class WhisperModelDownloader(
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING,
             )
-        } catch (_: AtomicMoveNotSupportedException) {
+        } catch (ignored: AtomicMoveNotSupportedException) {
             Files.move(
                 tempFile.toPath(),
                 targetFile.toPath(),

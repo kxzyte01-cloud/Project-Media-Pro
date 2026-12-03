@@ -131,7 +131,7 @@ private fun queryKnownSize(resolver: ContentResolver, uri: Uri): Long? = try {
     throw VideoImportException(Reason.UNREADABLE, denied)
 } catch (missing: FileNotFoundException) {
     throw VideoImportException(Reason.UNREADABLE, missing)
-} catch (_: RuntimeException) {
+} catch (ignored: RuntimeException) {
     null
 }
 
@@ -141,6 +141,6 @@ private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String = try 
         val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
         if (index < 0 || cursor.isNull(index)) "" else cursor.getString(index).orEmpty()
     }.orEmpty()
-} catch (_: RuntimeException) {
+} catch (ignored: RuntimeException) {
     ""
 }

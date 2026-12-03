@@ -330,13 +330,13 @@ class PortableProjectBackupCodec(
         withContext(NonCancellable) {
             try {
                 projectRepository.deleteProject(newProjectId)
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 // Best-effort rollback; Storage Inspector sweeps residue.
             }
             try {
                 mediaStorage.deleteProjectMedia(newProjectId)
                 captionBridge.deleteCaptions(newProjectId)
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 // Best-effort rollback.
             }
         }

@@ -470,7 +470,7 @@ class Media3VideoExporter(
             val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
             if (w != null && h != null && (rot == 90 || rot == 270)) h to w else w to h
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             null to null
         } finally {
             runCatching { retriever.release() }
@@ -483,8 +483,8 @@ class Media3VideoExporter(
         spec: ExportSpec,
         videoMimeType: String,
         onProgress: (Int) -> Unit,
-    ) = withContext(Dispatchers.Main.immediate) {
-        suspendCancellableCoroutine { cont ->
+    ): Unit = withContext(Dispatchers.Main.immediate) {
+        suspendCancellableCoroutine<Unit> { cont ->
             val mainHandler = Handler(Looper.getMainLooper())
             val progressHolder = ProgressHolder()
             val finished = AtomicBoolean(false)

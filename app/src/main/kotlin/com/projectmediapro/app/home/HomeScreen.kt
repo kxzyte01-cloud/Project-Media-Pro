@@ -127,7 +127,7 @@ class HomeViewModel(
             _uiState.update { it.copy(projects = list, isLoading = false, errorMessage = null) }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             _uiState.update { it.copy(isLoading = false, errorMessage = "Could not load projects.") }
         }
     }
@@ -151,7 +151,7 @@ class HomeViewModel(
                 _effects.send(HomeEffect.OpenProject(created.id))
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(errorMessage = "Could not create project.") }
             }
         }
@@ -171,7 +171,7 @@ class HomeViewModel(
                 refreshInternal()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(errorMessage = "Could not rename project.") }
             }
         }
@@ -189,7 +189,7 @@ class HomeViewModel(
                 refreshInternal()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(errorMessage = "Could not duplicate project.") }
             }
         }
@@ -204,7 +204,7 @@ class HomeViewModel(
                 refreshInternal()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(errorMessage = "Could not delete project.") }
             }
         }

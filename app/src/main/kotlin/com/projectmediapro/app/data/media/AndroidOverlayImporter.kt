@@ -81,7 +81,7 @@ class AndroidOverlayImporter(
             val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (index < 0 || cursor.isNull(index)) "" else cursor.getString(index).orEmpty()
         }.orEmpty()
-    } catch (_: RuntimeException) {
+    } catch (ignored: RuntimeException) {
         ""
     }
 

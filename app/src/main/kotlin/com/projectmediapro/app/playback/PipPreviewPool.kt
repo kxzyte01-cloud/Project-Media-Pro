@@ -60,11 +60,11 @@ class PipPreviewPool(
     fun sync(clip: PlaybackPipClip, timelineMs: Long, playing: Boolean, monitorVolume: Float) {
         if (clip.path.isBlank() || !clip.isVisibleAt(timelineMs)) return
         val now = nowMs()
-        var entry = entries[clip.id]
+        var entry = entries[clip.clipId]
         val key = clip.structuralKey()
         if (entry != null && entry.structuralKey != key) {
             entry.player.release()
-            entries.remove(clip.id)
+            entries.remove(clip.clipId)
             entry = null
         }
         if (entry == null) {
@@ -74,7 +74,7 @@ class PipPreviewPool(
                 entries.remove(lru.key)
             }
             entry = createEntry(clip, key, now)
-            entries[clip.id] = entry
+            entries[clip.clipId] = entry
         }
         entry.lastUsedMs = now
         entry.chroma.update(clip.chroma)
@@ -158,7 +158,7 @@ class PipPreviewPool(
             .build()
         player.setMediaItem(item)
         player.prepare()
-        return Entry(clip.id, player, chroma, limiter, key, now, now)
+        return Entry(clip.clipId, player, chroma, limiter, key, now, now)
     }
 
 

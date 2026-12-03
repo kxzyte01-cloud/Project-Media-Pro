@@ -173,7 +173,7 @@ class ExportOverlayCompositor(
         }
 
         for (clip in activeTexts) {
-            val content = clip.textContent?.trim().orEmpty()
+            val content = clip.textContent.trim()
             if (content.isNotEmpty()) {
                 drawTextClip(canvas, clip, content)
                 drew = true
@@ -198,21 +198,23 @@ class ExportOverlayCompositor(
      * Note: [pingPong] and [fallbackEmptyBitmap] may still be in use by Media3's GL thread
      * during async cancel, so they are recycled exclusively in [release] under [lock].
      */
-    fun releaseHostResources() = synchronized(lock) {
-        if (hostReleased) return
-        hostReleased = true
-        for (bmp in staticImageCache.values) {
-            if (!bmp.isRecycled) bmp.recycle()
+    fun releaseHostResources() {
+        synchronized(lock) {
+            if (hostReleased) return@synchronized
+            hostReleased = true
+            for (bmp in staticImageCache.values) {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            staticImageCache.clear()
+            for (bmp in pipFrameCache.values) {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            pipFrameCache.clear()
+            for (retriever in pipRetrievers.values) {
+                runCatching { retriever.release() }
+            }
+            pipRetrievers.clear()
         }
-        staticImageCache.clear()
-        for (bmp in pipFrameCache.values) {
-            if (!bmp.isRecycled) bmp.recycle()
-        }
-        pipFrameCache.clear()
-        for (retriever in pipRetrievers.values) {
-            runCatching { retriever.release() }
-        }
-        pipRetrievers.clear()
     }
 
     override fun release() {
@@ -264,7 +266,7 @@ class ExportOverlayCompositor(
         }
 
         val chroma = clip.chromaKey
-        val processed = if (chroma != null && chroma.enabled) {
+        val processed = if (chroma.enabled) {
             applyCpuYCbCrChromaKey(sized, chroma).also {
                 if (it !== sized && !sized.isRecycled) sized.recycle()
             }
@@ -367,9 +369,10 @@ class ExportOverlayCompositor(
         val pixels = IntArray(w * h)
         src.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val kr = ((config.keyColorHex shr 16) and 0xFFL).toFloat() / 255f
-        val kg = ((config.keyColorHex shr 8) and 0xFFL).toFloat() / 255f
-        val kb = (config.keyColorHex and 0xFFL).toFloat() / 255f
+        val argb = config.keyColorArgb()
+        val kr = ((argb shr 16) and 0xFF) / 255f
+        val kg = ((argb shr 8) and 0xFF) / 255f
+        val kb = (argb and 0xFF) / 255f
         val keyCb = -0.168736f * kr - 0.331264f * kg + 0.500000f * kb
         val keyCr = 0.500000f * kr - 0.418688f * kg - 0.081312f * kb
         val keyChroma = max(kr, max(kg, kb)) - min(kr, min(kg, kb))

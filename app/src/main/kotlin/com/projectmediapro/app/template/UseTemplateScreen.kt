@@ -117,7 +117,7 @@ class UseTemplateViewModel(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(isLoading = false, errorMessage = "Could not load template.") }
             }
         }
@@ -159,7 +159,7 @@ class UseTemplateViewModel(
             } catch (cancelled: CancellationException) {
                 _uiState.update { it.copy(isBuilding = false) }
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update {
                     it.copy(
                         isBuilding = false,

@@ -15,7 +15,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -54,7 +53,7 @@ class StudioPlaybackEngine(
     private val videoProcessor = LiveAudioEnhanceProcessor()
     private val gradeEffect = LiveColorGradeGlEffect()
     private val rainEffect = RainGlassGlEffect()
-    private val captionOverlay = BitmapOverlay()
+    private val captionOverlay = MutableBitmapOverlay()
     private val captionPump = CaptionOverlayPump(captionOverlay)
 
 
@@ -208,8 +207,8 @@ class StudioPlaybackEngine(
 
     fun setCaptionFrameSource(source: CaptionFrameSource?) {
         captionSource = source
-        if (source == null) captionPump.detach()
         rebuildVideoEffects(force = true)
+        if (source == null) captionPump.detach()
     }
 
 

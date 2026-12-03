@@ -11,7 +11,7 @@ fun usableBytesNear(directory: File): Long {
     }
     return try {
         current?.usableSpace ?: 0L
-    } catch (_: SecurityException) {
+    } catch (ignored: SecurityException) {
         0L
     }
 }

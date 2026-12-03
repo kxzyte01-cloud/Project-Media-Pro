@@ -567,7 +567,7 @@ class EditorTimelineCoordinator(
         val deltaSourceMs = if (clip.speedRamp != SpeedRampPreset.NONE) {
             SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
                 timelineOffsetMs = deltaTimelineMs,
-                sourceDurationMs = curSourceSpan,
+                sourceSpanMs = curSourceSpan,
                 baseSpeed = speed,
                 preset = clip.speedRamp,
             )

@@ -124,7 +124,7 @@ class SettingsViewModel(
                 _uiState.update { it.copy(privacyPolicyText = policy, storage = breakdown) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(lastStatusMessage = "Could not inspect local storage.") }
             }
         }
@@ -145,7 +145,7 @@ class SettingsViewModel(
                     refreshStorageInternal()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (ignored: Exception) {
                     _uiState.update { it.copy(lastStatusMessage = "Model download failed.") }
                 }
             }
@@ -159,7 +159,7 @@ class SettingsViewModel(
                     refreshStorageInternal()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (ignored: Exception) {
                     _uiState.update { it.copy(lastStatusMessage = "Could not delete model.") }
                 }
             }
@@ -172,7 +172,7 @@ class SettingsViewModel(
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (ignored: Exception) {
                     _uiState.update { it.copy(lastStatusMessage = "Could not clear export cache.") }
                 }
             }
@@ -188,7 +188,7 @@ class SettingsViewModel(
             _uiState.update { it.copy(storage = breakdown) }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             _uiState.update { it.copy(lastStatusMessage = "Could not refresh storage usage.") }
         }
     }

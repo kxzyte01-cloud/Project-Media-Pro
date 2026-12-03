@@ -38,9 +38,9 @@ internal object CaptionFontRemapper {
 
     private fun parseObject(raw: String): JsonObject? = try {
         json.parseToJsonElement(raw).jsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (ignored: IllegalArgumentException) {
         null
-    } catch (_: SerializationException) {
+    } catch (ignored: SerializationException) {
         null
     }
 }

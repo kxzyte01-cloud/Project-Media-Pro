@@ -79,16 +79,16 @@ internal object AtomicFileStore {
         }
         try {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
+        } catch (ignored: AtomicMoveNotSupportedException) {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
     fun readUtf8OrNull(file: File): String? = try {
         if (file.isFile) file.readText(Charsets.UTF_8) else null
-    } catch (_: IOException) {
+    } catch (ignored: IOException) {
         null
-    } catch (_: SecurityException) {
+    } catch (ignored: SecurityException) {
         null
     }
 
@@ -96,7 +96,7 @@ internal object AtomicFileStore {
         if (file == null) return
         try {
             if (file.exists()) file.delete()
-        } catch (_: SecurityException) {
+        } catch (ignored: SecurityException) {
             // Best-effort cleanup.
         }
     }

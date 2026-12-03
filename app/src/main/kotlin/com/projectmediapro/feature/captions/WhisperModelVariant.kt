@@ -146,9 +146,9 @@ internal fun hasValidGgmlModelHeader(file: File): Boolean {
                 ascii == "lmgg" || ascii == "ggml" || ascii == "GGUF"
             }
         }
-    } catch (_: IOException) {
+    } catch (ignored: IOException) {
         false
-    } catch (_: SecurityException) {
+    } catch (ignored: SecurityException) {
         false
     }
 }

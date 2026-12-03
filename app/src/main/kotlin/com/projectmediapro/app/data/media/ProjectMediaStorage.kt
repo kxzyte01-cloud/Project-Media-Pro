@@ -29,9 +29,9 @@ class ProjectMediaStorage(
         return try {
             val canonicalTarget = File(cachedCanonicalRoot, relativePath).canonicalFile
             if (canonicalTarget.path.startsWith(cachedRootPrefix)) canonicalTarget else null
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             null
-        } catch (_: SecurityException) {
+        } catch (ignored: SecurityException) {
             null
         }
     }
@@ -40,7 +40,7 @@ class ProjectMediaStorage(
         val file = resolve(relativePath) ?: return
         try {
             if (file.isFile) file.delete()
-        } catch (_: SecurityException) {
+        } catch (ignored: SecurityException) {
         }
     }
 
@@ -82,7 +82,7 @@ class ProjectMediaStorage(
         val dir = resolve(projectId) ?: return
         try {
             if (dir.exists()) dir.deleteRecursively()
-        } catch (_: SecurityException) {
+        } catch (ignored: SecurityException) {
         }
     }
 
@@ -99,7 +99,7 @@ class ProjectMediaStorage(
         while (current != null && !current.exists()) current = current.parentFile
         return try {
             current?.usableSpace ?: 0L
-        } catch (_: SecurityException) {
+        } catch (ignored: SecurityException) {
             0L
         }
     }

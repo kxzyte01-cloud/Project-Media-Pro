@@ -117,7 +117,7 @@ class TemplateBuilderViewModel(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(isLoading = false, errorMessage = "Could not load template.") }
             }
         }
@@ -184,7 +184,7 @@ class TemplateBuilderViewModel(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(errorMessage = "Could not save template.") }
             } finally {
                 activeSaves = (activeSaves - 1).coerceAtLeast(0)

@@ -92,7 +92,7 @@ class EditorMediaCoordinator(
             store.updateLoaded {
                 it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.VIDEO))
             }
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
         }
     }
@@ -130,7 +130,7 @@ class EditorMediaCoordinator(
             store.updateLoaded {
                 it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.AUDIO))
             }
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
         }
     }
@@ -176,7 +176,7 @@ class EditorMediaCoordinator(
             store.updateLoaded {
                 it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.OVERLAY))
             }
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
         }
     }
@@ -208,7 +208,7 @@ class EditorMediaCoordinator(
             store.updateLoaded {
                 it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.VIDEO))
             }
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
         }
     }
@@ -257,7 +257,7 @@ class EditorMediaCoordinator(
         } catch (cancelled: CancellationException) {
             mediaStorage.deleteClipFile(relPath)
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             mediaStorage.deleteClipFile(relPath)
             store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
         }
@@ -301,7 +301,7 @@ class EditorMediaCoordinator(
         } catch (cancelled: CancellationException) {
             mediaStorage.deleteClipFile(relPath)
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             mediaStorage.deleteClipFile(relPath)
             store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
         }
@@ -347,9 +347,9 @@ class EditorMediaCoordinator(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
         } finally {
             runCatching { if (tempPng.exists()) tempPng.delete() }
@@ -383,7 +383,7 @@ class EditorMediaCoordinator(
         } catch (cancelled: CancellationException) {
             store.updateLoaded { it.copy(silenceScan = null, activeDialog = null) }
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded { it.copy(silenceScan = it.silenceScan?.copy(isScanning = false)) }
         }
     }

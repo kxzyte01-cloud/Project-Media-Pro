@@ -116,7 +116,7 @@ class FileTemplateRepository(
                 mediaStorage?.deleteProjectMedia(id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 // Best-effort cleanup.
             }
         }
@@ -132,11 +132,11 @@ class FileTemplateRepository(
 
     private fun readTemplateSafely(file: File): Template? = try {
         TemplateSerializer.deserialize(file.readText(Charsets.UTF_8))
-    } catch (_: IOException) {
+    } catch (ignored: IOException) {
         null
-    } catch (_: SerializationException) {
+    } catch (ignored: SerializationException) {
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (ignored: IllegalArgumentException) {
         null
     }
 

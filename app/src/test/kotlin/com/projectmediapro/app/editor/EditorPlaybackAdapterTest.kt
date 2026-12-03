@@ -49,10 +49,10 @@ class EditorPlaybackAdapterTest {
             ),
             visualEffects = ClipVisualEffects(
                 filter = VideoFilterPreset.CINEMA,
-                exposure = 0.35f,
-                contrast = 1.25f,
-                saturation = 1.15f,
-                vignette = 0.4f,
+                brightness = 0.2f,
+                contrast = 0.25f,
+                saturation = 25f,
+                warmth = 0.1f,
                 rainGlass = RainGlassConfig(enabled = true, density = 0.7f, dropSize = 1.1f),
                 motionBlur = MotionBlurConfig(intensity = 0.55f),
             ),
@@ -77,7 +77,7 @@ class EditorPlaybackAdapterTest {
             isVideo = true,
             chromaKey = ChromaKeyConfig(
                 enabled = true,
-                keyColorHex = 0xFF00FF00L,
+                keyColorHex = "#00FF00",
                 similarity = 0.32f,
                 smoothness = 0.14f,
                 spillSuppression = 0.5f,
@@ -109,15 +109,15 @@ class EditorPlaybackAdapterTest {
         assertEquals(1, timeline.videoSegments.size)
         val mappedVideo = timeline.videoSegments.first()
         assertEquals(StudioLook.CINEMA, mappedVideo.grade.look)
-        assertEquals(0.35f, mappedVideo.grade.exposure, 0.001f)
+        assertEquals(0.4f, mappedVideo.grade.brightness, 0.001f)
         assertTrue(mappedVideo.rain.enabled)
         assertEquals(0.7f, mappedVideo.rain.density, 0.001f)
-        assertEquals(3.5f, mappedVideo.audio.audioBoost, 0.001f)
-        val sweep = requireNotNull(mappedVideo.audio.muffledSweep)
+        assertEquals(3.5f, mappedVideo.audio.boost, 0.001f)
+        val sweep = requireNotNull(mappedVideo.audio.sweep)
         assertEquals(DspSweepMode.CUSTOM, sweep.mode)
         assertEquals(720f, sweep.cutoffHz, 0.1f)
-        assertEquals(1_500L, sweep.startMs)
-        assertEquals(4_500L, sweep.endMs)
+        assertEquals(1_500L, sweep.customStartMs)
+        assertEquals(4_500L, sweep.customEndMs)
 
         // Positioned voiceover must keep its exact 4,500ms offset (never re-packed to 0ms).
         assertEquals(1, timeline.audioLanes.size)
@@ -133,10 +133,10 @@ class EditorPlaybackAdapterTest {
     }
 
     @Test
-    fun toRainGlassParams_returnsNoneWhenDisabledOrNull() {
-        assertEquals(RainGlassParams.NONE, EditorPlaybackMapper.toRainGlassParams(null))
+    fun toRainGlassParams_returnsDisabledWhenNullOrOff() {
+        assertEquals(RainGlassParams(enabled = false), EditorPlaybackMapper.toRainGlassParams(null))
         assertEquals(
-            RainGlassParams.NONE,
+            RainGlassParams(enabled = false),
             EditorPlaybackMapper.toRainGlassParams(RainGlassConfig(enabled = false, density = 0.8f)),
         )
     }
@@ -147,7 +147,7 @@ class EditorPlaybackAdapterTest {
             id = "b1",
             timeMs = 2_000L,
             strength = 1.0f,
-            effect = BeatEffectKind.ZOOM_PULSE,
+            effect = BeatEffectKind.NONE,
         )
         val disabledProject = Project(
             id = "p-off",
@@ -157,10 +157,10 @@ class EditorPlaybackAdapterTest {
         )
         val enabledProject = disabledProject.copy(id = "p-on", soundReactiveEnabled = true)
 
-        assertEquals(BeatFxSnapshot.NONE, EditorPlaybackMapper.evaluateBeatFx(disabledProject, 2_010L))
+        assertEquals(BeatFxSnapshot(), EditorPlaybackMapper.evaluateBeatFx(disabledProject, 2_010L))
 
         val pulse = EditorPlaybackMapper.evaluateBeatFx(enabledProject, 2_010L)
-        assertTrue(pulse.zoomScale > 1.0f)
-        assertFalse(pulse == BeatFxSnapshot.NONE)
+        assertTrue(pulse.reactiveGlow > 0f)
+        assertFalse(pulse == BeatFxSnapshot())
     }
 }

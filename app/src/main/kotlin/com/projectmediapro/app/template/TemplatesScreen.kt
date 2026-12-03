@@ -139,7 +139,7 @@ class TemplatesViewModel(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             _uiState.update { it.copy(isLoading = false, errorMessage = "Could not load templates.") }
         }
     }
@@ -154,7 +154,7 @@ class TemplatesViewModel(
                 _effects.send(TemplatesEffect.OpenTemplate(created.id))
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(errorMessage = "Could not create template.") }
             }
         }
@@ -168,7 +168,7 @@ class TemplatesViewModel(
                 refreshInternal()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 _uiState.update { it.copy(errorMessage = "Could not delete template.") }
             }
         }

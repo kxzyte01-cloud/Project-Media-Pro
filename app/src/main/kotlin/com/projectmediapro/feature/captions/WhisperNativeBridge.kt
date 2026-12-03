@@ -29,9 +29,9 @@ object WhisperNativeBridge {
         try {
             System.loadLibrary("mediapro_whisper")
             true
-        } catch (_: UnsatisfiedLinkError) {
+        } catch (ignored: UnsatisfiedLinkError) {
             false
-        } catch (_: SecurityException) {
+        } catch (ignored: SecurityException) {
             false
         }
     }

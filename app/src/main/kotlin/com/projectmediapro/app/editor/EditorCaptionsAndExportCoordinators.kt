@@ -85,7 +85,7 @@ class EditorCaptionsAndBeatsCoordinator(
         } catch (cancelled: CancellationException) {
             store.updateLoaded { it.copy(isTranscribingCaptions = false) }
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded {
                 it.copy(isTranscribingCaptions = false, error = EditorError.CAPTIONS_FAILED)
             }
@@ -181,7 +181,7 @@ class EditorCaptionsAndBeatsCoordinator(
         } catch (cancelled: CancellationException) {
             store.updateLoaded { it.copy(isDetectingBeats = false) }
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded {
                 it.copy(isDetectingBeats = false, error = EditorError.BEATS_DETECT_FAILED)
             }
@@ -202,7 +202,7 @@ class EditorCaptionsAndBeatsCoordinator(
             store.updateLoaded { it.copy(captionDocument = updated, error = null) }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
         }
     }
@@ -381,7 +381,7 @@ class EditorExportCoordinator(
             store.updateLoaded {
                 it.copy(export = ExportUiState.Idle, error = mapExportError(failure.reason))
             }
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             store.updateLoaded {
                 it.copy(export = ExportUiState.Idle, error = EditorError.EXPORT_SAVE_FAILED)
             }

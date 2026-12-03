@@ -86,7 +86,7 @@ class EditorProjectStore(
                 withContext(ioDispatcher) { captions.load(projectId) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
                 null
             }
             val index = withContext(ioDispatcher) { media.index(project) }
@@ -147,7 +147,7 @@ class EditorProjectStore(
                     withContext(ioDispatcher) { captions.save(remappedCaptions) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (ignored: Exception) {
                     // Project edit is committed; remap persistence retried on next caption edit.
                 }
             }
@@ -163,7 +163,7 @@ class EditorProjectStore(
             EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IOException) {
+        } catch (ignored: IOException) {
             onSaveFailure()
             val rollbackIndex = withContext(ioDispatcher) { media.index(previousProject) }
             _uiState.value = latest.rolledBack(previousProject, rollbackIndex)

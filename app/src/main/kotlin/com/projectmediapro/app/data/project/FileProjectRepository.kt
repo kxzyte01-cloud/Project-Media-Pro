@@ -190,7 +190,7 @@ class FileProjectRepository(
                 onProjectDeleted?.invoke(id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
             }
         }
     }
@@ -264,7 +264,7 @@ class FileProjectRepository(
                 }
                 mediaStorage?.deleteProjectMedia(newId)
                 onProjectDeleted?.invoke(newId)
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
             }
         }
     }
@@ -281,9 +281,9 @@ class FileProjectRepository(
     private fun readProjectSafely(file: File): Project? = try {
         val raw = AtomicFileStore.readUtf8OrNull(file) ?: return null
         ProjectSerializer.deserialize(raw)
-    } catch (_: SerializationException) {
+    } catch (ignored: SerializationException) {
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (ignored: IllegalArgumentException) {
         null
     }
 

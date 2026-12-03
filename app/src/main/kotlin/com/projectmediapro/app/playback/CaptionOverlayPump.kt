@@ -41,9 +41,53 @@ class PingPongSelector {
  * bitmaps alternate; a bitmap is never recycled or redrawn while GL may still be sampling the
  * previously submitted one. Bitmaps are recycled only in [release], after the player released.
  */
+/** Concrete [BitmapOverlay] whose active bitmap can be swapped atomically from the main thread. */
+@androidx.annotation.OptIn(UnstableApi::class)
+class MutableBitmapOverlay : BitmapOverlay() {
+    @Volatile
+    private var emptyBitmap: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
+    @Volatile
+    private var currentBitmap: Bitmap = emptyBitmap
+
+    fun setBitmap(bitmap: Bitmap) {
+        if (!bitmap.isRecycled) currentBitmap = bitmap
+    }
+
+    fun clear() {
+        currentBitmap = safeEmptyBitmap()
+    }
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val active = currentBitmap
+        return if (!active.isRecycled) active else safeEmptyBitmap()
+    }
+
+    override fun release() {
+        // Media3 calls release() on every effect-graph rebuild; keep emptyBitmap alive for reuse.
+        currentBitmap = safeEmptyBitmap()
+        super.release()
+    }
+
+    fun destroy() {
+        val old = emptyBitmap
+        currentBitmap = old
+        if (!old.isRecycled) old.recycle()
+    }
+
+    private fun safeEmptyBitmap(): Bitmap {
+        val bmp = emptyBitmap
+        if (!bmp.isRecycled) return bmp
+        val fresh = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        emptyBitmap = fresh
+        return fresh
+    }
+}
+
+
 @androidx.annotation.OptIn(UnstableApi::class)
 class CaptionOverlayPump(
-    private val overlay: BitmapOverlay,
+    private val overlay: MutableBitmapOverlay,
     private val maxSidePx: Int = 1080,
 ) {
     private var source: CaptionFrameSource? = null
@@ -64,7 +108,9 @@ class CaptionOverlayPump(
         val w = (widthPx * scale).toInt().coerceAtLeast(2)
         val h = (heightPx * scale).toInt().coerceAtLeast(2)
         if (this.source === source && this.widthPx == w && this.heightPx == h && bitmaps != null) return
-        recycleBuffers()
+        overlay.clear()
+        bitmaps = null
+        canvases = null
         this.source = source
         this.widthPx = w
         this.heightPx = h
@@ -91,16 +137,22 @@ class CaptionOverlayPump(
 
     fun detach() {
         source = null
-        recycleBuffers()
+        overlay.clear()
+        bitmaps = null
+        canvases = null
     }
 
 
     fun release() {
-        detach()
+        source = null
+        overlay.clear()
+        recycleBuffers()
+        overlay.destroy()
     }
 
 
     private fun recycleBuffers() {
+        overlay.clear()
         val buffers = bitmaps ?: return
         for (bitmap in buffers) {
             if (!bitmap.isRecycled) bitmap.recycle()

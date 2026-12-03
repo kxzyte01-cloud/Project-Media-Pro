@@ -166,7 +166,7 @@ class TemplateProjectCreator(
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             // Best-effort caption style prefill.
         }
     }
