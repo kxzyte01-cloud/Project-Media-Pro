@@ -79,7 +79,6 @@ object BeatSyncEngine {
             if (i < clips.lastIndex) boundaries.add(i to cursorMs + durMs)
             cursorMs += durMs
         }
-        if (boundaries.isEmpty()) return project
         val adjusted = clips.toMutableList()
         var changed = false
         for ((clipIndex, boundaryMs) in boundaries) {
@@ -99,6 +98,18 @@ object BeatSyncEngine {
                 val nextResult = adjustClipStart(nextClip, trimMs = -shrinkMs) ?: continue
                 if (TimelineSanitizer.effectiveDurationMs(prevResult) < TimelineSanitizer.MIN_CLIP_DURATION_MS) continue
                 adjusted[clipIndex] = prevResult; adjusted[clipIndex + 1] = nextResult; changed = true
+            }
+        }
+        val lastIdx = adjusted.lastIndex
+        val lastClip = adjusted[lastIdx]
+        if (!lastClip.isStillImage) {
+            val endDeviation = nearestBeatDeviation(beatTimes, cursorMs, window)
+            if (endDeviation != null && endDeviation != 0L) {
+                val snappedLast = adjustClipEnd(lastClip, extendMs = endDeviation)
+                if (snappedLast != null && TimelineSanitizer.effectiveDurationMs(snappedLast) >= TimelineSanitizer.MIN_CLIP_DURATION_MS) {
+                    adjusted[lastIdx] = snappedLast
+                    changed = true
+                }
             }
         }
         if (!changed) return project

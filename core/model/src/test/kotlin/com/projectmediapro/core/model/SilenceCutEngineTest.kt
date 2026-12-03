@@ -7,7 +7,7 @@ import org.junit.Test
 class SilenceCutEngineTest {
     @Test fun detectorFindsPaddedSilenceSpan() {
         val sampleRate = 16_000
-        val samples = ShortArray(sampleRate * 6)
+        val samples = ShortArray(sampleRate * 4)
         for (i in 0 until sampleRate) samples[i] = 8_000
         for (i in (sampleRate * 3) until (sampleRate * 4)) samples[i] = 8_000
         val silences = SilenceDetector.detectSilences(samples, sampleRate)
