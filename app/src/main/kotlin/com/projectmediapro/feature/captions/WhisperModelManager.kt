@@ -202,9 +202,11 @@ class WhisperModelManager(
         val job = activeDownloadJob
         if (job != null) {
             job.cancel()
+            runCatching { activeConnection?.disconnect() }
             job.join()
+        } else {
+            runCatching { activeConnection?.disconnect() }
         }
-        runCatching { activeConnection?.disconnect() }
         return downloadMutex.withLock {
             withContext(ioDispatcher) {
                 WhisperNativeBridge.requestAbort()

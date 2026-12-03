@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -444,7 +445,7 @@ internal fun ChromaKeySheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val initial = clip.chromaKey ?: ChromaKeyConfig()
+    val initial = clip.chromaKey
     var enabled by remember(clip.id) { mutableStateOf(initial.enabled) }
     var keyColorHex by remember(clip.id) { mutableStateOf(initial.keyColorHex) }
     var similarity by remember(clip.id) { mutableFloatStateOf(initial.similarity) }
@@ -487,6 +488,7 @@ internal fun ChromaKeySheet(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .widthIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { keyColorHex = hexStr }
                         .padding(6.dp),
@@ -705,7 +707,7 @@ internal fun ClipEffectsSheet(
                 }
             }
             LabeledSlider("Density", "${(rainDensity * 100).roundToInt()}%", rainDensity, 0.05f..1f) { rainDensity = it }
-            LabeledSlider("Drop Size", "${(rainDropSize * 100).roundToInt()}%", rainDropSize, 0.4f..1.8f) { rainDropSize = it }
+            LabeledSlider("Drop Size", "${(rainDropSize * 100).roundToInt()}%", rainDropSize, 0.5f..1.8f) { rainDropSize = it }
             LabeledSlider("Fall Speed", "${(rainFallSpeed * 100).roundToInt()}%", rainFallSpeed, 0.1f..2.0f) { rainFallSpeed = it }
             LabeledSlider("Refraction", "${(rainRefraction * 100).roundToInt()}%", rainRefraction, 0.1f..1.5f) { rainRefraction = it }
             LabeledSlider("Fog Blur", "${(rainFogBlur * 100).roundToInt()}%", rainFogBlur, 0f..1f) { rainFogBlur = it }

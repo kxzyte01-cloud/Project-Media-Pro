@@ -152,7 +152,7 @@ class PipPreviewPool(
             .setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
-                    .setEndPositionMs(clip.trimEndMs.coerceAtLeast(clip.trimStartMs + 1L))
+                    .setEndPositionMs(clip.trimEndMs.coerceAtLeast(clip.trimStartMs.coerceAtLeast(0L) + 1L))
                     .build(),
             )
             .build()

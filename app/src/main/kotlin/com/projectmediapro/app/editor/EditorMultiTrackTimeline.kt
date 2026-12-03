@@ -624,7 +624,7 @@ private fun TimelineTrackRow(
                         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
                         val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(24.dp)
                         val isSelected = clip.id == selectedClipId
-                        val label = clip.textContent?.takeIf { it.isNotBlank() }
+                        val label = clip.textContent.takeIf { it.isNotBlank() }
                             ?: clip.mediaUri.substringAfterLast('/').ifBlank { "Clip" }
 
                         Box(
@@ -657,7 +657,7 @@ private fun TimelineTrackRow(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (clip.chromaKey?.enabled == true || clip.visualEffects?.rainGlass?.enabled == true) {
+                                if (clip.chromaKey.enabled || clip.visualEffects?.rainGlass?.enabled == true) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = "FX active",

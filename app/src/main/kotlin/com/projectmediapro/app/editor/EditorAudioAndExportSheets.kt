@@ -60,7 +60,9 @@ import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
@@ -380,33 +382,52 @@ internal fun VoiceoverSheet(
     val scope = rememberCoroutineScope()
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     var isRecording by remember { mutableStateOf(false) }
+    var isTransitioning by remember { mutableStateOf(false) }
     var recordStartTimelineMs by remember { mutableLongStateOf(playheadMs) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
     var permissionDenied by remember { mutableStateOf(false) }
+    var recorderError by remember { mutableStateOf<String?>(null) }
     var activeRecorder by remember { mutableStateOf<VoiceoverRecorder?>(null) }
 
     fun startRecording() {
+        if (isRecording || isTransitioning || activeRecorder != null) return
         val recorder = newVoiceoverRecorder?.invoke(projectId)
             ?: VoiceoverRecorder(context.applicationContext, mediaStorage, projectId)
+        activeRecorder = recorder
+        isTransitioning = true
+        recorderError = null
         recordStartTimelineMs = playheadMs
         elapsedMs = 0L
         scope.launch {
-            val started = recorder.start().isSuccess
-            if (started) {
-                activeRecorder = recorder
+            val startResult = recorder.start()
+            if (startResult.isSuccess && activeRecorder === recorder) {
                 isRecording = true
                 permissionDenied = false
+            } else {
+                if (activeRecorder === recorder) activeRecorder = null
+                runCatching { recorder.release() }
+                recorderError = startResult.exceptionOrNull()?.message
+                    ?: "Could not start voiceover recording."
             }
+            isTransitioning = false
         }
     }
 
-    fun stopAndInsert() {
+    fun stopAndInsert(dismissAfterStop: Boolean = false) {
+        if (isTransitioning) return
         val recorder = activeRecorder
         activeRecorder = null
         isRecording = false
         if (recorder != null) {
+            isTransitioning = true
             scope.launch {
-                val result = recorder.stop().getOrNull()
+                val result = withContext(NonCancellable) {
+                    try {
+                        recorder.stop().getOrNull()
+                    } finally {
+                        runCatching { recorder.release() }
+                    }
+                }
                 if (result != null && result.durationMs > 0L) {
                     onEvent(
                         EditorEvent.InsertVoiceover(
@@ -416,7 +437,11 @@ internal fun VoiceoverSheet(
                         ),
                     )
                 }
+                isTransitioning = false
+                if (dismissAfterStop) onDismiss()
             }
+        } else if (dismissAfterStop) {
+            onDismiss()
         }
     }
 
@@ -445,7 +470,7 @@ internal fun VoiceoverSheet(
             val rec = activeRecorder
             activeRecorder = null
             if (rec != null) {
-                runCatching { rec.cancel() }
+                runCatching { rec.release() }
             }
         }
     }
@@ -459,7 +484,7 @@ internal fun VoiceoverSheet(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         SheetHeaderRow(title = "Voiceover Recorder", onDismiss = {
-            if (isRecording) stopAndInsert() else onDismiss()
+            if (isRecording) stopAndInsert(dismissAfterStop = true) else onDismiss()
         })
 
         Text(
@@ -484,9 +509,16 @@ internal fun VoiceoverSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
+        } else if (recorderError != null) {
+            Text(
+                text = recorderError.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
 
         Button(
+            enabled = !isTransitioning,
             onClick = {
                 if (isRecording) {
                     stopAndInsert()

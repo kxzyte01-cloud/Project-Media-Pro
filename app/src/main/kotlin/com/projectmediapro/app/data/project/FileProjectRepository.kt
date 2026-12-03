@@ -134,7 +134,10 @@ class FileProjectRepository(
 
             val newId = idProvider()
             if (!isValidId(newId) || newId == id) throw IOException("Generated duplicate project ID is invalid.")
-            mediaStorage?.copyProjectMedia(sourceProjectId = id, targetProjectId = newId)
+            mutex.withLock {
+                AtomicFileStore.ensureDirectory(directory, "projects")
+                if (projectFile(newId).exists()) throw IOException("Generated duplicate project ID already exists: $newId")
+            }
             val oldPrefix = "$id/"
             val newPrefix = "$newId/"
             val rewrittenTracks = source.tracks.map { track ->
@@ -159,6 +162,7 @@ class FileProjectRepository(
                 updatedAt = now,
             )
             try {
+                mediaStorage?.copyProjectMedia(sourceProjectId = id, targetProjectId = newId)
                 mutex.withLock {
                     AtomicFileStore.ensureDirectory(directory, "projects")
                     if (projectFile(newId).exists()) throw IOException("Generated duplicate project ID already exists: $newId")
