@@ -32,7 +32,6 @@ enum class KeyframePresetId {
 @Serializable
 data class OverlayKeyframe(
     val timeFraction: Float = 0f,
-    val timeOffsetMs: Long = 0L,
     val centerX: Float = 0.5f,
     val centerY: Float = 0.5f,
     val scale: Float = DEFAULT_SCALE,
@@ -43,6 +42,7 @@ data class OverlayKeyframe(
     val bezierY1: Float = 0.1f,
     val bezierX2: Float = 0.25f,
     val bezierY2: Float = 1.0f,
+    val timeOffsetMs: Long = 0L,
 ) {
     fun sanitized(
         defaultCenterX: Float = 0.5f,
@@ -52,7 +52,6 @@ data class OverlayKeyframe(
         val safeDefaultY = sanitizeCoordinate(defaultCenterY, 0.5f)
         return OverlayKeyframe(
             timeFraction = sanitizeFinite(timeFraction, 0f).coerceIn(0f, 1f),
-            timeOffsetMs = timeOffsetMs.coerceAtLeast(0L),
             centerX = sanitizeFinite(centerX, safeDefaultX).coerceIn(0f, 1f),
             centerY = sanitizeFinite(centerY, safeDefaultY).coerceIn(0f, 1f),
             scale = sanitizeFinite(scale, DEFAULT_SCALE).coerceIn(MIN_SCALE, MAX_SCALE),
@@ -63,6 +62,7 @@ data class OverlayKeyframe(
             bezierY1 = sanitizeFinite(bezierY1, 0.1f).coerceIn(-2f, 2f),
             bezierX2 = sanitizeFinite(bezierX2, 0.25f).coerceIn(0f, 1f),
             bezierY2 = sanitizeFinite(bezierY2, 1.0f).coerceIn(-2f, 2f),
+            timeOffsetMs = timeOffsetMs.coerceAtLeast(0L),
         )
     }
 
@@ -135,9 +135,12 @@ object KeyframeInterpolator {
         return evaluateSanitized(safeBaseX, safeBaseY, sanitizeList(keyframes, safeBaseX, safeBaseY), progress)
     }
 
-    fun applyEasing(t: Float, frame: OverlayKeyframe): Float = when (frame.easing) {
-        KeyframeEasing.CUBIC_BEZIER -> MotionCurves.cubicBezier(t, frame.bezierX1, frame.bezierY1, frame.bezierX2, frame.bezierY2)
-        else -> applyEasing(t, frame.easing)
+    fun applyEasing(t: Float, frame: OverlayKeyframe): Float {
+        val x = OverlayKeyframe.sanitizeFinite(t, 0f).coerceIn(0f, 1f)
+        return when (frame.easing) {
+            KeyframeEasing.CUBIC_BEZIER -> MotionCurves.cubicBezier(x, frame.bezierX1, frame.bezierY1, frame.bezierX2, frame.bezierY2)
+            else -> applyEasing(x, frame.easing)
+        }
     }
 
     fun evaluateSanitized(
@@ -164,7 +167,7 @@ object KeyframeInterpolator {
                 val span = next.timeFraction - prev.timeFraction
                 if (span <= 0.0001f) return next.toResolved()
                 val rawAlpha = ((t - prev.timeFraction) / span).coerceIn(0f, 1f)
-                val eased = applyEasing(rawAlpha, next.easing)
+                val eased = applyEasing(rawAlpha, next)
                 return ResolvedOverlayTransform(
                     centerX = lerp(prev.centerX, next.centerX, eased).coerceIn(0f, 1f),
                     centerY = lerp(prev.centerY, next.centerY, eased).coerceIn(0f, 1f),
@@ -185,7 +188,7 @@ object KeyframeInterpolator {
             KeyframeEasing.EASE_IN -> MotionCurves.easeInCubic(x)
             KeyframeEasing.EASE_OUT -> MotionCurves.easeOutCubic(x)
             KeyframeEasing.CUBIC_BEZIER -> MotionCurves.cubicBezier(x, 0.16f, 1.0f, 0.3f, 1.0f)
-        KeyframeEasing.EASE_IN_OUT -> MotionCurves.smoothstep(x)
+            KeyframeEasing.EASE_IN_OUT -> MotionCurves.smoothstep(x)
         }
     }
 
