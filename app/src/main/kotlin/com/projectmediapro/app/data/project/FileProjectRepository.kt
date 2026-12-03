@@ -278,13 +278,15 @@ class FileProjectRepository(
     private fun projectFile(id: String): File = File(directory, "$id$FILE_SUFFIX")
     private fun draftFile(id: String): File = File(directory, "$id$DRAFT_SUFFIX")
 
-    private fun readProjectSafely(file: File): Project? = try {
-        val raw = AtomicFileStore.readUtf8OrNull(file) ?: return null
-        ProjectSerializer.deserialize(raw)
-    } catch (ignored: SerializationException) {
-        null
-    } catch (ignored: IllegalArgumentException) {
-        null
+    private fun readProjectSafely(file: File): Project? {
+        return try {
+            val raw = AtomicFileStore.readUtf8OrNull(file) ?: return null
+            ProjectSerializer.deserialize(raw)
+        } catch (ignored: SerializationException) {
+            null
+        } catch (ignored: IllegalArgumentException) {
+            null
+        }
     }
 
     private fun writeProjectAtomically(project: Project) {

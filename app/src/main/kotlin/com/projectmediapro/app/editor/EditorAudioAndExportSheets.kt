@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
@@ -375,6 +377,7 @@ internal fun VoiceoverSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     var isRecording by remember { mutableStateOf(false) }
     var recordStartTimelineMs by remember { mutableLongStateOf(playheadMs) }
@@ -387,11 +390,13 @@ internal fun VoiceoverSheet(
             ?: VoiceoverRecorder(context.applicationContext, mediaStorage, projectId)
         recordStartTimelineMs = playheadMs
         elapsedMs = 0L
-        val started = runCatching { recorder.start() }.isSuccess
-        if (started) {
-            activeRecorder = recorder
-            isRecording = true
-            permissionDenied = false
+        scope.launch {
+            val started = recorder.start().isSuccess
+            if (started) {
+                activeRecorder = recorder
+                isRecording = true
+                permissionDenied = false
+            }
         }
     }
 
@@ -400,15 +405,17 @@ internal fun VoiceoverSheet(
         activeRecorder = null
         isRecording = false
         if (recorder != null) {
-            val result = runCatching { recorder.stop() }.getOrNull()
-            if (result != null && result.durationMs > 0L) {
-                onEvent(
-                    EditorEvent.InsertVoiceover(
-                        relativePath = result.relativePath,
-                        durationMs = result.durationMs,
-                        startTimeMs = recordStartTimelineMs,
-                    ),
-                )
+            scope.launch {
+                val result = recorder.stop().getOrNull()
+                if (result != null && result.durationMs > 0L) {
+                    onEvent(
+                        EditorEvent.InsertVoiceover(
+                            relativePath = result.relativePath,
+                            durationMs = result.durationMs,
+                            startTimeMs = recordStartTimelineMs,
+                        ),
+                    )
+                }
             }
         }
     }

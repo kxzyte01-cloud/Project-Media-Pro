@@ -49,7 +49,7 @@ class TimelineEnginesTest {
         val clip = Clip(id = "v1", mediaUri = "p1/v1.mp4", startTimeMs = 0L, durationMs = 5_000L, trimStartMs = 0L, trimEndMs = 5_000L, sourceDurationMs = 8_000L)
         project = VideoTrackEngine.appendClip(project, clip, "tv")
         project = BeatSyncEngine.addMarker(project, BeatMarker(id = "b1", timeMs = 4_900L, effect = BeatEffectKind.ZOOM_PUNCH))
-        val snapped = BeatSyncEngine.snapCutsToBeats(project, magneticWindowMs = 180L)
+        val snapped = BeatSyncEngine.snapCutsToBeats(project, windowMs = 180L)
         assertEquals(4_900L, snapped.videoClips().single().durationMs)
     }
 

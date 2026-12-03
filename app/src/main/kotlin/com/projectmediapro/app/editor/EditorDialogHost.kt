@@ -46,7 +46,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -447,18 +446,18 @@ internal fun ChromaKeySheet(
 ) {
     val initial = clip.chromaKey ?: ChromaKeyConfig()
     var enabled by remember(clip.id) { mutableStateOf(initial.enabled) }
-    var keyColorHex by remember(clip.id) { mutableLongStateOf(initial.keyColorHex) }
+    var keyColorHex by remember(clip.id) { mutableStateOf(initial.keyColorHex) }
     var similarity by remember(clip.id) { mutableFloatStateOf(initial.similarity) }
     var smoothness by remember(clip.id) { mutableFloatStateOf(initial.smoothness) }
     var spill by remember(clip.id) { mutableFloatStateOf(initial.spillSuppression) }
 
     val colorPresets = remember {
         listOf(
-            "Green" to 0xFF00FF00L,
-            "Studio Green" to 0xFF00B140L,
-            "Blue" to 0xFF0047BBL,
-            "Cyan" to 0xFF00D4FFL,
-            "Red" to 0xFFE11D48L,
+            Triple("Green", "#00FF00", 0xFF00FF00L),
+            Triple("Studio Green", "#00B140", 0xFF00B140L),
+            Triple("Blue", "#0047BB", 0xFF0047BBL),
+            Triple("Cyan", "#00D4FF", 0xFF00D4FFL),
+            Triple("Red", "#E11D48", 0xFFE11D48L),
         )
     }
 
@@ -483,20 +482,20 @@ internal fun ChromaKeySheet(
 
         Text("Key Color", style = MaterialTheme.typography.labelMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(items = colorPresets, key = { it.first }) { (label, hex) ->
-                val selected = keyColorHex == hex
+            items(items = colorPresets, key = { it.first }) { (label, hexStr, argb) ->
+                val selected = keyColorHex.equals(hexStr, ignoreCase = true)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { keyColorHex = hex }
+                        .clickable { keyColorHex = hexStr }
                         .padding(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color(hex.toInt()))
+                            .background(Color(argb.toInt()))
                             .border(
                                 width = if (selected) 3.dp else 1.dp,
                                 color = if (selected) Color.White else Color.Gray,
@@ -784,6 +783,7 @@ internal fun LabeledSlider(
 
 private fun beatEffectLabel(kind: BeatEffectKind): String = when (kind) {
     BeatEffectKind.NONE -> "None"
+    BeatEffectKind.ZOOM_PUNCH -> "Zoom Punch"
     BeatEffectKind.ZOOM_PULSE -> "Zoom"
     BeatEffectKind.FLASH -> "Flash"
     BeatEffectKind.SHAKE -> "Shake"
