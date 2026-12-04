@@ -92,7 +92,7 @@ class AndroidExportSaver(
             throw IOException("Export source file is missing or empty")
         }
         val parsedUri = Uri.parse(destinationUri)
-        val out = context.contentResolver.openOutputStream(parsedUri, "w")
+        val out = context.contentResolver.openOutputStream(parsedUri, "wt")
             ?: throw IOException("Could not open SAF destination URI")
         out.use { outputStream ->
             FileInputStream(sourceFile).use { inputStream ->

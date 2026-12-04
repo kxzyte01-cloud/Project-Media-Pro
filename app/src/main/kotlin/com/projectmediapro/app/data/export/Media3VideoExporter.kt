@@ -42,6 +42,7 @@ import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.tracksOf
+import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionCanvasRenderer
 import com.projectmediapro.feature.captions.CaptionDocument
@@ -192,6 +193,23 @@ class Media3VideoExporter(
             if (laneItems.isNotEmpty()) {
                 sequences.add(EditedMediaItemSequence(laneItems))
             }
+        }
+
+        // Unmuted PiP video overlay audio (each positioned with silent gap prefix)
+        for (pipClip in project.overlayClips().filter { it.isVideo && !it.muted }) {
+            val file = mediaStorage.resolve(pipClip.mediaUri) ?: continue
+            if (!file.exists() || file.length() <= 0L || !hasAudioTrack(file)) continue
+            val startMs = pipClip.startTimeMs.coerceAtLeast(0L)
+            val pipAudioItems = mutableListOf<EditedMediaItem>()
+            if (startMs > 0L) {
+                if (!silenceReady) {
+                    writeSilentWav(silentGapFile, SILENT_WAV_CHUNK_MS)
+                    silenceReady = true
+                }
+                appendSilentGapItems(pipAudioItems, silentGapFile, startMs)
+            }
+            pipAudioItems.add(buildAudioEditedItem(pipClip, file))
+            sequences.add(EditedMediaItemSequence(pipAudioItems))
         }
 
         val compositionBuilder = Composition.Builder(sequences)
@@ -361,8 +379,15 @@ class Media3VideoExporter(
             )
         }
         val audioProcessors = mutableListOf<AudioProcessor>()
-        if (speed != 1.0f) {
-            val speedPair = Effects.createExperimentalSpeedChangingEffect(constantSpeedProvider(speed))
+        val hasSpeedRamp = clip.speedRamp != SpeedRampPreset.NONE
+        if (speed != 1.0f || hasSpeedRamp) {
+            val provider = if (hasSpeedRamp) {
+                val sourceSpanUs = TimelineSanitizer.effectiveSourceSpanMs(clip).coerceAtLeast(1L) * 1_000L
+                rampSpeedProvider(clip.speedRamp, sourceSpanUs)
+            } else {
+                constantSpeedProvider(speed)
+            }
+            val speedPair = Effects.createExperimentalSpeedChangingEffect(provider)
             audioProcessors.add(speedPair.first)
         }
         val dsp = LiveAudioEnhanceProcessor().apply {
@@ -422,9 +447,21 @@ class Media3VideoExporter(
         }
     }
 
+    private fun hasAudioTrack(file: File): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+        } catch (ignored: Exception) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     private fun writeSilentWav(file: File, durationMs: Long) {
-        val sampleRate = 16_000
-        val channels = 1
+        val sampleRate = 48_000
+        val channels = 2
         val bitsPerSample = 16
         val totalSamples = ((sampleRate * durationMs) / 1_000L).toInt().coerceAtLeast(160)
         val dataSize = totalSamples * channels * (bitsPerSample / 8)

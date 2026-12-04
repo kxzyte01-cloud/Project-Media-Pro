@@ -14,13 +14,28 @@ object TemplateStyleApplier {
         var videoIdx = 0; var audioIdx = 0; var overlayIdx = 0
         val updatedTracks = project.tracks.map { track ->
             when (track.type) {
-                TrackType.VIDEO -> track.copy(clips = track.clips.map { clip ->
+                TrackType.VIDEO -> track.copy(clips = TimelineSanitizer.repositionSequential(track.clips.map { clip ->
                     val sourceSlot = videoSlots.getOrNull(videoIdx) ?: fallbackVideoSlot; videoIdx++
                     if (sourceSlot != null && (sourceSlot.visualEffects != null || sourceSlot.speedRamp != SpeedRampPreset.NONE)) {
                         styledVideos++
-                        clip.copy(visualEffects = sourceSlot.visualEffects ?: clip.visualEffects, speedRamp = if (sourceSlot.speedRamp != SpeedRampPreset.NONE) sourceSlot.speedRamp else clip.speedRamp)
+                        val nextRamp = when {
+                            clip.isStillImage -> SpeedRampPreset.NONE
+                            sourceSlot.speedRamp != SpeedRampPreset.NONE -> sourceSlot.speedRamp
+                            else -> clip.speedRamp
+                        }
+                        val sourceSpan = TimelineSanitizer.effectiveSourceSpanMs(clip)
+                        val nextDur = if (clip.isStillImage) {
+                            clip.durationMs
+                        } else {
+                            SpeedRampEvaluator.scaledDurationMs(sourceSpan, clip.playbackSpeed, nextRamp)
+                        }
+                        clip.copy(
+                            durationMs = nextDur,
+                            visualEffects = (sourceSlot.visualEffects ?: clip.visualEffects)?.sanitized(nextDur)?.takeUnless { it.isIdentity },
+                            speedRamp = nextRamp,
+                        )
                     } else clip
-                })
+                }))
                 TrackType.AUDIO -> track.copy(clips = track.clips.map { clip ->
                     val sourceSlot = audioSlots.getOrNull(audioIdx) ?: fallbackAudioSlot; audioIdx++
                     if (sourceSlot != null && (sourceSlot.audioEnhance != null || sourceSlot.audioFadeInMs > 0L || sourceSlot.audioFadeOutMs > 0L)) {
@@ -35,7 +50,7 @@ object TemplateStyleApplier {
                 TrackType.TEXT -> track
             }
         }
-        val updatedProject = project.copy(tracks = updatedTracks, soundReactiveEnabled = template.soundReactiveEnabled || project.soundReactiveEnabled, opticalFlowEnabled = template.opticalFlowEnabled || project.opticalFlowEnabled)
+        val updatedProject = project.copy(tracks = updatedTracks, durationMs = TimelineSanitizer.latestClipEndMs(updatedTracks), soundReactiveEnabled = template.soundReactiveEnabled || project.soundReactiveEnabled, opticalFlowEnabled = template.opticalFlowEnabled || project.opticalFlowEnabled)
         return StyleApplicationResult(updatedProject, styledVideos, styledAudios, styledOverlays)
     }
 }

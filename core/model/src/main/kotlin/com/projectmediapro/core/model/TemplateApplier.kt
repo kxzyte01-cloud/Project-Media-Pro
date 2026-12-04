@@ -13,7 +13,8 @@ object TemplateApplier {
             val media = resolvedMediaBySlotId[slot.id] ?: continue
             val placement = clampTimedPlacement(slot.startTimeMs, slot.durationMs, totalVideoMs) ?: continue
             val isPipVideo = media.isVideo || slot.isVideo
-            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = placement.first, durationMs = placement.second, trimStartMs = 0L, trimEndMs = if (isPipVideo) media.durationMs else 0L, sourceDurationMs = if (isPipVideo) media.durationMs else 0L, overlayCenterX = slot.overlayCenterX, overlayCenterY = slot.overlayCenterY, overlayWidthFraction = slot.overlayWidthFraction, overlayStyle = slot.overlayStyle, isVideo = isPipVideo, muted = slot.muted, chromaKey = slot.chromaKey)
+            val pipTrimEnd = if (isPipVideo) minOf(media.durationMs, placement.second).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else 0L
+            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = placement.first, durationMs = if (isPipVideo) pipTrimEnd else placement.second, trimStartMs = 0L, trimEndMs = pipTrimEnd, sourceDurationMs = if (isPipVideo) media.durationMs else 0L, overlayCenterX = slot.overlayCenterX, overlayCenterY = slot.overlayCenterY, overlayWidthFraction = slot.overlayWidthFraction, overlayStyle = slot.overlayStyle, isVideo = isPipVideo, muted = slot.muted, chromaKey = slot.chromaKey)
             project = TrackMutations.appendClip(project, clip, idProvider(), TrackType.OVERLAY)
         }
         for (textTemplate in template.textClips) {

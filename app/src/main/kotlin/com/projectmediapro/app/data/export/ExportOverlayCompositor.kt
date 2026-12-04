@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -19,7 +20,10 @@ import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.TextAlignment
+import com.projectmediapro.core.model.TextFontFamily
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
@@ -142,11 +146,10 @@ class ExportOverlayCompositor(
             adjustedUs >= it.startTimeUs && adjustedUs < it.endTimeUs
         }
 
-        val hasCustomCaption = captionFrameSource != null && captionDocument == null
         val anythingToDraw = activeOverlays.isNotEmpty() ||
             activeTexts.isNotEmpty() ||
             activeCaption != null ||
-            hasCustomCaption
+            captionFrameSource != null
 
         if (!anythingToDraw && lastFrameWasBlank) {
             // Return same already-cleared bitmap ref so Media3 skips GLUtils.texImage2D upload.
@@ -163,19 +166,23 @@ class ExportOverlayCompositor(
         var drew = false
         for (clip in activeOverlays) {
             val start = clip.startTimeMs.coerceAtLeast(0L)
+            val dur = TimelineSanitizer.effectiveDurationMs(clip)
+            val elapsed = (timeMs - start).coerceAtLeast(0L)
             val frameBitmap = if (clip.isVideo) {
-                resolvePipFrame(clip, timeMs - start)
+                resolvePipFrame(clip, elapsed)
             } else {
                 staticImageCache[clip.id]
             } ?: continue
-            drawOverlayBitmap(canvas, clip, frameBitmap)
+            drawOverlayBitmap(canvas, clip, frameBitmap, elapsed, dur)
             drew = true
         }
 
         for (clip in activeTexts) {
             val content = clip.textContent.trim()
             if (content.isNotEmpty()) {
-                drawTextClip(canvas, clip, content)
+                val start = clip.startTimeMs.coerceAtLeast(0L)
+                val dur = TimelineSanitizer.effectiveDurationMs(clip)
+                drawTextClip(canvas, clip, content, (timeMs - start).coerceAtLeast(0L), dur)
                 drew = true
             }
         }
@@ -189,6 +196,10 @@ class ExportOverlayCompositor(
             drew = true
         }
 
+        if (!drew && lastFrameWasBlank) {
+            nextBufferIdx = idx
+            return pingPong[1 - idx]
+        }
         lastFrameWasBlank = !drew
         return bitmap
     }
@@ -244,11 +255,20 @@ class ExportOverlayCompositor(
         val targetW = (safeW * clip.overlayWidthFraction.coerceIn(0.15f, 1.0f)).roundToInt().coerceIn(64, 1080)
         val raw = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                val metaW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                val metaH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                val metaRot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                val (dispW, dispH) = if (metaRot == 90 || metaRot == 270) metaH to metaW else metaW to metaH
+                val targetH = if (dispW > 0 && dispH > 0) {
+                    ((targetW.toFloat() * dispH.toFloat()) / dispW.toFloat()).roundToInt().coerceIn(64, 1920)
+                } else {
+                    targetW
+                }
                 retriever.getScaledFrameAtTime(
                     sourceMs * 1_000L,
                     MediaMetadataRetriever.OPTION_CLOSEST,
                     targetW,
-                    targetW,
+                    targetH,
                 )
             } else {
                 retriever.getFrameAtTime(sourceMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
@@ -281,49 +301,176 @@ class ExportOverlayCompositor(
         return processed
     }
 
-    private fun drawOverlayBitmap(canvas: Canvas, clip: Clip, bmp: Bitmap) {
+    private fun drawOverlayBitmap(
+        canvas: Canvas,
+        clip: Clip,
+        bmp: Bitmap,
+        elapsedMs: Long,
+        durationMs: Long,
+    ) {
+        val resolved = KeyframeInterpolator.evaluateAtTime(
+            baseCenterX = clip.overlayCenterX,
+            baseCenterY = clip.overlayCenterY,
+            keyframes = clip.keyframes,
+            elapsedTime = elapsedMs,
+            totalDuration = durationMs,
+        )
+        val style = clip.overlayStyle?.sanitized()
+        val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
+        if (combinedOpacity <= 0.005f) return
+
         val widthFrac = clip.overlayWidthFraction.coerceIn(0.1f, 1.0f)
-        val targetW = safeW * widthFrac
+        val targetW = safeW * widthFrac * resolved.scale
         val aspect = bmp.width.toFloat().coerceAtLeast(1f) / bmp.height.toFloat().coerceAtLeast(1f)
         val targetH = targetW / aspect
-        val cx = clip.overlayCenterX.coerceIn(0f, 1f) * safeW
-        val cy = clip.overlayCenterY.coerceIn(0f, 1f) * safeH
+        val cx = resolved.centerX.coerceIn(0f, 1f) * safeW
+        val cy = resolved.centerY.coerceIn(0f, 1f) * safeH
         val dst = RectF(cx - targetW / 2f, cy - targetH / 2f, cx + targetW / 2f, cy + targetH / 2f)
+        val cornerPx = (style?.cornerRadiusFraction ?: 0f) * min(targetW, targetH) * 0.5f
+
+        val prevAlpha = imagePaint.alpha
+        imagePaint.alpha = (combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
+        canvas.save()
+        if (abs(resolved.rotationDegrees) > 0.01f) {
+            canvas.rotate(resolved.rotationDegrees, cx, cy)
+        }
+        if (cornerPx > 0.5f) {
+            val clipPath = Path().apply { addRoundRect(dst, cornerPx, cornerPx, Path.Direction.CW) }
+            canvas.clipPath(clipPath)
+        }
         canvas.drawBitmap(bmp, null, dst, imagePaint)
+        val borderPx = (style?.borderWidthFraction ?: 0f) * min(targetW, targetH)
+        if (borderPx > 0.5f && style != null) {
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = borderPx
+                color = style.borderColorArgb.toInt()
+                alpha = (combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
+            }
+            if (cornerPx > 0.5f) {
+                canvas.drawRoundRect(dst, cornerPx, cornerPx, borderPaint)
+            } else {
+                canvas.drawRect(dst, borderPaint)
+            }
+        }
+        canvas.restore()
+        imagePaint.alpha = prevAlpha
     }
 
-    private fun drawTextClip(canvas: Canvas, clip: Clip, content: String) {
-        val style = clip.textStyle
+    private fun drawTextClip(
+        canvas: Canvas,
+        clip: Clip,
+        content: String,
+        elapsedMs: Long,
+        durationMs: Long,
+    ) {
+        val resolved = KeyframeInterpolator.evaluateAtTime(
+            baseCenterX = clip.overlayCenterX,
+            baseCenterY = clip.overlayCenterY,
+            keyframes = clip.keyframes,
+            elapsedTime = elapsedMs,
+            totalDuration = durationMs,
+        )
+        if (resolved.opacity <= 0.005f) return
+
+        val style = clip.textStyle?.sanitized()
         val scaleFactor = safeW / 360f
         val textSizePx = ((style?.fontSizeSp ?: 20f).coerceIn(12f, 64f)) * scaleFactor
+        val typefaceStyle = when {
+            (style?.isBold ?: true) && (style?.isItalic == true) -> Typeface.BOLD_ITALIC
+            style?.isBold ?: true -> Typeface.BOLD
+            style?.isItalic == true -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        val baseFamily = when (style?.fontFamily ?: TextFontFamily.SANS) {
+            TextFontFamily.SANS -> Typeface.SANS_SERIF
+            TextFontFamily.SERIF -> Typeface.SERIF
+            TextFontFamily.MONOSPACE -> Typeface.MONOSPACE
+            TextFontFamily.CONDENSED -> Typeface.create("sans-serif-condensed", typefaceStyle)
+        }
+        val resolvedTypeface = Typeface.create(baseFamily, typefaceStyle)
+        val alphaInt = (resolved.opacity * 255f).roundToInt().coerceIn(0, 255)
+        val layoutAlign = when (style?.alignment ?: TextAlignment.CENTER) {
+            TextAlignment.LEFT -> Layout.Alignment.ALIGN_NORMAL
+            TextAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
+            TextAlignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+        }
+
+        clipTextPaint.typeface = resolvedTypeface
         clipTextPaint.textSize = textSizePx
+        clipTextPaint.letterSpacing = style?.letterSpacingEm ?: 0f
         clipTextPaint.color = style?.textColorArgb?.toInt() ?: Color.WHITE
-        clipShadowPaint.textSize = textSizePx
+        clipTextPaint.alpha = alphaInt
 
         val maxLayoutW = (safeW * clip.overlayWidthFraction.coerceIn(0.25f, 0.95f)).roundToInt().coerceAtLeast(64)
         val layout = StaticLayout.Builder.obtain(content, 0, content.length, clipTextPaint, maxLayoutW)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setIncludePad(false)
-            .build()
-        val shadowLayout = StaticLayout.Builder.obtain(content, 0, content.length, clipShadowPaint, maxLayoutW)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setAlignment(layoutAlign)
             .setIncludePad(false)
             .build()
 
-        val cx = clip.overlayCenterX.coerceIn(0.05f, 0.95f) * safeW
-        val cy = clip.overlayCenterY.coerceIn(0.05f, 0.95f) * safeH
+        val cx = resolved.centerX.coerceIn(0.05f, 0.95f) * safeW
+        val cy = resolved.centerY.coerceIn(0.05f, 0.95f) * safeH
         val left = cx - maxLayoutW / 2f
         val top = cy - layout.height / 2f
-        val shadowOff = (2f * scaleFactor).coerceAtLeast(1f)
 
         canvas.save()
-        canvas.translate(left + shadowOff, top + shadowOff)
-        shadowLayout.draw(canvas)
-        canvas.restore()
+        if (abs(resolved.rotationDegrees) > 0.01f) {
+            canvas.rotate(resolved.rotationDegrees, cx, cy)
+        }
+        if (abs(resolved.scale - 1f) > 0.005f) {
+            canvas.scale(resolved.scale, resolved.scale, cx, cy)
+        }
+
+        if (style?.hasBackground == true) {
+            val padX = 12f * scaleFactor
+            val padY = 8f * scaleFactor
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = style.backgroundColorArgb.toInt()
+                alpha = ((Color.alpha(style.backgroundColorArgb.toInt()) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
+            }
+            val bgRect = RectF(left - padX, top - padY, left + maxLayoutW + padX, top + layout.height + padY)
+            canvas.drawRoundRect(bgRect, 8f * scaleFactor, 8f * scaleFactor, bgPaint)
+        }
+
+        if (style?.hasShadow != false) {
+            clipShadowPaint.typeface = resolvedTypeface
+            clipShadowPaint.textSize = textSizePx
+            clipShadowPaint.letterSpacing = style?.letterSpacingEm ?: 0f
+            clipShadowPaint.alpha = (alphaInt * 0.72f).roundToInt().coerceIn(0, 255)
+            val shadowLayout = StaticLayout.Builder.obtain(content, 0, content.length, clipShadowPaint, maxLayoutW)
+                .setAlignment(layoutAlign)
+                .setIncludePad(false)
+                .build()
+            val shadowOff = (2f * scaleFactor).coerceAtLeast(1f)
+            canvas.save()
+            canvas.translate(left + shadowOff, top + shadowOff)
+            shadowLayout.draw(canvas)
+            canvas.restore()
+        }
+
+        val strokePx = (style?.strokeWidthFraction ?: 0f) * textSizePx
+        if (strokePx > 0.5f && style != null) {
+            val strokePaint = TextPaint(clipTextPaint).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                strokeJoin = Paint.Join.ROUND
+                color = style.strokeColorArgb.toInt()
+                alpha = alphaInt
+            }
+            val strokeLayout = StaticLayout.Builder.obtain(content, 0, content.length, strokePaint, maxLayoutW)
+                .setAlignment(layoutAlign)
+                .setIncludePad(false)
+                .build()
+            canvas.save()
+            canvas.translate(left, top)
+            strokeLayout.draw(canvas)
+            canvas.restore()
+        }
 
         canvas.save()
         canvas.translate(left, top)
         layout.draw(canvas)
+        canvas.restore()
         canvas.restore()
     }
 

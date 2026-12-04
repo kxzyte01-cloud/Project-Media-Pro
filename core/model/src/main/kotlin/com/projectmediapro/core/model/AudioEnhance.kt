@@ -327,7 +327,11 @@ class AudioBiquadFilter(private var coeffs: AudioBiquadCoefficients) {
         val out = coeffs.b0 * input + z1
         z1 = coeffs.b1 * input - coeffs.a1 * out + z2
         z2 = coeffs.b2 * input - coeffs.a2 * out
-        return if (out.isFinite()) out else 0.0
+        if (!out.isFinite()) {
+            reset()
+            return 0.0
+        }
+        return out
     }
 
     fun reset() { z1 = 0.0; z2 = 0.0 }

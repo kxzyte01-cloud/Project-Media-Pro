@@ -29,7 +29,15 @@ object SilenceCutEngine {
             val segEnd = trimStart + interval.last
             val segSourceSpan = (segEnd - segStart).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
             val segDurationMs = SpeedRampEvaluator.scaledDurationMs(segSourceSpan, speed, SpeedRampPreset.NONE)
-            clip.copy(id = if (idx == 0) clip.id else idProvider(), trimStartMs = segStart, trimEndMs = segEnd, durationMs = segDurationMs, speedRamp = SpeedRampPreset.NONE)
+            val isFirst = idx == 0
+            val isLast = idx == speechIntervals.lastIndex
+            val segFx = clip.visualEffects?.copy(
+                transitionIn = if (isFirst) clip.visualEffects.transitionIn else ClipTransition.NONE,
+                fadeInMs = if (isFirst) clip.visualEffects.fadeInMs else 0L,
+                transitionOut = if (isLast) clip.visualEffects.transitionOut else ClipTransition.NONE,
+                fadeOutMs = if (isLast) clip.visualEffects.fadeOutMs else 0L,
+            )?.sanitized(segDurationMs)?.takeUnless { it.isIdentity }
+            clip.copy(id = if (isFirst) clip.id else idProvider(), trimStartMs = segStart, trimEndMs = segEnd, durationMs = segDurationMs, speedRamp = SpeedRampPreset.NONE, visualEffects = segFx)
         }
         val updatedClips = buildList(videoClips.size - 1 + replacementClips.size) {
             addAll(videoClips.subList(0, clipIndex))

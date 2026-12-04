@@ -33,8 +33,8 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
         try {
             retriever.setDataSource(videoFile.absolutePath)
             val clampedTimeUs = timeUs.coerceAtLeast(0L)
-            frame = retriever.getFrameAtTime(clampedTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.getFrameAtTime(clampedTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            frame = retriever.getFrameAtTime(clampedTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: retriever.getFrameAtTime(clampedTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.frameAtTime
                 ?: throw IOException("Could not decode video frame")
             FileOutputStream(outputFile).use { stream ->

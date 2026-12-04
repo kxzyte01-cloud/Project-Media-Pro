@@ -40,7 +40,22 @@ object OverlayTrackEngine {
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
             val clip = clips[clipIndex]
             if (clip.startTimeMs == clampedStartMs && clip.durationMs == clampedDurationMs) return@modifyClipTrack null
-            clips.toMutableList().apply { set(clipIndex, clip.copy(startTimeMs = clampedStartMs, durationMs = clampedDurationMs)) }
+            val updated = if (clip.isVideo) {
+                val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
+                val maxSource = TimelineSanitizer.effectiveSourceDurationMs(clip)
+                val speed = TimelineSanitizer.effectiveSpeed(clip)
+                val desiredSpan = (clampedDurationMs.toDouble() * speed.toDouble()).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+                val nextTrimEnd = if (maxSource > trimStart) {
+                    (trimStart + desiredSpan).coerceAtMost(maxSource)
+                } else {
+                    trimStart + desiredSpan
+                }
+                val actualDuration = TimelineSanitizer.scaledDurationMs(nextTrimEnd - trimStart, speed)
+                clip.copy(startTimeMs = clampedStartMs, durationMs = actualDuration, trimEndMs = nextTrimEnd)
+            } else {
+                clip.copy(startTimeMs = clampedStartMs, durationMs = clampedDurationMs)
+            }
+            clips.toMutableList().apply { set(clipIndex, updated) }
         }
     }
 

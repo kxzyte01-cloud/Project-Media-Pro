@@ -229,6 +229,12 @@ class PortableProjectBackupCodec(
             val source = ProjectSerializer.deserialize(rawProject)
 
 
+            val manifestPaths = resolvedManifest.entries.mapTo(mutableSetOf()) { it.path }
+            for (stagedPath in stagedFiles.keys) {
+                if (stagedPath !in manifestPaths) {
+                    throw IOException("Backup contains undeclared entry not listed in manifest: $stagedPath")
+                }
+            }
             for (expected in resolvedManifest.entries) {
                 ensureActive()
                 if (expected.path == ProjectBackupManifest.PROJECT_JSON_ENTRY) {
