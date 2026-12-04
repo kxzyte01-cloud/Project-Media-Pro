@@ -34,9 +34,18 @@ class PlaybackFocusController(context: Context) {
 
     private val listener = AudioManager.OnAudioFocusChangeListener { change ->
         val mapped = when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> FocusChange.GAIN
-            AudioManager.AUDIOFOCUS_LOSS -> FocusChange.LOSS
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> FocusChange.LOSS_TRANSIENT
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                held = true
+                FocusChange.GAIN
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                held = false
+                FocusChange.LOSS
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                held = false
+                FocusChange.LOSS_TRANSIENT
+            }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> FocusChange.DUCK
             else -> FocusChange.UNDUCK
         }
@@ -51,6 +60,7 @@ class PlaybackFocusController(context: Context) {
 
     fun request(): Boolean {
         if (held) return true
+        request?.let { audioManager.abandonAudioFocusRequest(it) }
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(
                 AudioAttributes.Builder()

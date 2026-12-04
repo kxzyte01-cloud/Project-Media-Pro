@@ -483,10 +483,17 @@ private fun ChromaTransparentPipTexture(
     val boundPlayerRef = remember(clipId) { arrayOfNulls<ExoPlayer>(1) }
 
     DisposableEffect(clipId, player) {
+        val captured = player
+        val existingTv = textureRef[0]
+        if (existingTv != null && boundPlayerRef[0] !== captured) {
+            boundPlayerRef[0]?.clearVideoTextureView(existingTv)
+            if (captured != null) captured.setVideoTextureView(existingTv)
+            boundPlayerRef[0] = captured
+        }
         onDispose {
             val tv = textureRef[0]
-            if (tv != null) {
-                boundPlayerRef[0]?.clearVideoTextureView(tv)
+            if (tv != null && boundPlayerRef[0] === captured) {
+                captured?.clearVideoTextureView(tv)
                 boundPlayerRef[0] = null
             }
         }

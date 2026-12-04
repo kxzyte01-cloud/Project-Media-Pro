@@ -26,9 +26,11 @@ import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.TranscriptionEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.io.File
@@ -64,18 +66,32 @@ class EditorViewModel(
     init {
         viewModelScope.launch {
             for (action in serialEvents) {
-                action()
+                try {
+                    action()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (ignored: Exception) {
+                    store.updateLoaded { it.copy(error = EditorError.SAVE_FAILED) }
+                }
             }
         }
         viewModelScope.launch {
             store.load(projectId)
         }
         viewModelScope.launch {
-            store.uiState.collect { state ->
-                if (state is EditorUiState.Loaded) {
-                    playback.syncFromState(state)
+            store.uiState
+                .distinctUntilChangedBy { state ->
+                    if (state is EditorUiState.Loaded) {
+                        listOf(state.project, state.clipFilePaths, state.overlayFilePaths, state.captionDocument)
+                    } else {
+                        state
+                    }
                 }
-            }
+                .collect { state ->
+                    if (state is EditorUiState.Loaded) {
+                        playback.syncFromState(state)
+                    }
+                }
         }
         registerCacheTrimmer?.invoke {
             playback.clearDiagnostic()
@@ -416,9 +432,9 @@ class EditorViewModel(
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
         val loc = loaded.selectedLocation() ?: return
-        if (loc.trackType != TrackType.VIDEO && loc.trackType != TrackType.AUDIO) return
+        if (loc.trackType != TrackType.VIDEO) return
         store.updateLoaded { it.copy(activeDialog = EditorDialog.SilenceCut(loc.clip.id), error = null) }
-        launchSerial { mediaCoordinator.startSilenceScan(loc.clip) }
+        viewModelScope.launch { mediaCoordinator.startSilenceScan(loc.clip) }
     }
 
     companion object {

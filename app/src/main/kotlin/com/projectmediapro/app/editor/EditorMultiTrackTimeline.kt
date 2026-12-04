@@ -116,11 +116,14 @@ fun EditorMultiTrackTimeline(
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(44f) }
 
     val density = LocalDensity.current
-    val pxPerMs = with(density) { (dpPerSecond.dp.toPx()) / 1_000f }
+    val totalSec = (totalDurationMs.toFloat() / 1_000f).coerceAtLeast(1f)
+    val maxSafeDpPerSecond = (240_000f / (density.density.coerceAtLeast(1f) * totalSec)).coerceAtLeast(2f)
+    val effectiveDpPerSecond = dpPerSecond.coerceAtMost(maxSafeDpPerSecond)
+    val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
     val headerWidth = 48.dp
-    val contentWidthDp = ((totalDurationMs.toFloat() / 1_000f) * dpPerSecond).dp + 120.dp
+    val contentWidthDp = (totalSec * effectiveDpPerSecond).dp + 120.dp
 
     val handleClipTap: (String) -> Unit = remember(loaded.selectedClipId, onEvent) {
         { clipId ->
@@ -242,7 +245,7 @@ fun EditorMultiTrackTimeline(
                     ) {
                         TimeRulerBar(
                             totalDurationMs = totalDurationMs,
-                            dpPerSecond = dpPerSecond,
+                            dpPerSecond = effectiveDpPerSecond,
                             widthDp = contentWidthDp,
                             beatMarkers = project.beatMarkers,
                             onBeatTap = { marker ->
@@ -263,7 +266,7 @@ fun EditorMultiTrackTimeline(
                         scrollState = horizontalScroll,
                         clips = videoClips,
                         selectedClipId = loaded.selectedClipId,
-                        dpPerSecond = dpPerSecond,
+                        dpPerSecond = effectiveDpPerSecond,
                         emptyHint = "Tap + Video below",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
@@ -281,7 +284,7 @@ fun EditorMultiTrackTimeline(
                         scrollState = horizontalScroll,
                         clips = audioClips,
                         selectedClipId = loaded.selectedClipId,
-                        dpPerSecond = dpPerSecond,
+                        dpPerSecond = effectiveDpPerSecond,
                         emptyHint = "Audio / Voiceover",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
@@ -299,7 +302,7 @@ fun EditorMultiTrackTimeline(
                         scrollState = horizontalScroll,
                         clips = overlayClips,
                         selectedClipId = loaded.selectedClipId,
-                        dpPerSecond = dpPerSecond,
+                        dpPerSecond = effectiveDpPerSecond,
                         emptyHint = "PiP / Overlays",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
@@ -317,7 +320,7 @@ fun EditorMultiTrackTimeline(
                         scrollState = horizontalScroll,
                         clips = textClips,
                         selectedClipId = loaded.selectedClipId,
-                        dpPerSecond = dpPerSecond,
+                        dpPerSecond = effectiveDpPerSecond,
                         emptyHint = "Text",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
@@ -356,8 +359,8 @@ fun EditorMultiTrackTimeline(
                         ) {
                             Box(modifier = Modifier.width(contentWidthDp).fillMaxHeight()) {
                                 for (line in captionLines) {
-                                    val startDp = ((line.startTimeUs / 1_000_000f) * dpPerSecond).dp
-                                    val durDp = (((line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L) / 1_000_000f) * dpPerSecond).dp
+                                    val startDp = ((line.startTimeUs / 1_000_000f) * effectiveDpPerSecond).dp
+                                    val durDp = (((line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L) / 1_000_000f) * effectiveDpPerSecond).dp
                                     Box(
                                         modifier = Modifier
                                             .offset(x = startDp)

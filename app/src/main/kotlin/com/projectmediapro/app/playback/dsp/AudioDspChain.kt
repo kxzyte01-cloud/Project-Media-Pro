@@ -133,6 +133,7 @@ class AudioDspChain(
     }
     private var tunedSweepCutoff: Float = DspMuffledSweep.OPEN_CUTOFF_HZ
     private var framesSinceTune: Int = 0
+    private val frameScratch: FloatArray = FloatArray(channelCount.coerceAtLeast(0))
 
 
     private var gateEnv: Float = 0f
@@ -186,7 +187,7 @@ class AudioDspChain(
         val duckTarget = config.duckTargetGain.coerceIn(0f, 1f)
         val duckCoeff = if (duckTarget < duckGain) duckAttackCoeff else duckReleaseCoeff
         var framePeak = 0f
-        val dry = FloatArray(channelCount)
+        val dry = frameScratch
         for (ch in 0 until channelCount) {
             var x = input.short.toFloat() / 32768f
             for (stage in eqStages) x = stage.process(x, ch)

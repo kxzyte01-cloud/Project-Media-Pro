@@ -229,15 +229,17 @@ class EditorTimelineCoordinatorTest {
 
         store.load("proj-1")
 
-        // 1.0x Audio: "From Here" at 4s then "Till Here" at 5s
+        // 1.0x Audio: "From Here" at 4s (keeps clip anchored at 4s) then "Till Here" at 9s
         store.updateLoaded { it.copy(selectedClipId = "aud-1") }
         assertEquals(EditorEditOutcome.APPLIED, coordinator.trimLeftToPlayhead(4_000L))
         val afterAudioFrom = requireNotNull(store.loadedOrNull).project.audioClips().first { it.id == "aud-1" }
+        assertEquals(4_000L, afterAudioFrom.startTimeMs)
         assertEquals(4_000L, afterAudioFrom.trimStartMs)
         assertEquals(8_000L, afterAudioFrom.durationMs)
 
-        assertEquals(EditorEditOutcome.APPLIED, coordinator.trimRightToPlayhead(5_000L))
+        assertEquals(EditorEditOutcome.APPLIED, coordinator.trimRightToPlayhead(9_000L))
         val afterAudioTill = requireNotNull(store.loadedOrNull).project.audioClips().first { it.id == "aud-1" }
+        assertEquals(4_000L, afterAudioTill.startTimeMs)
         assertEquals(9_000L, afterAudioTill.trimEndMs)
         assertEquals(5_000L, afterAudioTill.durationMs)
 

@@ -593,6 +593,7 @@ class EditorTimelineCoordinator(
         }.coerceAtLeast(MIN_TRIM_SLICE_MS)
 
         val updatedClip = clip.copy(
+            startTimeMs = if (trimLeft) timelinePositionMs else clipStart,
             trimStartMs = nextTrimStart,
             trimEndMs = nextTrimEnd,
             durationMs = nextDuration,

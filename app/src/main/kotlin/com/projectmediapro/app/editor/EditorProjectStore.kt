@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,8 +57,9 @@ class EditorProjectStore(
 
     /** Non-persisted structural update (selection, dialog open, scan state, banners). */
     fun updateLoaded(transform: (EditorUiState.Loaded) -> EditorUiState.Loaded) {
-        val current = loadedOrNull ?: return
-        _uiState.value = transform(current)
+        _uiState.update { state ->
+            if (state is EditorUiState.Loaded) transform(state) else state
+        }
     }
 
 
@@ -129,7 +131,7 @@ class EditorProjectStore(
         val targetProject = prepareTarget(previousProject)
         if (targetProject == null) {
             if (!keepActiveDialog && latest.activeDialog != null) {
-                _uiState.value = latest.copy(activeDialog = null)
+                _uiState.update { state -> (state as? EditorUiState.Loaded)?.copy(activeDialog = null) ?: state }
             }
             return@withLock EditorEditOutcome.NO_CHANGE
         }
@@ -152,21 +154,24 @@ class EditorProjectStore(
                 }
             }
             val index = withContext(ioDispatcher) { media.index(targetProject) }
-            _uiState.value = latest.synced(
-                previousProject = previousProject,
-                targetProject = targetProject,
-                preferredSelectedId = preferredSelectedClipId ?: latest.selectedClipId,
-                keepActiveDialog = keepActiveDialog,
-                index = index,
-                remappedCaptions = remappedCaptions,
-            )
+            _uiState.update { state ->
+                val base = state as? EditorUiState.Loaded ?: latest
+                base.synced(
+                    previousProject = previousProject,
+                    targetProject = targetProject,
+                    preferredSelectedId = preferredSelectedClipId ?: base.selectedClipId,
+                    keepActiveDialog = keepActiveDialog,
+                    index = index,
+                    remappedCaptions = remappedCaptions,
+                )
+            }
             EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (ignored: IOException) {
             onSaveFailure()
             val rollbackIndex = withContext(ioDispatcher) { media.index(previousProject) }
-            _uiState.value = latest.rolledBack(previousProject, rollbackIndex)
+            _uiState.update { state -> (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex) }
             EditorEditOutcome.FAILED
         }
     }

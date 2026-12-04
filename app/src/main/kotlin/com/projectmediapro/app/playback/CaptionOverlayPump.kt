@@ -88,7 +88,7 @@ class MutableBitmapOverlay : BitmapOverlay() {
 @androidx.annotation.OptIn(UnstableApi::class)
 class CaptionOverlayPump(
     private val overlay: MutableBitmapOverlay,
-    private val maxSidePx: Int = 1080,
+    private val maxSidePx: Int = 720,
 ) {
     private var source: CaptionFrameSource? = null
     private var bitmaps: Array<Bitmap>? = null
@@ -96,6 +96,7 @@ class CaptionOverlayPump(
     private val selector = PingPongSelector()
     private var widthPx = 0
     private var heightPx = 0
+    private var hasContent = false
 
 
     val isAttached: Boolean get() = source != null && bitmaps != null
@@ -111,6 +112,7 @@ class CaptionOverlayPump(
         overlay.clear()
         bitmaps = null
         canvases = null
+        hasContent = false
         this.source = source
         this.widthPx = w
         this.heightPx = h
@@ -127,10 +129,18 @@ class CaptionOverlayPump(
         val canvas = buffers[index]
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         val changed = src.drawFrame(canvas, widthPx, heightPx, positionMs)
-        if (!changed) return false
+        if (!changed) {
+            if (!hasContent) return false
+            val bitmap = requireNotNull(bitmaps)[index]
+            overlay.setBitmap(bitmap)
+            selector.commitSubmitted()
+            hasContent = false
+            return true
+        }
         val bitmap = requireNotNull(bitmaps)[index]
         overlay.setBitmap(bitmap)
         selector.commitSubmitted()
+        hasContent = true
         return true
     }
 
@@ -140,6 +150,7 @@ class CaptionOverlayPump(
         overlay.clear()
         bitmaps = null
         canvases = null
+        hasContent = false
     }
 
 

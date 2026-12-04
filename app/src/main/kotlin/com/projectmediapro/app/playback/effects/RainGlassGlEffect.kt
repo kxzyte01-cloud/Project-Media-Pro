@@ -88,7 +88,11 @@ class RainGlassGlEffect : GlEffect {
 
     companion object {
         const val FRAGMENT_SHADER: String =
-            "precision mediump float;\n" +
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+                "precision highp float;\n" +
+                "#else\n" +
+                "precision mediump float;\n" +
+                "#endif\n" +
                 "varying vec2 vTexCoord;\n" +
                 "uniform sampler2D uTexSampler;\n" +
                 "uniform float uEnabled;\n" +
@@ -151,7 +155,7 @@ class RainGlassGlEffect : GlEffect {
                 "  vec2 cell = vec2(colId, floor(st.y + scroll));\n" +
                 "  float h = hash21(cell + seed * 3.1);\n" +
                 "  float h2 = hash21(cell + seed * 11.7 + 5.3);\n" +
-                "  float active = step(h, uDensity);\n" +
+                "  float isActive = step(h, uDensity);\n" +
                 "  vec2 gv = vec2(fract(st.x) - 0.5, fract(st.y + scroll) - 0.5);\n" +
                 "  // Organic horizontal S-wiggle driven by vertical position\n" +
                 "  float yWorld = st.y;\n" +
@@ -166,7 +170,7 @@ class RainGlassGlEffect : GlEffect {
                 "  float yStretch = dp.y > 0.0 ? 0.58 : 0.92;\n" +
                 "  vec2 shaped = vec2(dp.x / max(size, 0.02), (dp.y * yStretch) / max(size, 0.02));\n" +
                 "  float r = length(shaped);\n" +
-                "  float dropMask = smoothstep(1.0, 0.62, r) * active;\n" +
+                "  float dropMask = smoothstep(1.0, 0.62, r) * isActive;\n" +
                 "  float dropNz = sqrt(max(0.0, 1.0 - min(r * r, 1.0)));\n" +
                 "  vec2 dropGrad = shaped * dropMask;\n" +
                 "  // Physical refracting micro-beads left along the S-curve trail above the drop\n" +
@@ -175,12 +179,12 @@ class RainGlassGlEffect : GlEffect {
                 "  float beadR = length(beadPos);\n" +
                 "  float aboveDrop = smoothstep(dropY, dropY + 0.06, gv.y);\n" +
                 "  float fadeTrail = clamp(1.0 - (gv.y - dropY) * 1.15, 0.0, 1.0) * aboveDrop;\n" +
-                "  float beadMask = smoothstep(1.0, 0.55, beadR) * fadeTrail * active * 0.75;\n" +
+                "  float beadMask = smoothstep(1.0, 0.55, beadR) * fadeTrail * isActive * 0.75;\n" +
                 "  float beadNz = sqrt(max(0.0, 1.0 - min(beadR * beadR, 1.0)));\n" +
                 "  vec2 beadGrad = beadPos * beadMask * 0.65;\n" +
                 "  // Wiped clear fog wake behind the sliding drop\n" +
                 "  float wakeWidth = smoothstep(size * 1.05, size * 0.25, abs(gv.x - dropX));\n" +
-                "  float wake = wakeWidth * fadeTrail * active;\n" +
+                "  float wake = wakeWidth * fadeTrail * isActive;\n" +
                 "  float height = dropMask * dropNz + beadMask * beadNz * 0.55;\n" +
                 "  vec2 grad = dropGrad + beadGrad;\n" +
                 "  return vec4(height, grad.x, grad.y, clamp(wake + beadMask, 0.0, 1.0));\n" +

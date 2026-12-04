@@ -30,6 +30,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
 /**
@@ -358,6 +359,8 @@ class EditorMediaCoordinator(
 
     suspend fun startSilenceScan(clip: Clip) {
         silenceScanJob?.cancel()
+        val currentJob = currentCoroutineContext()[Job]
+        silenceScanJob = currentJob
         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
         store.updateLoaded {
             it.copy(
@@ -377,14 +380,23 @@ class EditorMediaCoordinator(
                     trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip),
                 )
             }
-            cachedSilenceSamples = samples
-            cachedSilenceClipId = clip.id
-            recomputeSilenceSegments()
+            if (silenceScanJob === currentJob && store.loadedOrNull?.silenceScan?.clipId == clip.id) {
+                cachedSilenceSamples = samples
+                cachedSilenceClipId = clip.id
+                recomputeSilenceSegments()
+            }
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(silenceScan = null, activeDialog = null) }
+            if (silenceScanJob === currentJob) {
+                silenceScanJob = null
+                store.updateLoaded { it.copy(silenceScan = null, activeDialog = null) }
+            }
             throw cancelled
         } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(silenceScan = it.silenceScan?.copy(isScanning = false)) }
+            if (silenceScanJob === currentJob) {
+                store.updateLoaded { it.copy(silenceScan = it.silenceScan?.copy(isScanning = false)) }
+            }
+        } finally {
+            if (silenceScanJob === currentJob) silenceScanJob = null
         }
     }
 

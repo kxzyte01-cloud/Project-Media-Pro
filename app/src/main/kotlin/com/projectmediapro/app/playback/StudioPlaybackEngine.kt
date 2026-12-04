@@ -218,7 +218,8 @@ class StudioPlaybackEngine(
         timeline = next
         clock = PlaybackClock(next.videoSegments)
         val videoKey = next.videoStructuralKey()
-        if (videoKey != lastVideoKey) {
+        val videoChanged = videoKey != lastVideoKey
+        if (videoChanged) {
             lastVideoKey = videoKey
             retryCounts.remove("Video")
             rebuildVideoItems()
@@ -229,13 +230,14 @@ class StudioPlaybackEngine(
             lanes.remove(kind)?.release()
             lastLaneKeys.remove(kind)
         }
+        var lanesChanged = false
         for (lane in next.audioLanes) {
             val key = lane.structuralKey(next.totalDurationMs)
             var player = lanes[lane.kind]
             if (player == null) {
                 player = AudioLanePlayer(appContext, lane.kind, nowMs) { kind, error ->
-                    reportError("Lane $kind", error, fatal = false)
-                    lanes[kind]?.setEnabled(false)
+                    val wasFatal = reportError("Lane $kind", error, fatal = false)
+                    if (wasFatal) lanes[kind]?.setEnabled(false)
                 }
                 lanes[lane.kind] = player
             }
@@ -244,10 +246,13 @@ class StudioPlaybackEngine(
                 retryCounts.remove("Lane ${lane.kind}")
                 player.setEnabled(true)
                 player.submit(AudioLaneScheduler.build(lane.clips, next.totalDurationMs))
+                lanesChanged = true
             }
         }
         lastSegmentIndex = -1
-        seekInternal(preserveMs, isScrubbing = false)
+        if (videoChanged || lanesChanged) {
+            seekInternal(preserveMs, isScrubbing = false)
+        }
         scheduleTick()
     }
 
@@ -482,6 +487,12 @@ class StudioPlaybackEngine(
         if (released) return
         val playing = _isPlaying.value
         val t = if (playing) masterTimelineMs() else _playheadMs.value
+        val master = masterPlayer()
+        if (master != null && master.playbackState == Player.STATE_ENDED && master.playWhenReady) {
+            setTransport(false)
+            _playheadMs.value = timeline.totalDurationMs
+            return
+        }
         _playheadMs.value = t
         val monitor = if (_masterMuted.value) 0f else focusDuckGain
         if (videoPlayer.volume != monitor) videoPlayer.volume = monitor
@@ -491,11 +502,6 @@ class StudioPlaybackEngine(
         }
         syncPips(t, playing, monitor)
         pumpCaptions(t)
-        val master = masterPlayer()
-        if (master != null && master.playbackState == Player.STATE_ENDED && playing) {
-            setTransport(false)
-            _playheadMs.value = timeline.totalDurationMs
-        }
         if (_isPlaying.value) scheduleTick()
     }
 
@@ -570,7 +576,7 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun reportError(label: String, error: PlaybackException, fatal: Boolean) {
+    private fun reportError(label: String, error: PlaybackException, fatal: Boolean): Boolean {
         val retries = retryCounts[label] ?: 0
         val detail = "${error.errorCodeName}: ${error.cause?.javaClass?.simpleName ?: error.message ?: "unknown"}"
         if (!fatal && retries < 1) {
@@ -580,22 +586,32 @@ class StudioPlaybackEngine(
                 message = "$label playback error ($detail) — recovering",
                 fatal = false,
             )
-            when (label) {
-                "Video" -> videoPlayer.prepare()
-                else -> {
+            when {
+                label == "Video" -> videoPlayer.prepare()
+                label.startsWith("Lane ") -> {
                     val kind = AudioLaneKind.entries.firstOrNull { label == "Lane $it" }
-                    if (kind != null) lanes[kind]?.player?.prepare() else masterPlayer()?.prepare()
+                    if (kind != null) lanes[kind]?.player?.prepare()
                 }
+                label.startsWith("PiP ") -> {
+                    pipPool.playerFor(label.removePrefix("PiP "))?.prepare()
+                }
+                label == "Audition" -> Unit
+                else -> masterPlayer()?.prepare()
             }
             scheduleTick()
-            return
+            return false
         }
         _diagnostic.value = PlaybackDiagnostic(
             id = ++diagnosticCounter,
             message = "$label playback failed ($detail)",
             fatal = true,
         )
-        setTransport(false)
+        val isMasterLane = label.startsWith("Lane ") &&
+            AudioLaneKind.entries.firstOrNull { label == "Lane $it" }?.let { lanes[it]?.player === masterPlayer() } == true
+        if (label == "Video" || isMasterLane) {
+            setTransport(false)
+        }
+        return true
     }
 
 
