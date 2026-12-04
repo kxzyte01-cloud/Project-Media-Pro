@@ -27,9 +27,9 @@ class AudioDspChainTest {
     private fun runChain(
         config: AudioDspConfig,
         frames: Int,
-        input: (Int) -> Float,
         startTimeMs: Long = 0L,
         sampleRate: Int = 48_000,
+        input: (Int) -> Float,
     ): FloatArray {
         val chain = AudioDspChain(sampleRate, 1, config)
         val inB = buf(frames, 1, input)
@@ -47,8 +47,8 @@ class AudioDspChainTest {
 
     @Test
     fun `passthrough config is bit-exact`() {
-        val input = { i: Int -> sin(i * 0.05) * 0.4 }
-        val out = runChain(AudioDspConfig(), 2_000, input)
+        val input = { i: Int -> (sin(i * 0.05) * 0.4).toFloat() }
+        val out = runChain(AudioDspConfig(), 2_000, input = input)
         for (i in out.indices) {
             assertEquals(input(i).toFloat(), out[i], 1f / 32768f + 1e-4f)
         }
@@ -61,7 +61,7 @@ class AudioDspChainTest {
         assertTrue(abs(SoftKneeLimiter.process(-0.95f * 4f)) <= 1f)
         assertEquals(0.04f, SoftKneeLimiter.process(0.01f * 4f), 1e-5f)
         assertEquals(0.5f, SoftKneeLimiter.process(0.5f), 1e-6f)
-        val loud = runChain(AudioDspConfig(boost = 4f), 4_000) { i -> sin(i * 0.02) * 0.9 }
+        val loud = runChain(AudioDspConfig(boost = 4f), 4_000) { i -> (sin(i * 0.02) * 0.9).toFloat() }
         assertTrue(loud.all { abs(it) <= 1f })
         assertTrue(loud.maxOf { abs(it) } > 0.7f)
     }
@@ -79,7 +79,7 @@ class AudioDspChainTest {
         val quiet = runChain(AudioDspConfig(noiseGateEnabled = true), 24_000) { 0.0005f }
         val tailQuiet = quiet.copyOfRange(12_000, 24_000)
         assertTrue(tailQuiet.maxOf { abs(it) } < 0.001f)
-        val loud = runChain(AudioDspConfig(noiseGateEnabled = true), 24_000) { sin(it * 0.05) * 0.5 }
+        val loud = runChain(AudioDspConfig(noiseGateEnabled = true), 24_000) { (sin(it * 0.05) * 0.5).toFloat() }
         val tailLoud = loud.copyOfRange(12_000, 24_000)
         assertTrue(tailLoud.maxOf { abs(it) } > 0.3f)
     }
@@ -89,9 +89,9 @@ class AudioDspChainTest {
     fun `muffled sweep attenuates highs inside window and stays dry outside`() {
         val sweep = DspMuffledSweep(DspSweepMode.CUSTOM, 1_000L, 3_000L, cutoffHz = 400f)
         val config = AudioDspConfig(clipDurationMs = 5_000L, sweep = sweep)
-        val highTone = { i: Int -> sin(2.0 * PI * 5_000.0 * i / 48_000.0).toFloat() * 0.5 }
-        val inside = runChain(config, 4_800, highTone, startTimeMs = 1_800L)
-        val outside = runChain(config, 4_800, highTone, startTimeMs = 4_200L)
+        val highTone = { i: Int -> (sin(2.0 * PI * 5_000.0 * i / 48_000.0) * 0.5).toFloat() }
+        val inside = runChain(config, 4_800, startTimeMs = 1_800L, input = highTone)
+        val outside = runChain(config, 4_800, startTimeMs = 4_200L, input = highTone)
         val insidePeak = inside.copyOfRange(2_400, 4_800).maxOf { abs(it) }
         val outsidePeak = outside.copyOfRange(2_400, 4_800).maxOf { abs(it) }
         assertTrue("inside=$insidePeak outside=$outsidePeak", insidePeak < outsidePeak * 0.25f)
@@ -103,7 +103,7 @@ class AudioDspChainTest {
     fun `sweep crossfade is click-free (bounded sample deltas)`() {
         val sweep = DspMuffledSweep(DspSweepMode.CUSTOM, 500L, 2_000L, cutoffHz = 500f)
         val config = AudioDspConfig(clipDurationMs = 3_000L, sweep = sweep)
-        val out = runChain(config, 48_000) { i -> sin(i * 0.02) * 0.5 }
+        val out = runChain(config, 48_000) { i -> (sin(i * 0.02) * 0.5).toFloat() }
         var maxDelta = 0f
         for (i in 1 until out.size) maxDelta = maxOf(maxDelta, abs(out[i] - out[i - 1]))
         assertTrue("max delta $maxDelta", maxDelta < 0.1f)

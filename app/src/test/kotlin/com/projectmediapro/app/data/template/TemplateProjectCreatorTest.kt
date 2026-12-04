@@ -19,6 +19,7 @@ import com.projectmediapro.core.model.Template
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.overlayClips
+import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.CaptionRepository
 import kotlinx.coroutines.test.runTest
