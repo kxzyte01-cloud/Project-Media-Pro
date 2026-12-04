@@ -603,8 +603,9 @@ private fun TimeRulerBar(
         for (marker in beatMarkers) {
             val pinColor = when (marker.effect) {
                 BeatEffectKind.FLASH -> Color(0xFFFACC15)
-                BeatEffectKind.ZOOM_PUNCH -> Color(0xFF38BDF8)
+                BeatEffectKind.ZOOM_PUNCH, BeatEffectKind.ZOOM_PULSE -> Color(0xFF38BDF8)
                 BeatEffectKind.GLITCH -> Color(0xFFF472B6)
+                BeatEffectKind.SHAKE -> Color(0xFFFB923C)
                 BeatEffectKind.NONE -> Color(0xFF94A3B8)
             }
             Box(
