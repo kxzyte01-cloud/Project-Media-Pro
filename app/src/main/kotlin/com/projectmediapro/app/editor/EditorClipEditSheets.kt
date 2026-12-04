@@ -1,27 +1,42 @@
 package com.projectmediapro.app.editor
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,8 +46,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.OverlayKeyframe
@@ -40,7 +62,13 @@ import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.feature.captions.CaptionCanvasRenderer
+import com.projectmediapro.feature.captions.CaptionDocument
+import com.projectmediapro.feature.captions.CaptionLine
+import com.projectmediapro.feature.captions.CaptionPresets
+import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
+import com.projectmediapro.feature.captions.CaptionWord
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -518,9 +546,10 @@ internal fun KeyframesSheet(
 
 /**
  * Offline Captions & Kinetic Lyric Templates sheet:
- * - Wires Generate Captions, Import SRT, Clear Captions, all [CaptionTemplateId] templates,
- *   and debounced Sync Offset (`globalOffsetUs` committed on `onValueChangeFinished`).
- * - Renders synced lines inside the single sheet scroll container (zero nested LazyColumn conflict).
+ * - Live visual style preview canvas rendered with [CaptionCanvasRenderer] (always visible).
+ * - Rich visual template cards showing each template's colors and look.
+ * - Style customization (size, vertical position, uppercase, debounced sync offset).
+ * - Full scrollable timestamped transcript (`0.0s`, etc.) with tap-to-seek and inline word editing.
  */
 @Composable
 internal fun CaptionsSheet(
@@ -530,9 +559,20 @@ internal fun CaptionsSheet(
     onDismiss: () -> Unit,
 ) {
     val doc = loaded.captionDocument
+    val activeStyle = doc?.style ?: CaptionStyle()
     var scriptInput by remember { mutableStateOf("") }
     val committedOffsetMs = ((doc?.globalOffsetUs ?: 0L) / 1_000L).toFloat()
     var localOffsetMs by remember(doc?.globalOffsetUs) { mutableFloatStateOf(committedOffsetMs) }
+    var localFontScale by remember(activeStyle.fontSizeScale) { mutableFloatStateOf(activeStyle.fontSizeScale) }
+    var localYFraction by remember(activeStyle.yFraction) { mutableFloatStateOf(activeStyle.yFraction) }
+    var editingLine by remember { mutableStateOf<CaptionLine?>(null) }
+
+    val previewRenderer = remember { CaptionCanvasRenderer() }
+    LaunchedEffect(activeStyle, loaded.project.lyricDanceSettings) {
+        previewRenderer.updateDanceSettings(loaded.project.lyricDanceSettings)
+        previewRenderer.updateDocument(buildSampleCaptionPreviewDoc(activeStyle))
+    }
+    val previewRevision by previewRenderer.revision.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -575,18 +615,103 @@ internal fun CaptionsSheet(
             }
         }
 
-        if (doc != null) {
-            Text("Lyric Template", style = MaterialTheme.typography.labelMedium)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(items = CaptionTemplateId.entries, key = { it.name }) { templateId ->
-                    FilterChip(
-                        selected = doc.style.templateId == templateId,
-                        onClick = { onEvent(EditorEvent.SelectCaptionTemplate(templateId)) },
-                        label = { Text(templateId.name.replace('_', ' ')) },
-                    )
-                }
+        if (doc == null || doc.lines.isEmpty()) {
+            Surface(
+                color = Color(0xFF151C2C),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "For automatic speech-to-text, download an offline Whisper model in Settings. Or paste lyrics/script above for instant offline timing, or tap Import SRT.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFCBD5E1),
+                    modifier = Modifier.padding(12.dp),
+                )
             }
+        }
 
+        // Live Visual Caption Style Preview Stage
+        Text("Caption Style Preview", style = MaterialTheme.typography.labelMedium)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(112.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF090D16)),
+                    ),
+                )
+                .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp)),
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                @Suppress("UNUSED_VARIABLE")
+                val observedRev = previewRevision
+                previewRenderer.drawFrame(
+                    canvas = drawContext.canvas.nativeCanvas,
+                    widthPx = size.width.toInt(),
+                    heightPx = size.height.toInt(),
+                    positionMs = 1_150L,
+                    beatGlow = 0.45f,
+                )
+            }
+            Text(
+                text = formatCaptionTemplateTitle(activeStyle.templateId),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF94A3B8),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+
+        // Visual Template Cards
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(items = CaptionTemplateId.entries, key = { it.name }) { templateId ->
+                CaptionStylePreviewCard(
+                    templateId = templateId,
+                    selected = activeStyle.templateId == templateId,
+                    onClick = { onEvent(EditorEvent.SelectCaptionTemplate(templateId)) },
+                )
+            }
+        }
+
+        // Style Customization Controls
+        LabeledSlider(
+            label = "Caption Size",
+            valueText = "${(localFontScale * 100f).roundToInt()}%",
+            value = localFontScale,
+            range = 0.6f..1.8f,
+            onValueChange = { localFontScale = it },
+            onValueChangeFinished = {
+                onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(fontSizeScale = localFontScale)))
+            },
+        )
+        LabeledSlider(
+            label = "Vertical Position",
+            valueText = "${(localYFraction * 100f).roundToInt()}%",
+            value = localYFraction,
+            range = 0.15f..0.92f,
+            onValueChange = { localYFraction = it },
+            onValueChangeFinished = {
+                onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(yFraction = localYFraction)))
+            },
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Uppercase", style = MaterialTheme.typography.bodyMedium)
+            Switch(
+                checked = activeStyle.uppercase,
+                onCheckedChange = { checked ->
+                    onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(uppercase = checked)))
+                },
+            )
+        }
+
+        if (doc != null && doc.lines.isNotEmpty()) {
             LabeledSlider(
                 label = "Sync Offset",
                 valueText = "${localOffsetMs.roundToInt()} ms",
@@ -604,7 +729,7 @@ internal fun CaptionsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "${doc.lines.size} caption line(s) synced offline",
+                    text = "${doc.lines.size} caption line(s) • tap a line to seek",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -613,23 +738,205 @@ internal fun CaptionsSheet(
                 }
             }
 
-            // Bounded non-lazy preview avoids nested scroll conflicts inside ModalBottomSheet.
-            val previewLines = remember(doc.lines) { doc.lines.take(12) }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (line in previewLines) {
-                    Text(
-                        text = "${TimeFormat.standard(line.startTimeUs / 1_000L)}  ${line.text}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                if (doc.lines.size > previewLines.size) {
-                    Text(
-                        text = "+ ${doc.lines.size - previewLines.size} more lines",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            // Full scrollable timestamped transcript (0.0s, etc.)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (line in doc.lines) {
+                    val startMs = ((line.startTimeUs + doc.globalOffsetUs) / 1_000L).coerceAtLeast(0L)
+                    Surface(
+                        color = Color(0xFF111827),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onEvent(EditorEvent.SeekTimeline(startMs, isScrubbing = false))
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                color = Color(0xFF1E293B),
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = formatCaptionSeconds(startMs),
+                                    style = MediaProTimecodeStyle,
+                                    color = Color(0xFF38BDF8),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                )
+                            }
+                            Text(
+                                text = line.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFF8FAFC),
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (line.words.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { editingLine = line },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit caption words",
+                                        tint = Color(0xFF94A3B8),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+
+    val lineToEdit = editingLine
+    if (lineToEdit != null) {
+        EditCaptionLineWordsDialog(
+            line = lineToEdit,
+            onSaveWord = { wordId, newText ->
+                onEvent(EditorEvent.UpdateCaptionWordText(wordId, newText))
+                editingLine = null
+            },
+            onDismiss = { editingLine = null },
+        )
+    }
 }
+
+@Composable
+private fun CaptionStylePreviewCard(
+    templateId: CaptionTemplateId,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val preset = remember(templateId) {
+        CaptionPresets.styleForId(templateId.name) ?: CaptionStyle(templateId = templateId)
+    }
+    val primary = Color(preset.primaryColorArgb.toInt())
+    val accent = Color(preset.accentColorArgb.toInt())
+    Column(
+        modifier = Modifier
+            .width(102.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color(0xFF1E293B) else Color(0xFF111827))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) accent else Color(0xFF334155),
+                shape = RoundedCornerShape(10.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = if (preset.uppercase) "AA" else "Aa",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = primary,
+            )
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(accent),
+            )
+        }
+        Text(
+            text = formatCaptionTemplateTitle(templateId),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) Color.White else Color(0xFFCBD5E1),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun EditCaptionLineWordsDialog(
+    line: CaptionLine,
+    onSaveWord: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedWord by remember(line) { mutableStateOf(line.words.firstOrNull()) }
+    var draftText by remember(selectedWord?.id) { mutableStateOf(selectedWord?.text.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Caption Word") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = line.words, key = { it.id }) { word ->
+                        FilterChip(
+                            selected = selectedWord?.id == word.id,
+                            onClick = { selectedWord = word },
+                            label = { Text(word.text) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it },
+                    label = { Text("Word text") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val word = selectedWord ?: return@Button
+                    val cleaned = draftText.trim()
+                    if (cleaned.isNotEmpty()) onSaveWord(word.id, cleaned)
+                },
+                enabled = selectedWord != null && draftText.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+private fun buildSampleCaptionPreviewDoc(style: CaptionStyle): CaptionDocument {
+    val words = listOf(
+        CaptionWord("p1", "Feel", 0L, 600_000L),
+        CaptionWord("p2", "the", 600_000L, 950_000L),
+        CaptionWord("p3", "rhythm", 950_000L, 1_800_000L),
+        CaptionWord("p4", "tonight", 1_800_000L, 2_800_000L),
+    )
+    val line = CaptionLine(
+        text = "Feel the rhythm tonight",
+        startTimeUs = 0L,
+        endTimeUs = 2_800_000L,
+        words = words,
+    )
+    return CaptionDocument(
+        projectId = "preview",
+        rawWords = words,
+        lines = listOf(line),
+        style = style.copy(yFraction = 0.56f),
+    )
+}
+
+private fun formatCaptionSeconds(ms: Long): String =
+    String.format(Locale.US, "%.1fs", ms.coerceAtLeast(0L) / 1_000.0)
+
+private fun formatCaptionTemplateTitle(id: CaptionTemplateId): String =
+    id.name.split('_').joinToString(" ") { part ->
+        part.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() }
+    }

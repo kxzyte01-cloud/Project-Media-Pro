@@ -297,7 +297,7 @@ class EditorPlaybackCoordinator {
         engine?.release()
         engine = playbackEngine
         lifecycle?.let { playbackEngine.attachLifecycle(it) }
-        playbackEngine.setCaptionFrameSource(captionSource)
+        captionSource?.let { playbackEngine.setCaptionFrameSource(it) }
         lastLoaded?.let { syncFromState(it) }
     }
 
@@ -316,6 +316,7 @@ class EditorPlaybackCoordinator {
             captionDocument = loaded.captionDocument,
         )
         val projectSnapshot = loaded.project
+        activeEngine.setHasActiveBeatFx(projectSnapshot.beatMarkers.isNotEmpty())
         activeEngine.setBeatFxProvider { timeMs ->
             EditorPlaybackMapper.evaluateBeatFx(projectSnapshot, timeMs)
         }

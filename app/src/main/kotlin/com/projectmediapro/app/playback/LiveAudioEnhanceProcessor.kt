@@ -36,6 +36,10 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
     private var anchorClipPositionMs: Long = 0L
 
 
+    @Volatile
+    private var playbackSpeed: Float = 1f
+
+
     private var chain: AudioDspChain? = null
     private var framesProcessed: Long = 0L
     private var lastSyncedAnchorMs: Long = Long.MIN_VALUE
@@ -48,6 +52,11 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
 
     fun updatePositionMs(clipPositionMs: Long) {
         anchorClipPositionMs = clipPositionMs.coerceAtLeast(0L)
+    }
+
+
+    fun updateSpeed(speed: Float) {
+        playbackSpeed = if (speed.isFinite() && speed > 0.05f) speed.coerceIn(0.1f, 8f) else 1f
     }
 
 
@@ -91,15 +100,22 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
         } else {
             AudioDspChain(rate, channels, config).also { chain = it }
         }
+        val speed = playbackSpeed.toDouble().coerceIn(0.1, 8.0)
         val anchorMs = anchorClipPositionMs
-        val estimatedMs = (framesProcessed * 1_000L) / rate.toLong()
-        if (lastSyncedAnchorMs == Long.MIN_VALUE || abs(anchorMs - estimatedMs) > SEEK_RESYNC_THRESHOLD_MS) {
-            framesProcessed = (anchorMs * rate.toLong()) / 1_000L
+        val estimatedMs = ((framesProcessed * 1_000.0) / (rate.toDouble() * speed)).toLong()
+        val anchorJumped = lastSyncedAnchorMs == Long.MIN_VALUE ||
+            anchorMs < lastSyncedAnchorMs - SEEK_BACKWARD_TOLERANCE_MS ||
+            abs(anchorMs - estimatedMs) > SEEK_RESYNC_THRESHOLD_MS
+        if (anchorJumped) {
+            framesProcessed = ((anchorMs.toDouble() * rate.toDouble() * speed) / 1_000.0).toLong().coerceAtLeast(0L)
+            lastSyncedAnchorMs = anchorMs
+        } else if (anchorMs > lastSyncedAnchorMs) {
             lastSyncedAnchorMs = anchorMs
         }
         val out = replaceOutputBuffer(frameCount * bytesPerFrame).order(ByteOrder.nativeOrder())
+        val framesPerTimelineMs = (rate.toDouble() * speed) / 1_000.0
         for (f in 0 until frameCount) {
-            val timeMs = (framesProcessed * 1_000L) / rate.toLong()
+            val timeMs = (framesProcessed.toDouble() / framesPerTimelineMs).toLong()
             activeChain.processFrame(inputBuffer, out, timeMs)
             framesProcessed++
         }
@@ -123,7 +139,8 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
 
 
     private companion object {
-        const val SEEK_RESYNC_THRESHOLD_MS: Long = 120L
+        const val SEEK_RESYNC_THRESHOLD_MS: Long = 500L
+        const val SEEK_BACKWARD_TOLERANCE_MS: Long = 80L
     }
 }
 

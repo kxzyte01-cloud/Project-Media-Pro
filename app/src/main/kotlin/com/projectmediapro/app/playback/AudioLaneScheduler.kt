@@ -32,8 +32,8 @@ sealed interface LaneSlot {
  * the export planner applies the identical policy so preview == export.
  */
 object AudioLaneScheduler {
-    const val DRIFT_RESYNC_THRESHOLD_MS: Long = 40L
-    const val DRIFT_RESYNC_COOLDOWN_MS: Long = 1_500L
+    const val DRIFT_RESYNC_THRESHOLD_MS: Long = 150L
+    const val DRIFT_RESYNC_COOLDOWN_MS: Long = 3_000L
     private const val MIN_SLOT_MS: Long = 1L
 
 

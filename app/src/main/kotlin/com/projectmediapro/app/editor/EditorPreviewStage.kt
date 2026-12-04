@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -96,9 +97,17 @@ fun EditorPreviewStage(
 ) {
     val project = loaded.project
     val captionRenderer = remember { CaptionCanvasRenderer() }
+    val isCaptionMountedInGl by engine.isCaptionMountedInGl.collectAsStateWithLifecycle()
+    DisposableEffect(engine, captionRenderer) {
+        engine.setCaptionFrameSource(captionRenderer)
+        onDispose {
+            engine.setCaptionFrameSource(null)
+        }
+    }
     LaunchedEffect(loaded.captionDocument, project.lyricDanceSettings) {
         captionRenderer.updateDanceSettings(project.lyricDanceSettings)
         captionRenderer.updateDocument(loaded.captionDocument)
+        engine.invalidateCaptionOverlay()
     }
     val totalMs = remember(project) {
         TimelineSanitizer.latestClipEndMs(project.tracks).coerceAtLeast(project.durationMs)
@@ -161,8 +170,8 @@ fun EditorPreviewStage(
                     stageHeightPx = stageHeightPx,
                 )
 
-                // 3. Live Kinetic Captions (draw-only leaf composable; renders while playing AND paused)
-                if (loaded.captionDocument != null) {
+                // 3. Live Kinetic Captions (Compose overlay when NOT already mounted behind Rain Glass in GL)
+                if (loaded.captionDocument != null && !isCaptionMountedInGl) {
                     LiveCaptionPreviewOverlay(
                         renderer = captionRenderer,
                         playheadFlow = playheadFlow,
@@ -190,6 +199,8 @@ fun EditorPreviewStage(
                                 text = diagMsg,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             IconButton(
                                 onClick = { onEvent(EditorEvent.ClearPlaybackDiagnostic) },

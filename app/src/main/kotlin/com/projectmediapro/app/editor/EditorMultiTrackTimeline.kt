@@ -5,14 +5,16 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,13 +46,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,12 +66,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatMarker
@@ -76,6 +84,7 @@ import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.core.model.videoClips
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class TimelineTrackFilter(val label: String) {
@@ -84,15 +93,15 @@ private enum class TimelineTrackFilter(val label: String) {
     AUDIO("Audio"),
     OVERLAY("Overlay"),
     TEXT("Text"),
+    CAPTIONS("Captions"),
 }
 
 /**
  * Accessible multi-track timeline built for one-glance mobile editing:
- * - Track Filter / Jump pills (`All`, `Video`, `Audio`, `Overlay`, `Text`) + Zoom controls.
- * - Compact lane heights so Video, Audio, Overlay, Text, and Captions are ALL visible at once
- *   without having to scroll down 2–4 times.
- * - Full-height vertical Playhead Line clipped cleanly to the scrollable track viewport with a
- *   48dp top drag cap (zero gesture cancellation on drag, zero overlap over left headers or clips).
+ * - Track Filter / Jump pills (`All`, `Video`, `Audio`, `Overlay`, `Text`, `Captions`) + Zoom.
+ * - CapCut-style fixed center playhead: scrolling the timeline horizontally scrubs the video
+ *   continuously under your finger, and playback smoothly glides the timeline under the playhead.
+ * - Compact lane heights so Video, Audio, Overlay, Text, and Captions are visible together.
  * - Tapping empty lane space or tapping an already-selected clip clears selection cleanly.
  */
 @Composable
@@ -107,9 +116,16 @@ fun EditorMultiTrackTimeline(
     val overlayClips = remember(project) { project.overlayClips() }
     val textClips = remember(project) { project.textClips() }
     val captionLines = loaded.captionDocument?.lines.orEmpty()
+    val captionOffsetUs = loaded.captionDocument?.globalOffsetUs ?: 0L
 
+    val videoDurationMs = remember(project) {
+        TimelineSanitizer.videoDurationMs(project)
+            .coerceAtLeast(project.durationMs)
+    }
     val totalDurationMs = remember(project) {
-        TimelineSanitizer.latestClipEndMs(project.tracks).coerceAtLeast(project.durationMs).coerceAtLeast(5_000L)
+        TimelineSanitizer.latestClipEndMs(project.tracks)
+            .coerceAtLeast(project.durationMs)
+            .coerceAtLeast(5_000L)
     }
 
     var filter by rememberSaveable { mutableStateOf(TimelineTrackFilter.ALL) }
@@ -119,11 +135,52 @@ fun EditorMultiTrackTimeline(
     val totalSec = (totalDurationMs.toFloat() / 1_000f).coerceAtLeast(1f)
     val maxSafeDpPerSecond = (240_000f / (density.density.coerceAtLeast(1f) * totalSec)).coerceAtLeast(2f)
     val effectiveDpPerSecond = dpPerSecond.coerceAtMost(maxSafeDpPerSecond)
-    val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }
+    val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(0.001f)
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
     val headerWidth = 48.dp
-    val contentWidthDp = (totalSec * effectiveDpPerSecond).dp + 120.dp
+    val contentWidthDp = (totalSec * effectiveDpPerSecond).dp
+    val latestOnEvent by rememberUpdatedState(onEvent)
+
+    val isProgrammaticScroll = remember { booleanArrayOf(false) }
+
+    // 1. User horizontal scroll -> continuously scrubs playhead & video (ignores programmatic glides)
+    LaunchedEffect(horizontalScroll, pxPerMs, totalDurationMs) {
+        var wasUserScrolling = false
+        snapshotFlow { Pair(horizontalScroll.value, horizontalScroll.isScrollInProgress) }
+            .collect { (scrollPx, isScrolling) ->
+                if (isProgrammaticScroll[0]) return@collect
+                val targetMs = (scrollPx.toFloat() / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
+                if (isScrolling) {
+                    wasUserScrolling = true
+                    latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = true))
+                } else if (wasUserScrolling) {
+                    wasUserScrolling = false
+                    latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
+                }
+            }
+    }
+
+    // 2. External playhead updates (playback, zoom, caption tap, beat tap) -> smoothly glide timeline
+    LaunchedEffect(playheadFlow, horizontalScroll, pxPerMs, totalDurationMs) {
+        // Wait one frame after zoom/duration changes so horizontalScroll.maxValue reflects the new layout.
+        withFrameNanos { }
+        playheadFlow.collect { ms ->
+            if (!horizontalScroll.isScrollInProgress) {
+                val targetPx = (ms.coerceIn(0L, totalDurationMs).toFloat() * pxPerMs)
+                    .roundToInt()
+                    .coerceIn(0, horizontalScroll.maxValue)
+                if (abs(horizontalScroll.value - targetPx) > 2) {
+                    isProgrammaticScroll[0] = true
+                    try {
+                        horizontalScroll.scrollTo(targetPx)
+                    } finally {
+                        isProgrammaticScroll[0] = false
+                    }
+                }
+            }
+        }
+    }
 
     val handleClipTap: (String) -> Unit = remember(loaded.selectedClipId, onEvent) {
         { clipId ->
@@ -165,6 +222,7 @@ fun EditorMultiTrackTimeline(
                         TimelineTrackFilter.AUDIO -> if (audioClips.isNotEmpty()) " (${audioClips.size})" else ""
                         TimelineTrackFilter.OVERLAY -> if (overlayClips.isNotEmpty()) " (${overlayClips.size})" else ""
                         TimelineTrackFilter.TEXT -> if (textClips.isNotEmpty()) " (${textClips.size})" else ""
+                        TimelineTrackFilter.CAPTIONS -> if (captionLines.isNotEmpty()) " (${captionLines.size})" else ""
                     }
                     FilterChip(
                         selected = filter == item,
@@ -198,12 +256,16 @@ fun EditorMultiTrackTimeline(
             }
         }
 
-        // Multi-Track Canvas with Clipped Full-Height Vertical Playhead Line Overlay
-        Box(
+        // Multi-Track Canvas with Fixed Center Playhead Overlay
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .systemGestureExclusion(),
         ) {
+            val viewportWidthDp = (maxWidth - headerWidth).coerceAtLeast(1.dp)
+            val halfViewportDp = viewportWidthDp / 2f
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -231,108 +293,151 @@ fun EditorMultiTrackTimeline(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    Box(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .horizontalScroll(horizontalScroll)
-                            .pointerInput(totalDurationMs, pxPerMs) {
-                                detectTapGestures { offset ->
-                                    val targetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
-                                    onEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
-                                }
-                            },
+                            .horizontalScroll(horizontalScroll),
                     ) {
-                        TimeRulerBar(
-                            totalDurationMs = totalDurationMs,
-                            dpPerSecond = effectiveDpPerSecond,
-                            widthDp = contentWidthDp,
-                            beatMarkers = project.beatMarkers,
-                            onBeatTap = { marker ->
-                                onEvent(EditorEvent.SeekTimeline(marker.timeMs, isScrubbing = false))
-                            },
-                        )
+                        Spacer(modifier = Modifier.width(halfViewportDp))
+                        Box(
+                            modifier = Modifier
+                                .width(contentWidthDp)
+                                .fillMaxHeight()
+                                .pointerInput(totalDurationMs, pxPerMs) {
+                                    detectTapGestures { offset ->
+                                        val targetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
+                                        latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
+                                    }
+                                },
+                        ) {
+                            TimeRulerBar(
+                                totalDurationMs = totalDurationMs,
+                                dpPerSecond = effectiveDpPerSecond,
+                                widthDp = contentWidthDp,
+                                beatMarkers = project.beatMarkers,
+                                onBeatTap = { marker ->
+                                    onEvent(EditorEvent.SeekTimeline(marker.timeMs, isScrubbing = false))
+                                },
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(halfViewportDp))
                     }
                 }
 
-                // 2. Video Lane
+                // 2. Video Lane (long-press & drag left/right to reorder sequential clips)
                 if (filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.VIDEO) {
                     TimelineTrackRow(
                         icon = Icons.Rounded.Videocam,
                         laneColor = Color(0xFF38BDF8),
                         laneHeight = 44.dp,
                         headerWidth = headerWidth,
+                        halfViewportDp = halfViewportDp,
                         contentWidth = contentWidthDp,
                         scrollState = horizontalScroll,
                         clips = videoClips,
                         selectedClipId = loaded.selectedClipId,
                         dpPerSecond = effectiveDpPerSecond,
+                        pxPerMs = pxPerMs,
+                        isFreeTimedLane = false,
+                        maxTimedEndMs = null,
                         emptyHint = "Tap + Video below",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
+                        onMoveTimedClip = null,
+                        onReorderVideoClip = { clipId, delta ->
+                            onEvent(EditorEvent.SelectClip(clipId))
+                            onEvent(EditorEvent.MoveSelected(delta))
+                        },
                     )
                 }
 
-                // 3. Audio Lane (immediately visible right under Video!)
+                // 3. Audio Lane (long-press & drag to move to any exact timestamp)
                 if (filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.AUDIO) {
                     TimelineTrackRow(
                         icon = Icons.Rounded.MusicNote,
                         laneColor = Color(0xFF34D399),
                         laneHeight = 34.dp,
                         headerWidth = headerWidth,
+                        halfViewportDp = halfViewportDp,
                         contentWidth = contentWidthDp,
                         scrollState = horizontalScroll,
                         clips = audioClips,
                         selectedClipId = loaded.selectedClipId,
                         dpPerSecond = effectiveDpPerSecond,
+                        pxPerMs = pxPerMs,
+                        isFreeTimedLane = true,
+                        maxTimedEndMs = null,
                         emptyHint = "Audio / Voiceover",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
+                        onMoveTimedClip = { clipId, newStartMs, durMs ->
+                            onEvent(EditorEvent.ResizeTimedClip(clipId, newStartMs, durMs))
+                        },
+                        onReorderVideoClip = null,
                     )
                 }
 
-                // 4. Overlay / PiP Lane
+                // 4. Overlay / PiP Lane (long-press & drag to move to any exact timestamp)
                 if (filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.OVERLAY) {
                     TimelineTrackRow(
                         icon = Icons.Rounded.Layers,
                         laneColor = Color(0xFF818CF8),
                         laneHeight = 30.dp,
                         headerWidth = headerWidth,
+                        halfViewportDp = halfViewportDp,
                         contentWidth = contentWidthDp,
                         scrollState = horizontalScroll,
                         clips = overlayClips,
                         selectedClipId = loaded.selectedClipId,
                         dpPerSecond = effectiveDpPerSecond,
+                        pxPerMs = pxPerMs,
+                        isFreeTimedLane = true,
+                        maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
                         emptyHint = "PiP / Overlays",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
+                        onMoveTimedClip = { clipId, newStartMs, durMs ->
+                            onEvent(EditorEvent.ResizeTimedClip(clipId, newStartMs, durMs))
+                        },
+                        onReorderVideoClip = null,
                     )
                 }
 
-                // 5. Text Lane
+                // 5. Text Lane (long-press & drag to move to any exact timestamp)
                 if (filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.TEXT) {
                     TimelineTrackRow(
                         icon = Icons.Rounded.Title,
                         laneColor = Color(0xFFFACC15),
                         laneHeight = 30.dp,
                         headerWidth = headerWidth,
+                        halfViewportDp = halfViewportDp,
                         contentWidth = contentWidthDp,
                         scrollState = horizontalScroll,
                         clips = textClips,
                         selectedClipId = loaded.selectedClipId,
                         dpPerSecond = effectiveDpPerSecond,
+                        pxPerMs = pxPerMs,
+                        isFreeTimedLane = true,
+                        maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
                         emptyHint = "Text",
                         onSelectClip = handleClipTap,
                         onClearSelection = { onEvent(EditorEvent.ClearSelection) },
+                        onMoveTimedClip = { clipId, newStartMs, durMs ->
+                            onEvent(EditorEvent.ResizeTimedClip(clipId, newStartMs, durMs))
+                        },
+                        onReorderVideoClip = null,
                     )
                 }
 
-                // 6. Captions Lane (when captions exist; uses CaptionLine.startTimeUs / endTimeUs)
-                if (filter == TimelineTrackFilter.ALL && captionLines.isNotEmpty()) {
+                // 6. Captions Lane
+                val showCaptionsLane = filter == TimelineTrackFilter.CAPTIONS ||
+                    (filter == TimelineTrackFilter.ALL && captionLines.isNotEmpty())
+                if (showCaptionsLane) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(26.dp)
+                            .height(28.dp)
                             .padding(vertical = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -351,141 +456,106 @@ fun EditorMultiTrackTimeline(
                                 modifier = Modifier.size(16.dp),
                             )
                         }
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .background(Color(0xFF0D121D))
                                 .horizontalScroll(horizontalScroll),
                         ) {
-                            Box(modifier = Modifier.width(contentWidthDp).fillMaxHeight()) {
-                                for (line in captionLines) {
-                                    val startDp = ((line.startTimeUs / 1_000_000f) * effectiveDpPerSecond).dp
-                                    val durDp = (((line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L) / 1_000_000f) * effectiveDpPerSecond).dp
-                                    Box(
+                            Spacer(modifier = Modifier.width(halfViewportDp))
+                            Box(
+                                modifier = Modifier
+                                    .width(contentWidthDp)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (captionLines.isEmpty()) {
+                                    Text(
+                                        text = "Tap Captions to generate or import",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF64748B),
                                         modifier = Modifier
-                                            .offset(x = startDp)
-                                            .width(durDp.coerceAtLeast(28.dp))
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Color(0xFF4A1936))
                                             .clickable { onEvent(EditorEvent.OpenCaptions) }
-                                            .padding(horizontal = 4.dp),
-                                        contentAlignment = Alignment.CenterStart,
-                                    ) {
-                                        Text(
-                                            text = line.text,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFFCE7F3),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                            .padding(start = 10.dp),
+                                    )
+                                } else {
+                                    for (line in captionLines) {
+                                        val startUs = (line.startTimeUs + captionOffsetUs).coerceAtLeast(0L)
+                                        val durUs = (line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L)
+                                        val startDp = ((startUs / 1_000_000f) * effectiveDpPerSecond).dp
+                                        val durDp = ((durUs / 1_000_000f) * effectiveDpPerSecond).dp
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = startDp)
+                                                .width(durDp.coerceAtLeast(28.dp))
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(Color(0xFF4A1936))
+                                                .border(1.dp, Color(0xFFF472B6).copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                                .clickable { onEvent(EditorEvent.OpenCaptions) }
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            Text(
+                                                text = line.text,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFFFCE7F3),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }
+                            Spacer(modifier = Modifier.width(halfViewportDp))
                         }
                     }
                 }
             }
 
-            // Clipped Playhead Overlay (strictly inside track viewport, never covering left headers)
-            FullHeightVerticalPlayheadOverlay(
-                playheadFlow = playheadFlow,
-                totalDurationMs = totalDurationMs,
-                pxPerMs = pxPerMs,
-                scrollOffsetPx = horizontalScroll.value,
-                headerWidth = headerWidth,
-                onEvent = onEvent,
-            )
+            // Fixed Center Playhead Line Overlay (tracks stay interactive underneath)
+            CenterFixedPlayheadBeam(headerWidth = headerWidth)
         }
     }
 }
 
-/**
- * Isolated 60 Hz playhead overlay:
- * - Draws a crisp full-height vertical line across EVERY track (non-interactive over lanes so
- *   narrow clips underneath stay tappable).
- * - Places a 48dp-wide interactive drag handle cap on the top ruler so dragging scrubs smoothly
- *   without ever cancelling mid-gesture (`rememberUpdatedState` prevents pointerInput restarts).
- */
 @Composable
-private fun FullHeightVerticalPlayheadOverlay(
-    playheadFlow: StateFlow<Long>,
-    totalDurationMs: Long,
-    pxPerMs: Float,
-    scrollOffsetPx: Int,
-    headerWidth: Dp,
-    onEvent: (EditorEvent) -> Unit,
-) {
-    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
-    val latestPlayheadMs by rememberUpdatedState(playheadMs)
-    val latestOnEvent by rememberUpdatedState(onEvent)
-    val density = LocalDensity.current
-    val handleWidth = 48.dp
-    val halfHandlePx = with(density) { (handleWidth / 2).toPx() }
-    val playheadContentX = (playheadMs.toFloat() * pxPerMs) - scrollOffsetPx.toFloat()
-
+private fun CenterFixedPlayheadBeam(headerWidth: Dp) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(start = headerWidth)
             .clipToBounds(),
     ) {
-        // 1. Non-interactive full-height glowing vertical beam across all tracks
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val x = playheadContentX
-            if (x >= -12f && x <= size.width + 12f) {
-                val capHeight = 16.dp.toPx()
-                val capHalfW = 7.5.dp.toPx()
-                val beamColor = Color(0xFF38BDF8)
+            val x = size.width / 2f
+            val capHeight = 16.dp.toPx()
+            val capHalfW = 7.5.dp.toPx()
+            val beamColor = Color(0xFF38BDF8)
 
-                drawLine(
-                    color = beamColor.copy(alpha = 0.28f),
-                    start = Offset(x, capHeight),
-                    end = Offset(x, size.height),
-                    strokeWidth = 5.dp.toPx(),
-                )
-                drawLine(
-                    color = Color.White,
-                    start = Offset(x, capHeight),
-                    end = Offset(x, size.height),
-                    strokeWidth = 2.dp.toPx(),
-                )
-                val capPath = Path().apply {
-                    moveTo(x - capHalfW, 1.dp.toPx())
-                    lineTo(x + capHalfW, 1.dp.toPx())
-                    lineTo(x + capHalfW, capHeight * 0.62f)
-                    lineTo(x, capHeight)
-                    lineTo(x - capHalfW, capHeight * 0.62f)
-                    close()
-                }
-                drawPath(path = capPath, color = beamColor)
+            drawLine(
+                color = beamColor.copy(alpha = 0.28f),
+                start = Offset(x, capHeight),
+                end = Offset(x, size.height),
+                strokeWidth = 5.dp.toPx(),
+            )
+            drawLine(
+                color = Color.White,
+                start = Offset(x, capHeight),
+                end = Offset(x, size.height),
+                strokeWidth = 2.dp.toPx(),
+            )
+            val capPath = Path().apply {
+                moveTo(x - capHalfW, 1.dp.toPx())
+                lineTo(x + capHalfW, 1.dp.toPx())
+                lineTo(x + capHalfW, capHeight * 0.62f)
+                lineTo(x, capHeight)
+                lineTo(x - capHalfW, capHeight * 0.62f)
+                close()
             }
+            drawPath(path = capPath, color = beamColor)
         }
-
-        // 2. Interactive 48dp x 36dp top scrubber handle (keyed without playheadMs -> never cancels on drag!)
-        Box(
-            modifier = Modifier
-                .offset { IntOffset((playheadContentX - halfHandlePx).roundToInt(), 0) }
-                .width(handleWidth)
-                .height(36.dp)
-                .pointerInput(totalDurationMs, pxPerMs) {
-                    var scrubMs = latestPlayheadMs.toFloat()
-                    detectHorizontalDragGestures(
-                        onDragStart = { scrubMs = latestPlayheadMs.toFloat() },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            scrubMs = (scrubMs + dragAmount / pxPerMs).coerceIn(0f, totalDurationMs.toFloat())
-                            latestOnEvent(EditorEvent.SeekTimeline(scrubMs.toLong(), isScrubbing = true))
-                        },
-                        onDragEnd = {
-                            latestOnEvent(EditorEvent.SeekTimeline(scrubMs.toLong(), isScrubbing = false))
-                        },
-                        onDragCancel = {
-                            latestOnEvent(EditorEvent.SeekTimeline(scrubMs.toLong(), isScrubbing = false))
-                        },
-                    )
-                },
-        )
     }
 }
 
@@ -527,19 +597,15 @@ private fun TimeRulerBar(
                 text = TimeFormat.standard(sec * 1_000L),
                 style = MediaProTimecodeStyle,
                 color = Color(0xFF94A3B8),
-                modifier = Modifier
-                    .offset(x = (sec * dpPerSecond).dp + 3.dp, y = 2.dp),
+                modifier = Modifier.offset(x = (sec * dpPerSecond + 3f).dp, y = 1.dp),
             )
         }
-        // Beat Marker pins directly on the ruler
         for (marker in beatMarkers) {
             val pinColor = when (marker.effect) {
-                BeatEffectKind.NONE -> Color(0xFFFACC15)
-                BeatEffectKind.ZOOM_PUNCH -> Color(0xFF0EA5E9)
-                BeatEffectKind.ZOOM_PULSE -> Color(0xFF38BDF8)
-                BeatEffectKind.FLASH -> Color(0xFFFFFFFF)
-                BeatEffectKind.SHAKE -> Color(0xFFFB7185)
-                BeatEffectKind.GLITCH -> Color(0xFFC084FC)
+                BeatEffectKind.FLASH -> Color(0xFFFACC15)
+                BeatEffectKind.ZOOM_PUNCH -> Color(0xFF38BDF8)
+                BeatEffectKind.GLITCH -> Color(0xFFF472B6)
+                BeatEffectKind.NONE -> Color(0xFF94A3B8)
             }
             Box(
                 modifier = Modifier
@@ -565,15 +631,24 @@ private fun TimelineTrackRow(
     laneColor: Color,
     laneHeight: Dp,
     headerWidth: Dp,
+    halfViewportDp: Dp,
     contentWidth: Dp,
     scrollState: ScrollState,
     clips: List<Clip>,
     selectedClipId: String?,
     dpPerSecond: Float,
+    pxPerMs: Float,
+    isFreeTimedLane: Boolean,
+    maxTimedEndMs: Long?,
     emptyHint: String,
     onSelectClip: (String) -> Unit,
     onClearSelection: () -> Unit,
+    onMoveTimedClip: ((clipId: String, newStartMs: Long, durationMs: Long) -> Unit)?,
+    onReorderVideoClip: ((clipId: String, delta: Int) -> Unit)?,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -597,8 +672,8 @@ private fun TimelineTrackRow(
             )
         }
 
-        // Scrollable clip lane (tapping empty lane space clears selection cleanly)
-        Box(
+        // Scrollable clip lane padded by half-viewport on both ends for center-playhead alignment
+        Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -608,6 +683,7 @@ private fun TimelineTrackRow(
                     detectTapGestures { onClearSelection() }
                 },
         ) {
+            Spacer(modifier = Modifier.width(halfViewportDp))
             Box(
                 modifier = Modifier
                     .width(contentWidth)
@@ -623,28 +699,123 @@ private fun TimelineTrackRow(
                     )
                 } else {
                     for (clip in clips) {
-                        val startDp = ((clip.startTimeMs.coerceAtLeast(0L) / 1_000f) * dpPerSecond).dp
+                        key(clip.id) {
+                        val baseStartMs = clip.startTimeMs.coerceAtLeast(0L)
                         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
                         val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(24.dp)
                         val isSelected = clip.id == selectedClipId
                         val label = clip.textContent.takeIf { it.isNotBlank() }
                             ?: clip.mediaUri.substringAfterLast('/').ifBlank { "Clip" }
 
+                        var isDragging by remember(clip.id) { mutableStateOf(false) }
+                        var dragDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
+
+                        val latestBaseStartMs by rememberUpdatedState(baseStartMs)
+                        val latestDurMs by rememberUpdatedState(durMs)
+                        val latestPxPerMs by rememberUpdatedState(pxPerMs)
+                        val latestMaxTimedEndMs by rememberUpdatedState(maxTimedEndMs)
+                        val latestMoveTimed by rememberUpdatedState(onMoveTimedClip)
+                        val latestReorderVideo by rememberUpdatedState(onReorderVideoClip)
+                        val maxAllowedStartMs = if (isFreeTimedLane && maxTimedEndMs != null) {
+                            (maxTimedEndMs - durMs).coerceAtLeast(0L)
+                        } else {
+                            Long.MAX_VALUE
+                        }
+
+                        val previewStartMs = if (isDragging && isFreeTimedLane) {
+                            (baseStartMs + (dragDeltaPx / pxPerMs).toLong()).coerceIn(0L, maxAllowedStartMs)
+                        } else {
+                            baseStartMs
+                        }
+                        val visualOffsetDp = if (isDragging) {
+                            if (isFreeTimedLane) {
+                                ((previewStartMs / 1_000f) * dpPerSecond).dp
+                            } else {
+                                val baseDp = ((baseStartMs / 1_000f) * dpPerSecond).dp
+                                val deltaDp = with(density) { dragDeltaPx.toDp() }
+                                (baseDp + deltaDp).coerceAtLeast(0.dp)
+                            }
+                        } else {
+                            ((baseStartMs / 1_000f) * dpPerSecond).dp
+                        }
+
                         Box(
                             modifier = Modifier
-                                .offset(x = startDp)
+                                .zIndex(if (isDragging) 10f else if (isSelected) 2f else 0f)
+                                .offset(x = visualOffsetDp)
                                 .width(widthDp)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
-                                    if (isSelected) laneColor.copy(alpha = 0.34f) else laneColor.copy(alpha = 0.18f),
+                                    when {
+                                        isDragging -> laneColor.copy(alpha = 0.55f)
+                                        isSelected -> laneColor.copy(alpha = 0.34f)
+                                        else -> laneColor.copy(alpha = 0.18f)
+                                    },
                                 )
                                 .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) Color.White else laneColor.copy(alpha = 0.65f),
+                                    width = if (isDragging || isSelected) 2.dp else 1.dp,
+                                    color = if (isDragging) Color(0xFFFACC15) else if (isSelected) Color.White else laneColor.copy(alpha = 0.65f),
                                     shape = RoundedCornerShape(6.dp),
                                 )
                                 .clickable { onSelectClip(clip.id) }
+                                .pointerInput(clip.id, isFreeTimedLane) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            isDragging = true
+                                            dragDeltaPx = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val basePx = latestBaseStartMs.toFloat() * latestPxPerMs
+                                            val nextDelta = dragDeltaPx + dragAmount.x
+                                            if (isFreeTimedLane) {
+                                                val minDelta = -basePx
+                                                val maxEnd = latestMaxTimedEndMs
+                                                val maxDelta = if (maxEnd != null) {
+                                                    val maxStartPx = (maxEnd - latestDurMs).coerceAtLeast(0L).toFloat() * latestPxPerMs
+                                                    (maxStartPx - basePx).coerceAtLeast(minDelta)
+                                                } else {
+                                                    Float.MAX_VALUE
+                                                }
+                                                dragDeltaPx = nextDelta.coerceIn(minDelta, maxDelta)
+                                            } else {
+                                                dragDeltaPx = nextDelta.coerceAtLeast(-basePx)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val totalPx = dragDeltaPx
+                                            isDragging = false
+                                            dragDeltaPx = 0f
+                                            if (isFreeTimedLane) {
+                                                val deltaMs = (totalPx / latestPxPerMs).toLong()
+                                                val maxEnd = latestMaxTimedEndMs
+                                                val maxStart = if (maxEnd != null) {
+                                                    (maxEnd - latestDurMs).coerceAtLeast(0L)
+                                                } else {
+                                                    Long.MAX_VALUE
+                                                }
+                                                val newStartMs = (latestBaseStartMs + deltaMs).coerceIn(0L, maxStart)
+                                                if (newStartMs != latestBaseStartMs) {
+                                                    latestMoveTimed?.invoke(clip.id, newStartMs, latestDurMs)
+                                                }
+                                            } else {
+                                                val maxThresholdPx = with(density) { 64.dp.toPx() }
+                                                val thresholdPx = (size.width * 0.35f).coerceIn(24f, maxThresholdPx)
+                                                if (totalPx <= -thresholdPx) {
+                                                    latestReorderVideo?.invoke(clip.id, -1)
+                                                } else if (totalPx >= thresholdPx) {
+                                                    latestReorderVideo?.invoke(clip.id, 1)
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            isDragging = false
+                                            dragDeltaPx = 0f
+                                        },
+                                    )
+                                }
                                 .padding(horizontal = 6.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
@@ -653,9 +824,13 @@ private fun TimelineTrackRow(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = label,
+                                    text = if (isDragging && isFreeTimedLane) {
+                                        TimeFormat.standard(previewStartMs)
+                                    } else {
+                                        label
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
+                                    color = if (isDragging) Color(0xFFFEF08A) else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
@@ -670,9 +845,11 @@ private fun TimelineTrackRow(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
+            Spacer(modifier = Modifier.width(halfViewportDp))
         }
     }
 }

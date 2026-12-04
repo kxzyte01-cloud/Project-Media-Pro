@@ -114,6 +114,7 @@ fun EditorScreen(
         loadedState?.captionDocument,
     ) {
         if (playback == null && loadedState != null) {
+            engine.setHasActiveBeatFx(loadedState.project.beatMarkers.isNotEmpty())
             engine.setBeatFxProvider { ms -> EditorPlaybackMapper.evaluateBeatFx(loadedState.project, ms) }
             engine.submitTimeline(
                 EditorPlaybackMapper.buildPlaybackTimeline(
@@ -126,10 +127,11 @@ fun EditorScreen(
         }
     }
 
-    val playheadFlow = playback?.playheadMs ?: engine.playheadMs
-    val isPlayingFlow = playback?.isPlaying ?: engine.isPlaying
-    val masterMutedFlow = playback?.masterMuted ?: engine.masterMuted
-    val diagnosticFlow = playback?.diagnostic ?: engine.diagnostic
+    val activeEngine = playback?.attachedEngine ?: engine
+    val playheadFlow = activeEngine.playheadMs
+    val isPlayingFlow = activeEngine.isPlaying
+    val masterMutedFlow = activeEngine.masterMuted
+    val diagnosticFlow = activeEngine.diagnostic
 
     // SAF media pickers
     val pickVideoLauncher = rememberLauncherForActivityResult(
@@ -457,7 +459,7 @@ private fun TimelineResizeHandle(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(48.dp)
             .pointerInput(Unit) {
                 detectVerticalDragGestures { change, dragAmount ->
                     change.consume()
@@ -514,7 +516,7 @@ private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.EXPORT_NO_SPACE -> "Not enough free storage to export video."
     EditorError.EXPORT_SAVE_FAILED -> "Could not save exported video to gallery."
     EditorError.EXPORT_NOTHING -> "Add at least one video or image clip before exporting."
-    EditorError.CAPTIONS_FAILED -> "Caption generation failed."
+    EditorError.CAPTIONS_FAILED -> "No captions generated. Download a Whisper model in Settings or paste lyrics to align."
     EditorError.CAPTIONS_TRUNCATED -> "Captions were truncated due to clip length."
     EditorError.CAPTIONS_PLACEHOLDER_FALLBACK -> "Used offline timing fallback for captions."
     EditorError.FREEZE_FRAME_FAILED -> "Could not extract freeze frame."

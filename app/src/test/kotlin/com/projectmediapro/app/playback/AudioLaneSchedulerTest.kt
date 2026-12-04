@@ -105,10 +105,10 @@ class AudioLaneSchedulerTest {
 
     @Test
     fun `drift resync respects threshold cooldown and buffering`() {
-        assertTrue(AudioLaneScheduler.shouldResync(60L, 2_000L, isBuffering = false))
-        assertFalse(AudioLaneScheduler.shouldResync(30L, 2_000L, isBuffering = false))
-        assertFalse(AudioLaneScheduler.shouldResync(60L, 500L, isBuffering = false))
-        assertFalse(AudioLaneScheduler.shouldResync(60L, 2_000L, isBuffering = true))
-        assertTrue(AudioLaneScheduler.shouldResync(-60L, 2_000L, isBuffering = false))
+        assertTrue(AudioLaneScheduler.shouldResync(180L, 3_500L, isBuffering = false))
+        assertFalse(AudioLaneScheduler.shouldResync(80L, 3_500L, isBuffering = false))
+        assertFalse(AudioLaneScheduler.shouldResync(180L, 1_500L, isBuffering = false))
+        assertFalse(AudioLaneScheduler.shouldResync(180L, 3_500L, isBuffering = true))
+        assertTrue(AudioLaneScheduler.shouldResync(-180L, 3_500L, isBuffering = false))
     }
 }

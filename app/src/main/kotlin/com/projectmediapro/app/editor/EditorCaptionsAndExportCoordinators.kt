@@ -67,12 +67,47 @@ class EditorCaptionsAndBeatsCoordinator(
                     trimStartMs = TimelineSanitizer.effectiveTrimStartMs(audioSource),
                     trimEndMs = TimelineSanitizer.effectiveTrimEndMs(audioSource),
                 )
-                transcriptionEngine.transcribe(
+                val rawDoc = transcriptionEngine.transcribe(
                     projectId = loaded.project.id,
                     pcm16k = pcm,
                     existingStyle = loaded.captionDocument?.style ?: CaptionStyle(),
                     providedScript = providedScript,
                 )
+                val shiftUs = audioSource.startTimeMs.coerceAtLeast(0L) * 1_000L
+                val speed = TimelineSanitizer.effectiveSpeed(audioSource).toDouble().coerceAtLeast(0.1)
+                if ((shiftUs > 0L || speed != 1.0) && rawDoc.lines.isNotEmpty()) {
+                    fun mapUs(sourceUs: Long): Long = (sourceUs.toDouble() / speed).toLong() + shiftUs
+                    val shiftedWords = rawDoc.rawWords.map { w ->
+                        val start = mapUs(w.startUs)
+                        val end = mapUs(w.endUs).coerceAtLeast(start + 1L)
+                        w.copy(startUs = start, endUs = end)
+                    }
+                    val shiftedLines = rawDoc.lines.map { line ->
+                        val start = mapUs(line.startTimeUs)
+                        val end = mapUs(line.endTimeUs).coerceAtLeast(start + 1L)
+                        line.copy(
+                            startTimeUs = start,
+                            endTimeUs = end,
+                            words = line.words.map { w ->
+                                val ws = mapUs(w.startUs)
+                                val we = mapUs(w.endUs).coerceAtLeast(ws + 1L)
+                                w.copy(startUs = ws, endUs = we)
+                            },
+                        )
+                    }
+                    rawDoc.copy(rawWords = shiftedWords, lines = shiftedLines)
+                } else {
+                    rawDoc
+                }
+            }
+            if (generated.lines.isEmpty()) {
+                store.updateLoaded {
+                    it.copy(
+                        isTranscribingCaptions = false,
+                        error = EditorError.CAPTIONS_FAILED,
+                    )
+                }
+                return
             }
             withContext(ioDispatcher) { captionRepository.saveCaptions(generated) }
             store.updateLoaded {

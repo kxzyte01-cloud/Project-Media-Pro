@@ -91,6 +91,8 @@ class StudioPlaybackEngine(
     val diagnostic: kotlinx.coroutines.flow.StateFlow<PlaybackDiagnostic?> = _diagnostic
     private val _auditionClipId = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val auditionClipId: kotlinx.coroutines.flow.StateFlow<String?> = _auditionClipId
+    private val _isCaptionMountedInGl = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isCaptionMountedInGl: kotlinx.coroutines.flow.StateFlow<Boolean> = _isCaptionMountedInGl
 
 
     private var timeline = PlaybackTimeline()
@@ -99,9 +101,15 @@ class StudioPlaybackEngine(
     private val lastLaneKeys = HashMap<AudioLaneKind, List<Any?>>()
     private var beatFxProvider: (Long) -> BeatFxSnapshot = { BeatFxSnapshot() }
     private var captionSource: CaptionFrameSource? = null
+    private var hasActiveBeatFx = false
     private var currentRainOrder = RainLayerOrder.BEHIND_LYRICS
+    private var mountedGrade = false
+    private var mountedRain = false
     private var mountedOverLyrics = false
+    private var hasEverMountedEffects = false
     private var lastSegmentIndex = -1
+    private var lastVideoDspConfig: AudioDspConfig? = null
+    private val activePipIdsScratch = HashSet<String>(4)
     private var lastVideoSpeed = 1f
     private var lastSpeedChangeAtMs = 0L
     private var focusDuckGain = 1f
@@ -145,6 +153,16 @@ class StudioPlaybackEngine(
             ) {
                 scheduleTick()
             }
+
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0 && mountedOverLyrics) {
+                    pumpCaptions(_playheadMs.value)
+                    if (!_isPlaying.value) {
+                        seekInternal(_playheadMs.value, isScrubbing = false)
+                    }
+                }
+            }
         })
         auditionPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -180,7 +198,7 @@ class StudioPlaybackEngine(
             }
             scheduleTick()
         }
-        rebuildVideoEffects(force = true)
+        rebuildVideoEffects(force = false)
         registerCacheTrimmer?.invoke { captionPump.let { if (!it.isAttached) it.detach() } }
     }
 
@@ -205,10 +223,32 @@ class StudioPlaybackEngine(
     }
 
 
+    fun setHasActiveBeatFx(active: Boolean) {
+        if (hasActiveBeatFx == active) return
+        hasActiveBeatFx = active
+        rebuildVideoEffects(force = false)
+    }
+
+
     fun setCaptionFrameSource(source: CaptionFrameSource?) {
         captionSource = source
-        rebuildVideoEffects(force = true)
-        if (source == null) captionPump.detach()
+        rebuildVideoEffects(force = false)
+        if (source == null) {
+            captionPump.detach()
+        } else {
+            pumpCaptions(_playheadMs.value)
+        }
+    }
+
+
+    fun invalidateCaptionOverlay() {
+        if (released) return
+        if (mountedOverLyrics) {
+            pumpCaptions(_playheadMs.value)
+            if (!_isPlaying.value && clock.playableCount > 0) {
+                seekInternal(_playheadMs.value, isScrubbing = false)
+            }
+        }
     }
 
 
@@ -250,7 +290,12 @@ class StudioPlaybackEngine(
             }
         }
         lastSegmentIndex = -1
-        if (videoChanged || lanesChanged) {
+        lastVideoDspConfig = null
+        clock.activeAt(preserveMs)?.let { active ->
+            currentRainOrder = active.segment.rain.layerOrder
+        }
+        val effectsChanged = rebuildVideoEffects(force = false)
+        if (videoChanged || lanesChanged || (effectsChanged && !_isPlaying.value && clock.playableCount > 0)) {
             seekInternal(preserveMs, isScrubbing = false)
         }
         scheduleTick()
@@ -461,18 +506,33 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun rebuildVideoEffects(force: Boolean) {
-        val wantOver = currentRainOrder == RainLayerOrder.OVER_LYRICS && captionSource != null
-        if (!force && wantOver == mountedOverLyrics) return
-        mountedOverLyrics = wantOver
-        val effects = buildList {
-            add(gradeEffect)
-            if (wantOver) {
-                add(OverlayEffect(ImmutableList.of(captionOverlay)))
-            }
-            add(rainEffect)
+    private fun rebuildVideoEffects(force: Boolean): Boolean {
+        val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
+        val anyRain = timeline.videoSegments.any { it.rain.enabled }
+        val wantOver = anyRain && currentRainOrder == RainLayerOrder.OVER_LYRICS && captionSource != null
+        val wantGrade = anyGrade
+        val wantRain = anyRain
+        if (!force &&
+            wantGrade == mountedGrade &&
+            wantRain == mountedRain &&
+            wantOver == mountedOverLyrics
+        ) {
+            return false
         }
-        videoPlayer.setVideoEffects(effects)
+        mountedGrade = wantGrade
+        mountedRain = wantRain
+        mountedOverLyrics = wantOver
+        _isCaptionMountedInGl.value = wantOver
+        val effects = buildList {
+            if (wantGrade) add(gradeEffect)
+            if (wantOver) add(OverlayEffect(ImmutableList.of(captionOverlay)))
+            if (wantRain) add(rainEffect)
+        }
+        if (effects.isNotEmpty() || hasEverMountedEffects) {
+            hasEverMountedEffects = true
+            videoPlayer.setVideoEffects(effects)
+        }
+        return true
     }
 
 
@@ -516,9 +576,15 @@ class StudioPlaybackEngine(
         }
         val posInClip = (timelineMs - entry.timelineStartMs).coerceIn(0L, entry.timelineDurationMs)
         videoProcessor.updatePositionMs(posInClip)
-        videoProcessor.update(
-            if (segment.isStillImage) AudioDspConfig() else segment.audio.copy(clipDurationMs = entry.timelineDurationMs),
-        )
+        val desiredDsp = if (segment.isStillImage) {
+            AudioDspConfig()
+        } else {
+            segment.audio.copy(clipDurationMs = entry.timelineDurationMs)
+        }
+        if (desiredDsp != lastVideoDspConfig) {
+            lastVideoDspConfig = desiredDsp
+            videoProcessor.update(desiredDsp)
+        }
         val sourcePos = clock.toSourcePosition(entry, posInClip)
         val targetSpeed = when {
             segment.isStillImage -> 1f
@@ -531,6 +597,7 @@ class StudioPlaybackEngine(
             )
             else -> PlaybackSanitize.speed(segment.playbackSpeed)
         }
+        videoProcessor.updateSpeed(targetSpeed)
         val now = nowMs()
         if (videoPlayer.playbackParameters.speed != targetSpeed &&
             (segmentChanged ||
@@ -560,9 +627,15 @@ class StudioPlaybackEngine(
 
 
     private fun syncPips(timelineMs: Long, playing: Boolean, monitor: Float) {
-        val visible = timeline.pips.filter { it.isVisibleAt(timelineMs) }
-        pipPool.markActive(visible.map { it.clipId }.toSet())
-        for (pip in visible) pipPool.sync(pip, timelineMs, playing, monitor)
+        if (timeline.pips.isEmpty()) return
+        activePipIdsScratch.clear()
+        for (pip in timeline.pips) {
+            if (pip.isVisibleAt(timelineMs)) activePipIdsScratch.add(pip.clipId)
+        }
+        pipPool.markActive(activePipIdsScratch)
+        for (pip in timeline.pips) {
+            if (pip.clipId in activePipIdsScratch) pipPool.sync(pip, timelineMs, playing, monitor)
+        }
     }
 
 

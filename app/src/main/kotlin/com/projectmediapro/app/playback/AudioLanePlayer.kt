@@ -61,6 +61,7 @@ class AudioLanePlayer(
     private var lastSpeedChangeAtMs = 0L
     private var lastResyncAtMs = 0L
     private var lastSlotIndex = -1
+    private var lastDspConfig: AudioDspConfig? = null
 
 
     val hasClips: Boolean
@@ -70,6 +71,7 @@ class AudioLanePlayer(
     fun submit(slots: List<LaneSlot>) {
         clock = LaneClock(slots)
         lastSlotIndex = -1
+        lastDspConfig = null
         lastAppliedSpeed = 1f
         val builder = ConcatenatingMediaSource2.Builder()
         for (slot in slots) {
@@ -127,12 +129,20 @@ class AudioLanePlayer(
                 val clipLocalMs = (timelineMs - entry.timelineStartMs)
                     .coerceIn(0L, slot.timelineDurationMs)
                 processor.updatePositionMs(clipLocalMs)
-                processor.update(
+                val targetConfig = if (
+                    lastDspConfig != null &&
+                    lastSlotIndex == entry.index &&
+                    lastDspConfig?.duckTargetGain == duckGain &&
+                    lastDspConfig?.clipDurationMs == slot.timelineDurationMs
+                ) {
+                    lastDspConfig
+                } else {
                     clip.audio.copy(
                         clipDurationMs = slot.timelineDurationMs,
                         duckTargetGain = duckGain,
-                    ),
-                )
+                    ).also { lastDspConfig = it }
+                }
+                if (targetConfig != null) processor.update(targetConfig)
                 val sourcePos = (player.currentPosition - entry.playerStartMs)
                     .coerceIn(0L, slot.playerDurationMs)
                 val targetSpeed = if (clip.speedRamp != SpeedRampPreset.NONE) {
@@ -140,21 +150,26 @@ class AudioLanePlayer(
                         SpeedRampEvaluator.speedAt(
                             preset = clip.speedRamp,
                             sourceTimeUs = sourcePos * 1_000L,
-                            sourceDurationUs = slot.playerDurationMs.coerceAtLeast(1L) * 1_000L,
+                            sourceDurationUs = clip.sourceSpanMs.coerceAtLeast(1L) * 1_000L,
                         ),
                     )
                 } else {
                     PlaybackSanitize.speed(clip.playbackSpeed)
                 }
+                processor.updateSpeed(targetSpeed)
                 applySpeedThrottled(targetSpeed, force = entry.index != lastSlotIndex)
             } else {
-                processor.update(AudioDspConfig())
+                if (lastDspConfig != null) {
+                    lastDspConfig = null
+                    processor.update(AudioDspConfig())
+                }
                 applySpeedThrottled(1f, force = entry.index != lastSlotIndex)
             }
             lastSlotIndex = entry.index
         }
         if (player.volume != monitorVolume) player.volume = monitorVolume
-        if (playing && player.playbackState != Player.STATE_BUFFERING) {
+        val inActiveClip = entry?.slot is LaneSlot.ClipSlot
+        if (playing && inActiveClip && player.playbackState != Player.STATE_BUFFERING) {
             val expectedPlayerPos = clock.timelineToPlayerPosition(timelineMs)
             val driftMs = clock.playerToTimeline(player.currentPosition) - timelineMs
             if (player.playbackState == Player.STATE_ENDED ||
