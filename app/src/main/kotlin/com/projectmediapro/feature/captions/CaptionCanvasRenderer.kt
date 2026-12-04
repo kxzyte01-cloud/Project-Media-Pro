@@ -128,10 +128,20 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
     // ---- Pre-allocated drawing objects (allocated once on first draw, never per-frame) ----
     private val fillPaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
-    private val strokePaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val strokePaint: Paint by lazy(LazyThreadSafetyMode.NONE) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+    }
     private val auxPaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
-    private val shapePaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
-    private val borderPaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val shapePaint: Paint by lazy(LazyThreadSafetyMode.NONE) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    }
+    private val borderPaint: Paint by lazy(LazyThreadSafetyMode.NONE) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    }
     private val rectA: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
     private val rectB: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
     private val rectC: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
@@ -164,13 +174,6 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var fJitterDy = 0f
     private var fLocalScale = 1f
 
-    init {
-        strokePaint.style = Paint.Style.STROKE
-        strokePaint.strokeJoin = Paint.Join.ROUND
-        strokePaint.strokeCap = Paint.Cap.ROUND
-        borderPaint.style = Paint.Style.STROKE
-        shapePaint.style = Paint.Style.FILL
-    }
 
     // ------------------------------------------------------------------------------------
     // Public API
