@@ -126,16 +126,16 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
     private val drawLock = Any()
 
-    // ---- Pre-allocated drawing objects (never created inside drawFrame) ----
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val auxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rectA = RectF()
-    private val rectB = RectF()
-    private val rectC = RectF()
-    private val fontMetrics = Paint.FontMetrics()
+    // ---- Pre-allocated drawing objects (allocated once on first draw, never per-frame) ----
+    private val fillPaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val strokePaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val auxPaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val shapePaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val borderPaint: Paint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val rectA: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
+    private val rectB: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
+    private val rectC: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
+    private val fontMetrics: Paint.FontMetrics by lazy(LazyThreadSafetyMode.NONE) { Paint.FontMetrics() }
     private val fontFaces: Array<Typeface> by lazy { buildFontFaces() }
 
     private var cachedLayoutPrimary: LineLayout? = null

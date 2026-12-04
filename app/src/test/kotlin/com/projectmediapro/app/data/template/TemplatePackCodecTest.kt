@@ -128,12 +128,21 @@ class TemplatePackCodecTest {
             zip.putNextEntry(ZipEntry("media/a.png"))
             zip.write("x".toByteArray())
             zip.closeEntry()
-            zip.putNextEntry(ZipEntry("media/a.png"))
+            zip.putNextEntry(ZipEntry("media/b.png"))
             zip.write("y".toByteArray())
             zip.closeEntry()
         }
+        // Patch the 2nd entry name in-place to simulate a crafted ZIP containing duplicate "media/a.png" entries.
+        val rawBytes = pack.toByteArray()
+        val needle = "media/b.png".toByteArray(Charsets.US_ASCII)
+        val replacement = "media/a.png".toByteArray(Charsets.US_ASCII)
+        for (i in 0..(rawBytes.size - needle.size)) {
+            if (needle.indices.all { j -> rawBytes[i + j] == needle[j] }) {
+                for (j in replacement.indices) rawBytes[i + j] = replacement[j]
+            }
+        }
         val result = runCatching {
-            TemplatePackCodec.importTemplatePack(ByteArrayInputStream(pack.toByteArray()), storage) { "new${counter++}" }
+            TemplatePackCodec.importTemplatePack(ByteArrayInputStream(rawBytes), storage) { "new${counter++}" }
         }
         assertTrue(result.isFailure)
     }

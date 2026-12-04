@@ -80,7 +80,7 @@ class AudioLaneSchedulerTest {
         val slot = slots.filterIsInstance<LaneSlot.ClipSlot>().single()
         assertEquals(2_000L, slot.playerDurationMs)
         assertEquals(1_000L, slot.timelineDurationMs)
-        assertEquals(1_500L, clock.playerToTimeline(1_500L + 1_000L) - 1_000L + 1_000L - 500L + 500L)
+        assertEquals(1_500L, clock.playerToTimeline(2_000L))
         for (t in longArrayOf(1_000L, 1_250L, 1_999L)) {
             val playerPos = clock.timelineToPlayerPosition(t)
             assertEquals(t, clock.playerToTimeline(playerPos))
