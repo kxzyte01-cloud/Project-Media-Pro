@@ -44,7 +44,7 @@ fun LiveCaptionPreviewOverlay(
         val w = size.width.toInt()
         val h = size.height.toInt()
         val native = drawContext.canvas.nativeCanvas
-        val rainCfg = latestRainProvider(currentMs)
+        val rainCfg = if (latestDoc?.style?.templateId == CaptionTemplateId.CRIMSON_DOME_RAIN) null else latestRainProvider(currentMs)
 
         rainRenderer.drawForActiveCaption(
             canvas = native,

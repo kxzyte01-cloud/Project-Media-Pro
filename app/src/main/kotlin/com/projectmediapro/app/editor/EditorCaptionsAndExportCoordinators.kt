@@ -12,6 +12,8 @@ import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.hasVideoContent
@@ -118,9 +120,21 @@ class EditorCaptionsAndBeatsCoordinator(
                     },
                 )
                 val shiftUs = audioSource.startTimeMs.coerceAtLeast(0L) * 1_000L
-                val speed = TimelineSanitizer.effectiveSpeed(audioSource).toDouble().coerceAtLeast(0.1)
-                if ((shiftUs > 0L || speed != 1.0) && rawDoc.lines.isNotEmpty()) {
-                    fun mapUs(sourceUs: Long): Long = (sourceUs.toDouble() / speed).toLong() + shiftUs
+                val speed = TimelineSanitizer.effectiveSpeed(audioSource).coerceAtLeast(0.1f)
+                val hasRamp = audioSource.speedRamp != SpeedRampPreset.NONE
+                val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(audioSource).coerceAtLeast(1L)
+                if ((shiftUs > 0L || speed != 1.0f || hasRamp) && rawDoc.lines.isNotEmpty()) {
+                    fun mapUs(sourceUs: Long): Long = if (hasRamp) {
+                        val timelineMs = SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                            sourceOffsetMs = (sourceUs / 1_000L).coerceIn(0L, sourceSpanMs),
+                            sourceSpanMs = sourceSpanMs,
+                            baseSpeed = speed,
+                            preset = audioSource.speedRamp,
+                        )
+                        timelineMs * 1_000L + shiftUs
+                    } else {
+                        (sourceUs.toDouble() / speed.toDouble()).toLong() + shiftUs
+                    }
                     val shiftedWords = rawDoc.rawWords.map { w ->
                         val start = mapUs(w.startUs)
                         val end = mapUs(w.endUs).coerceAtLeast(start + 1L)
@@ -196,11 +210,26 @@ class EditorCaptionsAndBeatsCoordinator(
 
     suspend fun selectCaptionPreset(presetId: String) {
         val presetStyle = CaptionPresets.styleForId(presetId) ?: return
-        updateCaptionDocument { doc -> doc.copy(style = presetStyle) }
+        updateCaptionDocument { doc ->
+            val repaced = if (doc.rawWords.isNotEmpty()) {
+                LyricsPacingEngine.buildLines(doc.rawWords, presetStyle)
+            } else {
+                doc.lines
+            }
+            doc.copy(style = presetStyle, lines = repaced)
+        }
     }
 
     suspend fun selectCaptionTemplate(templateId: CaptionTemplateId) {
-        updateCaptionDocument { doc -> doc.copy(style = doc.style.copy(templateId = templateId)) }
+        updateCaptionDocument { doc ->
+            val updatedStyle = doc.style.copy(templateId = templateId)
+            val repaced = if (doc.rawWords.isNotEmpty()) {
+                LyricsPacingEngine.buildLines(doc.rawWords, updatedStyle)
+            } else {
+                doc.lines
+            }
+            doc.copy(style = updatedStyle, lines = repaced)
+        }
     }
 
     suspend fun updateCaptionOffsetUs(offsetUs: Long) {
@@ -209,19 +238,17 @@ class EditorCaptionsAndBeatsCoordinator(
 
     suspend fun updateCaptionStyle(style: CaptionStyle) {
         updateCaptionDocument { doc ->
-            val repace = doc.rawWords.isNotEmpty() && (
-                doc.style.pacingMode != style.pacingMode ||
+            val needsRepace = doc.rawWords.isNotEmpty() && (
+                doc.style.pacingPresetId != style.pacingPresetId ||
                     doc.style.fontSizeScale != style.fontSizeScale ||
                     doc.style.templateId != style.templateId
                 )
-            if (repace) {
-                doc.copy(
-                    style = style,
-                    lines = LyricsPacingEngine.buildLines(doc.rawWords, style),
-                )
+            val updatedLines = if (needsRepace) {
+                LyricsPacingEngine.buildLines(doc.rawWords, style)
             } else {
-                doc.copy(style = style)
+                doc.lines
             }
+            doc.copy(style = style, lines = updatedLines)
         }
     }
 
@@ -284,6 +311,8 @@ class EditorCaptionsAndBeatsCoordinator(
                     sampleRateHz = 16_000,
                     baseOffsetMs = sourceClip.startTimeMs.coerceAtLeast(0L),
                     speed = TimelineSanitizer.effectiveSpeed(sourceClip).toDouble(),
+                    sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(sourceClip).coerceAtLeast(1L),
+                    speedRamp = sourceClip.speedRamp,
                 )
             }
             store.updateLoaded { it.copy(isDetectingBeats = false) }
@@ -329,6 +358,8 @@ class EditorCaptionsAndBeatsCoordinator(
         sampleRateHz: Int,
         baseOffsetMs: Long,
         speed: Double = 1.0,
+        sourceSpanMs: Long = 1L,
+        speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
     ): List<BeatMarker> {
         if (samples.isEmpty() || sampleRateHz <= 0) return emptyList()
         val hopSamples = (sampleRateHz * 20) / 1_000
@@ -351,7 +382,16 @@ class EditorCaptionsAndBeatsCoordinator(
             val localAvg = (energies[f - 2] + energies[f - 1] + energies[f] + energies[f + 1]) * 0.25
             val peak = energies[f]
             if (peak > 0.06 && peak > localAvg * 1.45 && peak >= energies[f - 1] && peak >= energies[f + 1]) {
-                val timeMs = baseOffsetMs + ((f.toDouble() * 20.0) / speed.coerceAtLeast(0.1)).toLong()
+                val timeMs = if (speedRamp != SpeedRampPreset.NONE) {
+                    baseOffsetMs + SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                        sourceOffsetMs = (f.toLong() * 20L).coerceIn(0L, sourceSpanMs),
+                        sourceSpanMs = sourceSpanMs,
+                        baseSpeed = speed.toFloat().coerceAtLeast(0.1f),
+                        preset = speedRamp,
+                    )
+                } else {
+                    baseOffsetMs + ((f.toDouble() * 20.0) / speed.coerceAtLeast(0.1)).toLong()
+                }
                 if (timeMs - lastBeatMs >= MIN_BEAT_SPACING_MS) {
                     markers.add(BeatMarker(id = idProvider(), timeMs = timeMs, effect = BeatEffectKind.NONE))
                     lastBeatMs = timeMs

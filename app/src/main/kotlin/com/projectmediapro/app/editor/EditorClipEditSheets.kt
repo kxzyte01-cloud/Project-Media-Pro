@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +37,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,11 +70,12 @@ import com.projectmediapro.feature.captions.CaptionLine
 import com.projectmediapro.feature.captions.CaptionPresets
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
-import com.projectmediapro.feature.captions.LyricPacingMode
 import com.projectmediapro.feature.captions.CaptionWord
+import com.projectmediapro.feature.captions.LyricsPresetRegistry
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @Composable
 internal fun TrimSheet(
@@ -569,6 +572,9 @@ internal fun CaptionsSheet(
     var editingLine by remember { mutableStateOf<CaptionLine?>(null) }
 
     val previewRenderer = remember { CaptionCanvasRenderer() }
+    DisposableEffect(previewRenderer) {
+        onDispose { previewRenderer.release() }
+    }
     LaunchedEffect(activeStyle, loaded.project.lyricDanceSettings) {
         previewRenderer.updateDanceSettings(loaded.project.lyricDanceSettings)
         previewRenderer.updateDocument(buildSampleCaptionPreviewDoc(activeStyle))
@@ -677,60 +683,72 @@ internal fun CaptionsSheet(
             }
         }
 
-        // Style Customization Controls
-        LabeledSlider(
-            label = "Caption Size",
-            valueText = "${(localFontScale * 100f).roundToInt()}%",
-            value = localFontScale,
-            range = 0.6f..1.8f,
-            onValueChange = { localFontScale = it },
-            onValueChangeFinished = {
-                onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(fontSizeScale = localFontScale)))
-            },
-        )
-        LabeledSlider(
-            label = "Vertical Position",
-            valueText = "${(localYFraction * 100f).roundToInt()}%",
-            value = localYFraction,
-            range = 0.15f..0.92f,
-            onValueChange = { localYFraction = it },
-            onValueChangeFinished = {
-                onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(yFraction = localYFraction)))
-            },
-        )
+        // Pacing Mode (Melodic / Speech / Fast)
+        val resolvedPacingId = LyricsPresetRegistry.resolvePreset(activeStyle).id
+        Text("Animation Pacing", style = MaterialTheme.typography.labelMedium)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Uppercase", style = MaterialTheme.typography.bodyMedium)
-            Switch(
-                checked = activeStyle.uppercase,
-                onCheckedChange = { checked ->
-                    onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(uppercase = checked)))
-                },
+            val pacingModes = listOf(
+                LyricsPresetRegistry.MUSIC_SLOW_ID to "Melodic",
+                LyricsPresetRegistry.SPEECH_ID to "Speech",
+                LyricsPresetRegistry.MUSIC_FAST_ID to "Fast",
             )
+            for ((presetId, label) in pacingModes) {
+                FilterChip(
+                    selected = resolvedPacingId == presetId,
+                    onClick = {
+                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(pacingPresetId = presetId)))
+                    },
+                    label = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                )
+            }
         }
 
-        // Pacing Mode (Auto / Melodic / Speech / Fast)
-        Text("Pacing & Animation Tempo", style = MaterialTheme.typography.labelMedium)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val pacingOptions = listOf(
-                null to "Auto",
-                LyricPacingMode.MELODIC to "Melodic",
-                LyricPacingMode.SPEECH to "Speech",
-                LyricPacingMode.FAST to "Fast",
+        // Style Customization Controls (art-directed cinematic templates lock their own framing/case)
+        val isArtDirectedTemplate = isArtDirectedCaptionTemplate(activeStyle.templateId)
+        if (isArtDirectedTemplate) {
+            Text(
+                text = "Art-directed cinematic layout — pacing and sync offset adapt automatically.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            for ((mode, label) in pacingOptions) {
-                FilterChip(
-                    selected = activeStyle.pacingMode == mode,
-                    onClick = {
-                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(pacingMode = mode)))
+        } else {
+            LabeledSlider(
+                label = "Caption Size",
+                valueText = "${(localFontScale * 100f).roundToInt()}%",
+                value = localFontScale,
+                range = 0.6f..1.8f,
+                onValueChange = { localFontScale = it },
+                onValueChangeFinished = {
+                    onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(fontSizeScale = localFontScale)))
+                },
+            )
+            LabeledSlider(
+                label = "Vertical Position",
+                valueText = "${(localYFraction * 100f).roundToInt()}%",
+                value = localYFraction,
+                range = 0.15f..0.92f,
+                onValueChange = { localYFraction = it },
+                onValueChangeFinished = {
+                    onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(yFraction = localYFraction)))
+                },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Uppercase", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = activeStyle.uppercase,
+                    onCheckedChange = { checked ->
+                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(uppercase = checked)))
                     },
-                    label = { Text(label) },
                 )
             }
         }
@@ -743,7 +761,7 @@ internal fun CaptionsSheet(
                 range = -1_500f..1_500f,
                 onValueChange = { localOffsetMs = it },
                 onValueChangeFinished = {
-                    onEvent(EditorEvent.UpdateCaptionOffsetUs(localOffsetMs.toLong() * 1_000L))
+                    onEvent(EditorEvent.UpdateCaptionOffsetUs(localOffsetMs.roundToLong() * 1_000L))
                 },
             )
             Row(
@@ -752,32 +770,38 @@ internal fun CaptionsSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val nextMs = (localOffsetMs - 50f).coerceIn(-1_500f, 1_500f)
-                        localOffsetMs = nextMs
-                        onEvent(EditorEvent.UpdateCaptionOffsetUs(nextMs.toLong() * 1_000L))
+                        val next = (localOffsetMs - 50f).coerceIn(-1_500f, 1_500f)
+                        localOffsetMs = next
+                        onEvent(EditorEvent.UpdateCaptionOffsetUs(next.roundToLong() * 1_000L))
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
-                    Text("-50 ms")
+                    Text("-50ms", style = MediaProTimecodeStyle, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
                         localOffsetMs = 0f
                         onEvent(EditorEvent.UpdateCaptionOffsetUs(0L))
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
-                    Text("Reset")
+                    Text("0ms", style = MediaProTimecodeStyle, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
-                        val nextMs = (localOffsetMs + 50f).coerceIn(-1_500f, 1_500f)
-                        localOffsetMs = nextMs
-                        onEvent(EditorEvent.UpdateCaptionOffsetUs(nextMs.toLong() * 1_000L))
+                        val next = (localOffsetMs + 50f).coerceIn(-1_500f, 1_500f)
+                        localOffsetMs = next
+                        onEvent(EditorEvent.UpdateCaptionOffsetUs(next.roundToLong() * 1_000L))
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
-                    Text("+50 ms")
+                    Text("+50ms", style = MediaProTimecodeStyle, maxLines = 1)
                 }
             }
 
@@ -998,3 +1022,19 @@ private fun formatCaptionTemplateTitle(id: CaptionTemplateId): String =
     id.name.split('_').joinToString(" ") { part ->
         part.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() }
     }
+
+
+private fun isArtDirectedCaptionTemplate(id: CaptionTemplateId): Boolean = when (id) {
+    CaptionTemplateId.CODE_IDE_SPOTLIGHT,
+    CaptionTemplateId.CODE_IDE_MULTIPLAYER,
+    CaptionTemplateId.CODE_IDE_MACRO,
+    CaptionTemplateId.CODE_IDE_BRIDGE,
+    CaptionTemplateId.CRIMSON_CUTOUT,
+    CaptionTemplateId.EDITORIAL_COLLAGE,
+    CaptionTemplateId.GRUNGE_FLASH,
+    CaptionTemplateId.MISTY_WORD_STACK,
+    CaptionTemplateId.RGB_MONITOR,
+    CaptionTemplateId.MATTE_WINDOW,
+    CaptionTemplateId.CRIMSON_DOME_RAIN -> true
+    else -> false
+}

@@ -103,10 +103,11 @@ fun EditorPreviewStage(
         engine.setCaptionFrameSource(captionRenderer)
         onDispose {
             engine.setCaptionFrameSource(null)
+            captionRenderer.release()
         }
     }
-    LaunchedEffect(loaded.captionDocument, project) {
-        captionRenderer.updateSpeedProvider { ms -> resolveCaptionPlaybackSpeed(project, ms) }
+    LaunchedEffect(loaded.captionDocument, project, project.lyricDanceSettings) {
+        captionRenderer.updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
         captionRenderer.updateDanceSettings(project.lyricDanceSettings)
         captionRenderer.updateDocument(loaded.captionDocument)
         engine.invalidateCaptionOverlay()

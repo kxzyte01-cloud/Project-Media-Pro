@@ -31,7 +31,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.editor.EditorPlaybackMapper
-import com.projectmediapro.app.editor.resolveCaptionPlaybackSpeed
+import com.projectmediapro.app.editor.resolveActivePlaybackSpeed
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
@@ -47,6 +47,7 @@ import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionCanvasRenderer
 import com.projectmediapro.core.model.RainGlassLayer
 import com.projectmediapro.feature.captions.CaptionDocument
+import com.projectmediapro.feature.captions.CaptionTemplateId
 import com.projectmediapro.feature.captions.CaptionRainGlassRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +73,7 @@ import kotlin.coroutines.resumeWithException
  * - Rebuilds a fresh [Composition] on HEVC -> H.264 graceful fallback so no stateful processors
  *   or GL effects are ever reused across runs.
  * - Probes first video clip's source dimensions so `CanvasAspect.ORIGINAL` preserves portrait 9:16.
- * - Burns all 20 kinetic caption templates frame-for-frame via an isolated [CaptionCanvasRenderer]
+ * - Burns all 31 kinetic caption templates frame-for-frame via an isolated [CaptionCanvasRenderer]
  *   instance passed into [ExportOverlayCompositor].
  */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -222,8 +223,15 @@ class Media3VideoExporter(
         var activeCompositor: ExportOverlayCompositor? = null
         if (hasOverlays) {
             val hasRainExport = project.videoClips().any { it.visualEffects?.rainGlass?.enabled == true }
+            var exportRendererRef: CaptionCanvasRenderer? = null
             val exportCaptionSource = if (captionDocument != null || hasRainExport) {
-                val exportRenderer = captionDocument?.let { doc -> CaptionCanvasRenderer().apply { updateSpeedProvider { ms -> resolveCaptionPlaybackSpeed(project, ms) }; updateDanceSettings(project.lyricDanceSettings); updateDocument(doc) } }
+                val exportRenderer = captionDocument?.let { doc ->
+                    CaptionCanvasRenderer().apply {
+                        updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
+                        updateDanceSettings(project.lyricDanceSettings)
+                        updateDocument(doc)
+                    }.also { exportRendererRef = it }
+                }
                 val exportRainRenderer = CaptionRainGlassRenderer()
                 val exportVideoClips = project.videoClips()
                 CaptionFrameSource { canvas, w, h, posMs ->
@@ -235,7 +243,7 @@ class Media3VideoExporter(
                         val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
                         posMs == end
                     }
-                    val rainCfg = activeClip?.visualEffects?.rainGlass
+                    val rainCfg = if (captionDocument?.style?.templateId == CaptionTemplateId.CRIMSON_DOME_RAIN) null else activeClip?.visualEffects?.rainGlass
                     val glow = EditorPlaybackMapper.evaluateBeatFx(project, posMs).reactiveGlow
                     val drewBack = exportRainRenderer.drawForActiveCaption(
                         canvas, w, h, posMs, captionDocument, rainCfg, RainGlassLayer.BEHIND_LYRICS,
@@ -256,6 +264,7 @@ class Media3VideoExporter(
                 heightPx = spec.height,
                 captionDocument = captionDocument,
                 captionFrameSource = exportCaptionSource,
+                onHostRelease = { exportRendererRef?.release() },
             )
             activeCompositor = compositor
             compositionBuilder.setEffects(

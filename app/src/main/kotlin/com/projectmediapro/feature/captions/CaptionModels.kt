@@ -26,7 +26,18 @@ enum class CaptionTemplateId {
     WAVE_DANCE,
     SPLIT_FOCUS,
     GLASS_PILL,
-    WHISPER_SOFT
+    WHISPER_SOFT,
+    CODE_IDE_SPOTLIGHT,
+    CODE_IDE_MULTIPLAYER,
+    CODE_IDE_MACRO,
+    CODE_IDE_BRIDGE,
+    CRIMSON_CUTOUT,
+    EDITORIAL_COLLAGE,
+    GRUNGE_FLASH,
+    MISTY_WORD_STACK,
+    RGB_MONITOR,
+    MATTE_WINDOW,
+    CRIMSON_DOME_RAIN
 }
 
 @Serializable
@@ -46,13 +57,6 @@ data class CaptionLine(
 )
 
 @Serializable
-enum class LyricPacingMode {
-    MELODIC,
-    SPEECH,
-    FAST
-}
-
-@Serializable
 data class CaptionStyle(
     val templateId: CaptionTemplateId = CaptionTemplateId.entries.first(),
     val fontSizeScale: Float = 1.0f,
@@ -62,7 +66,7 @@ data class CaptionStyle(
     val yFraction: Float = 0.78f,
     val uppercase: Boolean = false,
     val customFontPath: String? = null,
-    val pacingMode: LyricPacingMode? = null
+    val pacingPresetId: String? = null
 )
 
 @Serializable
@@ -171,6 +175,50 @@ object CaptionPresets {
         CaptionTemplateId.WHISPER_SOFT -> CaptionStyle(
             templateId = id, fontSizeScale = 0.95f, primaryColorArgb = 0xFFF8FAFCL,
             accentColorArgb = 0xFFBAE6FDL, yFraction = 0.82f
+        )
+        CaptionTemplateId.CODE_IDE_SPOTLIGHT -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFEAECEFL,
+            accentColorArgb = 0xFFFF1E2DL, yFraction = 0.55f
+        )
+        CaptionTemplateId.CODE_IDE_MULTIPLAYER -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFEAECEFL,
+            accentColorArgb = 0xFF7EC8D4L, yFraction = 0.55f
+        )
+        CaptionTemplateId.CODE_IDE_MACRO -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFEAECEFL,
+            accentColorArgb = 0xFFF4B840L, yFraction = 0.55f
+        )
+        CaptionTemplateId.CODE_IDE_BRIDGE -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFEAECEFL,
+            accentColorArgb = 0xFFFF5500L, yFraction = 0.55f
+        )
+        CaptionTemplateId.CRIMSON_CUTOUT -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.05f, primaryColorArgb = 0xFFE81010L,
+            accentColorArgb = 0xFFFF3030L, yFraction = 0.50f, uppercase = true
+        )
+        CaptionTemplateId.EDITORIAL_COLLAGE -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFEAEAD2L,
+            accentColorArgb = 0xFFFF148EL, yFraction = 0.50f
+        )
+        CaptionTemplateId.GRUNGE_FLASH -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.05f, primaryColorArgb = 0xFFF6F6F6L,
+            accentColorArgb = 0xFF94A3B8L, yFraction = 0.50f, uppercase = true
+        )
+        CaptionTemplateId.MISTY_WORD_STACK -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFD0DADAL,
+            accentColorArgb = 0xFF5A6B66L, yFraction = 0.52f
+        )
+        CaptionTemplateId.RGB_MONITOR -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF2F2EEL,
+            accentColorArgb = 0xFF0EE0D8L, yFraction = 0.50f
+        )
+        CaptionTemplateId.MATTE_WINDOW -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.05f, primaryColorArgb = 0xFFFFFFFFL,
+            accentColorArgb = 0xFFF59E0BL, yFraction = 0.50f, uppercase = true
+        )
+        CaptionTemplateId.CRIMSON_DOME_RAIN -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFFFFL,
+            accentColorArgb = 0xFFFF1E1EL, yFraction = 0.50f, uppercase = true
         )
     }
 }

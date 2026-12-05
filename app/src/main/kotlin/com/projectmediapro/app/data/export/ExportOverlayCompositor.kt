@@ -58,6 +58,7 @@ class ExportOverlayCompositor(
     heightPx: Int,
     private val captionDocument: CaptionDocument? = null,
     private val captionFrameSource: CaptionFrameSource? = null,
+    private val onHostRelease: (() -> Unit)? = null,
 ) : BitmapOverlay() {
 
     private val overlays: List<Clip> = project.overlayClips()
@@ -228,6 +229,7 @@ class ExportOverlayCompositor(
         synchronized(lock) {
             if (hostReleased) return@synchronized
             hostReleased = true
+            runCatching { onHostRelease?.invoke() }
             for (bmp in staticImageCache.values) {
                 if (!bmp.isRecycled) bmp.recycle()
             }

@@ -21,17 +21,29 @@ class CaptionsEngineTest {
     // ---- Template registry ----
 
     @Test
-    fun registryHasTwentyTemplatesInEnumOrder() {
+    fun registryHasAllThirtyOneTemplatesInEnumOrder() {
         val ids = KineticLyricTemplates.all.map { it.id }
-        assertEquals(20, ids.size)
+        assertEquals(31, ids.size)
         assertEquals(CaptionTemplateId.values().toList(), ids)
     }
 
     @Test
-    fun templatesAHoldOneToTenAndBHoldElevenToTwenty() {
+    fun pacingModeOverrideResolvesMelodicSpeechAndFast() {
+        val melodicStyle = CaptionStyle(templateId = CaptionTemplateId.CRIMSON_DOME_RAIN, pacingPresetId = LyricsPresetRegistry.MUSIC_SLOW_ID)
+        val speechStyle = CaptionStyle(templateId = CaptionTemplateId.CRIMSON_DOME_RAIN, pacingPresetId = LyricsPresetRegistry.SPEECH_ID)
+        val fastStyle = CaptionStyle(templateId = CaptionTemplateId.CRIMSON_DOME_RAIN, pacingPresetId = LyricsPresetRegistry.MUSIC_FAST_ID)
+
+        assertEquals(LyricsPacingMode.MELODIC, LyricsPresetRegistry.resolveMode(melodicStyle))
+        assertEquals(LyricsPacingMode.SPEECH, LyricsPresetRegistry.resolveMode(speechStyle))
+        assertEquals(LyricsPacingMode.FAST, LyricsPresetRegistry.resolveMode(fastStyle))
+        assertTrue(SyncMath.entryMs(400f, LyricsPacingMode.FAST, 2f) < SyncMath.entryMs(400f, LyricsPacingMode.MELODIC, 1f))
+    }
+
+    @Test
+    fun templatesAHoldOneToTenAndBHoldElevenToThirtyOne() {
         val allIds = CaptionTemplateId.values().toList()
         assertEquals(allIds.subList(0, 10), KineticLyricTemplatesA.templates.map { it.id })
-        assertEquals(allIds.subList(10, 20), KineticLyricTemplatesB.templates.map { it.id })
+        assertEquals(allIds.subList(10, 31), KineticLyricTemplatesB.templates.map { it.id })
     }
 
     @Test

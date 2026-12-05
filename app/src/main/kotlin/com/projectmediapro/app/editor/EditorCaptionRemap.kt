@@ -11,46 +11,48 @@ import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.LyricsPacingEngine
 
 /**
- * Resolves the instantaneous playback speed (including speed-ramp curves) governing caption timing
- * at [positionMs]. When audio clips exist (music/voiceover), the active audio clip drives caption
- * speed; otherwise the active video clip drives it.
+ * Resolves the instantaneous playback speed (including speed ramps) driving captions at [positionMs].
+ * Prefers the active audio-track song clip when present; falls back to the active video clip.
  */
-internal fun resolveCaptionPlaybackSpeed(project: Project, positionMs: Long): Float {
+internal fun resolveActivePlaybackSpeed(project: Project, positionMs: Long): Float {
     val audio = project.audioClips()
-    val lane = if (audio.isNotEmpty()) audio else project.videoClips()
-    if (lane.isEmpty()) return Clip.DEFAULT_PLAYBACK_SPEED
-    val active = lane.firstOrNull { clip ->
+    val candidates = if (audio.isNotEmpty()) audio else project.videoClips()
+    if (candidates.isEmpty()) return 1f
+    val activeClip = candidates.firstOrNull { clip ->
         val start = clip.startTimeMs.coerceAtLeast(0L)
-        val end = start + TimelineSanitizer.effectiveDurationMs(clip)
-        positionMs >= start && positionMs < end
-    } ?: lane.lastOrNull()?.takeIf { last ->
+        val dur = TimelineSanitizer.effectiveDurationMs(clip)
+        positionMs >= start && positionMs < start + dur
+    } ?: candidates.lastOrNull()?.takeIf { last ->
         val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
         positionMs == end
-    } ?: return Clip.DEFAULT_PLAYBACK_SPEED
+    } ?: return 1f
+    return instantaneousClipSpeed(activeClip, positionMs)
+}
 
-    if (active.speedRamp == SpeedRampPreset.NONE) {
-        return TimelineSanitizer.effectiveSpeed(active)
-    }
-    val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(active).coerceAtLeast(1L)
-    val relTimelineMs = (positionMs - active.startTimeMs.coerceAtLeast(0L)).coerceAtLeast(0L)
-    val relSourceMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
-        timelineOffsetMs = relTimelineMs,
+private fun instantaneousClipSpeed(clip: Clip, positionMs: Long): Float {
+    val base = TimelineSanitizer.effectiveSpeed(clip).coerceIn(0.25f, 4f)
+    if (clip.speedRamp == SpeedRampPreset.NONE) return base
+    val start = clip.startTimeMs.coerceAtLeast(0L)
+    val relMs = (positionMs - start).coerceAtLeast(0L)
+    val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip).coerceAtLeast(1L)
+    val srcMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+        timelineOffsetMs = relMs,
         sourceSpanMs = sourceSpanMs,
-        baseSpeed = active.playbackSpeed,
-        preset = active.speedRamp,
+        baseSpeed = base,
+        preset = clip.speedRamp,
     )
     return SpeedRampEvaluator.speedAt(
-        preset = active.speedRamp,
-        sourceTimeUs = relSourceMs * 1_000L,
+        preset = clip.speedRamp,
+        sourceTimeUs = srcMs * 1_000L,
         sourceDurationUs = sourceSpanMs * 1_000L,
-    )
+    ).coerceIn(0.25f, 4f)
 }
 
 /**
- * Piece-wise remaps [document] word timestamps when the governing timing track (audio track if
- * present, else video track) changes clip boundaries, trims, order, playback speed, or speed ramps
- * between [previousProject] and [targetProject].
- * Returns null when the governing track layout is unchanged.
+ * Piece-wise remaps [document] word timestamps when clip boundaries, trims, order,
+ * or speed ramps change between [previousProject] and [targetProject].
+ * Supports both audio-track song clips and video-track clips.
+ * Returns null when the driving timeline layout is unchanged.
  */
 internal fun remapCaptionDocumentForTimelineChange(
     previousProject: Project,
@@ -58,16 +60,11 @@ internal fun remapCaptionDocumentForTimelineChange(
     document: CaptionDocument,
 ): CaptionDocument? {
     if (document.rawWords.isEmpty()) return null
-    val hadAudio = previousProject.audioClips().isNotEmpty()
-    val hasAudio = targetProject.audioClips().isNotEmpty()
-    val (oldClips, newClips) = if (hadAudio && hasAudio) {
-        previousProject.audioClips() to targetProject.audioClips()
-    } else if (!hadAudio && !hasAudio) {
-        previousProject.videoClips() to targetProject.videoClips()
-    } else {
-        // Audio track was newly added or removed; keep existing caption timings untouched.
-        return null
-    }
+    val prevAudio = previousProject.audioClips()
+    val nextAudio = targetProject.audioClips()
+    if (prevAudio.isEmpty() != nextAudio.isEmpty()) return null
+    val oldClips = if (prevAudio.isNotEmpty()) prevAudio else previousProject.videoClips()
+    val newClips = if (nextAudio.isNotEmpty()) nextAudio else targetProject.videoClips()
 
     val unchanged = oldClips.size == newClips.size && oldClips.indices.all { i ->
         val a = oldClips[i]
@@ -102,13 +99,13 @@ internal fun remapCaptionDocumentForTimelineChange(
             val srcStartMs = oldTrimStartMs + SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
                 timelineOffsetMs = relStartMs,
                 sourceSpanMs = oldSourceSpanMs,
-                baseSpeed = oldClip.playbackSpeed,
+                baseSpeed = TimelineSanitizer.effectiveSpeed(oldClip),
                 preset = oldClip.speedRamp,
             )
             val srcEndMs = oldTrimStartMs + SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
                 timelineOffsetMs = relEndMs,
                 sourceSpanMs = oldSourceSpanMs,
-                baseSpeed = oldClip.playbackSpeed,
+                baseSpeed = TimelineSanitizer.effectiveSpeed(oldClip),
                 preset = oldClip.speedRamp,
             )
             val srcMidMs = (srcStartMs + srcEndMs) / 2L
@@ -125,13 +122,13 @@ internal fun remapCaptionDocumentForTimelineChange(
             val newRelStartMs = SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
                 sourceOffsetMs = clampedSrcStart,
                 sourceSpanMs = newSourceSpanMs,
-                baseSpeed = targetClip.playbackSpeed,
+                baseSpeed = TimelineSanitizer.effectiveSpeed(targetClip),
                 preset = targetClip.speedRamp,
             )
             val newRelEndMs = SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
                 sourceOffsetMs = clampedSrcEnd,
                 sourceSpanMs = newSourceSpanMs,
-                baseSpeed = targetClip.playbackSpeed,
+                baseSpeed = TimelineSanitizer.effectiveSpeed(targetClip),
                 preset = targetClip.speedRamp,
             )
             val newStartUs = (targetClip.startTimeMs + newRelStartMs) * 1_000L

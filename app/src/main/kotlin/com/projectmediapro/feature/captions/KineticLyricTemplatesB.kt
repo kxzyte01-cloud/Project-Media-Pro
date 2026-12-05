@@ -13,7 +13,18 @@ internal object KineticLyricTemplatesB {
         waveDance(),
         splitFocus(),
         glassPill(),
-        whisperSoft()
+        whisperSoft(),
+        codeIdeSpotlight(),
+        codeIdeMultiplayer(),
+        codeIdeMacro(),
+        codeIdeBridge(),
+        crimsonCutout(),
+        editorialCollage(),
+        grungeFlash(),
+        mistyWordStack(),
+        rgbMonitor(),
+        matteWindow(),
+        crimsonDomeRain()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -307,9 +318,206 @@ internal object KineticLyricTemplatesB {
         beatSwayFrac = 0.006f,
         beatGlowGain = 0.4f
     )
+
+    private fun codeIdeSpotlight() = KineticTemplateSpec(
+        id = CaptionTemplateId.CODE_IDE_SPOTLIGHT,
+        displayName = "Code IDE Spotlight",
+        font = KineticFont.MONO,
+        sizeFraction = 0.061f,
+        letterSpacingEm = 0.015f,
+        signaturePrimaryArgb = 0xFFEAECEFL,
+        signatureAccentArgb = 0xFFFF1E2DL,
+        glowRadiusFrac = 0.24f,
+        glowAlpha = 0.45f,
+        entranceMs = 195f,
+        exitMs = 150f,
+        activePop = 1.13f,
+        upcomingAlpha = 0.48f,
+        pastAlpha = 0.88f,
+        fxMask = KineticFx.maskOf(KineticFx.TYPEWRITER, KineticFx.HEADLIGHT)
+    )
+
+    private fun codeIdeMultiplayer() = KineticTemplateSpec(
+        id = CaptionTemplateId.CODE_IDE_MULTIPLAYER,
+        displayName = "Code IDE Multiplayer",
+        font = KineticFont.MONO,
+        sizeFraction = 0.062f,
+        letterSpacingEm = 0.02f,
+        signaturePrimaryArgb = 0xFFEAECEFL,
+        signatureAccentArgb = 0xFF7EC8D4L,
+        glowRadiusFrac = 0.22f,
+        glowAlpha = 0.42f,
+        entranceMs = 190f,
+        exitMs = 148f,
+        activePop = 1.14f,
+        upcomingAlpha = 0.50f,
+        pastAlpha = 0.87f,
+        fxMask = KineticFx.maskOf(KineticFx.TYPEWRITER, KineticFx.RGB_SPLIT)
+    )
+
+    private fun codeIdeMacro() = KineticTemplateSpec(
+        id = CaptionTemplateId.CODE_IDE_MACRO,
+        displayName = "Code IDE Macro",
+        font = KineticFont.MONO,
+        sizeFraction = 0.064f,
+        letterSpacingEm = 0.01f,
+        signaturePrimaryArgb = 0xFFEAECEFL,
+        signatureAccentArgb = 0xFFF4B840L,
+        glowRadiusFrac = 0.28f,
+        glowAlpha = 0.52f,
+        entranceMs = 205f,
+        exitMs = 155f,
+        activePop = 1.12f,
+        upcomingAlpha = 0.46f,
+        pastAlpha = 0.86f,
+        fxMask = KineticFx.maskOf(KineticFx.TYPEWRITER, KineticFx.SINE_FLOAT)
+    )
+
+    private fun codeIdeBridge() = KineticTemplateSpec(
+        id = CaptionTemplateId.CODE_IDE_BRIDGE,
+        displayName = "Code IDE Bridge 3D",
+        font = KineticFont.MONO,
+        sizeFraction = 0.063f,
+        letterSpacingEm = 0.025f,
+        signaturePrimaryArgb = 0xFFEAECEFL,
+        signatureAccentArgb = 0xFFFF5500L,
+        glowRadiusFrac = 0.30f,
+        glowAlpha = 0.55f,
+        entranceMs = 200f,
+        exitMs = 152f,
+        activePop = 1.15f,
+        upcomingAlpha = 0.47f,
+        pastAlpha = 0.89f,
+        fxMask = KineticFx.maskOf(KineticFx.TYPEWRITER, KineticFx.MOTION_ECHO)
+    )
+
+    private fun crimsonCutout() = KineticTemplateSpec(
+        id = CaptionTemplateId.CRIMSON_CUTOUT,
+        displayName = "Crimson Cutout",
+        font = KineticFont.SANS_BLACK,
+        sizeFraction = 0.082f,
+        letterSpacingEm = -0.02f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFE81010L,
+        signatureAccentArgb = 0xFFFF3030L,
+        entranceMs = 165f,
+        exitMs = 135f,
+        activePop = 1.17f,
+        upcomingAlpha = 0.52f,
+        pastAlpha = 0.90f,
+        fxMask = KineticFx.maskOf(KineticFx.HARD_SHADOW)
+    )
+
+    private fun editorialCollage() = KineticTemplateSpec(
+        id = CaptionTemplateId.EDITORIAL_COLLAGE,
+        displayName = "Editorial Collage",
+        font = KineticFont.SERIF,
+        sizeFraction = 0.068f,
+        letterSpacingEm = 0.01f,
+        signaturePrimaryArgb = 0xFFEAEAD2L,
+        signatureAccentArgb = 0xFFFF148EL,
+        glowRadiusFrac = 0.25f,
+        glowAlpha = 0.48f,
+        tiltDeg = 1.5f,
+        entranceMs = 175f,
+        exitMs = 140f,
+        activePop = 1.16f,
+        upcomingAlpha = 0.54f,
+        pastAlpha = 0.90f,
+        fxMask = KineticFx.maskOf(KineticFx.ALT_TILT, KineticFx.MARKER)
+    )
+
+    private fun grungeFlash() = KineticTemplateSpec(
+        id = CaptionTemplateId.GRUNGE_FLASH,
+        displayName = "Grunge Flash",
+        font = KineticFont.CONDENSED_BOLD,
+        sizeFraction = 0.084f,
+        letterSpacingEm = -0.03f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFF6F6F6L,
+        signatureAccentArgb = 0xFF94A3B8L,
+        jitterPx = 1.2f,
+        entranceMs = 162f,
+        exitMs = 132f,
+        activePop = 1.18f,
+        upcomingAlpha = 0.50f,
+        pastAlpha = 0.91f,
+        fxMask = KineticFx.maskOf(KineticFx.JITTER)
+    )
+
+    private fun mistyWordStack() = KineticTemplateSpec(
+        id = CaptionTemplateId.MISTY_WORD_STACK,
+        displayName = "Misty Word Stack",
+        font = KineticFont.SANS_LIGHT,
+        sizeFraction = 0.060f,
+        letterSpacingEm = 0.03f,
+        signaturePrimaryArgb = 0xFFD0DADAL,
+        signatureAccentArgb = 0xFF5A6B66L,
+        entranceMs = 212f,
+        exitMs = 158f,
+        activePop = 1.12f,
+        upcomingAlpha = 0.48f,
+        pastAlpha = 0.88f,
+        fxMask = KineticFx.maskOf(KineticFx.SINE_FLOAT)
+    )
+
+    private fun rgbMonitor() = KineticTemplateSpec(
+        id = CaptionTemplateId.RGB_MONITOR,
+        displayName = "RGB Monitor",
+        font = KineticFont.SANS_BOLD,
+        sizeFraction = 0.065f,
+        letterSpacingEm = -0.025f,
+        signaturePrimaryArgb = 0xFFF2F2EEL,
+        signatureAccentArgb = 0xFF0EE0D8L,
+        entranceMs = 168f,
+        exitMs = 138f,
+        activePop = 1.15f,
+        upcomingAlpha = 0.55f,
+        pastAlpha = 0.91f,
+        fxMask = KineticFx.maskOf(KineticFx.RGB_SPLIT, KineticFx.HOLLOW)
+    )
+
+    private fun matteWindow() = KineticTemplateSpec(
+        id = CaptionTemplateId.MATTE_WINDOW,
+        displayName = "Matte Window",
+        font = KineticFont.SANS_BLACK,
+        sizeFraction = 0.086f,
+        letterSpacingEm = 0.02f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFFFFFFFL,
+        signatureAccentArgb = 0xFFF59E0BL,
+        entranceMs = 185f,
+        exitMs = 146f,
+        activePop = 1.13f,
+        upcomingAlpha = 0.50f,
+        pastAlpha = 0.89f,
+        fxMask = KineticFx.maskOf(KineticFx.HEADLIGHT)
+    )
+
+    private fun crimsonDomeRain() = KineticTemplateSpec(
+        id = CaptionTemplateId.CRIMSON_DOME_RAIN,
+        displayName = "Crimson Dome Rain",
+        font = KineticFont.CONDENSED_BOLD,
+        sizeFraction = 0.076f,
+        letterSpacingEm = -0.015f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFFFFFFFL,
+        signatureAccentArgb = 0xFFFF1E1EL,
+        glowRadiusFrac = 0.32f,
+        glowAlpha = 0.58f,
+        entranceMs = 200f,
+        exitMs = 152f,
+        activePop = 1.14f,
+        upcomingAlpha = 0.48f,
+        pastAlpha = 0.89f,
+        layoutMode = KineticLayoutMode.HERO_BELOW,
+        leadScale = 0.68f,
+        heroScale = 1.42f,
+        fxMask = KineticFx.maskOf(KineticFx.HOLLOW, KineticFx.HEADLIGHT)
+    )
 }
 
-/** Registry of all 20 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 31 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL
