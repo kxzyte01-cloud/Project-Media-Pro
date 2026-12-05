@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#060911"/>
+      <stop offset="55%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </linearGradient>
+    <radialGradient id="crimsonGlow" cx="220" cy="160" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF2D3A" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FF2D3A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyanGlow" cx="980" cy="160" r="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="0.7" stroke-opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Base Frame -->
+  <rect x="2" y="2" width="1196" height="316" rx="22" fill="url(#bgGrad)" stroke="#1E293B" stroke-width="2"/>
+  <rect x="2" y="2" width="1196" height="316" rx="22" fill="url(#grid)"/>
+  <rect x="2" y="2" width="1196" height="316" rx="22" fill="url(#crimsonGlow)"/>
+  <rect x="2" y="2" width="1196" height="316" rx="22" fill="url(#cyanGlow)"/>
+
+  <!-- Futuristic Corner Brackets -->
+  <path d="M 28 52 L 28 28 L 52 28" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 1148 28 L 1172 28 L 1172 52" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 28 268 L 28 292 L 52 292" stroke="#FF2D3A" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 1148 292 L 1172 292 L 1172 268" stroke="#FF2D3A" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Playhead Split-P Emblem -->
+  <g transform="translate(88, 48) scale(0.44)">
+    <rect x="0" y="0" width="512" height="512" rx="112" fill="#0B0F17" stroke="#1E293B" stroke-width="6"/>
+    <rect x="132" y="134" width="72" height="252" rx="18" fill="#F8FAFC"/>
+    <path d="M 284.0 148.0 Q 284.0 128.0 299.8 140.2 L 390.2 209.8 Q 406.0 222.0 390.2 234.2 L 299.8 303.8 Q 284.0 316.0 284.0 296.0 Z" fill="#F8FAFC"/>
+    <rect x="235" y="142" width="24" height="260" rx="12" fill="#FF2D3A">
+      <animate attributeName="opacity" values="1;0.65;1" dur="2.2s" repeatCount="indefinite"/>
+    </rect>
+    <path d="M 220.0 115.0 Q 220.0 108.0 227.0 108.0 L 267.0 108.0 Q 274.0 108.0 274.0 115.0 L 274.0 129.0 Q 274.0 136.0 268.8 140.7 L 252.2 155.3 Q 247.0 160.0 241.8 155.3 L 225.2 140.7 Q 220.0 136.0 220.0 129.0 Z" fill="#FF2D3A"/>
+  </g>
+
+  <!-- HUD Top Status Line -->
+  <circle cx="378" cy="86" r="5" fill="#FF2D3A">
+    <animate attributeName="opacity" values="1;0.2;1" dur="1.6s" repeatCount="indefinite"/>
+  </circle>
+  <text x="394" y="91" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" letter-spacing="3">
+    UNIT PMP-01  //  AIR-GAPPED SIGNAL FORGE  //  03:12 AM
+  </text>
+
+  <!-- Main Title -->
+  <text x="372" y="166" fill="#F8FAFC" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="58" font-weight="800" letter-spacing="3">
+    PROJECT MEDIA PRO
+  </text>
+
+  <!-- Tagline -->
+  <text x="374" y="210" fill="#CBD5E1" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="20" letter-spacing="0.8">
+    Zero cloud. Zero telemetry. Native silicon, shaders, and microsecond timelines.
+  </text>
+
+  <!-- Futuristic Timeline Ruler Bar -->
+  <rect x="374" y="242" width="746" height="4" rx="2" fill="#1E293B"/>
+  <rect x="374" y="242" width="290" height="4" rx="2" fill="#38BDF8"/>
+  <rect x="664" y="234" width="4" height="20" rx="2" fill="#FF2D3A">
+    <animate attributeName="x" values="420;1060;420" dur="9s" repeatCount="indefinite"/>
+  </rect>
+  <text x="374" y="274" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" letter-spacing="2">
+    00:00:00.000   |   API 26-36   |   MEDIA3 + GLES + WHISPER.CPP   |   GPL-3.0
+  </text>
+</svg>
