@@ -72,6 +72,7 @@ import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
+import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionCanvasRenderer
 import com.projectmediapro.feature.captions.LiveCaptionPreviewOverlay
 import com.projectmediapro.feature.news.LiveNewsPreviewOverlay
@@ -98,7 +99,6 @@ fun EditorPreviewStage(
 ) {
     val project = loaded.project
     val captionRenderer = remember { CaptionCanvasRenderer() }
-    val isCaptionMountedInGl by engine.isCaptionMountedInGl.collectAsStateWithLifecycle()
     DisposableEffect(engine, captionRenderer) {
         engine.setCaptionFrameSource(captionRenderer)
         onDispose {
@@ -181,12 +181,28 @@ fun EditorPreviewStage(
                     )
                 }
 
-                // 3. Live Kinetic Captions (Compose overlay when NOT already mounted behind Rain Glass in GL)
-                if (loaded.captionDocument != null && !isCaptionMountedInGl) {
+                // 3. Live Kinetic Captions + Raindrop Glass (merged on captions when active, full-screen when absent)
+                val videoClipsSnapshot = remember(project) { project.videoClips() }
+                val hasAnyRainGlass = remember(videoClipsSnapshot) {
+                    videoClipsSnapshot.any { it.visualEffects?.rainGlass?.enabled == true }
+                }
+                if (loaded.captionDocument != null || hasAnyRainGlass) {
                     LiveCaptionPreviewOverlay(
                         renderer = captionRenderer,
                         playheadFlow = playheadFlow,
                         beatGlowProvider = { ms -> EditorPlaybackMapper.evaluateBeatFx(project, ms).reactiveGlow },
+                        captionDocument = loaded.captionDocument,
+                        rainGlassProvider = { ms ->
+                            val clip = videoClipsSnapshot.firstOrNull { c ->
+                                val start = c.startTimeMs.coerceAtLeast(0L)
+                                val end = start + TimelineSanitizer.effectiveDurationMs(c)
+                                ms >= start && ms < end
+                            } ?: videoClipsSnapshot.lastOrNull()?.takeIf { last ->
+                                val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
+                                ms == end
+                            }
+                            clip?.visualEffects?.rainGlass
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

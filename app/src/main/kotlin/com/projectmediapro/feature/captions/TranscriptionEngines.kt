@@ -237,15 +237,26 @@ class WhisperTranscriptionEngine(
     ): CaptionDocument? {
         if (pcm16k.isEmpty()) return null
 
-        // 1. Silence-compacted flow: Whisper only ever sees voiced speech.
-        val intervals = SilenceDetector.computeSpeechIntervals(pcm16k, sampleRateHz = ENGINE_SAMPLE_RATE_HZ)
-        val compactPcm = SilenceDetector.compactSpeechPcm(pcm16k, intervals)
-        if (compactPcm.isEmpty()) return null
+        // 1. Only compact silence when >= 15% of the track is genuine silence (preserves exact 1:1 song timing!).
+        val totalDurationMs = (pcm16k.size.toLong() * 1_000L) / ENGINE_SAMPLE_RATE_HZ
+        val candidateIntervals = if (totalDurationMs >= 10_000L) {
+            SilenceDetector.computeSpeechIntervals(pcm16k, sampleRateHz = ENGINE_SAMPLE_RATE_HZ)
+        } else {
+            emptyList()
+        }
+        val speechMs = candidateIntervals.sumOf { (it.packedEndMs - it.packedStartMs).coerceAtLeast(0L) }
+        val useCompaction = candidateIntervals.isNotEmpty() &&
+            totalDurationMs > 0L &&
+            (totalDurationMs - speechMs) * 100L >= totalDurationMs * 15L
+        val intervals = if (useCompaction) candidateIntervals else emptyList()
+        val compacted = if (useCompaction) SilenceDetector.compactSpeechPcm(pcm16k, intervals) else ShortArray(0)
+        val actuallyCompacted = useCompaction && compacted.isNotEmpty()
+        val inputPcm = if (actuallyCompacted) compacted else pcm16k
 
-        // 2. Native transcription on the compacted PCM, guarded by WhisperNativeBridge's native lock.
+        // 2. Native transcription on vocal-filtered PCM, guarded by WhisperNativeBridge's native lock.
         val modelFile = modelManager.installedModelFileOrNull() ?: return null
         val segments = try {
-            runNative(modelFile.absolutePath, compactPcm, onProgress)
+            runNative(modelFile.absolutePath, inputPcm, onProgress)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -263,9 +274,13 @@ class WhisperTranscriptionEngine(
         }
         if (timed.isEmpty()) return null
 
-        // 3. Remap packed (compacted) time back to the original timeline.
+        // 3. Remap packed time back to the original timeline (or pass native ms 1:1 when uncompacted).
         val remapToUs: (Long) -> Long = { packedMs ->
-            SilenceDetector.remapPackedTimeMs(packedMs, intervals).toLong() * 1000L
+            if (actuallyCompacted) {
+                SilenceDetector.remapPackedTimeMs(packedMs, intervals).toLong() * 1000L
+            } else {
+                packedMs.coerceAtLeast(0L) * 1000L
+            }
         }
 
         val script = providedScript?.trim().orEmpty()

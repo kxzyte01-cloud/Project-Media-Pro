@@ -27,6 +27,7 @@ import com.projectmediapro.core.model.TextFontFamily
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
+import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.news.NewsCanvasRenderer
 import kotlin.math.abs
@@ -612,6 +613,7 @@ class ExportOverlayCompositor(
             project.overlayClips().isNotEmpty() ||
                 project.textClips().isNotEmpty() ||
                 project.newsOverlays.isNotEmpty() ||
+                project.videoClips().any { it.visualEffects?.rainGlass?.enabled == true } ||
                 (captionDocument != null && captionDocument.lines.isNotEmpty())
     }
 }

@@ -513,10 +513,10 @@ class StudioPlaybackEngine(
 
     private fun rebuildVideoEffects(force: Boolean): Boolean {
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
-        val anyRain = timeline.videoSegments.any { it.rain.enabled }
-        val wantOver = anyRain && currentRainOrder == RainLayerOrder.OVER_LYRICS && captionSource != null
+        // Raindrop Glass is rendered cleanly in CaptionRainGlassRenderer strictly on active captions (60 FPS).
+        val wantOver = false
         val wantGrade = anyGrade
-        val wantRain = anyRain
+        val wantRain = false
         if (!force &&
             wantGrade == mountedGrade &&
             wantRain == mountedRain &&

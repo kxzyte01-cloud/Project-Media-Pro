@@ -4,6 +4,7 @@ package com.projectmediapro.app.editor
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.LyricsPacingEngine
@@ -20,6 +21,8 @@ internal fun remapCaptionDocumentForTimelineChange(
     document: CaptionDocument,
 ): CaptionDocument? {
     if (document.rawWords.isEmpty()) return null
+    // Audio-track songs own caption timing independently of video-track copies/edits.
+    if (previousProject.audioClips().isNotEmpty() && targetProject.audioClips().isNotEmpty()) return null
     val oldClips = previousProject.videoClips()
     val newClips = targetProject.videoClips()
     val unchanged = oldClips.size == newClips.size && oldClips.indices.all { i ->
