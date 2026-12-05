@@ -74,6 +74,7 @@ import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.feature.captions.CaptionCanvasRenderer
 import com.projectmediapro.feature.captions.LiveCaptionPreviewOverlay
+import com.projectmediapro.feature.news.LiveNewsPreviewOverlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -169,6 +170,16 @@ fun EditorPreviewStage(
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
                 )
+
+                // 2b. Live Broadcast News Overlays (draw-only leaf composable; 1:1 with export)
+                if (project.newsOverlays.isNotEmpty()) {
+                    LiveNewsPreviewOverlay(
+                        overlays = project.newsOverlays,
+                        playheadFlow = playheadFlow,
+                        captionsActive = loaded.captionDocument?.lines?.isNotEmpty() == true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
                 // 3. Live Kinetic Captions (Compose overlay when NOT already mounted behind Rain Glass in GL)
                 if (loaded.captionDocument != null && !isCaptionMountedInGl) {

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Videocam
@@ -94,6 +95,7 @@ private enum class TimelineTrackFilter(val label: String) {
     OVERLAY("Overlay"),
     TEXT("Text"),
     CAPTIONS("Captions"),
+    NEWS("News"),
 }
 
 /**
@@ -116,6 +118,7 @@ fun EditorMultiTrackTimeline(
     val overlayClips = remember(project) { project.overlayClips() }
     val textClips = remember(project) { project.textClips() }
     val captionLines = loaded.captionDocument?.lines.orEmpty()
+    val newsOverlays = project.newsOverlays
     val captionOffsetUs = loaded.captionDocument?.globalOffsetUs ?: 0L
 
     val videoDurationMs = remember(project) {
@@ -123,8 +126,10 @@ fun EditorMultiTrackTimeline(
             .coerceAtLeast(project.durationMs)
     }
     val totalDurationMs = remember(project) {
+        val newsEnd = project.newsOverlays.maxOfOrNull { it.endTimeMs } ?: 0L
         TimelineSanitizer.latestClipEndMs(project.tracks)
             .coerceAtLeast(project.durationMs)
+            .coerceAtLeast(newsEnd)
             .coerceAtLeast(5_000L)
     }
 
@@ -223,6 +228,7 @@ fun EditorMultiTrackTimeline(
                         TimelineTrackFilter.OVERLAY -> if (overlayClips.isNotEmpty()) " (${overlayClips.size})" else ""
                         TimelineTrackFilter.TEXT -> if (textClips.isNotEmpty()) " (${textClips.size})" else ""
                         TimelineTrackFilter.CAPTIONS -> if (captionLines.isNotEmpty()) " (${captionLines.size})" else ""
+                        TimelineTrackFilter.NEWS -> if (newsOverlays.isNotEmpty()) " (${newsOverlays.size})" else ""
                     }
                     FilterChip(
                         selected = filter == item,
@@ -504,6 +510,88 @@ fun EditorMultiTrackTimeline(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(halfViewportDp))
+                        }
+                    }
+                }
+                // 7. Broadcast News Lane
+                val showNewsLane = filter == TimelineTrackFilter.NEWS ||
+                    (filter == TimelineTrackFilter.ALL && newsOverlays.isNotEmpty())
+                if (showNewsLane) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .padding(vertical = 1.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(headerWidth)
+                                .fillMaxHeight()
+                                .background(Color(0xFF111724))
+                                .clickable { onEvent(EditorEvent.OpenNewsStudio) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Newspaper,
+                                contentDescription = "News Graphics",
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(0xFF0D121D))
+                                .horizontalScroll(horizontalScroll),
+                        ) {
+                            Spacer(modifier = Modifier.width(halfViewportDp))
+                            Box(
+                                modifier = Modifier
+                                    .width(contentWidthDp)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (newsOverlays.isEmpty()) {
+                                    Text(
+                                        text = "Tap News below to add broadcast graphics",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF64748B),
+                                        modifier = Modifier
+                                            .clickable { onEvent(EditorEvent.OpenNewsStudio) }
+                                            .padding(start = 10.dp),
+                                    )
+                                } else {
+                                    for (item in newsOverlays) {
+                                        key(item.id) {
+                                            val startDp = ((item.startTimeMs.coerceAtLeast(0L) / 1_000f) * effectiveDpPerSecond).dp
+                                            val durDp = ((item.durationMs.coerceAtLeast(600L) / 1_000f) * effectiveDpPerSecond).dp
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = startDp)
+                                                    .width(durDp.coerceAtLeast(32.dp))
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color(0xFF4C141E))
+                                                    .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                                                    .clickable { onEvent(EditorEvent.OpenNewsStudio) }
+                                                    .padding(horizontal = 4.dp),
+                                                contentAlignment = Alignment.CenterStart,
+                                            ) {
+                                                Text(
+                                                    text = item.headline.ifBlank { item.badgeLabel.ifBlank { "NEWS" } },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFFFEE2E2),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
                                     }
                                 }

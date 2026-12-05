@@ -28,6 +28,7 @@ import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.feature.captions.CaptionDocument
+import com.projectmediapro.feature.news.NewsCanvasRenderer
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -77,6 +78,7 @@ class ExportOverlayCompositor(
     }
 
     private val lock = Any()
+    private val newsRenderer = NewsCanvasRenderer()
     private var hostReleased = false
     private var lastFrameWasBlank = false
     private val fallbackEmptyBitmap: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
@@ -146,10 +148,15 @@ class ExportOverlayCompositor(
             adjustedUs >= it.startTimeUs && adjustedUs < it.endTimeUs
         }
 
+        val hasActiveNews = project.newsOverlays.any { item ->
+            val start = item.startTimeMs.coerceAtLeast(0L)
+            timeMs in start..item.endTimeMs
+        }
         val anythingToDraw = activeOverlays.isNotEmpty() ||
             activeTexts.isNotEmpty() ||
             activeCaption != null ||
-            captionFrameSource != null
+            captionFrameSource != null ||
+            hasActiveNews
 
         if (!anythingToDraw && lastFrameWasBlank) {
             // Return same already-cleared bitmap ref so Media3 skips GLUtils.texImage2D upload.
@@ -183,6 +190,13 @@ class ExportOverlayCompositor(
                 val start = clip.startTimeMs.coerceAtLeast(0L)
                 val dur = TimelineSanitizer.effectiveDurationMs(clip)
                 drawTextClip(canvas, clip, content, (timeMs - start).coerceAtLeast(0L), dur)
+                drew = true
+            }
+        }
+
+        if (project.newsOverlays.isNotEmpty()) {
+            val captionsActive = captionDocument != null && captionDocument.lines.isNotEmpty()
+            if (newsRenderer.drawAll(canvas, project.newsOverlays, safeW, safeH, timeMs, captionsActive)) {
                 drew = true
             }
         }
@@ -597,6 +611,7 @@ class ExportOverlayCompositor(
         fun hasOverlayContent(project: Project, captionDocument: CaptionDocument?): Boolean =
             project.overlayClips().isNotEmpty() ||
                 project.textClips().isNotEmpty() ||
+                project.newsOverlays.isNotEmpty() ||
                 (captionDocument != null && captionDocument.lines.isNotEmpty())
     }
 }

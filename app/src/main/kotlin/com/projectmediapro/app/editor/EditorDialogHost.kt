@@ -69,6 +69,7 @@ import com.projectmediapro.core.model.RainGlassLayer
 import com.projectmediapro.core.model.RainGlassPreset
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.feature.news.NewsStudioSheet
 import com.projectmediapro.core.model.VideoFilterPreset
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
@@ -113,7 +114,7 @@ fun EditorDialogHost(
         is EditorDialog.SilenceCut -> dialog.clipId
         is EditorDialog.TextEdit -> null
         EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
-        EditorDialog.Canvas, EditorDialog.Captions -> null
+        EditorDialog.Canvas, EditorDialog.Captions, EditorDialog.NewsStudio -> null
     }
     val resolvedClip: Clip? = requiredClipId?.let { loaded.clipFor(it) }
     if (requiredClipId != null && resolvedClip == null) {
@@ -248,6 +249,16 @@ fun EditorDialogHost(
                 loaded = loaded,
                 onEvent = onEvent,
                 onImportSrt = onImportSrt,
+                onDismiss = dismiss,
+            )
+            EditorDialog.NewsStudio -> NewsStudioSheet(
+                overlays = loaded.project.newsOverlays,
+                playheadFlow = playheadFlow,
+                onAddOverlay = { onEvent(EditorEvent.AddNewsOverlay(it)) },
+                onUpdateOverlay = { onEvent(EditorEvent.UpdateNewsOverlay(it)) },
+                onRemoveOverlay = { onEvent(EditorEvent.RemoveNewsOverlay(it)) },
+                onApplyBrandToAll = { onEvent(EditorEvent.ApplyNewsBrandPresetToAll(it)) },
+                onSeekTo = { ms -> onEvent(EditorEvent.SeekTimeline(ms, isScrubbing = false)) },
                 onDismiss = dismiss,
             )
         }

@@ -24,6 +24,7 @@ sealed interface EditorDialog {
     data class SilenceCut(val clipId: String) : EditorDialog
     data class ChromaKey(val clipId: String) : EditorDialog
     data object Captions : EditorDialog
+    data object NewsStudio : EditorDialog
     data object Beats : EditorDialog
     data object Canvas : EditorDialog
     data object Voiceover : EditorDialog

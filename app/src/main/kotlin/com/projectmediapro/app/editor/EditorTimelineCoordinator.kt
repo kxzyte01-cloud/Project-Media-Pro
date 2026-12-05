@@ -12,6 +12,9 @@ import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.NewsBrandPreset
+import com.projectmediapro.core.model.NewsOverlayEngine
+import com.projectmediapro.core.model.NewsOverlayItem
 import com.projectmediapro.core.model.OverlayKeyframe
 import com.projectmediapro.core.model.OverlayTrackEngine
 import com.projectmediapro.core.model.OverlayVisualStyle
@@ -422,6 +425,30 @@ class EditorTimelineCoordinator(
             updated.takeIf { it != project }
         }
     }
+
+    suspend fun addNewsOverlay(item: NewsOverlayItem): EditorEditOutcome =
+        store.transition(keepActiveDialog = true, undoable = true) { project ->
+            val updated = NewsOverlayEngine.add(project, item)
+            updated.takeIf { it != project }
+        }
+
+    suspend fun updateNewsOverlay(item: NewsOverlayItem): EditorEditOutcome =
+        store.transition(keepActiveDialog = true, undoable = true) { project ->
+            val updated = NewsOverlayEngine.update(project, item)
+            updated.takeIf { it != project }
+        }
+
+    suspend fun removeNewsOverlay(overlayId: String): EditorEditOutcome =
+        store.transition(keepActiveDialog = true, undoable = true) { project ->
+            val updated = NewsOverlayEngine.remove(project, overlayId)
+            updated.takeIf { it != project }
+        }
+
+    suspend fun applyNewsBrandPresetToAll(preset: NewsBrandPreset): EditorEditOutcome =
+        store.transition(keepActiveDialog = true, undoable = true) { project ->
+            val updated = NewsOverlayEngine.applyBrandPresetToAll(project, preset)
+            updated.takeIf { it != project }
+        }
 
     suspend fun tapBeatMarker(timeMs: Long, effect: BeatEffectKind): EditorEditOutcome {
         val marker = BeatMarker(id = idProvider(), timeMs = timeMs, effect = effect)
