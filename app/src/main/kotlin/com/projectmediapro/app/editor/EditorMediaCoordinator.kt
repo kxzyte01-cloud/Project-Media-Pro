@@ -1,0 +1,464 @@
+package com.projectmediapro.app.editor
+
+import android.os.Build
+import com.projectmediapro.app.data.export.FrameSnapshotSaver
+import com.projectmediapro.app.data.export.buildSnapshotFileName
+import com.projectmediapro.app.data.media.AudioImporter
+import com.projectmediapro.app.data.media.FreezeFrameExtractor
+import com.projectmediapro.app.data.media.OverlayImporter
+import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.media.VideoAudioExtractor
+import com.projectmediapro.app.data.media.VideoImportException
+import com.projectmediapro.app.data.media.VideoImporter
+import com.projectmediapro.core.model.AudioLane
+import com.projectmediapro.core.model.AudioTrackEngine
+import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.OverlayTrackEngine
+import com.projectmediapro.core.model.SilenceCutEngine
+import com.projectmediapro.core.model.SilenceDetectionConfig
+import com.projectmediapro.core.model.SilenceDetector
+import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.TrackType
+import com.projectmediapro.core.model.VideoTrackEngine
+import com.projectmediapro.core.model.videoClips
+import com.projectmediapro.feature.captions.PcmAudioExtractor
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+
+/**
+ * Handles media imports, clip replacement, freeze frames, audio extraction, frame snapshots,
+ * voiceover insertion, and offline silence scanning/cutting. All disk & codec work runs on [ioDispatcher].
+ */
+class EditorMediaCoordinator(
+    private val store: EditorProjectStore,
+    private val mediaStorage: ProjectMediaStorage,
+    private val videoImporter: VideoImporter,
+    private val audioImporter: AudioImporter,
+    private val overlayImporter: OverlayImporter,
+    private val freezeFrameExtractor: FreezeFrameExtractor,
+    private val videoAudioExtractor: VideoAudioExtractor,
+    private val frameSnapshotSaver: FrameSnapshotSaver,
+    private val pcmAudioExtractor: PcmAudioExtractor,
+    private val tempDirectory: File,
+    private val emitEffect: suspend (EditorEffect) -> Unit,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val idProvider: () -> String = { UUID.randomUUID().toString() },
+    private val clockMs: () -> Long = System::currentTimeMillis,
+) {
+    private var silenceScanJob: Job? = null
+    private var cachedSilenceSamples: ShortArray? = null
+    private var cachedSilenceClipId: String? = null
+
+    suspend fun importVideo(sourceUri: String?) {
+        if (sourceUri.isNullOrBlank()) return
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        store.updateLoaded { it.copy(importingTrack = TrackType.VIDEO, error = null) }
+        try {
+            val imported = videoImporter.importVideo(loaded.project.id, sourceUri)
+            val newClipId = idProvider()
+            val newTrackId = idProvider()
+            val clip = Clip(
+                id = newClipId,
+                mediaUri = imported.relativePath,
+                startTimeMs = 0L,
+                durationMs = imported.durationMs,
+                trimStartMs = 0L,
+                trimEndMs = imported.durationMs,
+                sourceDurationMs = imported.durationMs,
+                isVideo = true,
+            )
+            store.updateLoaded { it.copy(importingTrack = null) }
+            val outcome = store.transition(
+                preferredSelectedClipId = newClipId,
+                resetHistoryOnSave = true,
+            ) { project ->
+                VideoTrackEngine.appendClip(project, clip, newTrackId)
+            }
+            if (outcome == EditorEditOutcome.FAILED) {
+                mediaStorage.deleteClipFile(imported.relativePath)
+            }
+        } catch (cancelled: CancellationException) {
+            store.updateLoaded { it.copy(importingTrack = null) }
+            throw cancelled
+        } catch (failure: VideoImportException) {
+            store.updateLoaded {
+                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.VIDEO))
+            }
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+        }
+    }
+
+    suspend fun importAudio(sourceUri: String?, startTimeMs: Long = 0L) {
+        if (sourceUri.isNullOrBlank()) return
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        store.updateLoaded { it.copy(importingTrack = TrackType.AUDIO, error = null) }
+        try {
+            val imported = audioImporter.importAudio(loaded.project.id, sourceUri)
+            val newClipId = idProvider()
+            val newTrackId = idProvider()
+            store.updateLoaded { it.copy(importingTrack = null) }
+            val outcome = store.transition(
+                preferredSelectedClipId = newClipId,
+                resetHistoryOnSave = true,
+            ) { project ->
+                AudioTrackEngine.addMusicClip(
+                    project = project,
+                    clipId = newClipId,
+                    mediaUri = imported.relativePath,
+                    sourceDurationMs = imported.durationMs,
+                    newTrackId = newTrackId,
+                    startTimeMs = startTimeMs.coerceAtLeast(0L),
+                )
+            }
+            if (outcome == EditorEditOutcome.FAILED) {
+                mediaStorage.deleteClipFile(imported.relativePath)
+            }
+        } catch (cancelled: CancellationException) {
+            store.updateLoaded { it.copy(importingTrack = null) }
+            throw cancelled
+        } catch (failure: VideoImportException) {
+            store.updateLoaded {
+                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.AUDIO))
+            }
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+        }
+    }
+
+    suspend fun importOverlay(sourceUri: String?) {
+        if (sourceUri.isNullOrBlank()) return
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        store.updateLoaded { it.copy(importingTrack = TrackType.OVERLAY, error = null) }
+        try {
+            val imported = overlayImporter.importOverlay(loaded.project.id, sourceUri)
+            val newClipId = idProvider()
+            val newTrackId = idProvider()
+            store.updateLoaded { it.copy(importingTrack = null) }
+            val outcome = store.transition(
+                preferredSelectedClipId = newClipId,
+                resetHistoryOnSave = true,
+            ) { project ->
+                if (imported.isVideo) {
+                    OverlayTrackEngine.addVideoPipClip(
+                        project = project,
+                        clipId = newClipId,
+                        mediaUri = imported.relativePath,
+                        newTrackId = newTrackId,
+                        sourceDurationMs = imported.durationMs,
+                    )
+                } else {
+                    OverlayTrackEngine.addImageClip(
+                        project = project,
+                        clipId = newClipId,
+                        mediaUri = imported.relativePath,
+                        newTrackId = newTrackId,
+                    )
+                }
+            }
+            if (outcome == EditorEditOutcome.FAILED) {
+                mediaStorage.deleteClipFile(imported.relativePath)
+            }
+        } catch (cancelled: CancellationException) {
+            store.updateLoaded { it.copy(importingTrack = null) }
+            throw cancelled
+        } catch (failure: VideoImportException) {
+            store.updateLoaded {
+                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.OVERLAY))
+            }
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+        }
+    }
+
+    suspend fun replaceSelectedClip(sourceUri: String?) {
+        if (sourceUri.isNullOrBlank()) return
+        val loaded = store.loadedOrNull ?: return
+        val selected = loaded.selectedLocation() ?: return
+        if (selected.trackType != TrackType.VIDEO || loaded.isBusy) return
+        store.updateLoaded { it.copy(importingTrack = TrackType.VIDEO, error = null) }
+        try {
+            val imported = videoImporter.importVideo(loaded.project.id, sourceUri)
+            store.updateLoaded { it.copy(importingTrack = null) }
+            val outcome = store.transition(
+                preferredSelectedClipId = selected.clip.id,
+                resetHistoryOnSave = true,
+            ) { project ->
+                VideoTrackEngine.replaceClipMedia(
+                    project, selected.clip.id, imported.relativePath, imported.durationMs,
+                ).takeIf { it != project }
+            }
+            if (outcome == EditorEditOutcome.FAILED) {
+                mediaStorage.deleteClipFile(imported.relativePath)
+            }
+        } catch (cancelled: CancellationException) {
+            store.updateLoaded { it.copy(importingTrack = null) }
+            throw cancelled
+        } catch (failure: VideoImportException) {
+            store.updateLoaded {
+                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.VIDEO))
+            }
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+        }
+    }
+
+    suspend fun insertVoiceover(relativePath: String, durationMs: Long, startTimeMs: Long) {
+        if (relativePath.isBlank() || durationMs <= 0L) return
+        val newClipId = idProvider()
+        val newTrackId = idProvider()
+        val clip = Clip(
+            id = newClipId,
+            mediaUri = relativePath,
+            startTimeMs = startTimeMs.coerceAtLeast(0L),
+            durationMs = durationMs,
+            trimStartMs = 0L,
+            trimEndMs = durationMs,
+            sourceDurationMs = durationMs,
+        )
+        store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+            AudioTrackEngine.addPositionedClip(project, clip, newTrackId, AudioLane.VOICEOVER)
+        }
+    }
+
+    suspend fun applyFreezeFrame(sourceTimeMs: Long, durationMs: Long) {
+        val loaded = store.loadedOrNull ?: return
+        val selected = loaded.selectedLocation() ?: return
+        if (selected.trackType != TrackType.VIDEO || selected.clip.isStillImage) return
+        val videoFile = mediaStorage.resolve(selected.clip.mediaUri) ?: run {
+            store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
+            return
+        }
+        val newClipId = idProvider()
+        val relPath = mediaStorage.clipRelativePath(loaded.project.id, newClipId, "png")
+        val outFile = mediaStorage.resolve(relPath) ?: run {
+            store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
+            return
+        }
+        try {
+            freezeFrameExtractor.extractFrame(videoFile, sourceTimeMs.coerceAtLeast(0L) * 1_000L, outFile)
+            val outcome = store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+                VideoTrackEngine.insertFreezeFrame(project, selected.clip.id, newClipId, relPath, durationMs)
+                    .takeIf { it != project }
+            }
+            if (outcome != EditorEditOutcome.APPLIED) {
+                mediaStorage.deleteClipFile(relPath)
+            }
+        } catch (cancelled: CancellationException) {
+            mediaStorage.deleteClipFile(relPath)
+            throw cancelled
+        } catch (ignored: Exception) {
+            mediaStorage.deleteClipFile(relPath)
+            store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
+        }
+    }
+
+    suspend fun extractAudioFromSelected() {
+        val loaded = store.loadedOrNull ?: return
+        val selected = loaded.selectedLocation() ?: return
+        if (selected.trackType != TrackType.VIDEO || selected.clip.isStillImage) return
+        val videoFile = mediaStorage.resolve(selected.clip.mediaUri) ?: run {
+            store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
+            return
+        }
+        val newAudioId = idProvider()
+        val newTrackId = idProvider()
+        val relPath = mediaStorage.clipRelativePath(loaded.project.id, newAudioId, "m4a")
+        val outFile = mediaStorage.resolve(relPath) ?: run {
+            store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
+            return
+        }
+        try {
+            val extracted = videoAudioExtractor.extractAudio(
+                videoFile = videoFile,
+                trimStartMs = TimelineSanitizer.effectiveTrimStartMs(selected.clip),
+                trimEndMs = TimelineSanitizer.effectiveTrimEndMs(selected.clip),
+                outputFile = outFile,
+            )
+            val outcome = store.transition(preferredSelectedClipId = newAudioId, undoable = true) { project ->
+                AudioTrackEngine.extractFromVideoClip(
+                    project = project,
+                    sourceClipId = selected.clip.id,
+                    newAudioClipId = newAudioId,
+                    audioMediaUri = relPath,
+                    audioDurationMs = extracted.durationMs,
+                    newAudioTrackId = newTrackId,
+                ).takeIf { it != project }
+            }
+            if (outcome != EditorEditOutcome.APPLIED) {
+                mediaStorage.deleteClipFile(relPath)
+            }
+        } catch (cancelled: CancellationException) {
+            mediaStorage.deleteClipFile(relPath)
+            throw cancelled
+        } catch (ignored: Exception) {
+            mediaStorage.deleteClipFile(relPath)
+            store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
+        }
+    }
+
+    suspend fun saveFrameSnapshot(timelinePositionMs: Long, destinationUri: String?) {
+        val loaded = store.loadedOrNull ?: return
+        if (destinationUri == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            emitEffect(
+                EditorEffect.RequestSnapshotDocument(
+                    suggestedName = buildSnapshotFileName(loaded.project.title, clockMs()),
+                    timelinePositionMs = timelinePositionMs,
+                ),
+            )
+            return
+        }
+        val targetClip = loaded.project.videoClips().firstOrNull { clip ->
+            val end = TimelineSanitizer.saturatingAdd(clip.startTimeMs, TimelineSanitizer.effectiveDurationMs(clip))
+            timelinePositionMs >= clip.startTimeMs && timelinePositionMs <= end
+        } ?: loaded.project.videoClips().firstOrNull() ?: run {
+            store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
+            return
+        }
+        val videoFile = mediaStorage.resolve(targetClip.mediaUri) ?: run {
+            store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
+            return
+        }
+        val deltaTimelineMs = (timelinePositionMs - targetClip.startTimeMs).coerceAtLeast(0L)
+        val sourceOffsetMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+            timelineOffsetMs = deltaTimelineMs,
+            sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(targetClip),
+            baseSpeed = targetClip.playbackSpeed,
+            preset = targetClip.speedRamp,
+        )
+        val absoluteSourceUs = (TimelineSanitizer.effectiveTrimStartMs(targetClip) + sourceOffsetMs) * 1_000L
+        val tempPng = File(tempDirectory, "snapshot_${idProvider()}.png")
+        try {
+            freezeFrameExtractor.extractFrame(videoFile, absoluteSourceUs, tempPng)
+            if (destinationUri != null) {
+                frameSnapshotSaver.savePngToUri(tempPng, destinationUri)
+            } else {
+                frameSnapshotSaver.savePngToGallery(tempPng, loaded.project.title)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ignored: IOException) {
+            store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
+        } finally {
+            runCatching { if (tempPng.exists()) tempPng.delete() }
+        }
+    }
+
+    suspend fun startSilenceScan(clip: Clip) {
+        silenceScanJob?.cancel()
+        val currentJob = currentCoroutineContext()[Job]
+        silenceScanJob = currentJob
+        val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+        store.updateLoaded {
+            it.copy(
+                activeDialog = EditorDialog.SilenceCut(clip.id),
+                silenceScan = SilenceScanUiState(clipId = clip.id, clipDurationMs = durMs, isScanning = true),
+            )
+        }
+        val file = mediaStorage.resolve(clip.mediaUri) ?: run {
+            store.updateLoaded { it.copy(silenceScan = it.silenceScan?.copy(isScanning = false)) }
+            return
+        }
+        try {
+            val samples = withContext(ioDispatcher) {
+                pcmAudioExtractor.extractMono16k(
+                    mediaFile = file,
+                    trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip),
+                    trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip),
+                )
+            }
+            if (silenceScanJob === currentJob && store.loadedOrNull?.silenceScan?.clipId == clip.id) {
+                cachedSilenceSamples = samples
+                cachedSilenceClipId = clip.id
+                recomputeSilenceSegments()
+            }
+        } catch (cancelled: CancellationException) {
+            if (silenceScanJob === currentJob) {
+                silenceScanJob = null
+                store.updateLoaded { it.copy(silenceScan = null, activeDialog = null) }
+            }
+            throw cancelled
+        } catch (ignored: Exception) {
+            if (silenceScanJob === currentJob) {
+                store.updateLoaded { it.copy(silenceScan = it.silenceScan?.copy(isScanning = false)) }
+            }
+        } finally {
+            if (silenceScanJob === currentJob) silenceScanJob = null
+        }
+    }
+
+    fun updateSilenceThreshold(thresholdDb: Float) {
+        store.updateLoaded { loaded ->
+            loaded.copy(silenceScan = loaded.silenceScan?.copy(thresholdDb = thresholdDb))
+        }
+        recomputeSilenceSegments()
+    }
+
+    fun updateMinSilenceMs(minSilenceMs: Long) {
+        store.updateLoaded { loaded ->
+            loaded.copy(silenceScan = loaded.silenceScan?.copy(minSilenceMs = minSilenceMs))
+        }
+        recomputeSilenceSegments()
+    }
+
+    fun toggleSilenceSegment(segmentId: String) {
+        store.updateLoaded { loaded ->
+            val scan = loaded.silenceScan ?: return@updateLoaded loaded
+            val updated = scan.segments.map { seg ->
+                if (seg.id == segmentId) seg.copy(selected = !seg.selected) else seg
+            }
+            loaded.copy(silenceScan = scan.copy(segments = updated))
+        }
+    }
+
+    fun cancelSilenceScan() {
+        silenceScanJob?.cancel()
+        silenceScanJob = null
+        cachedSilenceSamples = null
+        cachedSilenceClipId = null
+        store.updateLoaded { it.copy(silenceScan = null, activeDialog = null) }
+    }
+
+    suspend fun applySilenceCut(): EditorEditOutcome {
+        val scan = store.loadedOrNull?.silenceScan ?: return EditorEditOutcome.NO_CHANGE
+        val outcome = store.transition(undoable = true) { project ->
+            SilenceCutEngine.removeSilencesFromVideoClip(
+                project = project,
+                clipId = scan.clipId,
+                silences = scan.segments,
+                idProvider = idProvider,
+            ).takeIf { it != project }
+        }
+        cancelSilenceScan()
+        return outcome
+    }
+
+    private fun recomputeSilenceSegments() {
+        val scan = store.loadedOrNull?.silenceScan ?: return
+        val samples = cachedSilenceSamples?.takeIf { cachedSilenceClipId == scan.clipId } ?: return
+        val segments = SilenceDetector.detectSilences(
+            samples = samples,
+            sampleRateHz = 16_000,
+            config = SilenceDetectionConfig(
+                thresholdDb = scan.thresholdDb,
+                minSilenceMs = scan.minSilenceMs,
+            ),
+        )
+        store.updateLoaded { loaded ->
+            loaded.copy(silenceScan = loaded.silenceScan?.copy(segments = segments, isScanning = false))
+        }
+    }
+}

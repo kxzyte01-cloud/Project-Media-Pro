@@ -1,19 +1,14 @@
 package com.projectmediapro.app.data.media
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
-import android.webkit.MimeTypeMap
-import java.util.Locale
+import com.projectmediapro.app.data.media.VideoImportException.Reason
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/**
- * Android [VideoImporter] using [ProjectMediaStorage] and [MediaMetadataRetriever].
- * Never calls takePersistableUriPermission and never retains the source URI.
- */
 class AndroidVideoImporter(
     context: Context,
     private val storage: ProjectMediaStorage,
@@ -23,29 +18,47 @@ class AndroidVideoImporter(
 
     private val appContext = context.applicationContext
 
-    override suspend fun importVideo(
-        projectId: String,
-        sourceUri: String,
-    ): ImportedVideo = withContext(ioDispatcher) {
-        val imported = importMediaFromContentUri(
-            appContext = appContext,
-            storage = storage,
-            projectId = projectId,
-            sourceUri = sourceUri,
-            requiredMimePrefix = "video/",
-            requiredMetadataKey = MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO,
-            clipIdProvider = idProvider,
-            extensionForMime = { mimeType ->
-                MimeTypeMap.getSingleton()
-                    .getExtensionFromMimeType(mimeType)
-                    ?.lowercase(Locale.US)
-                    .orEmpty()
-            },
-            checkActive = { ensureActive() },
-        )
-        ImportedVideo(
-            relativePath = imported.relativePath,
-            durationMs = imported.durationMs,
-        )
-    }
+    override suspend fun importVideo(projectId: String, sourceUri: String): ImportedVideo =
+        withContext(ioDispatcher) {
+            val (relativePath, info) = copyValidatedMediaFromContentUri(
+                appContext = appContext,
+                storage = storage,
+                projectId = projectId,
+                sourceUri = sourceUri,
+                allowedMimePrefixes = listOf("video/"),
+                fallbackExtension = "mp4",
+                clipIdProvider = idProvider,
+                extensionForMime = ::videoExtensionFor,
+                sniffMime = ::videoMimeFromExtension,
+                checkActive = { ensureActive() },
+                validateFile = { file ->
+                    val probed = MediaProbe.probeVideo(file) ?: throw VideoImportException(Reason.NOT_A_VIDEO)
+                    if (probed.durationMs <= 0L) throw VideoImportException(Reason.NOT_A_VIDEO)
+                    probed
+                },
+            )
+            try {
+                VideoProxyGenerator.generateIfNeeded(
+                    context = appContext,
+                    storage = storage,
+                    relativePath = relativePath,
+                    width = info.width,
+                    height = info.height,
+                    durationMs = info.durationMs,
+                    rotationDegrees = info.rotationDegrees,
+                )
+            } catch (cancelled: CancellationException) {
+                storage.deleteClipFile(relativePath)
+                throw cancelled
+            }
+            ImportedVideo(
+                relativePath = relativePath,
+                durationMs = info.durationMs,
+                width = info.width,
+                height = info.height,
+                rotationDegrees = info.rotationDegrees,
+                frameRate = info.frameRate,
+                hasAudio = info.hasAudio,
+            )
+        }
 }

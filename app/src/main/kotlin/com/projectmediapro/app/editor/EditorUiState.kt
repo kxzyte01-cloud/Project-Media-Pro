@@ -1,0 +1,106 @@
+package com.projectmediapro.app.editor
+
+
+import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.SilenceDetectionConfig
+import com.projectmediapro.core.model.SilenceSegment
+import com.projectmediapro.core.model.TrackType
+import com.projectmediapro.feature.captions.CaptionDocument
+
+
+/** Progress stage for the dedicated cancelable caption generation loading overlay. */
+enum class CaptionProgressStage {
+    IDLE,
+    EXTRACTING_AUDIO,
+    TRANSCRIBING,
+    SYNCING_TIMELINE,
+}
+
+
+/** Lifecycle of a single export run, rendered by the full-screen stopwatch overlay. */
+sealed interface ExportUiState {
+    data object Idle : ExportUiState
+    data class Running(val percent: Int) : ExportUiState
+    data class Done(val savedToGallery: Boolean, val shareUri: String? = null) : ExportUiState
+}
+
+
+/** Interactive offline silence-scan session backing the Auto-Cut Silences sheet. */
+data class SilenceScanUiState(
+    val clipId: String,
+    val clipDurationMs: Long,
+    val thresholdDb: Float = SilenceDetectionConfig.DEFAULT_THRESHOLD_DB,
+    val minSilenceMs: Long = SilenceDetectionConfig.DEFAULT_MIN_SILENCE_MS,
+    val segments: List<SilenceSegment> = emptyList(),
+    val isScanning: Boolean = false,
+)
+
+
+/**
+ * Structural editor state. Deliberately contains NO playhead position: the 60 FPS clock
+ * lives in `StudioPlaybackEngine.playheadMs` and is consumed via draw-phase lambdas so
+ * playback never recomposes the editor root.
+ */
+sealed interface EditorUiState {
+    data object Loading : EditorUiState
+    data object NotFound : EditorUiState
+    data object Error : EditorUiState
+
+
+    data class Loaded(
+        val project: Project,
+        val overlayFilePaths: Map<String, String> = emptyMap(),
+        val clipFilePaths: Map<String, String> = emptyMap(),
+        val selectedClipId: String? = null,
+        val canUndo: Boolean = false,
+        val canRedo: Boolean = false,
+        val activeDialog: EditorDialog? = null,
+        val importingTrack: TrackType? = null,
+        val pendingRemoveClipId: String? = null,
+        val captionDocument: CaptionDocument? = null,
+        val isTranscribingCaptions: Boolean = false,
+        val captionProgressStage: CaptionProgressStage = CaptionProgressStage.IDLE,
+        val captionProgressPercent: Int = 0,
+        val isDetectingBeats: Boolean = false,
+        val silenceScan: SilenceScanUiState? = null,
+        val export: ExportUiState = ExportUiState.Idle,
+        val exportStartedAtNanos: Long = 0L,
+        val exportElapsedMs: Long = 0L,
+        val exportFinishedAtEpochMs: Long = 0L,
+        val missingMediaCount: Int = 0,
+        val error: EditorError? = null,
+    ) : EditorUiState {
+        val isImporting: Boolean get() = importingTrack != null
+        val isImportingAudio: Boolean get() = importingTrack == TrackType.AUDIO
+        val isImportingOverlay: Boolean get() = importingTrack == TrackType.OVERLAY
+
+
+        /**
+         * Long-running analysis that reads a snapshot of the clip lists and is about to
+         * write a derived document (captions) or derived marker set (beats).
+         */
+        val isBackgroundProcessing: Boolean
+            get() = isTranscribingCaptions || isDetectingBeats
+
+
+        /**
+         * True while any operation owns the project or its derived documents. Background
+         * processing blocks export and destructive edits for the same reason an import does.
+         */
+        val isBusy: Boolean
+            get() = importingTrack != null ||
+                export is ExportUiState.Running ||
+                isBackgroundProcessing
+    }
+}
+
+
+/** Convenience for coordinators: the currently selected clip's resolved location. */
+internal fun EditorUiState.Loaded.selectedLocation(): ClipLocation? =
+    project.findClipLocation(selectedClipId)
+
+
+/** Convenience for sheets: resolves a dialog's target clip from the committed project. */
+internal fun EditorUiState.Loaded.clipFor(clipId: String): Clip? =
+    project.findClipLocation(clipId)?.clip

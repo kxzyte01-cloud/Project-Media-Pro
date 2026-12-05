@@ -1,634 +1,417 @@
 package com.projectmediapro.app.template
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.systemGestureExclusion
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.projectmediapro.app.R
-import com.projectmediapro.app.editor.EditorButtonTone
-import com.projectmediapro.app.editor.EditorOutlinedButton
-import com.projectmediapro.app.editor.EditorSliderDialog
-import com.projectmediapro.app.editor.editorErrorStringRes
-import com.projectmediapro.core.designsystem.component.MediaProTopBar
-import com.projectmediapro.core.designsystem.theme.MediaProShapes
-import com.projectmediapro.core.designsystem.theme.MediaProSpacing
-import com.projectmediapro.core.model.ProjectTimeline
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.data.media.AudioImporter
+import com.projectmediapro.app.data.media.OverlayImporter
+import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.media.VideoImporter
+import com.projectmediapro.app.data.template.TemplateRepository
+import com.projectmediapro.core.model.AudioLane
+import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.Slot
 import com.projectmediapro.core.model.SlotRole
-import com.projectmediapro.core.model.TemplateBuilder
-import com.projectmediapro.core.model.audioSlots
-import com.projectmediapro.core.model.introSlot
-import com.projectmediapro.core.model.mainVideoSlots
-import com.projectmediapro.core.model.outroSlot
-import com.projectmediapro.core.model.overlaySlots
-import kotlin.math.roundToLong
+import com.projectmediapro.core.model.Template
+import com.projectmediapro.core.model.TimeFormat
+import com.projectmediapro.core.model.TrackType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
-@Composable
-fun TemplateBuilderScreen(
-    uiState: TemplateBuilderUiState,
-    onEvent: (TemplateBuilderEvent) -> Unit,
-    onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var pendingPickSlotId by rememberSaveable { mutableStateOf<String?>(null) }
+sealed interface TemplateBuilderEvent {
+    data class UpdateMeta(val name: String, val description: String, val aspect: CanvasAspect) : TemplateBuilderEvent
+    data class AddSlot(val trackType: TrackType) : TemplateBuilderEvent
+    data class RemoveSlot(val slotId: String) : TemplateBuilderEvent
+    data object DismissError : TemplateBuilderEvent
+}
 
-    val videoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        val slotId = pendingPickSlotId
-        pendingPickSlotId = null
-        if (slotId != null) {
-            onEvent(TemplateBuilderEvent.SlotMediaPicked(slotId, uri?.toString()))
+data class TemplateBuilderUiState(
+    val template: Template? = null,
+    val isLoading: Boolean = true,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+class TemplateBuilderViewModel(
+    private val templateId: String,
+    private val repository: TemplateRepository,
+    @Suppress("UNUSED_PARAMETER") private val mediaStorage: ProjectMediaStorage,
+    @Suppress("UNUSED_PARAMETER") private val videoImporter: VideoImporter,
+    @Suppress("UNUSED_PARAMETER") private val audioImporter: AudioImporter,
+    @Suppress("UNUSED_PARAMETER") private val overlayImporter: OverlayImporter,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val idProvider: () -> String = { UUID.randomUUID().toString().take(8) },
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(TemplateBuilderUiState())
+    val uiState: StateFlow<TemplateBuilderUiState> = _uiState.asStateFlow()
+
+    private val saveMutex = Mutex()
+    private var activeSaves = 0
+
+    init {
+        viewModelScope.launch {
+            try {
+                val loaded = withContext(ioDispatcher) { repository.getTemplate(templateId) }
+                _uiState.update {
+                    it.copy(
+                        template = loaded,
+                        isLoading = false,
+                        errorMessage = if (loaded == null) "Template not found." else null,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
+                _uiState.update { it.copy(isLoading = false, errorMessage = "Could not load template.") }
+            }
         }
     }
 
-    val audioPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        val slotId = pendingPickSlotId
-        pendingPickSlotId = null
-        if (slotId != null) {
-            onEvent(TemplateBuilderEvent.SlotMediaPicked(slotId, uri?.toString()))
-        }
-    }
-
-    val overlayPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        val slotId = pendingPickSlotId
-        pendingPickSlotId = null
-        if (slotId != null) {
-            onEvent(TemplateBuilderEvent.SlotMediaPicked(slotId, uri?.toString()))
-        } else {
-            onEvent(TemplateBuilderEvent.OverlayPicked(uri?.toString()))
-        }
-    }
-
-    val topBarTitle = when (uiState) {
-        is TemplateBuilderUiState.Loaded -> uiState.template.name
-        TemplateBuilderUiState.Loading -> stringResource(R.string.templates_loading_title)
-        TemplateBuilderUiState.NotFound -> stringResource(R.string.templates_not_found_title)
-        TemplateBuilderUiState.Error -> stringResource(R.string.templates_error_title)
-    }
-
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            MediaProTopBar(
-                title = topBarTitle,
-                navigationIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = stringResource(R.string.cd_navigate_back),
-                    )
-                },
-                onNavigationClick = onNavigateBack,
-            )
-        },
-    ) { innerPadding ->
-        when (uiState) {
-            TemplateBuilderUiState.Loading -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    CircularProgressIndicator()
-                }
-            }
-            TemplateBuilderUiState.NotFound -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    Text(
-                        text = stringResource(R.string.templates_not_found_title),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            TemplateBuilderUiState.Error -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    Text(
-                        text = stringResource(R.string.error_load_failed),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            is TemplateBuilderUiState.Loaded -> {
-                LoadedTemplateBuilder(
-                    state = uiState,
-                    onPickVideoForSlot = { slotId ->
-                        pendingPickSlotId = slotId
-                        videoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
-                        )
-                    },
-                    onPickAudioForSlot = { slotId ->
-                        pendingPickSlotId = slotId
-                        audioPickerLauncher.launch("audio/*")
-                    },
-                    onPickOverlay = { slotId ->
-                        pendingPickSlotId = slotId
-                        overlayPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
-                    onEvent = onEvent,
-                    modifier = Modifier.padding(innerPadding),
+    fun onEvent(event: TemplateBuilderEvent) {
+        when (event) {
+            is TemplateBuilderEvent.UpdateMeta -> persist { t ->
+                t.copy(
+                    name = event.name.trim().ifBlank { t.name },
+                    description = event.description.trim(),
+                    canvasAspect = event.aspect,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun LoadedTemplateBuilder(
-    state: TemplateBuilderUiState.Loaded,
-    onPickVideoForSlot: (String) -> Unit,
-    onPickAudioForSlot: (String) -> Unit,
-    onPickOverlay: (String?) -> Unit,
-    onEvent: (TemplateBuilderEvent) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val template = state.template
-    val intro = template.introSlot()
-    val mainVideos = template.mainVideoSlots()
-    val outro = template.outroSlot()
-    val overlays = template.overlaySlots()
-    val audios = template.audioSlots()
-    val selectedSlot = template.slots.firstOrNull { it.id == state.selectedSlotId }
-    val enabled = !state.isImporting
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = MediaProSpacing.Medium),
-    ) {
-        Spacer(modifier = Modifier.height(MediaProSpacing.Medium))
-        Text(
-            text = stringResource(R.string.editor_lane_video),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = MediaProSpacing.ExtraSmall),
-        )
-        Surface(
-            shape = MediaProShapes.Medium,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(MediaProSpacing.BorderThin, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .systemGestureExclusion(),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(MediaProSpacing.Small),
-            ) {
-                if (intro != null) {
-                    TemplateSlotBlock(
-                        title = stringResource(R.string.template_slot_intro),
-                        subtitle = slotSubtitle(intro),
-                        isSelected = intro.id == state.selectedSlotId,
-                        isEnabled = enabled,
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        onClick = { onEvent(TemplateBuilderEvent.SelectSlot(intro.id)) },
+            is TemplateBuilderEvent.AddSlot -> persist { t ->
+                val count = t.slots.count { it.requiredType == event.trackType } + 1
+                val newSlot = when (event.trackType) {
+                    TrackType.VIDEO -> Slot(
+                        id = "slot_v_${idProvider()}",
+                        label = "Video $count",
+                        requiredType = TrackType.VIDEO,
+                        durationMs = 4_000L,
+                    )
+                    TrackType.AUDIO -> Slot(
+                        id = "slot_a_${idProvider()}",
+                        label = "Audio $count",
+                        requiredType = TrackType.AUDIO,
+                        role = SlotRole.AUDIO,
+                        audioLane = AudioLane.MUSIC,
+                    )
+                    TrackType.OVERLAY -> Slot(
+                        id = "slot_ov_${idProvider()}",
+                        label = "Overlay $count",
+                        requiredType = TrackType.OVERLAY,
+                        durationMs = 3_000L,
+                    )
+                    TrackType.TEXT -> Slot(
+                        id = "slot_txt_${idProvider()}",
+                        label = "Text $count",
+                        requiredType = TrackType.TEXT,
+                        durationMs = 3_000L,
                     )
                 }
-                mainVideos.forEachIndexed { idx, slot ->
-                    TemplateSlotBlock(
-                        title = stringResource(R.string.template_slot_video_n, idx + 1),
-                        subtitle = slotSubtitle(slot),
-                        isSelected = slot.id == state.selectedSlotId,
-                        isEnabled = enabled,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        onClick = { onEvent(TemplateBuilderEvent.SelectSlot(slot.id)) },
-                    )
-                }
-                if (outro != null) {
-                    TemplateSlotBlock(
-                        title = stringResource(R.string.template_slot_outro),
-                        subtitle = slotSubtitle(outro),
-                        isSelected = outro.id == state.selectedSlotId,
-                        isEnabled = enabled,
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                        onClick = { onEvent(TemplateBuilderEvent.SelectSlot(outro.id)) },
-                    )
-                }
+                t.copy(slots = t.slots + newSlot)
             }
+            is TemplateBuilderEvent.RemoveSlot -> persist { t ->
+                t.copy(slots = t.slots.filterNot { it.id == event.slotId })
+            }
+            TemplateBuilderEvent.DismissError -> _uiState.update { it.copy(errorMessage = null) }
         }
+    }
 
-        if (overlays.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Text(
-                text = stringResource(R.string.editor_lane_overlays),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = MediaProSpacing.ExtraSmall),
-            )
-            Surface(
-                shape = MediaProShapes.Medium,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(MediaProSpacing.BorderThin, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .systemGestureExclusion(),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(MediaProSpacing.Small),
-                ) {
-                    overlays.forEachIndexed { idx, slot ->
-                        TemplateSlotBlock(
-                            title = "O${idx + 1}",
-                            subtitle = ProjectTimeline.formatDuration(slot.durationMs),
-                            isSelected = slot.id == state.selectedSlotId,
-                            isEnabled = enabled,
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            onClick = { onEvent(TemplateBuilderEvent.SelectSlot(slot.id)) },
-                        )
-                    }
+    private fun persist(transform: (Template) -> Template) {
+        viewModelScope.launch {
+            activeSaves++
+            _uiState.update { it.copy(isSaving = true) }
+            try {
+                saveMutex.withLock {
+                    val current = _uiState.value.template ?: return@withLock
+                    val updated = transform(current)
+                    if (updated == current) return@withLock
+                    withContext(ioDispatcher) { repository.saveTemplate(updated) }
+                    _uiState.update { it.copy(template = updated, errorMessage = null) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not save template.") }
+            } finally {
+                activeSaves = (activeSaves - 1).coerceAtLeast(0)
+                if (activeSaves == 0) {
+                    _uiState.update { it.copy(isSaving = false) }
                 }
             }
         }
-
-        if (audios.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Text(
-                text = stringResource(R.string.editor_lane_music),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = MediaProSpacing.ExtraSmall),
-            )
-            Surface(
-                shape = MediaProShapes.Medium,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(MediaProSpacing.BorderThin, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .systemGestureExclusion(),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(MediaProSpacing.Small),
-                ) {
-                    audios.forEachIndexed { idx, slot ->
-                        TemplateSlotBlock(
-                            title = "${idx + 1}",
-                            subtitle = slotSubtitle(slot),
-                            isSelected = slot.id == state.selectedSlotId,
-                            isEnabled = enabled,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            onClick = { onEvent(TemplateBuilderEvent.SelectSlot(slot.id)) },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (selectedSlot != null) {
-            Spacer(modifier = Modifier.height(MediaProSpacing.Medium))
-            SlotActionBar(
-                slot = selectedSlot,
-                audioIndex = audios.indexOfFirst { it.id == selectedSlot.id },
-                audioCount = audios.size,
-                canRemove = selectedSlot.role == SlotRole.OVERLAY ||
-                    selectedSlot.role == SlotRole.AUDIO ||
-                    (selectedSlot.role == SlotRole.MAIN_VIDEO && mainVideos.size > 1),
-                enabled = enabled,
-                onPickMedia = {
-                    when (selectedSlot.role) {
-                        SlotRole.INTRO, SlotRole.MAIN_VIDEO, SlotRole.OUTRO -> onPickVideoForSlot(selectedSlot.id)
-                        SlotRole.AUDIO -> onPickAudioForSlot(selectedSlot.id)
-                        SlotRole.OVERLAY -> onPickOverlay(selectedSlot.id)
-                    }
-                },
-                onEditDuration = { onEvent(TemplateBuilderEvent.OpenOverlayDuration) },
-                onMoveAudio = { delta -> onEvent(TemplateBuilderEvent.MoveAudioSlot(selectedSlot.id, delta)) },
-                onToggleReplaceable = { onEvent(TemplateBuilderEvent.ToggleReplaceable(selectedSlot.id)) },
-                onClearMedia = { onEvent(TemplateBuilderEvent.ClearSlotMedia(selectedSlot.id)) },
-                onRemoveSlot = { onEvent(TemplateBuilderEvent.RemoveSlot(selectedSlot.id)) },
-            )
-        }
-
-        Spacer(modifier = Modifier.height(MediaProSpacing.Medium))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            EditorOutlinedButton(
-                label = stringResource(R.string.template_add_video_slot),
-                enabled = enabled,
-                onClick = { onEvent(TemplateBuilderEvent.AddVideoSlot) },
-                modifier = Modifier.weight(1f),
-            )
-            EditorOutlinedButton(
-                label = stringResource(R.string.template_add_audio_slot),
-                enabled = enabled,
-                onClick = { onEvent(TemplateBuilderEvent.AddAudioSlot) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-        EditorOutlinedButton(
-            label = stringResource(R.string.editor_add_overlay),
-            enabled = enabled,
-            onClick = { onPickOverlay(null) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        if (state.error != null) {
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Surface(
-                shape = MediaProShapes.Small,
-                color = MaterialTheme.colorScheme.errorContainer,
-                border = BorderStroke(
-                    MediaProSpacing.BorderThin,
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            ) {
-                Text(
-                    text = stringResource(editorErrorStringRes(state.error)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(
-                        horizontal = MediaProSpacing.MediumSmall,
-                        vertical = MediaProSpacing.Small,
-                    ),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(MediaProSpacing.ExtraLarge))
     }
 
-    if (state.isEditingOverlayDuration && selectedSlot?.role == SlotRole.OVERLAY) {
-        TemplateOverlayDurationDialog(
-            initialDurationMs = selectedSlot.durationMs,
-            onConfirm = { durationMs ->
-                onEvent(TemplateBuilderEvent.ApplyOverlayDuration(durationMs))
-            },
-            onDismiss = { onEvent(TemplateBuilderEvent.DismissDialog) },
-        )
-    }
-}
-
-@Composable
-private fun SlotActionBar(
-    slot: Slot,
-    audioIndex: Int,
-    audioCount: Int,
-    canRemove: Boolean,
-    enabled: Boolean,
-    onPickMedia: () -> Unit,
-    onEditDuration: () -> Unit,
-    onMoveAudio: (Int) -> Unit,
-    onToggleReplaceable: () -> Unit,
-    onClearMedia: () -> Unit,
-    onRemoveSlot: () -> Unit,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-    ) {
-        EditorOutlinedButton(
-            label = if (slot.filledMediaUri == null) {
-                stringResource(R.string.template_slot_pick_media)
-            } else {
-                stringResource(R.string.template_slot_replace_media)
-            },
-            enabled = enabled,
-            tone = EditorButtonTone.Primary,
-            onClick = onPickMedia,
-        )
-        if (slot.role == SlotRole.OVERLAY) {
-            EditorOutlinedButton(
-                label = stringResource(R.string.template_slot_duration),
-                enabled = enabled,
-                onClick = onEditDuration,
-            )
+    companion object {
+        fun provideFactory(
+            templateId: String,
+            repository: TemplateRepository,
+            mediaStorage: ProjectMediaStorage,
+            videoImporter: VideoImporter,
+            audioImporter: AudioImporter,
+            overlayImporter: OverlayImporter,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                TemplateBuilderViewModel(
+                    templateId = templateId,
+                    repository = repository,
+                    mediaStorage = mediaStorage,
+                    videoImporter = videoImporter,
+                    audioImporter = audioImporter,
+                    overlayImporter = overlayImporter,
+                    ioDispatcher = ioDispatcher,
+                ) as T
         }
-        if (slot.role == SlotRole.AUDIO) {
-            EditorOutlinedButton(
-                label = stringResource(R.string.editor_tool_earlier),
-                enabled = enabled && audioIndex > 0,
-                onClick = { onMoveAudio(-1) },
-            )
-            EditorOutlinedButton(
-                label = stringResource(R.string.editor_tool_later),
-                enabled = enabled && audioIndex in 0 until (audioCount - 1),
-                onClick = { onMoveAudio(1) },
-            )
-        }
-        if (slot.role == SlotRole.MAIN_VIDEO || slot.role == SlotRole.AUDIO) {
-            EditorOutlinedButton(
-                label = if (slot.isReplaceable) {
-                    stringResource(R.string.template_slot_swap_on_use)
-                } else {
-                    stringResource(R.string.template_slot_locked)
-                },
-                enabled = enabled,
-                onClick = onToggleReplaceable,
-            )
-        }
-        if (slot.filledMediaUri != null && slot.role != SlotRole.OVERLAY) {
-            EditorOutlinedButton(
-                label = stringResource(R.string.template_slot_clear),
-                enabled = enabled,
-                onClick = onClearMedia,
-            )
-        }
-        if (canRemove) {
-            EditorOutlinedButton(
-                label = stringResource(R.string.editor_remove_confirm),
-                enabled = enabled,
-                tone = EditorButtonTone.Destructive,
-                onClick = onRemoveSlot,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TemplateSlotBlock(
-    title: String,
-    subtitle: String,
-    isSelected: Boolean,
-    isEnabled: Boolean,
-    containerColor: Color,
-    contentColor: Color,
-    onClick: () -> Unit,
-) {
-    val borderStroke = if (isSelected) {
-        BorderStroke(MediaProSpacing.BorderSelected, contentColor)
-    } else {
-        BorderStroke(MediaProSpacing.BorderThin, MaterialTheme.colorScheme.outline)
-    }
-    val description = "$title, $subtitle"
-
-    Surface(
-        onClick = onClick,
-        enabled = isEnabled,
-        shape = MediaProShapes.Small,
-        color = containerColor,
-        contentColor = contentColor,
-        border = borderStroke,
-        modifier = Modifier
-            .widthIn(min = 76.dp)
-            .defaultMinSize(
-                minWidth = MediaProSpacing.MinTouchTarget,
-                minHeight = MediaProSpacing.MinTouchTarget,
-            )
-            .clearAndSetSemantics {
-                contentDescription = description
-                role = Role.Button
-                selected = isSelected
-            },
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(
-                horizontal = MediaProSpacing.MediumSmall,
-                vertical = MediaProSpacing.Small,
-            ),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = contentColor.copy(alpha = 0.85f),
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun slotSubtitle(slot: Slot): String {
-    return when {
-        slot.filledMediaUri != null && slot.durationMs > 0L ->
-            ProjectTimeline.formatDuration(slot.durationMs)
-        slot.filledMediaUri != null ->
-            stringResource(R.string.template_slot_set)
-        slot.isReplaceable ->
-            stringResource(R.string.template_slot_swap_short)
-        else ->
-            stringResource(R.string.template_slot_empty)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TemplateOverlayDurationDialog(
-    initialDurationMs: Long,
-    onConfirm: (Long) -> Unit,
-    onDismiss: () -> Unit,
+fun TemplateBuilderScreen(
+    uiState: TemplateBuilderUiState,
+    onEvent: (TemplateBuilderEvent) -> Unit,
+    onNavigateBack: () -> Unit,
 ) {
-    val minMs = TemplateBuilder.MIN_OVERLAY_DURATION_MS
-    val maxMs = TemplateBuilder.MAX_OVERLAY_DURATION_MS
-    var durationMs by rememberSaveable(initialDurationMs) {
-        mutableLongStateOf(initialDurationMs.coerceIn(minMs, maxMs))
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.errorMessage) {
+        val msg = uiState.errorMessage
+        if (msg != null) {
+            try {
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                onEvent(TemplateBuilderEvent.DismissError)
+            }
+        }
     }
 
-    EditorSliderDialog(
-        title = stringResource(R.string.template_overlay_duration_title),
-        readoutText = ProjectTimeline.formatDuration(durationMs),
-        confirmLabel = stringResource(R.string.editor_apply),
-        isConfirmEnabled = true,
-        onConfirm = { onConfirm(durationMs) },
-        onDismiss = onDismiss,
-    ) {
-        Slider(
-            value = durationMs.toFloat(),
-            onValueChange = { raw ->
-                durationMs = raw.roundToLong().coerceIn(minMs, maxMs)
-            },
-            valueRange = minMs.toFloat()..maxMs.toFloat(),
-            modifier = Modifier.fillMaxWidth(),
-        )
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                title = { Text("Template Builder") },
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            val template = uiState.template
+            if (uiState.isLoading) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else if (template == null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Template not found.")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = onNavigateBack) { Text("Back") }
+                }
+            } else {
+                var name by rememberSaveable(template.id) { mutableStateOf(template.name) }
+                var desc by rememberSaveable(template.id) { mutableStateOf(template.description) }
+                var aspect by rememberSaveable(template.id, template.canvasAspect) {
+                    mutableStateOf(template.canvasAspect)
+                }
+                val compactPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item(key = "meta_form") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                label = { Text("Template Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = desc,
+                                onValueChange = { desc = it },
+                                label = { Text("Description") },
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(items = CanvasAspect.entries, key = { it.name }) { item ->
+                                    FilterChip(
+                                        selected = aspect == item,
+                                        onClick = { aspect = item },
+                                        label = { Text(item.displayLabel) },
+                                    )
+                                }
+                            }
+                            Button(
+                                enabled = !uiState.isSaving && name.isNotBlank(),
+                                onClick = { onEvent(TemplateBuilderEvent.UpdateMeta(name, desc, aspect)) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(if (uiState.isSaving) "Saving..." else "Save Details")
+                            }
+                        }
+                    }
+
+                    item(key = "add_slots") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Add Media Slot", style = MaterialTheme.typography.titleSmall)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    enabled = !uiState.isSaving,
+                                    contentPadding = compactPadding,
+                                    onClick = { onEvent(TemplateBuilderEvent.AddSlot(TrackType.VIDEO)) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Video", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    enabled = !uiState.isSaving,
+                                    contentPadding = compactPadding,
+                                    onClick = { onEvent(TemplateBuilderEvent.AddSlot(TrackType.AUDIO)) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Audio", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    enabled = !uiState.isSaving,
+                                    contentPadding = compactPadding,
+                                    onClick = { onEvent(TemplateBuilderEvent.AddSlot(TrackType.OVERLAY)) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Overlay", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "slots_header") {
+                        Text(
+                            text = "Slots (${template.slots.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+
+                    items(items = template.slots, key = { it.id }) { slot ->
+                        val durLabel = if (slot.durationMs > 0L) {
+                            TimeFormat.standard(slot.durationMs)
+                        } else {
+                            "Full length"
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(12.dp),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(slot.label, style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        text = "${slot.requiredType.name} · $durLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    enabled = !uiState.isSaving,
+                                    onClick = { onEvent(TemplateBuilderEvent.RemoveSlot(slot.id)) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove slot",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

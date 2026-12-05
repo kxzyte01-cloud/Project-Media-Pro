@@ -21,6 +21,7 @@ data class Slot(
     val isReplaceable: Boolean = true,
     val durationMs: Long = 0L,
     val startTimeMs: Long = 0L,
+    val audioLane: AudioLane = AudioLane.MUSIC,
     val overlayCenterX: Float = Clip.DEFAULT_OVERLAY_CENTER_X,
     val overlayCenterY: Float = Clip.DEFAULT_OVERLAY_CENTER_Y,
     val overlayWidthFraction: Float = Clip.DEFAULT_OVERLAY_WIDTH_FRACTION,
@@ -37,4 +38,7 @@ data class Slot(
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
     val crop: ClipCrop? = null,
+    val isVideo: Boolean = false,
+    val muted: Boolean = false,
+    val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
 )

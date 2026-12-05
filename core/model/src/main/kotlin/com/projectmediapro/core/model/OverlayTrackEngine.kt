@@ -1,0 +1,103 @@
+package com.projectmediapro.core.model
+
+object OverlayTrackEngine {
+    fun addImageClip(project: Project, clipId: String, mediaUri: String, newTrackId: String): Project {
+        if (mediaUri.isBlank()) return project
+        val totalVideoMs = videoDurationMs(project)
+        val initialDurationMs = if (totalVideoMs > 0L) minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, totalVideoMs) else TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS
+        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS))
+        return TrackMutations.appendClip(project, overlayClip, newTrackId, TrackType.OVERLAY)
+    }
+
+    fun addVideoPipClip(project: Project, clipId: String, mediaUri: String, newTrackId: String, sourceDurationMs: Long): Project {
+        if (mediaUri.isBlank() || sourceDurationMs <= 0L) return project
+        val totalVideoMs = videoDurationMs(project)
+        val initialDurationMs = if (totalVideoMs > 0L) minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, totalVideoMs, sourceDurationMs)
+        else minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, sourceDurationMs)
+        val safeDur = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = safeDur, trimStartMs = 0L, trimEndMs = safeDur, sourceDurationMs = sourceDurationMs, isVideo = true, muted = true, volumeBeforeMute = 1.0f, volume = 0f)
+        return TrackMutations.appendClip(project, overlayClip, newTrackId, TrackType.OVERLAY)
+    }
+
+    fun updateTransform(project: Project, clipId: String, centerX: Float, centerY: Float, widthFraction: Float): Project {
+        val (clampedX, clampedY, clampedWidth) = TimelineSanitizer.sanitizeOverlayTransform(centerX, centerY, widthFraction, Clip.DEFAULT_OVERLAY_CENTER_X, Clip.DEFAULT_OVERLAY_CENTER_Y, Clip.DEFAULT_OVERLAY_WIDTH_FRACTION)
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth) return@modifyClipTrack null
+            val dx = clampedX - clip.overlayCenterX
+            val dy = clampedY - clip.overlayCenterY
+            val shiftedKeyframes = if (clip.keyframes.isNotEmpty() && (dx != 0f || dy != 0f)) {
+                clip.keyframes.map { kf -> kf.copy(centerX = (kf.centerX + dx).coerceIn(0f, 1f), centerY = (kf.centerY + dy).coerceIn(0f, 1f)) }
+            } else clip.keyframes
+            clips.toMutableList().apply { set(clipIndex, clip.copy(overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, keyframes = shiftedKeyframes)) }
+        }
+    }
+
+    fun updateTiming(project: Project, clipId: String, startTimeMs: Long, durationMs: Long): Project {
+        val totalVideoMs = videoDurationMs(project)
+        if (totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
+        val (clampedStartMs, clampedDurationMs) = TimelineSanitizer.clampTimedRange(totalVideoMs, startTimeMs, durationMs)
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (clip.startTimeMs == clampedStartMs && clip.durationMs == clampedDurationMs) return@modifyClipTrack null
+            val updated = if (clip.isVideo) {
+                val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
+                val maxSource = TimelineSanitizer.effectiveSourceDurationMs(clip)
+                val speed = TimelineSanitizer.effectiveSpeed(clip)
+                val desiredSpan = (clampedDurationMs.toDouble() * speed.toDouble()).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+                val nextTrimEnd = if (maxSource > trimStart) {
+                    (trimStart + desiredSpan).coerceAtMost(maxSource)
+                } else {
+                    trimStart + desiredSpan
+                }
+                val actualDuration = TimelineSanitizer.scaledDurationMs(nextTrimEnd - trimStart, speed)
+                clip.copy(startTimeMs = clampedStartMs, durationMs = actualDuration, trimEndMs = nextTrimEnd)
+            } else {
+                clip.copy(startTimeMs = clampedStartMs, durationMs = clampedDurationMs)
+            }
+            clips.toMutableList().apply { set(clipIndex, updated) }
+        }
+    }
+
+    fun updateStyle(project: Project, clipId: String, style: OverlayVisualStyle): Project =
+        TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            val sanitized = style.sanitized()
+            val normalized: OverlayVisualStyle? = if (sanitized.isIdentity) null else sanitized
+            if (clip.overlayStyle == normalized) return@modifyClipTrack null
+            clips.toMutableList().apply { set(clipIndex, clip.copy(overlayStyle = normalized)) }
+        }
+
+    fun setChromaKey(project: Project, clipId: String, config: ChromaKeyConfig): Project =
+        TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, index ->
+            val clip = clips[index]
+            val clean = config.sanitized()
+            if (clip.chromaKey == clean) return@modifyClipTrack null
+            clips.toMutableList().apply { set(index, clip.copy(chromaKey = clean)) }
+        }
+
+    fun setPipSpeed(project: Project, clipId: String, speed: Float): Project {
+        val safeSpeed = TimelineSanitizer.sanitizeSpeed(speed)
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, index ->
+            val clip = clips[index]
+            if (!clip.isVideo) return@modifyClipTrack null
+            val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
+            val newDurationMs = SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, safeSpeed, SpeedRampPreset.NONE)
+            if (clip.playbackSpeed == safeSpeed && clip.durationMs == newDurationMs) return@modifyClipTrack null
+            clips.toMutableList().apply { set(index, clip.copy(playbackSpeed = safeSpeed, durationMs = newDurationMs)) }
+        }
+    }
+
+    fun togglePipMute(project: Project, clipId: String): Project = VideoAudioSharedMute.toggleOverlayClipMute(project, clipId)
+
+    fun removeClip(project: Project, clipId: String): Project =
+        TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
+            clips.toMutableList().apply { removeAt(clipIndex) }
+        }
+
+    private fun videoDurationMs(project: Project): Long {
+        var total = 0L
+        for (clip in project.videoClips()) total = TimelineSanitizer.saturatingAdd(total, TimelineSanitizer.effectiveDurationMs(clip))
+        return total
+    }
+}

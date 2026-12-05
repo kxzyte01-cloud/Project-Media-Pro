@@ -1,0 +1,705 @@
+package com.projectmediapro.app.playback
+
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import com.google.common.collect.ImmutableList
+import com.projectmediapro.app.playback.dsp.AudioDspConfig
+import com.projectmediapro.app.playback.effects.BeatFxSnapshot
+import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
+import com.projectmediapro.app.playback.effects.RainGlassGlEffect
+import com.projectmediapro.app.playback.effects.RainLayerOrder
+import com.projectmediapro.core.model.AudioDuckingEnvelope
+import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.SpeedRampPreset
+import java.io.File
+import kotlin.math.abs
+
+
+/**
+ * Single headless, lifecycle-aware playback authority owned by the editor controller — never
+ * constructed inside Composable effects. One master video player (persistent lock-free grade +
+ * rain effects), one player per positioned audio lane, a bounded PiP pool, one audition player.
+ * Structural diffing rebuilds media ONLY on URI/order/trim changes; playhead is an isolated
+ * StateFlow so 60 Hz updates cause zero root recompositions. Every player has an explicit
+ * onPlayerError with one safe retry, then a visible fatal diagnostic — never a silent death.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class StudioPlaybackEngine(
+    context: Context,
+    registerCacheTrimmer: ((() -> Unit) -> Unit)? = null,
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private val appContext = context.applicationContext
+    private val handler = Handler(Looper.getMainLooper())
+    private val focus = PlaybackFocusController(appContext)
+
+
+    private val videoProcessor = LiveAudioEnhanceProcessor()
+    private val gradeEffect = LiveColorGradeGlEffect()
+    private val rainEffect = RainGlassGlEffect()
+    private val captionOverlay = MutableBitmapOverlay()
+    private val captionPump = CaptionOverlayPump(captionOverlay)
+
+
+    val videoPlayer: ExoPlayer = ExoPlayer.Builder(
+        appContext, buildLiveAudioRenderersFactory(appContext, videoProcessor),
+    ).setLoadControl(
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(2_500, 15_000, 500, 1_000)
+            .build(),
+    ).build().apply {
+        playWhenReady = false
+        setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)
+    }
+
+
+    private val lanes = LinkedHashMap<AudioLaneKind, AudioLanePlayer>()
+    private val pipPool = PipPreviewPool(
+        context = appContext,
+        nowMs = nowMs,
+        onError = { id, error -> reportError("PiP $id", error, fatal = false) },
+        registerCacheTrimmer = registerCacheTrimmer,
+    )
+    private val auditionProcessor = LiveAudioEnhanceProcessor()
+    private val auditionPlayer: ExoPlayer = ExoPlayer.Builder(
+        appContext, buildLiveAudioRenderersFactory(appContext, auditionProcessor),
+    ).build().apply {
+        playWhenReady = false
+        setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)
+    }
+
+
+    private val _playheadMs = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val playheadMs: kotlinx.coroutines.flow.StateFlow<Long> = _playheadMs
+    private val _isPlaying = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isPlaying: kotlinx.coroutines.flow.StateFlow<Boolean> = _isPlaying
+    private val _masterMuted = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val masterMuted: kotlinx.coroutines.flow.StateFlow<Boolean> = _masterMuted
+    private val _diagnostic = kotlinx.coroutines.flow.MutableStateFlow<PlaybackDiagnostic?>(null)
+    val diagnostic: kotlinx.coroutines.flow.StateFlow<PlaybackDiagnostic?> = _diagnostic
+    private val _auditionClipId = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val auditionClipId: kotlinx.coroutines.flow.StateFlow<String?> = _auditionClipId
+    private val _isCaptionMountedInGl = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isCaptionMountedInGl: kotlinx.coroutines.flow.StateFlow<Boolean> = _isCaptionMountedInGl
+
+
+    private var timeline = PlaybackTimeline()
+    private var clock = PlaybackClock(emptyList())
+    private var lastVideoKey: List<Any?> = emptyList()
+    private val lastLaneKeys = HashMap<AudioLaneKind, List<Any?>>()
+    private var beatFxProvider: (Long) -> BeatFxSnapshot = { BeatFxSnapshot() }
+    private var captionSource: CaptionFrameSource? = null
+    private var hasActiveBeatFx = false
+    private var currentRainOrder = RainLayerOrder.BEHIND_LYRICS
+    private var mountedGrade = false
+    private var mountedRain = false
+    private var mountedOverLyrics = false
+    private var hasEverMountedEffects = false
+    private var lastSegmentIndex = -1
+    private var lastVideoDspConfig: AudioDspConfig? = null
+    private val activePipIdsScratch = HashSet<String>(4)
+    private var lastVideoSpeed = 1f
+    private var lastSpeedChangeAtMs = 0L
+    private var focusDuckGain = 1f
+    private var resumeAfterTransientLoss = false
+    private var diagnosticCounter = 0L
+    private val retryCounts = HashMap<String, Int>()
+    private var released = false
+    private var tickScheduled = false
+    private var lifecycleObserver: LifecycleEventObserver? = null
+    private var observedLifecycle: Lifecycle? = null
+
+
+    private val tickRunnable = Runnable {
+        tickScheduled = false
+        tick()
+    }
+
+
+    init {
+        videoPlayer.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                reportError("Video", error, fatal = false)
+            }
+
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                _isPlaying.value = playing
+                scheduleTick()
+            }
+
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                scheduleTick()
+            }
+
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                scheduleTick()
+            }
+
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0 && mountedOverLyrics) {
+                    pumpCaptions(_playheadMs.value)
+                    if (!_isPlaying.value) {
+                        seekInternal(_playheadMs.value, isScrubbing = false)
+                    }
+                }
+            }
+        })
+        auditionPlayer.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) stopAudition()
+            }
+
+
+            override fun onPlayerError(error: PlaybackException) {
+                reportError("Audition", error, fatal = false)
+                stopAudition()
+            }
+        })
+        focus.setCallback { change ->
+            when (change) {
+                PlaybackFocusController.FocusChange.LOSS -> {
+                    resumeAfterTransientLoss = false
+                    pause()
+                }
+                PlaybackFocusController.FocusChange.LOSS_TRANSIENT -> {
+                    resumeAfterTransientLoss = _isPlaying.value
+                    pause()
+                }
+                PlaybackFocusController.FocusChange.DUCK -> focusDuckGain = 0.35f
+                PlaybackFocusController.FocusChange.GAIN,
+                PlaybackFocusController.FocusChange.UNDUCK,
+                -> {
+                    focusDuckGain = 1f
+                    if (resumeAfterTransientLoss) {
+                        resumeAfterTransientLoss = false
+                        play()
+                    }
+                }
+            }
+            scheduleTick()
+        }
+        rebuildVideoEffects(force = false)
+        registerCacheTrimmer?.invoke { captionPump.let { if (!it.isAttached) it.detach() } }
+    }
+
+
+    fun attachLifecycle(lifecycle: Lifecycle) {
+        observedLifecycle?.let { old -> lifecycleObserver?.let { old.removeObserver(it) } }
+        val observer = LifecycleEventObserver { _: LifecycleOwner, event: Lifecycle.Event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> pause()
+                Lifecycle.Event.ON_DESTROY -> release()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        lifecycleObserver = observer
+        observedLifecycle = lifecycle
+    }
+
+
+    fun setBeatFxProvider(provider: (Long) -> BeatFxSnapshot) {
+        beatFxProvider = provider
+    }
+
+
+    fun setHasActiveBeatFx(active: Boolean) {
+        if (hasActiveBeatFx == active) return
+        hasActiveBeatFx = active
+        rebuildVideoEffects(force = false)
+    }
+
+
+    fun setCaptionFrameSource(source: CaptionFrameSource?) {
+        captionSource = source
+        rebuildVideoEffects(force = false)
+        if (source == null) {
+            captionPump.detach()
+        } else {
+            pumpCaptions(_playheadMs.value)
+        }
+    }
+
+
+    fun invalidateCaptionOverlay() {
+        if (released) return
+        if (mountedOverLyrics) {
+            pumpCaptions(_playheadMs.value)
+            if (!_isPlaying.value && clock.playableCount > 0) {
+                seekInternal(_playheadMs.value, isScrubbing = false)
+            }
+        }
+    }
+
+
+    fun submitTimeline(next: PlaybackTimeline) {
+        checkReleased()
+        val preserveMs = _playheadMs.value
+        timeline = next
+        clock = PlaybackClock(next.videoSegments)
+        val videoKey = next.videoStructuralKey()
+        val videoChanged = videoKey != lastVideoKey
+        if (videoChanged) {
+            lastVideoKey = videoKey
+            retryCounts.remove("Video")
+            rebuildVideoItems()
+        }
+        val kindsPresent = next.audioLanes.map { it.kind }.toSet()
+        val staleKinds = lanes.keys.filter { it !in kindsPresent }
+        for (kind in staleKinds) {
+            lanes.remove(kind)?.release()
+            lastLaneKeys.remove(kind)
+        }
+        var lanesChanged = false
+        for (lane in next.audioLanes) {
+            val key = lane.structuralKey(next.totalDurationMs)
+            var player = lanes[lane.kind]
+            if (player == null) {
+                player = AudioLanePlayer(appContext, lane.kind, nowMs) { kind, error ->
+                    val wasFatal = reportError("Lane $kind", error, fatal = false)
+                    if (wasFatal) lanes[kind]?.setEnabled(false)
+                }
+                lanes[lane.kind] = player
+            }
+            if (lastLaneKeys[lane.kind] != key) {
+                lastLaneKeys[lane.kind] = key
+                retryCounts.remove("Lane ${lane.kind}")
+                player.setEnabled(true)
+                player.submit(AudioLaneScheduler.build(lane.clips, next.totalDurationMs))
+                lanesChanged = true
+            }
+        }
+        lastSegmentIndex = -1
+        lastVideoDspConfig = null
+        clock.activeAt(preserveMs)?.let { active ->
+            currentRainOrder = active.segment.rain.layerOrder
+        }
+        val effectsChanged = rebuildVideoEffects(force = false)
+        if (videoChanged || lanesChanged || (effectsChanged && !_isPlaying.value && clock.playableCount > 0)) {
+            seekInternal(preserveMs, isScrubbing = false)
+        }
+        scheduleTick()
+    }
+
+
+    fun play() {
+        checkReleased()
+        if (!timeline.hasAnyPlayableContent) return
+        stopAudition()
+        focus.request()
+        val master = masterPlayer()
+        if (master != null && master.playbackState == Player.STATE_ENDED) {
+            seekInternal(0L, isScrubbing = false)
+        }
+        setTransport(true)
+        scheduleTick()
+    }
+
+
+    fun pause() {
+        setTransport(false)
+        scheduleTick()
+    }
+
+
+    fun togglePlayPause() {
+        if (_isPlaying.value) pause() else play()
+    }
+
+
+    fun seekTo(timelineMs: Long, isScrubbing: Boolean = false) {
+        checkReleased()
+        seekInternal(timelineMs, isScrubbing)
+        scheduleTick()
+    }
+
+
+    fun stepFrames(frames: Int) {
+        pause()
+        val delta = PlaybackClock.frameStepMs(timeline.frameRate, frames)
+        seekInternal(_playheadMs.value + delta, isScrubbing = false)
+        scheduleTick()
+    }
+
+
+    fun jumpToStart() = seekTo(0L)
+
+
+    fun jumpToEnd() = seekTo(timeline.totalDurationMs)
+
+
+    fun setMasterMuted(muted: Boolean) {
+        _masterMuted.value = muted
+        scheduleTick()
+    }
+
+
+    fun pipPlayer(clipId: String): ExoPlayer? = pipPool.playerFor(clipId)
+
+
+    fun audition(clip: PlaybackAudioClip): Boolean {
+        checkReleased()
+        if (!clip.isPlayable) return false
+        pause()
+        focus.request()
+        auditionProcessor.update(clip.audio.copy(clipDurationMs = clip.timelineDurationMs))
+        auditionProcessor.updatePositionMs(0L)
+        val item = MediaItem.Builder()
+            .setUri(Uri.fromFile(File(clip.path)))
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
+                    .setEndPositionMs(clip.trimEndMs)
+                    .build(),
+            )
+            .build()
+        auditionPlayer.setMediaItem(item)
+        auditionPlayer.setPlaybackSpeed(PlaybackSanitize.speed(clip.playbackSpeed))
+        auditionPlayer.prepare()
+        auditionPlayer.playWhenReady = true
+        _auditionClipId.value = clip.clipId
+        return true
+    }
+
+
+    fun stopAudition() {
+        if (_auditionClipId.value == null) return
+        auditionPlayer.playWhenReady = false
+        auditionPlayer.stop()
+        auditionPlayer.clearMediaItems()
+        _auditionClipId.value = null
+    }
+
+
+    fun clearDiagnostic() {
+        _diagnostic.value = null
+    }
+
+
+    fun currentPositionMs(): Long = _playheadMs.value
+
+
+    fun release() {
+        if (released) return
+        released = true
+        handler.removeCallbacks(tickRunnable)
+        observedLifecycle?.let { life -> lifecycleObserver?.let { life.removeObserver(it) } }
+        observedLifecycle = null
+        lifecycleObserver = null
+        focus.setCallback(null)
+        focus.abandon()
+        captionSource = null
+        for (lane in lanes.values) lane.release()
+        lanes.clear()
+        pipPool.release()
+        auditionPlayer.release()
+        videoPlayer.release()
+        captionPump.release()
+    }
+
+
+    private fun checkReleased() {
+        check(!released) { "StudioPlaybackEngine used after release()" }
+    }
+
+
+    private fun masterPlayer(): ExoPlayer? {
+        if (clock.playableCount > 0) return videoPlayer
+        for (kind in AudioLaneKind.entries) {
+            val lane = lanes[kind] ?: continue
+            if (lane.hasClips) return lane.player
+        }
+        return null
+    }
+
+
+    private fun masterTimelineMs(): Long {
+        val master = masterPlayer() ?: return _playheadMs.value
+        return if (master === videoPlayer) {
+            clock.playerToTimeline(
+                videoPlayer.currentMediaItemIndex,
+                videoPlayer.currentPosition.coerceAtLeast(0L),
+            )
+        } else {
+            val lane = lanes.values.firstOrNull { it.player === master }
+            lane?.currentTimelineMs() ?: _playheadMs.value
+        }
+    }
+
+
+    private fun setTransport(playing: Boolean) {
+        val master = masterPlayer() ?: return
+        master.playWhenReady = playing
+        if (playing && master.playbackState == Player.STATE_IDLE) master.prepare()
+        for (lane in lanes.values) {
+            if (lane.player !== master) lane.player.playWhenReady = playing
+        }
+        _isPlaying.value = playing && master.playWhenReady
+    }
+
+
+    private fun seekInternal(timelineMs: Long, isScrubbing: Boolean) {
+        val clamped = timelineMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
+        if (isScrubbing) setTransport(false)
+        videoPlayer.setSeekParameters(
+            if (isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT,
+        )
+        val target = clock.timelineToSource(clamped)
+        if (target != null && target.playerIndex < videoPlayer.mediaItemCount) {
+            videoPlayer.seekTo(target.playerIndex, target.sourcePositionMs)
+        }
+        for (lane in lanes.values) lane.seekToTimeline(clamped)
+        _playheadMs.value = clamped
+        tick()
+    }
+
+
+    private fun rebuildVideoItems() {
+        val items = ArrayList<MediaItem>(clock.playableCount)
+        for (entry in clock.entries) {
+            if (entry.playerIndex == null) continue
+            val segment = entry.segment
+            val uri = Uri.fromFile(File(segment.path))
+            val item = if (segment.isStillImage) {
+                MediaItem.Builder().setUri(uri)
+                    .setImageDurationMs(segment.stillDurationMs.coerceAtLeast(1L))
+                    .build()
+            } else {
+                MediaItem.Builder().setUri(uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(segment.trimStartMs.coerceAtLeast(0L))
+                            .setEndPositionMs(segment.trimEndMs)
+                            .build(),
+                    )
+                    .build()
+            }
+            items.add(item)
+        }
+        if (items.isEmpty()) {
+            videoPlayer.clearMediaItems()
+        } else {
+            videoPlayer.setMediaItems(items)
+            videoPlayer.prepare()
+        }
+        lastSegmentIndex = -1
+    }
+
+
+    private fun rebuildVideoEffects(force: Boolean): Boolean {
+        val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
+        // Raindrop Glass is rendered cleanly in CaptionRainGlassRenderer strictly on active captions (60 FPS).
+        val wantOver = false
+        val wantGrade = anyGrade
+        val wantRain = false
+        if (!force &&
+            wantGrade == mountedGrade &&
+            wantRain == mountedRain &&
+            wantOver == mountedOverLyrics
+        ) {
+            return false
+        }
+        mountedGrade = wantGrade
+        mountedRain = wantRain
+        mountedOverLyrics = wantOver
+        _isCaptionMountedInGl.value = wantOver
+        val effects = buildList {
+            if (wantGrade) add(gradeEffect)
+            if (wantOver) add(OverlayEffect(ImmutableList.of(captionOverlay)))
+            if (wantRain) add(rainEffect)
+        }
+        if (effects.isNotEmpty() || hasEverMountedEffects) {
+            hasEverMountedEffects = true
+            videoPlayer.setVideoEffects(effects)
+        }
+        return true
+    }
+
+
+    private fun scheduleTick() {
+        if (released || tickScheduled) return
+        tickScheduled = true
+        handler.postDelayed(tickRunnable, TICK_INTERVAL_MS)
+    }
+
+
+    private fun tick() {
+        if (released) return
+        val playing = _isPlaying.value
+        val t = if (playing) masterTimelineMs() else _playheadMs.value
+        val master = masterPlayer()
+        if (master != null && master.playbackState == Player.STATE_ENDED && master.playWhenReady) {
+            setTransport(false)
+            _playheadMs.value = timeline.totalDurationMs
+            return
+        }
+        _playheadMs.value = t
+        val monitor = if (_masterMuted.value) 0f else focusDuckGain
+        if (videoPlayer.volume != monitor) videoPlayer.volume = monitor
+        applyVideoAt(t)
+        for (lane in lanes.values) {
+            lane.sync(t, playing, duckGainFor(lane, t), monitor)
+        }
+        syncPips(t, playing, monitor)
+        pumpCaptions(t)
+        if (_isPlaying.value) scheduleTick()
+    }
+
+
+    private fun applyVideoAt(timelineMs: Long) {
+        val entry = clock.activeAt(timelineMs) ?: return
+        val segment = entry.segment
+        val segmentChanged = entry.index != lastSegmentIndex
+        if (segmentChanged) {
+            lastSegmentIndex = entry.index
+            lastVideoSpeed = Float.NaN
+        }
+        val posInClip = (timelineMs - entry.timelineStartMs).coerceIn(0L, entry.timelineDurationMs)
+        videoProcessor.updatePositionMs(posInClip)
+        val desiredDsp = if (segment.isStillImage) {
+            AudioDspConfig()
+        } else {
+            segment.audio.copy(clipDurationMs = entry.timelineDurationMs)
+        }
+        if (desiredDsp != lastVideoDspConfig) {
+            lastVideoDspConfig = desiredDsp
+            videoProcessor.update(desiredDsp)
+        }
+        val sourcePos = clock.toSourcePosition(entry, posInClip)
+        val targetSpeed = when {
+            segment.isStillImage -> 1f
+            segment.speedRamp != SpeedRampPreset.NONE -> PlaybackSanitize.speed(
+                SpeedRampEvaluator.speedAt(
+                    preset = segment.speedRamp,
+                    sourceTimeUs = sourcePos * 1_000L,
+                    sourceDurationUs = segment.sourceSpanMs.coerceAtLeast(1L) * 1_000L,
+                ),
+            )
+            else -> PlaybackSanitize.speed(segment.playbackSpeed)
+        }
+        videoProcessor.updateSpeed(targetSpeed)
+        val now = nowMs()
+        if (videoPlayer.playbackParameters.speed != targetSpeed &&
+            (segmentChanged ||
+                (abs(targetSpeed - lastVideoSpeed) > 0.02f &&
+                    now - lastSpeedChangeAtMs >= AudioLanePlayer.SPEED_CHANGE_MIN_INTERVAL_MS))
+        ) {
+            videoPlayer.setPlaybackSpeed(targetSpeed)
+            lastVideoSpeed = targetSpeed
+            lastSpeedChangeAtMs = now
+        }
+        gradeEffect.update(segment.grade)
+        gradeEffect.updateBeat(beatFxProvider(timelineMs))
+        rainEffect.update(segment.rain)
+        if (segment.rain.layerOrder != currentRainOrder) {
+            currentRainOrder = segment.rain.layerOrder
+            rebuildVideoEffects(force = false)
+        }
+    }
+
+
+    private fun duckGainFor(lane: AudioLanePlayer, timelineMs: Long): Float {
+        val entry = lane.clock.slotAtTimeline(timelineMs) ?: return 1f
+        val slot = entry.slot as? LaneSlot.ClipSlot ?: return 1f
+        if (!slot.clip.audio.autoDuckEnabled || timeline.speechWindows.isEmpty()) return 1f
+        return AudioDuckingEnvelope.gainAt(timelineMs, timeline.speechWindows).toFloat().coerceIn(0f, 1f)
+    }
+
+
+    private fun syncPips(timelineMs: Long, playing: Boolean, monitor: Float) {
+        if (timeline.pips.isEmpty()) return
+        activePipIdsScratch.clear()
+        for (pip in timeline.pips) {
+            if (pip.isVisibleAt(timelineMs)) activePipIdsScratch.add(pip.clipId)
+        }
+        pipPool.markActive(activePipIdsScratch)
+        for (pip in timeline.pips) {
+            if (pip.clipId in activePipIdsScratch) pipPool.sync(pip, timelineMs, playing, monitor)
+        }
+    }
+
+
+    private fun pumpCaptions(timelineMs: Long) {
+        val source = captionSource ?: return
+        if (!mountedOverLyrics) return
+        val size = videoPlayer.videoSize
+        if (size.width <= 0 || size.height <= 0) return
+        captionPump.attach(source, size.width, size.height)
+        captionPump.pump(timelineMs)
+    }
+
+
+    private fun reportError(label: String, error: PlaybackException, fatal: Boolean): Boolean {
+        val retries = retryCounts[label] ?: 0
+        val detail = "${error.errorCodeName}: ${error.cause?.javaClass?.simpleName ?: error.message ?: "unknown"}"
+        if (!fatal && retries < 1) {
+            retryCounts[label] = retries + 1
+            _diagnostic.value = PlaybackDiagnostic(
+                id = ++diagnosticCounter,
+                message = "$label playback error ($detail) — recovering",
+                fatal = false,
+            )
+            when {
+                label == "Video" -> videoPlayer.prepare()
+                label.startsWith("Lane ") -> {
+                    val kind = AudioLaneKind.entries.firstOrNull { label == "Lane $it" }
+                    if (kind != null) lanes[kind]?.player?.prepare()
+                }
+                label.startsWith("PiP ") -> {
+                    pipPool.playerFor(label.removePrefix("PiP "))?.prepare()
+                }
+                label == "Audition" -> Unit
+                else -> masterPlayer()?.prepare()
+            }
+            scheduleTick()
+            return false
+        }
+        _diagnostic.value = PlaybackDiagnostic(
+            id = ++diagnosticCounter,
+            message = "$label playback failed ($detail)",
+            fatal = true,
+        )
+        val isMasterLane = label.startsWith("Lane ") &&
+            AudioLaneKind.entries.firstOrNull { label == "Lane $it" }?.let { lanes[it]?.player === masterPlayer() } == true
+        if (label == "Video" || isMasterLane) {
+            setTransport(false)
+        }
+        return true
+    }
+
+
+    private fun mediaAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build()
+
+
+    private companion object {
+        const val TICK_INTERVAL_MS: Long = 16L
+    }
+}

@@ -9,60 +9,30 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * Pro offline audio equalization presets executed via stable RBJ biquad IIR
- * filter chains in Media3 audio export.
- */
 @Serializable
 enum class AudioEqPreset {
-    /** Flat response with zero DSP overhead. */
     NONE,
-
-    /** 80 Hz rumble cut + 3.2 kHz vocal presence lift for talking-head & voiceover clarity. */
     VOCAL_CLARITY,
-
-    /** 110 Hz low-shelf punch with 35 Hz sub-rumble roll-off for music & beat edits. */
     BASS_BOOST,
-
-    /** Gentle 180 Hz warmth + 8 kHz airy shelf for podcast & cinematic polish. */
     STUDIO_WARMTH,
-
-    /** Vintage band-pass (350 Hz – 3.2 kHz) lo-fi radio character. */
     LOFI_RADIO,
 }
 
-/**
- * Per-clip audio enhancement settings stored as a nullable field on [Clip] so
- * existing `schemaVersion = 1` projects deserialize seamlessly.
- */
-/**
- * Window mode for the muffled / underwater low-pass audio sweep effect.
- */
 @Serializable
 enum class MuffledSweepMode {
-    /** Disabled (zero DSP overhead). */
     OFF,
-
-    /** Muffled from clip start until [MuffledSweepConfig.endMs], then smoothly sweeps open to normal audio. */
     INTRO,
-
-    /** Normal audio at start, smoothly muffles during [MuffledSweepConfig.startMs]..[MuffledSweepConfig.endMs], then sweeps back open. */
     MIDDLE,
-
-    /** Entire clip stays muffled at [MuffledSweepConfig.cutoffHz]. */
     FULL,
+    CUSTOM,
 }
 
-/**
- * Per-clip muffled / underwater low-pass filter sweep configuration stored as a nullable field on
- * [AudioEnhanceConfig] so existing `schemaVersion = 1` projects deserialize seamlessly.
- */
 @Serializable
 data class MuffledSweepConfig(
     val mode: MuffledSweepMode = MuffledSweepMode.OFF,
     val startMs: Long = 0L,
     val endMs: Long = DEFAULT_END_MS,
-    val cutoffHz: Int = DEFAULT_CUTOFF_HZ,
+    val cutoffHz: Float = DEFAULT_CUTOFF_HZ,
     val transitionMs: Long = DEFAULT_TRANSITION_MS,
 ) {
     val isActive: Boolean
@@ -70,10 +40,14 @@ data class MuffledSweepConfig(
 
     fun sanitized(clipDurationMs: Long = Long.MAX_VALUE): MuffledSweepConfig {
         val safeMaxMs = clipDurationMs.coerceAtLeast(0L)
-        val safeCutoff = cutoffHz.coerceIn(MIN_CUTOFF_HZ, MAX_CUTOFF_HZ)
+        val safeCutoff = if (cutoffHz.isNaN() || cutoffHz.isInfinite()) {
+            DEFAULT_CUTOFF_HZ
+        } else {
+            cutoffHz.coerceIn(MIN_CUTOFF_HZ, MAX_CUTOFF_HZ)
+        }
         val safeTransition = transitionMs.coerceIn(MIN_TRANSITION_MS, MAX_TRANSITION_MS)
         val safeStart = when (mode) {
-            MuffledSweepMode.MIDDLE -> startMs.coerceIn(0L, safeMaxMs)
+            MuffledSweepMode.MIDDLE, MuffledSweepMode.CUSTOM -> startMs.coerceIn(0L, safeMaxMs)
             else -> 0L
         }
         val safeEnd = endMs.coerceIn(safeStart, safeMaxMs)
@@ -86,9 +60,9 @@ data class MuffledSweepConfig(
     }
 
     companion object {
-        const val MIN_CUTOFF_HZ: Int = 200
-        const val DEFAULT_CUTOFF_HZ: Int = 450
-        const val MAX_CUTOFF_HZ: Int = 1_200
+        const val MIN_CUTOFF_HZ: Float = 200f
+        const val DEFAULT_CUTOFF_HZ: Float = 450f
+        const val MAX_CUTOFF_HZ: Float = 1_600f
         const val MIN_TRANSITION_MS: Long = 100L
         const val DEFAULT_TRANSITION_MS: Long = 800L
         const val MAX_TRANSITION_MS: Long = 2_500L
@@ -97,16 +71,8 @@ data class MuffledSweepConfig(
     }
 }
 
-/**
- * Smooth cosine-eased envelope and logarithmic low-pass cutoff evaluator for [MuffledSweepConfig],
- * shared 1:1 between ExoPlayer live preview and Media3 export.
- */
 object MuffledSweepEnvelope {
 
-    /**
-     * Returns the muffled intensity in `0.0..1.0` at [clipTimeMs] (`0.0` = full-range normal audio,
-     * `1.0` = fully muffled at [MuffledSweepConfig.cutoffHz]).
-     */
     fun amountAt(clipTimeMs: Long, config: MuffledSweepConfig?): Double {
         if (config == null || !config.isActive || clipTimeMs < 0L) return 0.0
         val trans = config.transitionMs.coerceIn(
@@ -128,7 +94,7 @@ object MuffledSweepEnvelope {
                     }
                 }
             }
-            MuffledSweepMode.MIDDLE -> {
+            MuffledSweepMode.MIDDLE, MuffledSweepMode.CUSTOM -> {
                 val start = config.startMs.coerceAtLeast(0L)
                 val end = config.endMs.coerceAtLeast(start)
                 val fadeInStart = (start - trans).coerceAtLeast(0L)
@@ -150,11 +116,7 @@ object MuffledSweepEnvelope {
         }
     }
 
-    /**
-     * Logarithmically sweeps low-pass cutoff from [muffledCutoffHz] (`amount = 1.0`) up to
-     * `min(18_000 Hz, sampleRate * 0.44)` (`amount = 0.0`) for a natural DJ/underwater filter open.
-     */
-    fun cutoffHzAt(amount: Double, muffledCutoffHz: Int, sampleRate: Int): Double {
+    fun cutoffHzAt(amount: Double, muffledCutoffHz: Float, sampleRate: Int): Double {
         val clampedAmount = amount.coerceIn(0.0, 1.0)
         val sr = sampleRate.coerceAtLeast(8_000).toDouble()
         val maxHz = minOf(MuffledSweepConfig.OPEN_CUTOFF_HZ, sr * 0.44)
@@ -180,32 +142,21 @@ data class AudioEnhanceConfig(
             muffledSweep?.isActive != true
 }
 
-/**
- * One spoken/caption window on the master timeline used by [AudioDuckingEnvelope]
- * to duck background music smoothly underneath speech.
- */
 data class SpeechWindowMs(
     val startMs: Long,
     val endMs: Long,
 )
 
-/**
- * Smooth cosine-eased studio music ducking envelope shared 1:1 between live preview
- * and Media3 audio export.
- */
 object AudioDuckingEnvelope {
-    const val DUCKED_GAIN: Double = 0.28 // ~ -11 dB
+    const val DUCKED_GAIN: Double = 0.28
     const val ATTACK_MS: Long = 140L
     const val RELEASE_MS: Long = 280L
     const val MERGE_GAP_MS: Long = 300L
 
     fun mergeWindows(windows: List<SpeechWindowMs>): List<SpeechWindowMs> {
         if (windows.isEmpty()) return emptyList()
-        val sorted = windows
-            .filter { it.endMs > it.startMs }
-            .sortedBy { it.startMs }
+        val sorted = windows.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
         if (sorted.isEmpty()) return emptyList()
-
         val merged = mutableListOf<SpeechWindowMs>()
         var currentStart = sorted[0].startMs.coerceAtLeast(0L)
         var currentEnd = sorted[0].endMs.coerceAtLeast(currentStart)
@@ -232,19 +183,16 @@ object AudioDuckingEnvelope {
             val releaseEnd = if (w.endMs > Long.MAX_VALUE - RELEASE_MS) Long.MAX_VALUE else w.endMs + RELEASE_MS
             if (timelineMs < attackStart) break
             if (timelineMs > releaseEnd) continue
-
             val g = when {
                 timelineMs in w.startMs..w.endMs -> DUCKED_GAIN
                 timelineMs < w.startMs -> {
                     val span = (w.startMs - attackStart).coerceAtLeast(1L)
                     val t = ((timelineMs - attackStart).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
-                    val eased = 0.5 - 0.5 * cos(PI * t)
-                    1.0 - (1.0 - DUCKED_GAIN) * eased
+                    1.0 - (1.0 - DUCKED_GAIN) * (0.5 - 0.5 * cos(PI * t))
                 }
                 else -> {
                     val t = ((timelineMs - w.endMs).toDouble() / RELEASE_MS.toDouble()).coerceIn(0.0, 1.0)
-                    val eased = 0.5 - 0.5 * cos(PI * t)
-                    DUCKED_GAIN + (1.0 - DUCKED_GAIN) * eased
+                    DUCKED_GAIN + (1.0 - DUCKED_GAIN) * (0.5 - 0.5 * cos(PI * t))
                 }
             }
             if (g < minGain) minGain = g
@@ -253,9 +201,6 @@ object AudioDuckingEnvelope {
     }
 }
 
-/**
- * Normalized Direct Form II Transposed biquad filter coefficients (`a0 = 1`).
- */
 data class AudioBiquadCoefficients(
     val b0: Double,
     val b1: Double,
@@ -373,16 +318,8 @@ data class AudioBiquadCoefficients(
     }
 }
 
-/**
- * Stateful single-channel biquad filter (Direct Form II Transposed).
- */
-class AudioBiquadFilter(
-    private var coeffs: AudioBiquadCoefficients,
-) {
-    fun updateCoefficients(newCoeffs: AudioBiquadCoefficients) {
-        coeffs = newCoeffs
-    }
-
+class AudioBiquadFilter(private var coeffs: AudioBiquadCoefficients) {
+    fun updateCoefficients(newCoeffs: AudioBiquadCoefficients) { coeffs = newCoeffs }
     private var z1: Double = 0.0
     private var z2: Double = 0.0
 
@@ -390,19 +327,16 @@ class AudioBiquadFilter(
         val out = coeffs.b0 * input + z1
         z1 = coeffs.b1 * input - coeffs.a1 * out + z2
         z2 = coeffs.b2 * input - coeffs.a2 * out
-        return if (out.isFinite()) out else 0.0
+        if (!out.isFinite()) {
+            reset()
+            return 0.0
+        }
+        return out
     }
 
-    fun reset() {
-        z1 = 0.0
-        z2 = 0.0
-    }
+    fun reset() { z1 = 0.0; z2 = 0.0 }
 }
 
-/**
- * Smooth linked-channel studio noise gate that gently attenuates quiet room hum
- * (-22 dB floor) below -34 dBFS without harsh choppy cutoffs.
- */
 class AudioNoiseGateEnvelope(
     sampleRate: Int,
     private val threshold: Double = DEFAULT_THRESHOLD,
@@ -421,20 +355,16 @@ class AudioNoiseGateEnvelope(
         val peak = abs(framePeakNormalized)
         val envCoeff = if (peak > envelope) envAttack else envRelease
         envelope = envCoeff * envelope + (1.0 - envCoeff) * peak
-
         val targetGain = if (envelope >= threshold) 1.0 else floorGain
         val gainCoeff = if (targetGain > currentGain) gainAttack else gainRelease
         currentGain = gainCoeff * currentGain + (1.0 - gainCoeff) * targetGain
         return currentGain.coerceIn(floorGain, 1.0)
     }
 
-    fun reset() {
-        envelope = 0.0
-        currentGain = floorGain
-    }
+    fun reset() { envelope = 0.0; currentGain = floorGain }
 
     companion object {
-        const val DEFAULT_THRESHOLD: Double = 0.020 // ~ -34 dBFS
-        const val DEFAULT_FLOOR_GAIN: Double = 0.08 // ~ -22 dB
+        const val DEFAULT_THRESHOLD: Double = 0.020
+        const val DEFAULT_FLOOR_GAIN: Double = 0.08
     }
 }

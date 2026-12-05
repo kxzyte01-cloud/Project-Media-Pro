@@ -1,125 +1,129 @@
 package com.projectmediapro.feature.captions
 
+
+import com.projectmediapro.app.data.AtomicFileStore
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * Supported on-device Open Whisper quantized GGML models (multilingual).
- */
-enum class WhisperModelVariant(
-    val fileName: String,
-    val downloadUrl: String,
-    val expectedBytes: Long,
-    val minValidBytes: Long,
-    val approxMb: Int,
-    val sha256: String,
-) {
-    TINY(
-        fileName = "ggml-tiny-q5_1.bin",
-        downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin",
-        expectedBytes = 32_152_673L,
-        minValidBytes = 10_000_000L,
-        approxMb = 32,
-        sha256 = "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
-    ),
-    BASE(
-        fileName = "ggml-base-q5_1.bin",
-        downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
-        expectedBytes = 59_707_625L,
-        minValidBytes = 25_000_000L,
-        approxMb = 60,
-        sha256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
-    ),
-    SMALL(
-        fileName = "ggml-small-q5_1.bin",
-        downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
-        expectedBytes = 190_085_487L,
-        minValidBytes = 80_000_000L,
-        approxMb = 190,
-        sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
-    ),
-}
 
+/**
+ * Observable on-device Whisper model state. [Error] carries a specific, user-readable
+ * [Error.detail] (the Settings UI caps it to two lines with ellipsis) instead of a
+ * generic failure, preserving audit finding 7's specific error reasons.
+ */
 sealed interface WhisperModelState {
     data object NotInstalled : WhisperModelState
     data class Downloading(val percent: Int) : WhisperModelState
     data class Installed(val sizeBytes: Long) : WhisperModelState
-    data object Error : WhisperModelState
+    data class Error(val detail: String) : WhisperModelState
 }
 
+
 /**
- * Manages optional on-demand Open Whisper models (`tiny`, `base`, `small` Q5_1 multilingual)
- * inside app-private storage with HTTPS-only atomic download, per-model switching, and deletion.
+ * Manages optional on-demand Whisper models inside app-private storage.
+ *
+ * Hardening contract (all ChatGPT audit findings):
+ * - Downloads delegate to [WhisperModelDownloader], which enforces SHA-256 on every spec.
+ * - [cancelActiveDownload] cancels the active download JOB first, then disconnects the
+ *   live socket, so a blocked read unblocks into a clean cancellation (never "Socket closed").
+ * - [deleteModelAwait] cancels AND joins any active download, requests a lock-free native
+ *   abort, and only then unlinks files while holding the EXACT same native lock used by
+ *   [WhisperNativeBridge] transcription — never a separate manager mutex.
+ * - `active_model.txt` is written via fsync + atomic move ([AtomicFileStore]).
+ * - [selectVariant] and [refreshState] dispatch all disk I/O onto [ioDispatcher] via
+ *   [scope], so the Settings main thread never janks. Both return the launched [Job]
+ *   so callers/tests can await completion deterministically.
  */
 class WhisperModelManager(
     private val modelsDirectory: File,
-    private val customDownloadUrl: String? = null,
+    private val customSpec: WhisperDownloadSpec? = null,
+    connectionFactory: ((String) -> HttpURLConnection)? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val downloadMutex = Mutex()
+
+
+    @Volatile
+    private var activeDownloadJob: Job? = null
+
+
     @Volatile
     private var activeConnection: HttpURLConnection? = null
 
-    fun cancelActiveDownload() {
-        runCatching { activeConnection?.disconnect() }
-    }
+
+    private val downloader = WhisperModelDownloader(
+        connectionFactory = connectionFactory ?: { url ->
+            URL(url).openConnection() as HttpURLConnection
+        },
+        publishConnection = { connection -> activeConnection = connection },
+        ioDispatcher = ioDispatcher,
+    )
+
+
     private val _selectedVariant = MutableStateFlow(WhisperModelVariant.TINY)
     val selectedVariant: StateFlow<WhisperModelVariant> = _selectedVariant.asStateFlow()
+
 
     private val _installedVariants = MutableStateFlow<Set<WhisperModelVariant>>(emptySet())
     val installedVariants: StateFlow<Set<WhisperModelVariant>> = _installedVariants.asStateFlow()
 
+
     private val _state = MutableStateFlow<WhisperModelState>(WhisperModelState.NotInstalled)
     val state: StateFlow<WhisperModelState> = _state.asStateFlow()
+
 
     fun modelFile(variant: WhisperModelVariant = _selectedVariant.value): File =
         File(modelsDirectory, variant.fileName)
 
+
     fun isInstalled(variant: WhisperModelVariant): Boolean {
         val file = modelFile(variant)
-        return file.isFile && file.length() >= variant.minValidBytes && hasValidGgmlHeader(file)
+        return file.isFile &&
+            file.length() >= specFor(variant).minValidBytes &&
+            hasValidGgmlModelHeader(file)
     }
+
 
     /**
-     * Returns the active selected model file if installed, or falls back to the highest-accuracy
-     * installed variant if another model is present on disk.
+     * Returns the selected model file if installed, else the highest-accuracy installed
+     * fallback. Called only from background transcription contexts — never the main thread.
      */
     fun installedModelFileOrNull(): File? {
-        val saved = loadSavedVariant()
-        if (_state.value !is WhisperModelState.Downloading && _selectedVariant.value != saved) {
-            _selectedVariant.value = saved
-        }
         val active = _selectedVariant.value
         if (isInstalled(active)) return modelFile(active)
-        val fallbackOrder = listOf(WhisperModelVariant.SMALL, WhisperModelVariant.BASE, WhisperModelVariant.TINY)
-        return fallbackOrder.firstOrNull { isInstalled(it) }?.let { modelFile(it) }
+        return FALLBACK_ORDER.firstOrNull { isInstalled(it) }?.let { modelFile(it) }
     }
 
-    fun selectVariant(variant: WhisperModelVariant) {
-        if (_state.value is WhisperModelState.Downloading) return
+
+    /** Off-main variant selection; returns the launched [Job] for deterministic awaiting. */
+    fun selectVariant(variant: WhisperModelVariant): Job = scope.launch {
+        if (_state.value is WhisperModelState.Downloading) return@launch
         _selectedVariant.value = variant
-        saveSelectedVariant(variant)
+        persistSelectedVariant(variant)
         _installedVariants.value = scanInstalledVariants()
         _state.value = resolveDiskState(variant)
     }
 
-    fun refreshState() {
+
+    /** Off-main disk refresh; returns the launched [Job] for deterministic awaiting. */
+    fun refreshState(): Job = scope.launch {
         if (_state.value !is WhisperModelState.Downloading) {
             _selectedVariant.value = loadSavedVariant()
         }
@@ -129,218 +133,156 @@ class WhisperModelManager(
         }
     }
 
-    suspend fun downloadModel(variant: WhisperModelVariant = _selectedVariant.value): Boolean =
-        downloadMutex.withLock {
-            _selectedVariant.value = variant
-            saveSelectedVariant(variant)
-            downloadModelLocked(variant)
-        }
 
-    private suspend fun downloadModelLocked(variant: WhisperModelVariant): Boolean = withContext(Dispatchers.IO) {
-        if (!modelsDirectory.isDirectory && !modelsDirectory.mkdirs() && !modelsDirectory.isDirectory) {
-            _state.value = WhisperModelState.Error
-            return@withContext false
-        }
-        val targetFile = modelFile(variant)
-        val tempFile = File(modelsDirectory, "${variant.fileName}.tmp")
-        tempFile.delete()
-        _state.value = WhisperModelState.Downloading(0)
+    /**
+     * Cancels the active download job BEFORE disconnecting the socket so the blocked
+     * read/redirect resolves as a clean cancellation and state restores to disk truth.
+     */
+    fun cancelActiveDownload() {
+        activeDownloadJob?.cancel()
+        runCatching { activeConnection?.disconnect() }
+    }
 
-        var connection: HttpURLConnection? = null
+
+    suspend fun downloadModel(
+        variant: WhisperModelVariant = _selectedVariant.value,
+    ): Boolean = downloadMutex.withLock {
+        activeDownloadJob = currentCoroutineContext()[Job]
         try {
-            connection = openHttpsFollowingRedirects(customDownloadUrl ?: variant.downloadUrl)
-            activeConnection = connection
-            val contentLength = connection.contentLengthLong
-            val maxAllowedBytes = maxOf(variant.expectedBytes, variant.minValidBytes) + 64L * 1024L * 1024L
-            if (contentLength > maxAllowedBytes) {
-                throw IOException("Whisper model download exceeds maximum allowed size ($contentLength > $maxAllowedBytes)")
-            }
-            val totalBytes = contentLength.takeIf { it > 0L } ?: variant.expectedBytes
-            var downloadedBytes = 0L
-            var lastPercent = -1
-            val sha256Digest = MessageDigest.getInstance("SHA-256")
+            withContext(ioDispatcher) { downloadLocked(variant) }
+        } finally {
+            activeDownloadJob = null
+        }
+    }
 
-            connection.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        downloadedBytes += read
-                        if (downloadedBytes > maxAllowedBytes) {
-                            throw IOException("Whisper model download exceeded hard byte cap ($maxAllowedBytes bytes)")
-                        }
-                        output.write(buffer, 0, read)
-                        sha256Digest.update(buffer, 0, read)
-                        val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
-                        if (pct != lastPercent) {
-                            lastPercent = pct
-                            _state.value = WhisperModelState.Downloading(pct)
-                        }
-                    }
-                    output.fd.sync()
-                }
-            }
 
-            if (contentLength > 0L && downloadedBytes != contentLength) {
-                throw IOException("Downloaded Whisper model truncated ($downloadedBytes / $contentLength bytes)")
+    private suspend fun downloadLocked(variant: WhisperModelVariant): Boolean {
+        val spec = specFor(variant)
+        return try {
+            AtomicFileStore.ensureDirectory(modelsDirectory, "whisper models")
+            _selectedVariant.value = variant
+            persistSelectedVariant(variant)
+            _state.value = WhisperModelState.Downloading(0)
+            downloader.download(spec, modelFile(variant)) { percent ->
+                _state.value = WhisperModelState.Downloading(percent)
             }
-            if (downloadedBytes < variant.minValidBytes) {
-                throw IOException("Downloaded Whisper model is unexpectedly small ($downloadedBytes bytes)")
-            }
-            if (!hasValidGgmlHeader(tempFile)) {
-                throw IOException("Downloaded file does not have a valid GGML model header")
-            }
-            if (customDownloadUrl == null) {
-                val actualSha256 = toLowerHex(sha256Digest.digest())
-                if (!actualSha256.equals(variant.sha256, ignoreCase = true)) {
-                    throw IOException("Whisper model SHA-256 mismatch (expected ${variant.sha256}, got $actualSha256)")
-                }
-            }
-            moveModelAtomically(tempFile, targetFile)
             _installedVariants.value = scanInstalledVariants()
-            _state.value = WhisperModelState.Installed(targetFile.length())
+            _state.value = WhisperModelState.Installed(modelFile(variant).length())
             true
         } catch (cancelled: CancellationException) {
-            tempFile.delete()
             _installedVariants.value = scanInstalledVariants()
             _state.value = resolveDiskState(variant)
             throw cancelled
-        } catch (_: Exception) {
-            tempFile.delete()
-            _installedVariants.value = scanInstalledVariants()
-            _state.value = WhisperModelState.Error
-            false
-        } finally {
-            if (activeConnection === connection) {
-                activeConnection = null
+        } catch (failure: Exception) {
+            if (!currentCoroutineContext().isActive) {
+                _installedVariants.value = scanInstalledVariants()
+                _state.value = resolveDiskState(variant)
+                throw CancellationException("Whisper model download cancelled.").apply {
+                    initCause(failure)
+                }
             }
-            runCatching { connection?.disconnect() }
+            _installedVariants.value = scanInstalledVariants()
+            _state.value = WhisperModelState.Error(
+                failure.message?.takeIf { it.isNotBlank() } ?: "The model download failed.",
+            )
+            false
         }
     }
 
-    fun deleteModel(variant: WhisperModelVariant = _selectedVariant.value) {
-        if (_state.value is WhisperModelState.Downloading && _selectedVariant.value == variant) {
-            cancelActiveDownload()
-            return
+
+    /**
+     * Thread-safe deletion: cancel + join any active download on this manager, request a
+     * lock-free native abort, then unlink target + temp files while holding the EXACT
+     * same native lock as transcription. Blocks until native transcription finishes/aborts.
+     * Returns true when the variant's files are fully gone.
+     */
+    suspend fun deleteModelAwait(
+        variant: WhisperModelVariant = _selectedVariant.value,
+    ): Boolean {
+        val job = activeDownloadJob
+        if (job != null) {
+            job.cancel()
+            runCatching { activeConnection?.disconnect() }
+            job.join()
+        } else {
+            runCatching { activeConnection?.disconnect() }
         }
-        val file = modelFile(variant)
-        runCatching { file.delete() }
-        runCatching { File(modelsDirectory, "${variant.fileName}.tmp").delete() }
-        _installedVariants.value = scanInstalledVariants()
-        if (_selectedVariant.value == variant) {
-            _state.value = WhisperModelState.NotInstalled
+        return downloadMutex.withLock {
+            withContext(ioDispatcher) {
+                WhisperNativeBridge.requestAbort()
+                val removed = WhisperNativeBridge.withNativeLock {
+                    unlinkModelFilesLocked(variant)
+                }
+                _installedVariants.value = scanInstalledVariants()
+                if (_selectedVariant.value == variant) {
+                    _state.value = resolveDiskState(variant)
+                }
+                removed
+            }
         }
     }
+
+
+    private fun unlinkModelFilesLocked(variant: WhisperModelVariant): Boolean {
+        val target = modelFile(variant)
+        val targetGone = !target.exists() || target.delete()
+        val tempPrefix = "${target.name}."
+        val temps = modelsDirectory.listFiles { file ->
+            file.isFile && file.name.startsWith(tempPrefix) && file.name.endsWith(".tmp")
+        }
+        var tempsGone = true
+        temps?.forEach { temp ->
+            if (!temp.delete()) tempsGone = false
+        }
+        val legacyTemp = File(modelsDirectory, "${target.name}.tmp")
+        if (legacyTemp.exists() && !legacyTemp.delete()) tempsGone = false
+        return targetGone && tempsGone
+    }
+
+
+    private fun specFor(variant: WhisperModelVariant): WhisperDownloadSpec =
+        customSpec ?: variant.downloadSpec
+
 
     private fun scanInstalledVariants(): Set<WhisperModelVariant> =
         WhisperModelVariant.entries.filterTo(LinkedHashSet()) { isInstalled(it) }
 
-    private fun resolveDiskState(variant: WhisperModelVariant): WhisperModelState {
-        return if (isInstalled(variant)) {
+
+    private fun resolveDiskState(variant: WhisperModelVariant): WhisperModelState =
+        if (isInstalled(variant)) {
             WhisperModelState.Installed(modelFile(variant).length())
         } else {
             WhisperModelState.NotInstalled
         }
-    }
+
 
     private fun loadSavedVariant(): WhisperModelVariant {
         val marker = File(modelsDirectory, ACTIVE_MODEL_MARKER)
-        val raw = runCatching { if (marker.isFile) marker.readText().trim() else "" }.getOrDefault("")
+        val raw = runCatching {
+            if (marker.isFile) marker.readText(Charsets.UTF_8).trim() else ""
+        }.getOrDefault("")
         return WhisperModelVariant.entries.firstOrNull { it.name == raw } ?: WhisperModelVariant.TINY
     }
 
-    private fun saveSelectedVariant(variant: WhisperModelVariant) {
-        runCatching {
-            if (!modelsDirectory.isDirectory) modelsDirectory.mkdirs()
-            File(modelsDirectory, ACTIVE_MODEL_MARKER).writeText(variant.name)
-        }
+
+    private fun persistSelectedVariant(variant: WhisperModelVariant) {
+        AtomicFileStore.ensureDirectory(modelsDirectory, "whisper models")
+        AtomicFileStore.writeUtf8Atomically(
+            directory = modelsDirectory,
+            targetFile = File(modelsDirectory, ACTIVE_MODEL_MARKER),
+            tempPrefix = ACTIVE_MODEL_MARKER,
+            content = variant.name,
+            failureMessage = "Failed to persist the active Whisper model marker atomically.",
+        )
     }
 
-    private fun openHttpsFollowingRedirects(startUrl: String): HttpURLConnection {
-        var currentUrl = startUrl
-        repeat(MAX_REDIRECTS) {
-            val url = URL(currentUrl)
-            if (!url.protocol.equals("https", ignoreCase = true)) {
-                throw IOException("Only HTTPS model downloads are permitted")
-            }
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20_000
-                readTimeout = 30_000
-                instanceFollowRedirects = false
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "ProjectMediaPro-Android")
-            }
-            val code = conn.responseCode
-            if (code in 200..299) {
-                return conn
-            }
-            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
-                code == HttpURLConnection.HTTP_MOVED_TEMP ||
-                code == HttpURLConnection.HTTP_SEE_OTHER ||
-                code == 307 ||
-                code == 308
-            ) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (location.isNullOrBlank()) {
-                    throw IOException("Redirect without Location header")
-                }
-                currentUrl = URL(url, location).toString()
-            } else {
-                conn.disconnect()
-                throw IOException("HTTP $code downloading Whisper model")
-            }
-        }
-        throw IOException("Too many redirects downloading Whisper model")
-    }
 
     companion object {
-        internal fun toLowerHex(bytes: ByteArray): String {
-            val hexChars = "0123456789abcdef"
-            val out = CharArray(bytes.size * 2)
-            for (i in bytes.indices) {
-                val v = bytes[i].toInt() and 0xFF
-                out[i * 2] = hexChars[v ushr 4]
-                out[i * 2 + 1] = hexChars[v and 0x0F]
-            }
-            return String(out)
-        }
-
-        internal fun hasValidGgmlHeader(file: File): Boolean = runCatching {
-            if (!file.isFile || file.length() < 4L) return false
-            val magic = ByteArray(4)
-            FileInputStream(file).use { input ->
-                if (input.read(magic) < 4) return false
-            }
-            val ascii = String(magic, Charsets.US_ASCII)
-            ascii == "lmgg" || ascii == "ggml" || ascii == "GGUF"
-        }.getOrDefault(false)
-
-        internal fun moveModelAtomically(tempFile: File, targetFile: File) {
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            }
-        }
-
-        private const val MAX_REDIRECTS = 5
-        private const val ACTIVE_MODEL_MARKER = "active_model.txt"
-        const val MODEL_FILE_NAME = "ggml-tiny-q5_1.bin"
-        const val DEFAULT_MODEL_URL =
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin"
-        const val EXPECTED_MODEL_BYTES = 32_152_673L
-        const val MIN_VALID_MODEL_BYTES = 10_000_000L
+        const val ACTIVE_MODEL_MARKER: String = "active_model.txt"
+        private val FALLBACK_ORDER = listOf(
+            WhisperModelVariant.SMALL,
+            WhisperModelVariant.BASE,
+            WhisperModelVariant.TINY,
+        )
     }
 }

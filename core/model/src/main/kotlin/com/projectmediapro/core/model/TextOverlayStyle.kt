@@ -27,12 +27,6 @@ enum class TextStylePreset {
     MINIMAL_CAPTION,
 }
 
-/**
- * Resolution-independent styling for [TrackType.TEXT] clips.
- *
- * [textSizeFraction] is a fraction of the canvas height so live preview and 720p/1080p/4K exports
- * stay visually identical. Colors are stored as 32-bit ARGB values in [Long] form (`0xAARRGGBBL`).
- */
 @Serializable
 data class TextOverlayStyle(
     val fontFamily: TextFontFamily = TextFontFamily.SANS,
@@ -48,18 +42,20 @@ data class TextOverlayStyle(
     val alignment: TextAlignment = TextAlignment.CENTER,
     val letterSpacingEm: Float = DEFAULT_LETTER_SPACING_EM,
 ) {
+    val fontSizeSp: Float get() = (textSizeFraction * 360f).coerceIn(12f, 56f)
+
     fun sanitized(): TextOverlayStyle = copy(
-        textSizeFraction = if (textSizeFraction.isNaN()) {
+        textSizeFraction = if (textSizeFraction.isNaN() || textSizeFraction.isInfinite()) {
             DEFAULT_TEXT_SIZE_FRACTION
         } else {
             textSizeFraction.coerceIn(MIN_TEXT_SIZE_FRACTION, MAX_TEXT_SIZE_FRACTION)
         },
-        strokeWidthFraction = if (strokeWidthFraction.isNaN()) {
+        strokeWidthFraction = if (strokeWidthFraction.isNaN() || strokeWidthFraction.isInfinite()) {
             DEFAULT_STROKE_WIDTH_FRACTION
         } else {
             strokeWidthFraction.coerceIn(MIN_STROKE_WIDTH_FRACTION, MAX_STROKE_WIDTH_FRACTION)
         },
-        letterSpacingEm = if (letterSpacingEm.isNaN()) {
+        letterSpacingEm = if (letterSpacingEm.isNaN() || letterSpacingEm.isInfinite()) {
             DEFAULT_LETTER_SPACING_EM
         } else {
             letterSpacingEm.coerceIn(MIN_LETTER_SPACING_EM, MAX_LETTER_SPACING_EM)
@@ -70,11 +66,9 @@ data class TextOverlayStyle(
         const val DEFAULT_TEXT_SIZE_FRACTION: Float = 0.055f
         const val MIN_TEXT_SIZE_FRACTION: Float = 0.025f
         const val MAX_TEXT_SIZE_FRACTION: Float = 0.14f
-
         const val DEFAULT_STROKE_WIDTH_FRACTION: Float = 0.06f
         const val MIN_STROKE_WIDTH_FRACTION: Float = 0.0f
         const val MAX_STROKE_WIDTH_FRACTION: Float = 0.22f
-
         const val DEFAULT_LETTER_SPACING_EM: Float = 0.0f
         const val MIN_LETTER_SPACING_EM: Float = 0.0f
         const val MAX_LETTER_SPACING_EM: Float = 0.25f
@@ -95,84 +89,36 @@ data class TextOverlayStyle(
 
         fun preset(preset: TextStylePreset): TextOverlayStyle = when (preset) {
             TextStylePreset.CLEAN_LYRIC -> TextOverlayStyle(
-                fontFamily = TextFontFamily.SANS,
-                isBold = true,
-                isItalic = false,
-                textSizeFraction = 0.055f,
-                textColorArgb = COLOR_WHITE,
-                strokeColorArgb = COLOR_BLACK,
-                strokeWidthFraction = 0.05f,
-                hasBackground = false,
-                hasShadow = true,
-                alignment = TextAlignment.CENTER,
-                letterSpacingEm = 0.02f,
+                fontFamily = TextFontFamily.SANS, isBold = true, textSizeFraction = 0.055f,
+                textColorArgb = COLOR_WHITE, strokeColorArgb = COLOR_BLACK, strokeWidthFraction = 0.05f,
+                hasBackground = false, hasShadow = true, alignment = TextAlignment.CENTER, letterSpacingEm = 0.02f,
             )
             TextStylePreset.CINEMA_TITLE -> TextOverlayStyle(
-                fontFamily = TextFontFamily.SERIF,
-                isBold = false,
-                isItalic = true,
-                textSizeFraction = 0.068f,
-                textColorArgb = COLOR_CREAM,
-                strokeColorArgb = COLOR_BLACK,
-                strokeWidthFraction = 0.0f,
-                hasBackground = false,
-                hasShadow = true,
-                alignment = TextAlignment.CENTER,
-                letterSpacingEm = 0.14f,
+                fontFamily = TextFontFamily.SERIF, isBold = false, isItalic = true, textSizeFraction = 0.068f,
+                textColorArgb = COLOR_CREAM, strokeColorArgb = COLOR_BLACK, strokeWidthFraction = 0.0f,
+                hasBackground = false, hasShadow = true, alignment = TextAlignment.CENTER, letterSpacingEm = 0.14f,
             )
             TextStylePreset.KARAOKE_PILL -> TextOverlayStyle(
-                fontFamily = TextFontFamily.SANS,
-                isBold = true,
-                isItalic = false,
-                textSizeFraction = 0.052f,
-                textColorArgb = COLOR_AMBER,
-                strokeColorArgb = COLOR_BLACK,
-                strokeWidthFraction = 0.0f,
-                backgroundColorArgb = COLOR_BG_DARK_GLASS,
-                hasBackground = true,
-                hasShadow = false,
-                alignment = TextAlignment.CENTER,
-                letterSpacingEm = 0.02f,
+                fontFamily = TextFontFamily.SANS, isBold = true, textSizeFraction = 0.052f,
+                textColorArgb = COLOR_AMBER, strokeColorArgb = COLOR_BLACK, strokeWidthFraction = 0.0f,
+                backgroundColorArgb = COLOR_BG_DARK_GLASS, hasBackground = true, hasShadow = false,
+                alignment = TextAlignment.CENTER, letterSpacingEm = 0.02f,
             )
             TextStylePreset.NEON_GLOW -> TextOverlayStyle(
-                fontFamily = TextFontFamily.CONDENSED,
-                isBold = true,
-                isItalic = false,
-                textSizeFraction = 0.064f,
-                textColorArgb = COLOR_CYAN,
-                strokeColorArgb = 0xFF082F49L,
-                strokeWidthFraction = 0.10f,
-                hasBackground = false,
-                hasShadow = true,
-                alignment = TextAlignment.CENTER,
-                letterSpacingEm = 0.06f,
+                fontFamily = TextFontFamily.CONDENSED, isBold = true, textSizeFraction = 0.064f,
+                textColorArgb = COLOR_CYAN, strokeColorArgb = 0xFF082F49L, strokeWidthFraction = 0.10f,
+                hasBackground = false, hasShadow = true, alignment = TextAlignment.CENTER, letterSpacingEm = 0.06f,
             )
             TextStylePreset.BOLD_OUTLINE -> TextOverlayStyle(
-                fontFamily = TextFontFamily.CONDENSED,
-                isBold = true,
-                isItalic = false,
-                textSizeFraction = 0.072f,
-                textColorArgb = COLOR_WHITE,
-                strokeColorArgb = COLOR_BLACK,
-                strokeWidthFraction = 0.16f,
-                hasBackground = false,
-                hasShadow = true,
-                alignment = TextAlignment.CENTER,
-                letterSpacingEm = 0.04f,
+                fontFamily = TextFontFamily.CONDENSED, isBold = true, textSizeFraction = 0.072f,
+                textColorArgb = COLOR_WHITE, strokeColorArgb = COLOR_BLACK, strokeWidthFraction = 0.16f,
+                hasBackground = false, hasShadow = true, alignment = TextAlignment.CENTER, letterSpacingEm = 0.04f,
             )
             TextStylePreset.MINIMAL_CAPTION -> TextOverlayStyle(
-                fontFamily = TextFontFamily.MONOSPACE,
-                isBold = false,
-                isItalic = false,
-                textSizeFraction = 0.042f,
-                textColorArgb = COLOR_BLACK,
-                strokeColorArgb = COLOR_WHITE,
-                strokeWidthFraction = 0.0f,
-                backgroundColorArgb = COLOR_BG_LIGHT_FROST,
-                hasBackground = true,
-                hasShadow = false,
-                alignment = TextAlignment.CENTER,
-                letterSpacingEm = 0.04f,
+                fontFamily = TextFontFamily.MONOSPACE, isBold = false, textSizeFraction = 0.042f,
+                textColorArgb = COLOR_BLACK, strokeColorArgb = COLOR_WHITE, strokeWidthFraction = 0.0f,
+                backgroundColorArgb = COLOR_BG_LIGHT_FROST, hasBackground = true, hasShadow = false,
+                alignment = TextAlignment.CENTER, letterSpacingEm = 0.04f,
             )
         }
     }

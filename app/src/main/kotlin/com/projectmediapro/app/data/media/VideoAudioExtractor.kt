@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import com.projectmediapro.app.data.AtomicFileStore
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -16,10 +17,6 @@ data class ExtractedAudioResult(
     val durationMs: Long,
 )
 
-/**
- * Extracts the audio track from a local video file into a standalone `.m4a` file without
- * re-encoding so users can independently trim, speed-ramp, mix, or replace video audio.
- */
 interface VideoAudioExtractor {
     @Throws(IOException::class)
     suspend fun extractAudio(
@@ -38,18 +35,13 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
         trimEndMs: Long,
         outputFile: File,
     ): ExtractedAudioResult = withContext(Dispatchers.IO) {
-        if (!videoFile.isFile) {
-            throw IOException("Source video file not found")
-        }
-        val parent = outputFile.parentFile
-        if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
-            throw IOException("Could not create extracted audio directory")
-        }
+        if (!videoFile.isFile) throw IOException("Source video file not found")
+        outputFile.parentFile?.let { AtomicFileStore.ensureDirectory(it, "extracted audio") }
 
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
-
+        var completed = false
         try {
             extractor.setDataSource(videoFile.absolutePath)
             var audioTrackIndex = -1
@@ -70,21 +62,15 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             extractor.selectTrack(audioTrackIndex)
             val startUs = trimStartMs.coerceAtLeast(0L) * MICROS_PER_MS
             val endUs = if (trimEndMs > trimStartMs) trimEndMs * MICROS_PER_MS else -1L
-            if (startUs > 0L) {
-                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-            }
+            if (startUs > 0L) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             val maxInputSize = runCatching {
                 audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
-            }.getOrDefault(DEFAULT_BUFFER_SIZE_BYTES)
-                .coerceIn(MIN_BUFFER_SIZE_BYTES, MAX_BUFFER_SIZE_BYTES)
+            }.getOrDefault(DEFAULT_BUFFER_SIZE_BYTES).coerceIn(MIN_BUFFER_SIZE_BYTES, MAX_BUFFER_SIZE_BYTES)
             val buffer = ByteBuffer.allocate(maxInputSize)
             val bufferInfo = MediaCodec.BufferInfo()
 
-            val activeMuxer = MediaMuxer(
-                outputFile.absolutePath,
-                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
-            )
+            val activeMuxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = activeMuxer
             val muxerTrackIndex = activeMuxer.addTrack(audioFormat)
             activeMuxer.start()
@@ -99,15 +85,10 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
                 bufferInfo.offset = 0
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
-
                 val sampleTimeUs = extractor.sampleTime
-                if (endUs > 0L && sampleTimeUs > endUs) {
-                    break
-                }
+                if (endUs > 0L && sampleTimeUs > endUs) break
                 if (sampleTimeUs >= startUs) {
-                    if (firstSampleUs < 0L) {
-                        firstSampleUs = sampleTimeUs
-                    }
+                    if (firstSampleUs < 0L) firstSampleUs = sampleTimeUs
                     lastSampleUs = sampleTimeUs
                     bufferInfo.size = sampleSize
                     bufferInfo.presentationTimeUs = (sampleTimeUs - firstSampleUs).coerceAtLeast(0L)
@@ -119,18 +100,14 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
                 if (!extractor.advance()) break
             }
 
-            if (sampleCount == 0) {
-                throw IOException("No audio samples were extracted from this video clip")
-            }
+            if (sampleCount == 0) throw IOException("No audio samples were extracted from this video clip")
 
             val measuredDurationMs = if (lastSampleUs > firstSampleUs) {
                 (lastSampleUs - firstSampleUs) / MICROS_PER_MS
             } else if (endUs > startUs) {
                 (endUs - startUs) / MICROS_PER_MS
             } else {
-                val trackDurationUs = runCatching {
-                    audioFormat.getLong(MediaFormat.KEY_DURATION)
-                }.getOrDefault(0L)
+                val trackDurationUs = runCatching { audioFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
                 (trackDurationUs / MICROS_PER_MS).coerceAtLeast(0L)
             }
 
@@ -138,9 +115,8 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
                 activeMuxer.stop()
                 muxerStarted = false
             }
-            ExtractedAudioResult(
-                durationMs = measuredDurationMs.coerceAtLeast(MIN_EXTRACTED_DURATION_MS),
-            )
+            completed = true
+            ExtractedAudioResult(durationMs = measuredDurationMs.coerceAtLeast(MIN_EXTRACTED_DURATION_MS))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: IOException) {
@@ -148,13 +124,10 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
         } catch (error: RuntimeException) {
             throw IOException("Failed to extract audio from video", error)
         } finally {
-            val failed = muxerStarted
-            if (muxerStarted) {
-                runCatching { muxer?.stop() }
-            }
+            if (muxerStarted) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
-            if (failed || !outputFile.exists() || outputFile.length() == 0L) {
+            if (!completed || !outputFile.exists() || outputFile.length() == 0L) {
                 runCatching { outputFile.delete() }
             }
         }

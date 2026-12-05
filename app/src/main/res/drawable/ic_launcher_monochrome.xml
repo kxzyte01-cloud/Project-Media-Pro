@@ -4,27 +4,23 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Monochrome layer for Android 13+ themed icons using evenOdd fillType to knock out the play triangle -->
+    <!-- Monochrome Playhead Split-P mark for Android 13+ Material You themed icons -->
     <group
-        android:scaleX="0.16"
-        android:scaleY="0.16"
-        android:translateX="13.04"
-        android:translateY="13.04">
-        <group>
-            <clip-path android:pathData="M100,181 L412,181 A28,28 0 0 1 440,209 L440,253 A28,28 0 0 1 412,281 L100,281 A28,28 0 0 1 72,253 L72,209 A28,28 0 0 1 100,181 Z" />
-            <path
-                android:fillColor="#FFFFFF"
-                android:pathData="M72,181h84v100h-84z" />
-            <path
-                android:fillColor="#FFFFFF"
-                android:fillType="evenOdd"
-                android:pathData="M164,181h184v100h-184z M238,207 L238,255 L282,231 Z" />
-            <path
-                android:fillColor="#FFFFFF"
-                android:pathData="M356,181h84v100h-84z" />
-        </group>
+        android:scaleX="0.165"
+        android:scaleY="0.165"
+        android:translateX="11.76"
+        android:translateY="11.76">
         <path
             android:fillColor="#FFFFFF"
-            android:pathData="M140,307 L372,307 A12,12 0 0 1 384,319 A12,12 0 0 1 372,331 L140,331 A12,12 0 0 1 128,319 A12,12 0 0 1 140,307 Z" />
+            android:pathData="M150.0,134.0 L186.0,134.0 Q204.0,134.0 204.0,152.0 L204.0,368.0 Q204.0,386.0 186.0,386.0 L150.0,386.0 Q132.0,386.0 132.0,368.0 L132.0,152.0 Q132.0,134.0 150.0,134.0 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M284.0,148.0 Q284.0,128.0 299.8,140.2 L390.2,209.8 Q406.0,222.0 390.2,234.2 L299.8,303.8 Q284.0,316.0 284.0,296.0 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M247.0,142.0 L247.0,142.0 Q259.0,142.0 259.0,154.0 L259.0,390.0 Q259.0,402.0 247.0,402.0 L247.0,402.0 Q235.0,402.0 235.0,390.0 L235.0,154.0 Q235.0,142.0 247.0,142.0 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M220.0,115.0 Q220.0,108.0 227.0,108.0 L267.0,108.0 Q274.0,108.0 274.0,115.0 L274.0,129.0 Q274.0,136.0 268.8,140.7 L252.2,155.3 Q247.0,160.0 241.8,155.3 L225.2,140.7 Q220.0,136.0 220.0,129.0 Z" />
     </group>
 </vector>

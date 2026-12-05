@@ -5,15 +5,22 @@
 #include <vector>
 #include "whisper.h"
 
+
 namespace {
+// Lock-free abort flag: written by the Kotlin deletion/cancel path, read by whisper's
+// abort callback on the inference thread. Never takes a mutex, so it cannot deadlock
+// against the Java-side native lock held during transcription.
 std::atomic<bool> g_whisper_abort{false};
+
 
 bool mediapro_whisper_abort_cb(void * /* user_data */) {
     return g_whisper_abort.load(std::memory_order_relaxed);
 }
 } // namespace
 
+
 extern "C" {
+
 
 JNIEXPORT void JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeRequestAbort(
@@ -21,6 +28,7 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeRequestAbort
         jobject /* thiz */) {
     g_whisper_abort.store(true, std::memory_order_relaxed);
 }
+
 
 JNIEXPORT jlong JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeInitContext(
@@ -35,10 +43,12 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeInitContext(
         return 0L;
     }
     struct whisper_context_params cparams = whisper_context_default_params();
+    g_whisper_abort.store(false, std::memory_order_relaxed);
     struct whisper_context *ctx = whisper_init_from_file_with_params(modelPath, cparams);
     env->ReleaseStringUTFChars(modelPathStr, modelPath);
     return reinterpret_cast<jlong>(ctx);
 }
+
 
 JNIEXPORT void JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFreeContext(
@@ -51,6 +61,7 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFreeContext(
     auto *ctx = reinterpret_cast<struct whisper_context *>(contextPtr);
     whisper_free(ctx);
 }
+
 
 JNIEXPORT jint JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscribe(
@@ -72,8 +83,9 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscri
         return -2;
     }
 
+
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-    params.n_threads = (numThreads > 0 && numThreads <= 4) ? numThreads : 4;
+    params.n_threads = (numThreads > 0 && numThreads <= 6) ? numThreads : 4;
     params.print_progress = false;
     params.print_special = false;
     params.print_realtime = false;
@@ -84,19 +96,25 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscri
     params.single_segment = false;
     params.token_timestamps = false;
     params.greedy.best_of = 1;
-    // Speed up long music/video transcription while preserving hallucination escape:
-    // temperature_inc = 0.4f cuts fallback retries from 5 down to 2 without causing loop freezes.
-    params.temperature_inc = 0.4f;
+    // Strict single-pass greedy decoding: eliminates multi-retry stalls on noisy music sections.
+    params.temperature = 0.0f;
+    params.temperature_inc = 0.0f;
+    params.max_initial_ts = 1.0f;
     params.suppress_blank = true;
+    params.suppress_nst = true;
     params.no_speech_thold = 0.6f;
-    g_whisper_abort.store(false, std::memory_order_relaxed);
+
+
+    // Abort flag is cleared once in nativeInitContext so mid-chunk/between-chunk Cancel is never dropped.
     params.abort_callback = mediapro_whisper_abort_cb;
     params.abort_callback_user_data = nullptr;
+
 
     const int result = whisper_full(ctx, params, samples, static_cast<int>(length));
     env->ReleaseFloatArrayElements(audioData, samples, JNI_ABORT);
     return result;
 }
+
 
 JNIEXPORT jint JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentCount(
@@ -109,6 +127,7 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentCo
     auto *ctx = reinterpret_cast<struct whisper_context *>(contextPtr);
     return whisper_full_n_segments(ctx);
 }
+
 
 JNIEXPORT jbyteArray JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentTextBytes(
@@ -135,6 +154,7 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentTe
     return out;
 }
 
+
 JNIEXPORT jlong JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentT0Ms(
         JNIEnv * /* env */,
@@ -152,6 +172,7 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentT0
     return static_cast<jlong>(whisper_full_get_segment_t0(ctx, index)) * 10L;
 }
 
+
 JNIEXPORT jlong JNICALL
 Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentT1Ms(
         JNIEnv * /* env */,
@@ -167,5 +188,6 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeGetSegmentT1
     }
     return static_cast<jlong>(whisper_full_get_segment_t1(ctx, index)) * 10L;
 }
+
 
 } // extern "C"

@@ -11,10 +11,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
-/**
- * Shared atomic UTF-8 file persistence helpers used by file-backed repositories.
- * Uses fsync + ATOMIC_MOVE with a REPLACE_EXISTING fallback for Android FUSE/scoped filesystems.
- */
 internal object AtomicFileStore {
 
     suspend fun <T> runOnIo(
@@ -47,36 +43,61 @@ internal object AtomicFileStore {
         content: String,
         failureMessage: String,
     ) {
+        writeBytesAtomically(directory, targetFile, tempPrefix, content.toByteArray(Charsets.UTF_8), failureMessage)
+    }
+
+    fun writeBytesAtomically(
+        directory: File,
+        targetFile: File,
+        tempPrefix: String,
+        bytes: ByteArray,
+        failureMessage: String,
+    ) {
+        ensureDirectory(directory, "atomic write")
         val tempFile = File(directory, "$tempPrefix.${UUID.randomUUID()}.tmp")
         try {
-            val bytes = content.toByteArray(Charsets.UTF_8)
             FileOutputStream(tempFile).use { output ->
                 output.write(bytes)
                 output.flush()
                 output.fd.sync()
             }
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            }
+            atomicMove(tempFile, targetFile)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             throw IOException(failureMessage, failure)
         } finally {
-            runCatching {
-                if (tempFile.exists()) tempFile.delete()
+            deleteQuietly(tempFile)
+        }
+    }
+
+    fun atomicMove(source: File, target: File) {
+        target.parentFile?.let { parent ->
+            if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                throw IOException("Could not create destination directory: ${parent.absolutePath}")
             }
+        }
+        try {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (ignored: AtomicMoveNotSupportedException) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    fun readUtf8OrNull(file: File): String? = try {
+        if (file.isFile) file.readText(Charsets.UTF_8) else null
+    } catch (ignored: IOException) {
+        null
+    } catch (ignored: SecurityException) {
+        null
+    }
+
+    fun deleteQuietly(file: File?) {
+        if (file == null) return
+        try {
+            if (file.exists()) file.delete()
+        } catch (ignored: SecurityException) {
+            // Best-effort cleanup.
         }
     }
 }

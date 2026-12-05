@@ -1,0 +1,707 @@
+package com.projectmediapro.app.editor
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.media.VoiceoverRecorder
+import com.projectmediapro.core.designsystem.theme.MediaProTimecodeLargeStyle
+import com.projectmediapro.core.model.AudioEnhanceConfig
+import com.projectmediapro.core.model.AudioEqPreset
+import com.projectmediapro.core.model.CanvasAspect
+import com.projectmediapro.core.model.CanvasBackground
+import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportFrameRate
+import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.MuffledSweepConfig
+import com.projectmediapro.core.model.MuffledSweepMode
+import com.projectmediapro.core.model.TimeFormat
+import com.projectmediapro.core.model.TimelineSanitizer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.roundToInt
+
+/**
+ * Audio Studio sheet: Volume 0–100%, Boost 1x–4x (soft-knee limiter protected),
+ * Fade In/Out, EQ Presets, Noise Gate, Auto-Duck Music, and Muffled Audio Sweep
+ * (OFF / INTRO / MIDDLE / FULL / CUSTOM window + Float cutoffHz).
+ */
+@Composable
+internal fun VolumeSheet(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initEnhance = clip.audioEnhance ?: AudioEnhanceConfig()
+    val initSweep = initEnhance.muffledSweep ?: MuffledSweepConfig()
+    val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1_000L)
+
+    var volume by remember(clip.id) { mutableFloatStateOf(clip.volume) }
+    var audioBoost by remember(clip.id) { mutableFloatStateOf(clip.audioBoost) }
+    var fadeInMs by remember(clip.id) { mutableLongStateOf(clip.audioFadeInMs) }
+    var fadeOutMs by remember(clip.id) { mutableLongStateOf(clip.audioFadeOutMs) }
+    var eqPreset by remember(clip.id) { mutableStateOf(initEnhance.eqPreset) }
+    var noiseGate by remember(clip.id) { mutableStateOf(initEnhance.noiseGateEnabled) }
+    var autoDuck by remember(clip.id) { mutableStateOf(initEnhance.autoDuckMusicEnabled) }
+    var sweepMode by remember(clip.id) { mutableStateOf(initSweep.mode) }
+    var sweepStartMs by remember(clip.id) {
+        mutableLongStateOf(initSweep.startMs.coerceIn(0L, clipDurMs))
+    }
+    var sweepEndMs by remember(clip.id) {
+        mutableLongStateOf(initSweep.endMs.coerceIn(initSweep.startMs.coerceIn(0L, clipDurMs), clipDurMs))
+    }
+    var sweepCutoffHz by remember(clip.id) { mutableFloatStateOf(initSweep.cutoffHz) }
+
+    fun buildEnhance(): AudioEnhanceConfig {
+        val clampedStart = sweepStartMs.coerceIn(0L, clipDurMs)
+        val clampedEnd = sweepEndMs.coerceIn(clampedStart, clipDurMs)
+        return AudioEnhanceConfig(
+            eqPreset = eqPreset,
+            noiseGateEnabled = noiseGate,
+            autoDuckMusicEnabled = autoDuck,
+            muffledSweep = MuffledSweepConfig(
+                mode = sweepMode,
+                startMs = clampedStart,
+                endMs = clampedEnd,
+                cutoffHz = sweepCutoffHz.roundToInt().toFloat(),
+                transitionMs = initSweep.transitionMs,
+            ),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SheetHeaderRow(title = "Audio Studio", onDismiss = onDismiss)
+
+        LabeledSlider(
+            label = "Volume",
+            valueText = "${(volume * 100f).roundToInt()}%",
+            value = volume,
+            range = 0f..1f,
+            onValueChange = {
+                volume = it
+                if (it < 1f) audioBoost = 1f
+            },
+        )
+        LabeledSlider(
+            label = "Loudness Boost (Soft-Knee Limiter)",
+            valueText = "${(audioBoost * 100f).roundToInt()}%",
+            value = audioBoost,
+            range = 1f..4f,
+            onValueChange = {
+                audioBoost = it
+                if (it > 1f) volume = 1f
+            },
+        )
+        LabeledSlider(
+            label = "Fade In",
+            valueText = TimeFormat.standard(fadeInMs),
+            value = fadeInMs.toFloat(),
+            range = 0f..5_000f,
+            onValueChange = { fadeInMs = it.toLong() },
+        )
+        LabeledSlider(
+            label = "Fade Out",
+            valueText = TimeFormat.standard(fadeOutMs),
+            value = fadeOutMs.toFloat(),
+            range = 0f..5_000f,
+            onValueChange = { fadeOutMs = it.toLong() },
+        )
+
+        Text("EQ Preset", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = AudioEqPreset.entries, key = { it.name }) { preset ->
+                FilterChip(
+                    selected = eqPreset == preset,
+                    onClick = { eqPreset = preset },
+                    label = { Text(preset.name.replace('_', ' ')) },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Noise Gate", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = noiseGate, onCheckedChange = { noiseGate = it })
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Auto-Duck Music Under Speech", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = autoDuck, onCheckedChange = { autoDuck = it })
+        }
+
+        Text("Muffled Audio Sweep", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = MuffledSweepMode.entries, key = { it.name }) { mode ->
+                FilterChip(
+                    selected = sweepMode == mode,
+                    onClick = { sweepMode = mode },
+                    label = { Text(mode.name) },
+                )
+            }
+        }
+
+        if (sweepMode != MuffledSweepMode.OFF) {
+            LabeledSlider(
+                label = "Low-Pass Cutoff",
+                valueText = "${sweepCutoffHz.roundToInt()} Hz",
+                value = sweepCutoffHz,
+                range = 250f..1_600f,
+                onValueChange = { sweepCutoffHz = it },
+            )
+        }
+        if (sweepMode == MuffledSweepMode.CUSTOM) {
+            LabeledSlider(
+                label = "Custom Window Start",
+                valueText = TimeFormat.standard(sweepStartMs),
+                value = sweepStartMs.toFloat(),
+                range = 0f..clipDurMs.toFloat(),
+                onValueChange = {
+                    sweepStartMs = it.toLong().coerceIn(0L, clipDurMs)
+                    if (sweepEndMs < sweepStartMs) sweepEndMs = sweepStartMs
+                },
+            )
+            LabeledSlider(
+                label = "Custom Window End",
+                valueText = TimeFormat.standard(sweepEndMs),
+                value = sweepEndMs.toFloat(),
+                range = 0f..clipDurMs.toFloat(),
+                onValueChange = {
+                    sweepEndMs = it.toLong().coerceIn(sweepStartMs, clipDurMs)
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { onEvent(EditorEvent.ToggleSelectedMute) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(if (clip.muted) "Unmute" else "Mute")
+            }
+            OutlinedButton(
+                onClick = {
+                    onEvent(
+                        EditorEvent.ApplyVolumeToAll(
+                            volume = volume,
+                            audioBoost = audioBoost,
+                            fadeInMs = fadeInMs,
+                            fadeOutMs = fadeOutMs,
+                            audioEnhance = buildEnhance(),
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Apply All")
+            }
+            Button(
+                onClick = {
+                    onEvent(
+                        EditorEvent.ApplyVolume(
+                            volume = volume,
+                            audioBoost = audioBoost,
+                            fadeInMs = fadeInMs,
+                            fadeOutMs = fadeOutMs,
+                            audioEnhance = buildEnhance(),
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Apply")
+            }
+        }
+    }
+}
+
+/**
+ * Interactive offline Silence Cut sheet.
+ * Buffers threshold & min-silence sliders locally and triggers PCM re-segmentation only on
+ * `onValueChangeFinished` so dragging stays 60 FPS smooth on the main thread.
+ */
+@Composable
+internal fun SilenceCutSheet(
+    loaded: EditorUiState.Loaded,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scan = loaded.silenceScan
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SheetHeaderRow(title = "Auto-Cut Silences", onDismiss = onDismiss)
+
+        if (scan == null || scan.isScanning) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(vertical = 16.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                Text("Scanning audio waveform offline...")
+            }
+        } else {
+            var localThreshold by remember(scan.clipId, scan.thresholdDb) { mutableFloatStateOf(scan.thresholdDb) }
+            var localMinMs by remember(scan.clipId, scan.minSilenceMs) { mutableLongStateOf(scan.minSilenceMs) }
+
+            LabeledSlider(
+                label = "Silence Threshold",
+                valueText = "${localThreshold.roundToInt()} dB",
+                value = localThreshold,
+                range = -55f..-15f,
+                onValueChange = { localThreshold = it },
+                onValueChangeFinished = { onEvent(EditorEvent.UpdateSilenceThreshold(localThreshold)) },
+            )
+            LabeledSlider(
+                label = "Minimum Silence Length",
+                valueText = "$localMinMs ms",
+                value = localMinMs.toFloat(),
+                range = 200f..2_500f,
+                onValueChange = { localMinMs = it.toLong() },
+                onValueChangeFinished = { onEvent(EditorEvent.UpdateMinSilenceMs(localMinMs)) },
+            )
+            Text(
+                text = "Found ${scan.segments.size} silent gap(s) — tap to toggle removal",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = scan.segments, key = { it.id }) { seg ->
+                    FilterChip(
+                        selected = seg.selected,
+                        onClick = { onEvent(EditorEvent.ToggleSilenceSegment(seg.id)) },
+                        label = { Text("${TimeFormat.standard(seg.startMs)}–${TimeFormat.standard(seg.endMs)}") },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onEvent(EditorEvent.CancelSilenceScan)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onEvent(EditorEvent.ApplySilenceCut) },
+                    enabled = scan.segments.any { it.selected },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cut Silences")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full offline Voiceover recorder sheet with `RECORD_AUDIO` runtime permission request,
+ * live elapsed timer, and direct insertion onto the positioned Voiceover lane at [playheadFlow].
+ */
+@Composable
+internal fun VoiceoverSheet(
+    projectId: String,
+    playheadFlow: StateFlow<Long>,
+    mediaStorage: ProjectMediaStorage,
+    newVoiceoverRecorder: ((String) -> VoiceoverRecorder)?,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    var isRecording by remember { mutableStateOf(false) }
+    var isTransitioning by remember { mutableStateOf(false) }
+    var recordStartTimelineMs by remember { mutableLongStateOf(playheadMs) }
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+    var permissionDenied by remember { mutableStateOf(false) }
+    var recorderError by remember { mutableStateOf<String?>(null) }
+    var activeRecorder by remember { mutableStateOf<VoiceoverRecorder?>(null) }
+
+    fun startRecording() {
+        if (isRecording || isTransitioning || activeRecorder != null) return
+        val recorder = newVoiceoverRecorder?.invoke(projectId)
+            ?: VoiceoverRecorder(context.applicationContext, mediaStorage, projectId)
+        activeRecorder = recorder
+        isTransitioning = true
+        recorderError = null
+        recordStartTimelineMs = playheadMs
+        elapsedMs = 0L
+        scope.launch {
+            val startResult = recorder.start()
+            if (startResult.isSuccess && activeRecorder === recorder) {
+                isRecording = true
+                permissionDenied = false
+            } else {
+                if (activeRecorder === recorder) activeRecorder = null
+                runCatching { recorder.release() }
+                recorderError = startResult.exceptionOrNull()?.message
+                    ?: "Could not start voiceover recording."
+            }
+            isTransitioning = false
+        }
+    }
+
+    fun stopAndInsert(dismissAfterStop: Boolean = false) {
+        if (isTransitioning) return
+        val recorder = activeRecorder
+        activeRecorder = null
+        isRecording = false
+        if (recorder != null) {
+            isTransitioning = true
+            scope.launch {
+                val result = withContext(NonCancellable) {
+                    try {
+                        recorder.stop().getOrNull()
+                    } finally {
+                        runCatching { recorder.release() }
+                    }
+                }
+                if (result != null && result.durationMs > 0L) {
+                    onEvent(
+                        EditorEvent.InsertVoiceover(
+                            relativePath = result.relativePath,
+                            durationMs = result.durationMs,
+                            startTimeMs = recordStartTimelineMs,
+                        ),
+                    )
+                }
+                isTransitioning = false
+                if (dismissAfterStop) onDismiss()
+            }
+        } else if (dismissAfterStop) {
+            onDismiss()
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startRecording()
+        } else {
+            permissionDenied = true
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            val startedAt = System.currentTimeMillis()
+            while (isRecording) {
+                elapsedMs = System.currentTimeMillis() - startedAt
+                delay(100L)
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val rec = activeRecorder
+            activeRecorder = null
+            if (rec != null) {
+                runCatching { rec.release() }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        SheetHeaderRow(title = "Voiceover Recorder", onDismiss = {
+            if (isRecording) stopAndInsert(dismissAfterStop = true) else onDismiss()
+        })
+
+        Text(
+            text = if (isRecording) {
+                "Recording at ${TimeFormat.precise(recordStartTimelineMs)}"
+            } else {
+                "Starts on positioned Voiceover lane at ${TimeFormat.precise(playheadMs)}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Text(
+            text = TimeFormat.precise(elapsedMs),
+            style = MediaProTimecodeLargeStyle,
+            color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        )
+
+        if (permissionDenied) {
+            Text(
+                text = "Microphone permission is required to record voiceover.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else if (recorderError != null) {
+            Text(
+                text = recorderError.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        Button(
+            enabled = !isTransitioning,
+            onClick = {
+                if (isRecording) {
+                    stopAndInsert()
+                } else {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic) {
+                        startRecording()
+                    } else {
+                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+            },
+            colors = if (isRecording) {
+                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            } else {
+                ButtonDefaults.buttonColors()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(if (isRecording) "Stop & Insert Voiceover" else "Start Recording")
+        }
+    }
+}
+
+@Composable
+internal fun ExportQualitySheet(
+    loaded: EditorUiState.Loaded,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val project = loaded.project
+    var quality by remember(project.exportQuality) { mutableStateOf(project.exportQuality) }
+    var frameRate by remember(project.exportFrameRate) { mutableStateOf(project.exportFrameRate) }
+    var bitrate by remember(project.exportBitrate) { mutableStateOf(project.exportBitrate) }
+    var opticalFlow by remember(project.opticalFlowEnabled) { mutableStateOf(project.opticalFlowEnabled) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SheetHeaderRow(title = "Export Video", onDismiss = onDismiss)
+
+        Text("Resolution", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = ExportQuality.entries, key = { it.name }) { q ->
+                FilterChip(
+                    selected = quality == q,
+                    onClick = { quality = q },
+                    label = { Text(q.name.replace('_', ' ')) },
+                )
+            }
+        }
+
+        Text("Frame Rate", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = ExportFrameRate.entries, key = { it.name }) { fps ->
+                FilterChip(
+                    selected = frameRate == fps,
+                    onClick = { frameRate = fps },
+                    label = { Text(fps.name.replace('_', ' ')) },
+                )
+            }
+        }
+
+        Text("Bitrate", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = ExportBitrate.entries, key = { it.name }) { br ->
+                FilterChip(
+                    selected = bitrate == br,
+                    onClick = { bitrate = br },
+                    label = { Text(br.name.replace('_', ' ')) },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Smooth Slow-Mo (Optical Flow)", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = opticalFlow, onCheckedChange = { opticalFlow = it })
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    onEvent(
+                        EditorEvent.SelectExportQuality(
+                            quality = quality,
+                            frameRate = frameRate,
+                            bitrate = bitrate,
+                            opticalFlowEnabled = opticalFlow,
+                        ),
+                    )
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Save Preset")
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Button(
+                onClick = {
+                    onEvent(
+                        EditorEvent.StartExport(
+                            quality = quality,
+                            frameRate = frameRate,
+                            bitrate = bitrate,
+                            opticalFlowEnabled = opticalFlow,
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Export Now")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CanvasSheet(
+    loaded: EditorUiState.Loaded,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val project = loaded.project
+    var aspect by remember(project.canvasAspect) { mutableStateOf(project.canvasAspect) }
+    var bg by remember(project.canvasBackground) { mutableStateOf(project.canvasBackground) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SheetHeaderRow(title = "Canvas & Aspect Ratio", onDismiss = onDismiss)
+
+        Text("Aspect Ratio", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = CanvasAspect.entries, key = { it.name }) { item ->
+                FilterChip(
+                    selected = aspect == item,
+                    onClick = { aspect = item },
+                    label = { Text(item.displayLabel) },
+                )
+            }
+        }
+
+        Text("Background Fill", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = CanvasBackground.entries, key = { it.name }) { item ->
+                FilterChip(
+                    selected = bg == item,
+                    onClick = { bg = item },
+                    label = { Text(item.name.replace('_', ' ')) },
+                )
+            }
+        }
+
+        Button(
+            onClick = { onEvent(EditorEvent.ApplyCanvas(aspect, bg)) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Apply Canvas")
+        }
+    }
+}

@@ -3,9 +3,6 @@ package com.projectmediapro.core.model
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToLong
 
-/**
- * VITA/CapCut-style 1-tap velocity speed ramp presets.
- */
 @Serializable
 enum class SpeedRampPreset {
     NONE,
@@ -16,10 +13,6 @@ enum class SpeedRampPreset {
     JUMP_CUT,
 }
 
-/**
- * Pure piecewise-constant speed curve evaluator shared by timeline duration math,
- * Media3 video `SpeedChangeEffect`, and Media3 audio `SpeedChangingAudioProcessor`.
- */
 object SpeedRampEvaluator {
 
     private val MONTAGE_CURVE = floatArrayOf(2.2f, 1.8f, 0.9f, 0.45f, 0.45f, 0.9f, 1.5f, 1.8f)
@@ -51,10 +44,6 @@ object SpeedRampEvaluator {
         return speeds[index].coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
     }
 
-    /**
-     * Returns the source timestamp (in microseconds) of the next speed segment change,
-     * or `-1L` when [sourceTimeUs] is in the final segment (caller maps `-1L` to `C.TIME_UNSET`).
-     */
     fun nextChangeTimeUs(
         preset: SpeedRampPreset,
         sourceTimeUs: Long,
@@ -78,7 +67,7 @@ object SpeedRampEvaluator {
     ): Long {
         if (sourceSpanMs <= 0L) return 0L
         if (preset == SpeedRampPreset.NONE) {
-            val safeSpeed = ProjectTimeline.sanitizeSpeed(baseSpeed)
+            val safeSpeed = TimelineSanitizer.sanitizeSpeed(baseSpeed)
             if (safeSpeed == Clip.DEFAULT_PLAYBACK_SPEED) return sourceSpanMs
             return (sourceSpanMs / safeSpeed).roundToLong().coerceAtLeast(1L)
         }
@@ -92,11 +81,6 @@ object SpeedRampEvaluator {
         return totalMs.roundToLong().coerceAtLeast(1L)
     }
 
-    /**
-     * Exact inverse of [scaledDurationMs] over the piecewise-constant speed curve:
-     * maps a timeline offset within `[0, scaledDurationMs]` back to the exact source offset
-     * within `[0, sourceSpanMs]`.
-     */
     fun timelineOffsetToSourceOffsetMs(
         timelineOffsetMs: Long,
         sourceSpanMs: Long,
@@ -105,7 +89,7 @@ object SpeedRampEvaluator {
     ): Long {
         if (sourceSpanMs <= 0L || timelineOffsetMs <= 0L) return 0L
         if (preset == SpeedRampPreset.NONE) {
-            val safeSpeed = ProjectTimeline.sanitizeSpeed(baseSpeed)
+            val safeSpeed = TimelineSanitizer.sanitizeSpeed(baseSpeed)
             return (timelineOffsetMs.toDouble() * safeSpeed.toDouble())
                 .roundToLong()
                 .coerceIn(0L, sourceSpanMs)
@@ -127,10 +111,6 @@ object SpeedRampEvaluator {
         return sourceSpanMs
     }
 
-    /**
-     * Forward mapping along the piecewise-constant speed curve:
-     * maps a source offset within `[0, sourceSpanMs]` to its exact timeline offset.
-     */
     fun sourceOffsetToTimelineOffsetMs(
         sourceOffsetMs: Long,
         sourceSpanMs: Long,
@@ -140,7 +120,7 @@ object SpeedRampEvaluator {
         if (sourceSpanMs <= 0L || sourceOffsetMs <= 0L) return 0L
         val clampedSource = sourceOffsetMs.coerceIn(0L, sourceSpanMs)
         if (preset == SpeedRampPreset.NONE) {
-            val safeSpeed = ProjectTimeline.sanitizeSpeed(baseSpeed)
+            val safeSpeed = TimelineSanitizer.sanitizeSpeed(baseSpeed)
             return (clampedSource.toDouble() / safeSpeed.toDouble()).roundToLong().coerceAtLeast(0L)
         }
         val speeds = segmentSpeeds(preset)

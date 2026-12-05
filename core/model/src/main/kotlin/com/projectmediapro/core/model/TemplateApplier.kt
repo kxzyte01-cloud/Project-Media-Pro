@@ -1,174 +1,75 @@
 package com.projectmediapro.core.model
 
-data class ResolvedTemplateMedia(
-    val relativePath: String,
-    val durationMs: Long,
-)
+data class ResolvedTemplateMedia(val relativePath: String, val durationMs: Long, val isVideo: Boolean = false)
 
-/**
- * Pure domain assembly that turns a [Template] plus resolved per-slot media files into a ready-to-edit [Project].
- * Preserves per-slot visual effects, LUTs, transitions, speed ramps, audio polish, overlay styles, and text overlays.
- */
 object TemplateApplier {
-
-    fun buildProjectFromTemplate(
-        baseProject: Project,
-        template: Template,
-        resolvedMediaBySlotId: Map<String, ResolvedTemplateMedia>,
-        idProvider: () -> String,
-    ): Project {
-        var project = baseProject.copy(
-            canvasAspect = template.canvasAspect,
-            canvasBackground = template.canvasBackground,
-            soundReactiveEnabled = template.soundReactiveEnabled,
-            opticalFlowEnabled = template.opticalFlowEnabled,
-        )
-
-        val orderedVideoSlots = buildList {
-            template.introSlot()?.let(::add)
-            addAll(template.mainVideoSlots())
-            template.outroSlot()?.let(::add)
-        }
-        project = appendSequentialSlots(
-            project = project,
-            slots = orderedVideoSlots,
-            trackType = TrackType.VIDEO,
-            resolvedMediaBySlotId = resolvedMediaBySlotId,
-            idProvider = idProvider,
-        )
-        project = appendSequentialSlots(
-            project = project,
-            slots = template.audioSlots(),
-            trackType = TrackType.AUDIO,
-            resolvedMediaBySlotId = resolvedMediaBySlotId,
-            idProvider = idProvider,
-        )
-
-        val totalVideoMs = ProjectTimeline.videoDurationMs(project)
+    fun buildProjectFromTemplate(baseProject: Project, template: Template, resolvedMediaBySlotId: Map<String, ResolvedTemplateMedia>, idProvider: () -> String): Project {
+        var project = baseProject.copy(canvasAspect = template.canvasAspect, canvasBackground = template.canvasBackground, soundReactiveEnabled = template.soundReactiveEnabled, opticalFlowEnabled = template.opticalFlowEnabled)
+        val orderedVideoSlots = buildList { template.introSlot()?.let(::add); addAll(template.mainVideoSlots()); template.outroSlot()?.let(::add) }
+        project = appendSequentialSlots(project, orderedVideoSlots, resolvedMediaBySlotId, idProvider)
+        project = appendPositionedAudioSlots(project, template.audioSlots(), resolvedMediaBySlotId, idProvider)
+        val totalVideoMs = videoDurationMs(project)
         for (slot in template.overlaySlots()) {
             val media = resolvedMediaBySlotId[slot.id] ?: continue
-            val (clampedStartMs, resolvedDurationMs) = clampTimedPlacement(
-                rawStartMs = slot.startTimeMs,
-                rawDurationMs = slot.durationMs,
-                totalVideoMs = totalVideoMs,
-            ) ?: continue
-            val clip = Clip(
-                id = idProvider(),
-                mediaUri = media.relativePath,
-                startTimeMs = clampedStartMs,
-                durationMs = resolvedDurationMs,
-                overlayCenterX = slot.overlayCenterX,
-                overlayCenterY = slot.overlayCenterY,
-                overlayWidthFraction = slot.overlayWidthFraction,
-                overlayStyle = slot.overlayStyle,
-            )
-            project = ProjectTimeline.appendClip(
-                project = project,
-                clip = clip,
-                newTrackId = idProvider(),
-                trackType = TrackType.OVERLAY,
-            )
+            val placement = clampTimedPlacement(slot.startTimeMs, slot.durationMs, totalVideoMs) ?: continue
+            val isPipVideo = media.isVideo || slot.isVideo
+            val pipTrimEnd = if (isPipVideo) minOf(media.durationMs, placement.second).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else 0L
+            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = placement.first, durationMs = if (isPipVideo) pipTrimEnd else placement.second, trimStartMs = 0L, trimEndMs = pipTrimEnd, sourceDurationMs = if (isPipVideo) media.durationMs else 0L, overlayCenterX = slot.overlayCenterX, overlayCenterY = slot.overlayCenterY, overlayWidthFraction = slot.overlayWidthFraction, overlayStyle = slot.overlayStyle, isVideo = isPipVideo, muted = slot.muted, chromaKey = slot.chromaKey)
+            project = TrackMutations.appendClip(project, clip, idProvider(), TrackType.OVERLAY)
         }
-
         for (textTemplate in template.textClips) {
             if (textTemplate.textContent.isBlank()) continue
-            val (clampedStartMs, resolvedDurationMs) = clampTimedPlacement(
-                rawStartMs = textTemplate.startTimeMs,
-                rawDurationMs = textTemplate.durationMs,
-                totalVideoMs = totalVideoMs,
-            ) ?: continue
-            val textClip = Clip(
-                id = idProvider(),
-                mediaUri = "",
-                startTimeMs = clampedStartMs,
-                durationMs = resolvedDurationMs,
-                overlayCenterX = textTemplate.centerX,
-                overlayCenterY = textTemplate.centerY,
-                overlayWidthFraction = textTemplate.widthFraction,
-                textContent = textTemplate.textContent,
-                textStyle = textTemplate.textStyle,
-            )
-            project = ProjectTimeline.appendClip(
-                project = project,
-                clip = textClip,
-                newTrackId = idProvider(),
-                trackType = TrackType.TEXT,
-            )
+            val placement = clampTimedPlacement(textTemplate.startTimeMs, textTemplate.durationMs, totalVideoMs) ?: continue
+            val textClip = Clip(id = idProvider(), mediaUri = "", startTimeMs = placement.first, durationMs = placement.second, overlayCenterX = textTemplate.centerX, overlayCenterY = textTemplate.centerY, overlayWidthFraction = textTemplate.widthFraction, textContent = textTemplate.textContent, textStyle = textTemplate.textStyle)
+            project = TrackMutations.appendClip(project, textClip, idProvider(), TrackType.TEXT)
         }
-
         return project
     }
 
-    private fun clampTimedPlacement(
-        rawStartMs: Long,
-        rawDurationMs: Long,
-        totalVideoMs: Long,
-    ): Pair<Long, Long>? {
+    private fun clampTimedPlacement(rawStartMs: Long, rawDurationMs: Long, totalVideoMs: Long): Pair<Long, Long>? {
         val startMs = rawStartMs.coerceAtLeast(0L)
-        val safeDurationMs = rawDurationMs.coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
-        if (totalVideoMs <= 0L) {
-            return startMs to safeDurationMs
-        }
+        val safeDurationMs = rawDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+        if (totalVideoMs <= 0L) return startMs to safeDurationMs
         val remainingMs = totalVideoMs - startMs
-        if (remainingMs < ProjectTimeline.MIN_CLIP_DURATION_MS) {
-            return null
-        }
+        if (remainingMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return null
         return startMs to minOf(safeDurationMs, remainingMs)
     }
 
-    private fun appendSequentialSlots(
-        project: Project,
-        slots: List<Slot>,
-        trackType: TrackType,
-        resolvedMediaBySlotId: Map<String, ResolvedTemplateMedia>,
-        idProvider: () -> String,
-    ): Project {
+    private fun appendSequentialSlots(project: Project, slots: List<Slot>, resolvedMediaBySlotId: Map<String, ResolvedTemplateMedia>, idProvider: () -> String): Project {
         var updated = project
         for (slot in slots) {
             val media = resolvedMediaBySlotId[slot.id] ?: continue
             val sourceMs = media.durationMs.coerceAtLeast(0L)
             if (sourceMs <= 0L) continue
-
-            // Never stretch a shorter clip; compute required source span for slot timeline duration at safeSpeed.
             val safeSpeed = slot.playbackSpeed.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
-            val desiredSourceMs = if (slot.durationMs >= ProjectTimeline.MIN_CLIP_DURATION_MS) {
-                (slot.durationMs * safeSpeed).toLong().coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
-            } else {
-                sourceMs
-            }
+            val desiredSourceMs = if (slot.durationMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) (slot.durationMs * safeSpeed).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else sourceMs
             val targetTrimEndMs = minOf(sourceMs, desiredSourceMs)
-            val effectiveDurationMs = SpeedRampEvaluator
-                .scaledDurationMs(targetTrimEndMs, safeSpeed, slot.speedRamp)
-                .coerceAtLeast(ProjectTimeline.MIN_CLIP_DURATION_MS)
-
-            val clip = Clip(
-                id = idProvider(),
-                mediaUri = media.relativePath,
-                startTimeMs = 0L,
-                durationMs = effectiveDurationMs,
-                trimStartMs = 0L,
-                trimEndMs = targetTrimEndMs,
-                sourceDurationMs = sourceMs,
-                playbackSpeed = safeSpeed,
-                speedRamp = slot.speedRamp,
-                volume = slot.volume.coerceIn(0f, 1f),
-                audioBoost = slot.audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST),
-                audioFadeInMs = slot.audioFadeInMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS),
-                audioFadeOutMs = slot.audioFadeOutMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS),
-                audioEnhance = slot.audioEnhance,
-                visualEffects = slot.visualEffects,
-                rotationDegrees = slot.rotationDegrees,
-                flipHorizontal = slot.flipHorizontal,
-                flipVertical = slot.flipVertical,
-                crop = slot.crop,
-            )
-            updated = ProjectTimeline.appendClip(
-                project = updated,
-                clip = clip,
-                newTrackId = idProvider(),
-                trackType = trackType,
-            )
+            val effectiveDurationMs = SpeedRampEvaluator.scaledDurationMs(targetTrimEndMs, safeSpeed, slot.speedRamp).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = 0L, durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = slot.volume.coerceIn(0f, 1f), audioBoost = slot.audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST), audioFadeInMs = slot.audioFadeInMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioFadeOutMs = slot.audioFadeOutMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioEnhance = slot.audioEnhance, visualEffects = slot.visualEffects, rotationDegrees = slot.rotationDegrees, flipHorizontal = slot.flipHorizontal, flipVertical = slot.flipVertical, crop = slot.crop)
+            updated = VideoTrackEngine.appendClip(updated, clip, idProvider())
         }
         return updated
+    }
+
+    private fun appendPositionedAudioSlots(project: Project, slots: List<Slot>, resolvedMediaBySlotId: Map<String, ResolvedTemplateMedia>, idProvider: () -> String): Project {
+        var updated = project
+        for (slot in slots) {
+            val media = resolvedMediaBySlotId[slot.id] ?: continue
+            val sourceMs = media.durationMs.coerceAtLeast(0L)
+            if (sourceMs <= 0L) continue
+            val safeSpeed = slot.playbackSpeed.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
+            val desiredSourceMs = if (slot.durationMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) (slot.durationMs * safeSpeed).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else sourceMs
+            val targetTrimEndMs = minOf(sourceMs, desiredSourceMs)
+            val effectiveDurationMs = SpeedRampEvaluator.scaledDurationMs(targetTrimEndMs, safeSpeed, slot.speedRamp).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = slot.startTimeMs.coerceAtLeast(0L), durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = slot.volume.coerceIn(0f, 1f), audioBoost = slot.audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST), audioFadeInMs = slot.audioFadeInMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioFadeOutMs = slot.audioFadeOutMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioEnhance = slot.audioEnhance)
+            updated = AudioTrackEngine.addPositionedClip(updated, clip, idProvider(), slot.audioLane)
+        }
+        return updated
+    }
+
+    private fun videoDurationMs(project: Project): Long {
+        var total = 0L
+        for (clip in project.videoClips()) total = TimelineSanitizer.saturatingAdd(total, TimelineSanitizer.effectiveDurationMs(clip))
+        return total
     }
 }

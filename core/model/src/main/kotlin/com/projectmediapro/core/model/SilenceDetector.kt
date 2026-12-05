@@ -5,9 +5,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/**
- * One detected silent pause inside a clip's active audio span (relative to clip start, in ms).
- */
 data class SilenceSegment(
     val id: String,
     val startMs: Long,
@@ -18,9 +15,6 @@ data class SilenceSegment(
         get() = (endMs - startMs).coerceAtLeast(0L)
 }
 
-/**
- * Tunable parameters for offline RMS silence detection.
- */
 data class SilenceDetectionConfig(
     val thresholdDb: Float = DEFAULT_THRESHOLD_DB,
     val minSilenceMs: Long = DEFAULT_MIN_SILENCE_MS,
@@ -51,18 +45,12 @@ data class SilenceDetectionConfig(
     }
 }
 
-/**
- * Maps a contiguous slice inside compacted speech-only PCM back to its original timeline offset.
- */
 data class SpeechChunkMapping(
     val packedStartMs: Long,
     val packedEndMs: Long,
     val originalStartMs: Long,
 )
 
-/**
- * Speech-only normalized 16 kHz mono PCM ready for `whisper.cpp`, plus timestamp remapping table.
- */
 data class CompactedSpeechAudio(
     val floatPcm: FloatArray,
     val mappings: List<SpeechChunkMapping>,
@@ -73,15 +61,7 @@ data class CompactedSpeechAudio(
         get() = (originalDurationMs - compactedDurationMs).coerceAtLeast(0L)
 }
 
-/**
- * Pure-JVM offline silence detector and speech-only PCM compactor.
- *
- * Scans 16-bit mono PCM in 30 ms sliding RMS windows, converts to dBFS, groups consecutive
- * below-threshold spans longer than `minSilenceMs`, and shrinks each silence inward by `paddingMs`
- * (default 80 ms) so spoken word attacks and tails are never clipped.
- */
 object SilenceDetector {
-
     private const val MIN_SHRUNK_SILENCE_MS: Long = 120L
     private const val MIN_GAP_TO_MERGE_SPEECH_MS: Long = 100L
     private const val FLOOR_DB: Float = -96f
@@ -111,14 +91,7 @@ object SilenceDetector {
                 val paddedEnd = (rawEndMs - cfg.paddingMs).coerceAtLeast(paddedStart)
                 if (paddedEnd - paddedStart >= MIN_SHRUNK_SILENCE_MS) {
                     segmentCounter += 1
-                    results.add(
-                        SilenceSegment(
-                            id = "sil_$segmentCounter",
-                            startMs = paddedStart,
-                            endMs = paddedEnd,
-                            selected = true,
-                        ),
-                    )
+                    results.add(SilenceSegment("sil_$segmentCounter", paddedStart, paddedEnd, selected = true))
                 }
             }
             silentStartMs = -1L
@@ -135,7 +108,6 @@ object SilenceDetector {
             val rms = sqrt(sumSq / count.toDouble())
             val db = if (rms <= 1e-6) FLOOR_DB else (20.0 * log10(rms / PCM_FULL_SCALE)).toFloat().coerceAtLeast(FLOOR_DB)
             val frameStartMs = (offset.toLong() * 1_000L) / sampleRateHz.toLong()
-
             if (db < cfg.thresholdDb) {
                 if (silentStartMs < 0L) silentStartMs = frameStartMs
             } else {
@@ -147,10 +119,6 @@ object SilenceDetector {
         return results
     }
 
-    /**
-     * Returns sorted, non-overlapping speech intervals `[startMs, endMs]` after subtracting all
-     * `selected == true` silences from `[0, totalDurationMs]`.
-     */
     fun computeSpeechIntervals(
         totalDurationMs: Long,
         silences: List<SilenceSegment>,
@@ -161,10 +129,8 @@ object SilenceDetector {
             .map { it.startMs.coerceIn(0L, totalDurationMs)..it.endMs.coerceIn(0L, totalDurationMs) }
             .filter { it.last > it.first }
             .sortedBy { it.first }
-
         if (activeSilences.isEmpty()) return listOf(0L..totalDurationMs)
 
-        // Merge overlapping silences first
         val mergedSilences = mutableListOf<LongRange>()
         for (range in activeSilences) {
             val prev = mergedSilences.lastOrNull()
@@ -174,20 +140,13 @@ object SilenceDetector {
                 mergedSilences.add(range)
             }
         }
-
         val kept = mutableListOf<LongRange>()
         var cursor = 0L
         for (sil in mergedSilences) {
-            if (sil.first > cursor) {
-                kept.add(cursor..sil.first)
-            }
+            if (sil.first > cursor) kept.add(cursor..sil.first)
             cursor = max(cursor, sil.last)
         }
-        if (cursor < totalDurationMs) {
-            kept.add(cursor..totalDurationMs)
-        }
-
-        // Merge tiny gaps (< 100ms) so speech flows naturally
+        if (cursor < totalDurationMs) kept.add(cursor..totalDurationMs)
         if (kept.size <= 1) return kept
         val mergedKept = mutableListOf(kept.first())
         for (i in 1 until kept.size) {
@@ -202,10 +161,6 @@ object SilenceDetector {
         return mergedKept
     }
 
-    /**
-     * Packs only [speechIntervalsMs] into a contiguous normalized FloatArray (`[-1f, 1f]`) for
-     * faster `whisper.cpp` inference, returning the exact timestamp-remapping table.
-     */
     fun compactSpeechPcm(
         samples: ShortArray,
         sampleRateHz: Int = 16_000,
@@ -217,7 +172,6 @@ object SilenceDetector {
         val originalDurationMs = (samples.size.toLong() * 1_000L) / sampleRateHz.toLong()
         val sampleSlices = mutableListOf<Triple<Int, Int, Long>>()
         var totalPackedSamples = 0
-
         for (interval in speechIntervalsMs) {
             val startIdx = ((interval.first * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(0, samples.size)
             val endIdx = ((interval.last * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(startIdx, samples.size)
@@ -227,49 +181,87 @@ object SilenceDetector {
                 totalPackedSamples += len
             }
         }
-
         val packed = FloatArray(totalPackedSamples)
         val mappings = mutableListOf<SpeechChunkMapping>()
         var writeCursor = 0
-
         for ((startIdx, endIdx, origStartMs) in sampleSlices) {
             val packedStartMs = (writeCursor.toLong() * 1_000L) / sampleRateHz.toLong()
             for (i in startIdx until endIdx) {
                 packed[writeCursor++] = (samples[i].toFloat() / 32768f).coerceIn(-1f, 1f)
             }
             val packedEndMs = (writeCursor.toLong() * 1_000L) / sampleRateHz.toLong()
-            mappings.add(
-                SpeechChunkMapping(
-                    packedStartMs = packedStartMs,
-                    packedEndMs = packedEndMs,
-                    originalStartMs = origStartMs,
-                ),
-            )
+            mappings.add(SpeechChunkMapping(packedStartMs, packedEndMs, origStartMs))
         }
-
         val compactedDurationMs = (writeCursor.toLong() * 1_000L) / sampleRateHz.toLong()
-        return CompactedSpeechAudio(
-            floatPcm = packed,
-            mappings = mappings,
-            originalDurationMs = originalDurationMs,
-            compactedDurationMs = compactedDurationMs,
-        )
+        return CompactedSpeechAudio(packed, mappings, originalDurationMs, compactedDurationMs)
+    }
+
+
+    /**
+     * Convenience overload for Whisper transcription: detects silences on 16-bit mono PCM and
+     * returns the [SpeechChunkMapping] table describing voiced intervals in compacted space.
+     */
+    fun computeSpeechIntervals(
+        samples: ShortArray,
+        sampleRateHz: Int = 16_000,
+        config: SilenceDetectionConfig = SilenceDetectionConfig(),
+    ): List<SpeechChunkMapping> {
+        if (samples.isEmpty() || sampleRateHz <= 0) return emptyList()
+        val totalDurationMs = (samples.size.toLong() * 1_000L) / sampleRateHz.toLong()
+        val silences = detectSilences(samples, sampleRateHz, config)
+        val ranges = computeSpeechIntervals(totalDurationMs, silences)
+        val mappings = mutableListOf<SpeechChunkMapping>()
+        var packedCursorSamples = 0L
+        for (range in ranges) {
+            val startIdx = ((range.first * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(0, samples.size)
+            val endIdx = ((range.last * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(startIdx, samples.size)
+            val len = endIdx - startIdx
+            if (len > 0) {
+                val packedStartMs = (packedCursorSamples * 1_000L) / sampleRateHz.toLong()
+                packedCursorSamples += len.toLong()
+                val packedEndMs = (packedCursorSamples * 1_000L) / sampleRateHz.toLong()
+                mappings.add(SpeechChunkMapping(packedStartMs, packedEndMs, range.first))
+            }
+        }
+        return mappings
     }
 
     /**
-     * Remaps a timestamp returned by Whisper on compacted speech-only PCM back to the original
-     * uncompacted audio timeline in milliseconds.
+     * Packs voiced speech intervals described by [mappings] into a contiguous 16-bit mono [ShortArray].
      */
-    fun remapPackedTimeMs(
-        packedMs: Long,
+    fun compactSpeechPcm(
+        samples: ShortArray,
         mappings: List<SpeechChunkMapping>,
-    ): Long {
+        sampleRateHz: Int = 16_000,
+    ): ShortArray {
+        if (samples.isEmpty() || mappings.isEmpty() || sampleRateHz <= 0) return ShortArray(0)
+        val slices = mutableListOf<Pair<Int, Int>>()
+        var totalSamples = 0
+        for (m in mappings) {
+            val spanMs = (m.packedEndMs - m.packedStartMs).coerceAtLeast(0L)
+            val startIdx = ((m.originalStartMs * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(0, samples.size)
+            val endIdx = (((m.originalStartMs + spanMs) * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(startIdx, samples.size)
+            val len = endIdx - startIdx
+            if (len > 0) {
+                slices.add(startIdx to endIdx)
+                totalSamples += len
+            }
+        }
+        val packed = ShortArray(totalSamples)
+        var writeCursor = 0
+        for ((startIdx, endIdx) in slices) {
+            System.arraycopy(samples, startIdx, packed, writeCursor, endIdx - startIdx)
+            writeCursor += (endIdx - startIdx)
+        }
+        return packed
+    }
+
+    fun remapPackedTimeMs(packedMs: Long, mappings: List<SpeechChunkMapping>): Long {
         if (mappings.isEmpty()) return packedMs.coerceAtLeast(0L)
         val clamped = packedMs.coerceAtLeast(0L)
         for (m in mappings) {
             if (clamped <= m.packedEndMs) {
-                val offsetInChunk = (clamped - m.packedStartMs).coerceAtLeast(0L)
-                return (m.originalStartMs + offsetInChunk).coerceAtLeast(0L)
+                return (m.originalStartMs + (clamped - m.packedStartMs).coerceAtLeast(0L)).coerceAtLeast(0L)
             }
         }
         val last = mappings.last()

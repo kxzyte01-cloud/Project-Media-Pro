@@ -6,21 +6,16 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * Beat-drop visual effect triggered at a [BeatMarker] timestamp (via DJ Live Perform pads or manual sync).
- */
 @Serializable
 enum class BeatEffectKind {
     NONE,
     ZOOM_PUNCH,
+    ZOOM_PULSE,
     SHAKE,
     FLASH,
     GLITCH,
 }
 
-/**
- * A timeline beat marker with an optional live-performed beat-drop visual effect.
- */
 @Serializable
 data class BeatMarker(
     val id: String,
@@ -28,6 +23,7 @@ data class BeatMarker(
     val effect: BeatEffectKind = BeatEffectKind.NONE,
     val durationMs: Long = DEFAULT_EFFECT_DURATION_MS,
     val intensity: Float = DEFAULT_INTENSITY,
+    val strength: Float = DEFAULT_INTENSITY,
 ) {
     fun sanitized(): BeatMarker = copy(
         timeMs = timeMs.coerceAtLeast(0L),
@@ -36,6 +32,11 @@ data class BeatMarker(
             DEFAULT_INTENSITY
         } else {
             intensity.coerceIn(0.1f, 1.0f)
+        },
+        strength = if (strength.isNaN() || strength.isInfinite()) {
+            DEFAULT_INTENSITY
+        } else {
+            strength.coerceIn(0.1f, 1.0f)
         },
     )
 
@@ -47,9 +48,6 @@ data class BeatMarker(
     }
 }
 
-/**
- * Evaluated per-frame beat-drop & sound-reactive state shared by both live preview and Media3 export.
- */
 data class BeatEffectSample(
     val scale: Float = 1f,
     val translationXFraction: Float = 0f,
@@ -72,7 +70,6 @@ data class BeatEffectSample(
 }
 
 object BeatEffectEvaluator {
-
     private const val SOUND_REACTIVE_PULSE_MS = 220L
 
     fun evaluate(
@@ -81,7 +78,6 @@ object BeatEffectEvaluator {
         soundReactiveEnabled: Boolean = false,
     ): BeatEffectSample {
         if (markers.isEmpty() || timeMs < 0L) return BeatEffectSample.IDENTITY
-
         var scale = 1f
         var tx = 0f
         var ty = 0f
@@ -99,45 +95,35 @@ object BeatEffectEvaluator {
                 if (markers[mid].timeMs < windowStartMs) lo = mid + 1 else hi = mid
             }
             lo
-        } else {
-            0
-        }
+        } else 0
 
         for (i in startIndex until markers.size) {
             val raw = markers[i]
             if (isLikelySorted && raw.timeMs > timeMs) break
             val isExplicitEffect = raw.effect != BeatEffectKind.NONE
             if (!isExplicitEffect && !soundReactiveEnabled) continue
-
             val duration = if (isExplicitEffect) {
-                raw.durationMs.coerceIn(
-                    BeatMarker.MIN_EFFECT_DURATION_MS,
-                    BeatMarker.MAX_EFFECT_DURATION_MS,
-                )
+                raw.durationMs.coerceIn(BeatMarker.MIN_EFFECT_DURATION_MS, BeatMarker.MAX_EFFECT_DURATION_MS)
             } else {
                 SOUND_REACTIVE_PULSE_MS
             }
             val elapsed = timeMs - raw.timeMs
             if (elapsed < 0L || elapsed > duration) continue
-
             val progress = (elapsed.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
             val decay = (1f - progress) * (1f - progress)
-            val power = if (raw.intensity.isNaN() || raw.intensity.isInfinite()) {
+            val rawPower = if (raw.intensity != BeatMarker.DEFAULT_INTENSITY) raw.intensity else raw.strength
+            val power = if (rawPower.isNaN() || rawPower.isInfinite()) {
                 BeatMarker.DEFAULT_INTENSITY
             } else {
-                raw.intensity.coerceIn(0.1f, 1.0f)
+                rawPower.coerceIn(0.1f, 1.0f)
             }
 
             if (soundReactiveEnabled) {
                 scale = maxOf(scale, 1f + 0.055f * power * decay)
                 reactiveGlow = maxOf(reactiveGlow, (0.65f * power * decay).coerceIn(0f, 1f))
             }
-
             when (raw.effect) {
-                BeatEffectKind.ZOOM_PUNCH -> {
-                    val punch = 0.20f * power * decay
-                    scale = maxOf(scale, 1f + punch)
-                }
+                BeatEffectKind.ZOOM_PUNCH, BeatEffectKind.ZOOM_PULSE -> scale = maxOf(scale, 1f + 0.20f * power * decay)
                 BeatEffectKind.SHAKE -> {
                     val angle = progress * 5.0 * 2.0 * PI
                     val amp = 0.028f * power * decay
@@ -145,9 +131,7 @@ object BeatEffectEvaluator {
                     ty += (cos(angle * 1.35) * amp * 0.85).toFloat()
                     scale = maxOf(scale, 1f + 0.06f * power * decay)
                 }
-                BeatEffectKind.FLASH -> {
-                    flash = maxOf(flash, (0.82f * power * decay).coerceIn(0f, 0.90f))
-                }
+                BeatEffectKind.FLASH -> flash = maxOf(flash, (0.82f * power * decay).coerceIn(0f, 0.90f))
                 BeatEffectKind.GLITCH -> {
                     val jitter = sin(progress * 9.0 * PI).toFloat()
                     tx += jitter * 0.018f * power * decay
@@ -162,12 +146,9 @@ object BeatEffectEvaluator {
         }
         val clampedTx = tx.coerceIn(-0.08f, 0.08f)
         val clampedTy = ty.coerceIn(-0.08f, 0.08f)
-        // Ensure zoom always overscans past shake/glitch translation so black edge gaps never appear.
         val minOverscanScale = if (clampedTx != 0f || clampedTy != 0f) {
             1f + 2f * maxOf(abs(clampedTx), abs(clampedTy)) + 0.01f
-        } else {
-            1f
-        }
+        } else 1f
         return BeatEffectSample(
             scale = maxOf(scale, minOverscanScale),
             translationXFraction = clampedTx,

@@ -8,9 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.projectmediapro.core.designsystem.theme.MediaProSpacing
 
-/**
- * Reusable section header adhering to the design system spacing scale.
- */
 @Composable
 fun SectionHeader(
     title: String,
@@ -22,9 +19,6 @@ fun SectionHeader(
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier
             .fillMaxWidth()
-            .padding(
-                top = MediaProSpacing.Large,
-                bottom = MediaProSpacing.Small,
-            ),
+            .padding(top = MediaProSpacing.Large, bottom = MediaProSpacing.Small),
     )
 }

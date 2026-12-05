@@ -19,6 +19,6 @@ data class Template(
     val captionStyleJson: String? = null,
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION: Int = 1
     }
 }

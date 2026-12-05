@@ -1,0 +1,215 @@
+package com.projectmediapro.app.playback
+
+
+import android.content.Context
+import android.net.Uri
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.SilenceMediaSource
+import com.projectmediapro.app.playback.dsp.AudioDspConfig
+import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.SpeedRampPreset
+import java.io.File
+import kotlin.math.abs
+
+
+/**
+ * One positioned audio lane = ONE ExoPlayer playing a ConcatenatingMediaSource2 of
+ * [SilenceMediaSource] gaps + clipped media items. Lane window position maps to absolute
+ * timeline ms through [LaneClock]; drift against the master is corrected with a cooldown.
+ * The error listener is attached exactly once at construction — never re-attached on edits.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class AudioLanePlayer(
+    context: Context,
+    val kind: AudioLaneKind,
+    private val nowMs: () -> Long,
+    private val onError: (AudioLaneKind, PlaybackException) -> Unit,
+) {
+    val processor = LiveAudioEnhanceProcessor()
+    val player: ExoPlayer = ExoPlayer.Builder(context, buildLiveAudioRenderersFactory(context, processor))
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_500, 15_000, 500, 1_000)
+                .build(),
+        )
+        .build()
+        .apply {
+            playWhenReady = false
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus= */ false,
+            )
+            addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    onError(kind, error)
+                }
+            })
+        }
+
+
+    private val mediaSourceFactory = DefaultMediaSourceFactory(context)
+    var clock: LaneClock = LaneClock(emptyList())
+        private set
+    private var enabled = true
+    private var lastAppliedSpeed = 1f
+    private var lastSpeedChangeAtMs = 0L
+    private var lastResyncAtMs = 0L
+    private var lastSlotIndex = -1
+    private var lastDspConfig: AudioDspConfig? = null
+
+
+    val hasClips: Boolean
+        get() = clock.slots.any { it is LaneSlot.ClipSlot }
+
+
+    fun submit(slots: List<LaneSlot>) {
+        clock = LaneClock(slots)
+        lastSlotIndex = -1
+        lastDspConfig = null
+        lastAppliedSpeed = 1f
+        val builder = ConcatenatingMediaSource2.Builder()
+        for (slot in slots) {
+            when (slot) {
+                is LaneSlot.Silence -> builder.add(
+                    SilenceMediaSource(slot.playerDurationMs.coerceAtLeast(1L) * 1_000L),
+                )
+                is LaneSlot.ClipSlot -> {
+                    val clip = slot.clip
+                    val item = MediaItem.Builder()
+                        .setUri(Uri.fromFile(File(clip.path)))
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
+                                .setEndPositionMs(clip.trimStartMs.coerceAtLeast(0L) + slot.playerDurationMs)
+                                .build(),
+                        )
+                        .build()
+                    builder.add(mediaSourceFactory.createMediaSource(item))
+                }
+            }
+        }
+        player.setMediaSource(builder.build())
+        player.prepare()
+    }
+
+
+    fun currentTimelineMs(): Long = clock.playerToTimeline(player.currentPosition.coerceAtLeast(0L))
+
+
+    fun seekToTimeline(timelineMs: Long) {
+        if (clock.slots.isEmpty()) return
+        lastResyncAtMs = nowMs()
+        player.seekTo(clock.timelineToPlayerPosition(timelineMs))
+    }
+
+
+    fun setEnabled(value: Boolean) {
+        enabled = value
+        if (!value) {
+            player.playWhenReady = false
+            player.volume = 0f
+        }
+    }
+
+
+    /** Per-tick sync: slot params, throttled ramp speed, drift correction, transport. */
+    fun sync(timelineMs: Long, playing: Boolean, duckGain: Float, monitorVolume: Float) {
+        if (!enabled || clock.slots.isEmpty()) return
+        val entry = clock.slotAtTimeline(timelineMs)
+        if (entry != null) {
+            val slot = entry.slot
+            if (slot is LaneSlot.ClipSlot) {
+                val clip = slot.clip
+                val clipLocalMs = (timelineMs - entry.timelineStartMs)
+                    .coerceIn(0L, slot.timelineDurationMs)
+                processor.updatePositionMs(clipLocalMs)
+                val targetConfig = if (
+                    lastDspConfig != null &&
+                    lastSlotIndex == entry.index &&
+                    lastDspConfig?.duckTargetGain == duckGain &&
+                    lastDspConfig?.clipDurationMs == slot.timelineDurationMs
+                ) {
+                    lastDspConfig
+                } else {
+                    clip.audio.copy(
+                        clipDurationMs = slot.timelineDurationMs,
+                        duckTargetGain = duckGain,
+                    ).also { lastDspConfig = it }
+                }
+                if (targetConfig != null) processor.update(targetConfig)
+                val sourcePos = (player.currentPosition - entry.playerStartMs)
+                    .coerceIn(0L, slot.playerDurationMs)
+                val targetSpeed = if (clip.speedRamp != SpeedRampPreset.NONE) {
+                    PlaybackSanitize.speed(
+                        SpeedRampEvaluator.speedAt(
+                            preset = clip.speedRamp,
+                            sourceTimeUs = sourcePos * 1_000L,
+                            sourceDurationUs = clip.sourceSpanMs.coerceAtLeast(1L) * 1_000L,
+                        ),
+                    )
+                } else {
+                    PlaybackSanitize.speed(clip.playbackSpeed)
+                }
+                processor.updateSpeed(targetSpeed)
+                applySpeedThrottled(targetSpeed, force = entry.index != lastSlotIndex)
+            } else {
+                if (lastDspConfig != null) {
+                    lastDspConfig = null
+                    processor.update(AudioDspConfig())
+                }
+                applySpeedThrottled(1f, force = entry.index != lastSlotIndex)
+            }
+            lastSlotIndex = entry.index
+        }
+        if (player.volume != monitorVolume) player.volume = monitorVolume
+        val inActiveClip = entry?.slot is LaneSlot.ClipSlot
+        if (playing && inActiveClip && player.playbackState != Player.STATE_BUFFERING) {
+            val expectedPlayerPos = clock.timelineToPlayerPosition(timelineMs)
+            val driftMs = clock.playerToTimeline(player.currentPosition) - timelineMs
+            if (player.playbackState == Player.STATE_ENDED ||
+                AudioLaneScheduler.shouldResync(driftMs, nowMs() - lastResyncAtMs, isBuffering = false)
+            ) {
+                lastResyncAtMs = nowMs()
+                player.seekTo(expectedPlayerPos)
+            }
+        }
+        val shouldPlay = playing && timelineMs < clock.totalTimelineMs
+        if (player.playWhenReady != shouldPlay) player.playWhenReady = shouldPlay
+        if (shouldPlay && player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+
+    private fun applySpeedThrottled(target: Float, force: Boolean) {
+        val now = nowMs()
+        val changedEnough = abs(target - lastAppliedSpeed) > 0.02f
+        if (player.playbackParameters.speed != target &&
+            (force || (changedEnough && now - lastSpeedChangeAtMs >= SPEED_CHANGE_MIN_INTERVAL_MS))
+        ) {
+            player.setPlaybackSpeed(target)
+            lastAppliedSpeed = target
+            lastSpeedChangeAtMs = now
+        }
+    }
+
+
+    fun release() {
+        player.release()
+    }
+
+
+    companion object {
+        const val SPEED_CHANGE_MIN_INTERVAL_MS: Long = 250L
+    }
+}

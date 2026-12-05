@@ -2,66 +2,199 @@ package com.projectmediapro.app.template
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import com.projectmediapro.app.data.export.sanitizeExportName
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import com.projectmediapro.app.R
-import com.projectmediapro.app.editor.EditorButtonTone
-import com.projectmediapro.app.editor.EditorOutlinedButton
-import com.projectmediapro.core.designsystem.component.MediaProTopBar
-import com.projectmediapro.core.designsystem.theme.MediaProShapes
-import com.projectmediapro.core.designsystem.theme.MediaProSpacing
-import com.projectmediapro.core.model.CanvasAspect
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.template.TemplateRepository
+import com.projectmediapro.core.model.StarterTemplates
 import com.projectmediapro.core.model.Template
-import com.projectmediapro.core.model.audioSlots
-import com.projectmediapro.core.model.mainVideoSlots
-import com.projectmediapro.core.model.overlaySlots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-private enum class TemplateCategory {
-    ALL,
-    MINE,
-    LYRICS,
-    MONTAGE,
-    YOUTUBE,
+sealed interface TemplatesEffect {
+    data class OpenTemplate(val templateId: String) : TemplatesEffect
+}
+
+sealed interface TemplatesEvent {
+    data class CreateTemplate(val name: String) : TemplatesEvent
+    data class DeleteTemplate(val templateId: String) : TemplatesEvent
+    data object Refresh : TemplatesEvent
+    data object DismissError : TemplatesEvent
+}
+
+data class TemplatesUiState(
+    val starterTemplates: List<Template> = emptyList(),
+    val userTemplates: List<Template> = emptyList(),
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
+)
+
+class TemplatesViewModel(
+    private val templateRepository: TemplateRepository,
+    @Suppress("UNUSED_PARAMETER")
+    private val templateMediaStorage: ProjectMediaStorage,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(TemplatesUiState())
+    val uiState: StateFlow<TemplatesUiState> = _uiState.asStateFlow()
+
+    private val _effects = Channel<TemplatesEffect>(Channel.BUFFERED)
+    val effects: Flow<TemplatesEffect> = _effects.receiveAsFlow()
+
+    private var refreshJob: Job? = null
+
+    init {
+        refresh()
+    }
+
+    fun onEvent(event: TemplatesEvent) {
+        when (event) {
+            is TemplatesEvent.CreateTemplate -> createTemplate(event.name)
+            is TemplatesEvent.DeleteTemplate -> deleteTemplate(event.templateId)
+            TemplatesEvent.Refresh -> refresh()
+            TemplatesEvent.DismissError -> _uiState.update { it.copy(errorMessage = null) }
+        }
+    }
+
+    fun refresh() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch { refreshInternal() }
+    }
+
+    private suspend fun refreshInternal() {
+        try {
+            val saved = withContext(ioDispatcher) { templateRepository.listTemplates() }
+            val starters = StarterTemplates.all()
+            _uiState.update {
+                it.copy(
+                    starterTemplates = starters,
+                    userTemplates = saved,
+                    isLoading = false,
+                    errorMessage = null,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ignored: Exception) {
+            _uiState.update { it.copy(isLoading = false, errorMessage = "Could not load templates.") }
+        }
+    }
+
+    private fun createTemplate(rawName: String) {
+        viewModelScope.launch {
+            val clean = rawName.trim().ifBlank { "Custom Template" }
+            try {
+                val created = withContext(ioDispatcher) { templateRepository.createTemplate(clean) }
+                refreshJob?.cancel()
+                refreshInternal()
+                _effects.send(TemplatesEffect.OpenTemplate(created.id))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not create template.") }
+            }
+        }
+    }
+
+    private fun deleteTemplate(templateId: String) {
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) { templateRepository.deleteTemplate(templateId) }
+                refreshJob?.cancel()
+                refreshInternal()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not delete template.") }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        refreshJob?.cancel()
+        _effects.close()
+        super.onCleared()
+    }
+
+    companion object {
+        fun provideFactory(
+            templateRepository: TemplateRepository,
+            templateMediaStorage: ProjectMediaStorage,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                TemplatesViewModel(
+                    templateRepository = templateRepository,
+                    templateMediaStorage = templateMediaStorage,
+                    ioDispatcher = ioDispatcher,
+                ) as T
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,276 +205,185 @@ fun TemplatesScreen(
     onOpenTemplate: (String) -> Unit,
     onUseTemplate: (String) -> Unit,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    var pendingExportTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedCategory by rememberSaveable { mutableStateOf(TemplateCategory.ALL) }
-    val importPackLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            onEvent(
-                TemplatesEvent.ImportTemplatePack {
-                    context.contentResolver.openInputStream(uri)
-                },
-            )
-        }
-    }
-    val exportPackLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-    ) { uri ->
-        val templateId = pendingExportTemplateId
-        pendingExportTemplateId = null
-        if (uri != null && templateId != null) {
-            onEvent(
-                TemplatesEvent.ExportTemplatePack(templateId = templateId) {
-                    context.contentResolver.openOutputStream(uri)
-                },
-            )
-        }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    val deleteTarget = deleteTargetId?.let { id -> uiState.userTemplates.firstOrNull { it.id == id } }
+
+    // Refresh when returning from TemplateBuilderScreen so edited metadata & slots appear immediately.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        onEvent(TemplatesEvent.Refresh)
     }
 
-    val defaultName = stringResource(
-        R.string.templates_default_name,
-        uiState.templates.size + 1,
-    )
+    LaunchedEffect(uiState.errorMessage) {
+        val msg = uiState.errorMessage
+        if (msg != null) {
+            try {
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                onEvent(TemplatesEvent.DismissError)
+            }
+        }
+    }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            MediaProTopBar(
-                title = stringResource(R.string.templates_title),
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
                 navigationIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = stringResource(R.string.cd_navigate_back),
-                    )
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
                 },
-                onNavigationClick = onNavigateBack,
+                title = { Text("Project Templates") },
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showCreateDialog = true },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("New Template") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
             )
         },
     ) { innerPadding ->
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = MediaProSpacing.Medium),
+                .padding(innerPadding),
         ) {
-            item(key = "header-actions") {
-                Spacer(modifier = Modifier.height(MediaProSpacing.Medium))
-                if (uiState.error != null) {
-                    Text(
-                        text = stringResource(templatesErrorStringRes(uiState.error)),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                    modifier = Modifier.fillMaxWidth(),
+            if (uiState.isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Button(
-                        onClick = { onEvent(TemplatesEvent.ShowCreateDialog(defaultName)) },
-                        shape = MediaProShapes.Small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget),
-                    ) {
-                        Text(text = stringResource(R.string.templates_new_button))
+                    if (uiState.starterTemplates.isNotEmpty()) {
+                        item(key = "hdr_starters") {
+                            Text(
+                                text = "Studio Starter Templates",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        items(items = uiState.starterTemplates, key = { "starter_${it.id}" }) { template ->
+                            TemplateCard(
+                                template = template,
+                                editable = false,
+                                onUse = { onUseTemplate(template.id) },
+                                onEdit = {},
+                                onDelete = {},
+                            )
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { importPackLauncher.launch(arrayOf("application/zip", "*/*")) },
-                        shape = MediaProShapes.Small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = MediaProSpacing.MinTouchTarget),
-                    ) {
-                        Text(text = stringResource(R.string.templates_import_pack))
-                    }
-                }
-            }
 
-            item(key = "category-filters") {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    val categories = listOf(
-                        TemplateCategory.ALL to R.string.templates_filter_all,
-                        TemplateCategory.MINE to R.string.templates_filter_mine,
-                        TemplateCategory.LYRICS to R.string.templates_filter_lyrics,
-                        TemplateCategory.MONTAGE to R.string.templates_filter_montage,
-                        TemplateCategory.YOUTUBE to R.string.templates_filter_youtube,
-                    )
-                    items(items = categories, key = { it.first.name }) { (category, labelRes) ->
-                        FilterChip(
-                            selected = selectedCategory == category,
-                            onClick = { selectedCategory = category },
-                            label = { Text(text = stringResource(labelRes)) },
-                        )
-                    }
-                }
-            }
-
-            val showMine = selectedCategory == TemplateCategory.ALL || selectedCategory == TemplateCategory.MINE
-            val filteredStarters = uiState.starterTemplates.filter { starter ->
-                when (selectedCategory) {
-                    TemplateCategory.ALL -> true
-                    TemplateCategory.MINE -> false
-                    TemplateCategory.LYRICS -> !starter.captionStyleJson.isNullOrBlank() ||
-                        starter.name.contains("Lyric", ignoreCase = true)
-                    TemplateCategory.MONTAGE -> starter.name.contains("Montage", ignoreCase = true) ||
-                        starter.mainVideoSlots().size >= 3
-                    TemplateCategory.YOUTUBE -> starter.canvasAspect == CanvasAspect.RATIO_16_9
-                }
-            }
-
-            if (selectedCategory == TemplateCategory.MINE && uiState.templates.isEmpty()) {
-                item(key = "my-templates-empty") {
-                    Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-                    Surface(
-                        shape = MediaProShapes.Medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    item(key = "hdr_user") {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = stringResource(R.string.templates_my_empty),
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "My Templates (${uiState.userTemplates.size})",
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(MediaProSpacing.Medium),
                         )
                     }
-                }
-            }
 
-            if (showMine && uiState.templates.isNotEmpty()) {
-                item(key = "my-templates-heading") {
-                    Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-                    Text(
-                        text = stringResource(R.string.templates_my_heading),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (uiState.userTemplates.isEmpty()) {
+                        item(key = "empty_user") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DashboardCustomize,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Tap + New Template to design your own reusable slot layout.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        items(items = uiState.userTemplates, key = { "user_${it.id}" }) { template ->
+                            TemplateCard(
+                                template = template,
+                                editable = true,
+                                onUse = { onUseTemplate(template.id) },
+                                onEdit = { onOpenTemplate(template.id) },
+                                onDelete = { deleteTargetId = template.id },
+                            )
+                        }
+                    }
                 }
-                items(
-                    items = uiState.templates,
-                    key = { it.id },
-                ) { template ->
-                    TemplateRowCard(
-                        template = template,
-                        onOpenBuilder = { onOpenTemplate(template.id) },
-                        onUseClick = { onUseTemplate(template.id) },
-                        onExportPackClick = {
-                            pendingExportTemplateId = template.id
-                            exportPackLauncher.launch("${sanitizeExportName(template.name)}.zip")
-                        },
-                        onDeleteClick = { onEvent(TemplatesEvent.RequestDelete(template.id)) },
-                    )
-                }
-            }
-
-            if (filteredStarters.isNotEmpty()) {
-                item(key = "starter-templates-heading") {
-                    Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-                    Text(
-                        text = stringResource(R.string.templates_starter_heading),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-
-                items(
-                    items = filteredStarters,
-                    key = { it.id },
-                ) { starter ->
-                    StarterTemplateCard(
-                        template = starter,
-                        onUseClick = { onUseTemplate(starter.id) },
-                        onCustomizeClick = { onEvent(TemplatesEvent.CustomizeStarter(starter)) },
-                    )
-                }
-            }
-
-            item(key = "bottom-spacer") {
-                Spacer(modifier = Modifier.height(MediaProSpacing.ExtraLarge))
             }
         }
     }
 
-    if (uiState.isCreateDialogVisible) {
+    if (showCreateDialog) {
+        var nameDraft by rememberSaveable { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { onEvent(TemplatesEvent.DismissCreateDialog) },
-            title = { Text(text = stringResource(R.string.templates_new_button)) },
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("New Template") },
             text = {
                 OutlinedTextField(
-                    value = uiState.draftName,
-                    onValueChange = { onEvent(TemplatesEvent.UpdateDraftName(it)) },
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text("Template name") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { onEvent(TemplatesEvent.ConfirmCreate(defaultName)) },
-                    ),
-                    label = { Text(text = stringResource(R.string.templates_name_hint)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = { onEvent(TemplatesEvent.ConfirmCreate(defaultName)) },
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
+                Button(
+                    onClick = {
+                        showCreateDialog = false
+                        onEvent(TemplatesEvent.CreateTemplate(nameDraft))
+                    },
                 ) {
-                    Text(text = stringResource(R.string.home_create_confirm))
+                    Text("Create")
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { onEvent(TemplatesEvent.DismissCreateDialog) },
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
-                ) {
-                    Text(text = stringResource(R.string.home_cancel))
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text("Cancel")
                 }
             },
         )
     }
 
-    val pendingDelete = uiState.templates.firstOrNull { it.id == uiState.pendingDeleteId }
-    if (pendingDelete != null) {
+    if (deleteTarget != null) {
         AlertDialog(
-            onDismissRequest = { onEvent(TemplatesEvent.CancelDelete) },
-            title = { Text(text = stringResource(R.string.templates_delete_title)) },
-            text = { Text(text = stringResource(R.string.templates_delete_message, pendingDelete.name)) },
+            onDismissRequest = { deleteTargetId = null },
+            title = { Text("Delete \"${deleteTarget.name}\"?") },
+            text = { Text("This removes the custom template permanently.") },
             confirmButton = {
-                TextButton(
-                    onClick = { onEvent(TemplatesEvent.ConfirmDelete) },
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
+                Button(
+                    onClick = {
+                        onEvent(TemplatesEvent.DeleteTemplate(deleteTarget.id))
+                        deleteTargetId = null
+                    },
                 ) {
-                    Text(
-                        text = stringResource(R.string.home_delete_confirm),
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    Text("Delete")
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { onEvent(TemplatesEvent.CancelDelete) },
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
-                ) {
-                    Text(text = stringResource(R.string.home_cancel))
+                TextButton(onClick = { deleteTargetId = null }) {
+                    Text("Cancel")
                 }
             },
         )
@@ -349,162 +391,70 @@ fun TemplatesScreen(
 }
 
 @Composable
-private fun TemplateRowCard(
+private fun TemplateCard(
     template: Template,
-    onOpenBuilder: () -> Unit,
-    onUseClick: () -> Unit,
-    onExportPackClick: () -> Unit,
-    onDeleteClick: () -> Unit,
+    editable: Boolean,
+    onUse: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Surface(
-        shape = MediaProShapes.Medium,
         color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenBuilder),
+            .clickable(onClick = onUse),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(MediaProSpacing.Medium),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            TemplatePreviewBanner(template = template)
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Text(
-                text = template.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (template.description.isNotBlank()) {
-                Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = template.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    text = template.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (template.description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = template.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "${template.slots.size} slot(s) · ${template.canvasAspect.displayLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
-            Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
-            Text(
-                text = stringResource(
-                    R.string.templates_slot_summary,
-                    template.mainVideoSlots().size,
-                    template.overlaySlots().size,
-                    template.audioSlots().size,
-                ),
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                EditorOutlinedButton(
-                    label = stringResource(R.string.templates_use_button),
-                    enabled = true,
-                    tone = EditorButtonTone.Primary,
-                    onClick = onUseClick,
-                    modifier = Modifier.weight(1f),
-                )
-                EditorOutlinedButton(
-                    label = stringResource(R.string.templates_export_pack),
-                    enabled = true,
-                    onClick = onExportPackClick,
-                )
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier.defaultMinSize(
-                        minWidth = MediaProSpacing.MinTouchTarget,
-                        minHeight = MediaProSpacing.MinTouchTarget,
-                    ),
-                ) {
+            if (editable) {
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit template")
+                }
+                IconButton(onClick = onDelete) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_delete),
-                        contentDescription = stringResource(R.string.cd_delete_template),
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = "Delete template",
                         tint = MaterialTheme.colorScheme.error,
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun StarterTemplateCard(
-    template: Template,
-    onUseClick: () -> Unit,
-    onCustomizeClick: () -> Unit,
-) {
-    Surface(
-        shape = MediaProShapes.Medium,
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MediaProSpacing.Medium),
-        ) {
-            TemplatePreviewBanner(template = template)
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Text(
-                text = template.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (template.description.isNotBlank()) {
-                Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
-                Text(
-                    text = template.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.height(MediaProSpacing.ExtraSmall))
-            Text(
-                text = stringResource(
-                    R.string.templates_slot_summary,
-                    template.mainVideoSlots().size,
-                    template.overlaySlots().size,
-                    template.audioSlots().size,
-                ),
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(MediaProSpacing.Small))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MediaProSpacing.Small),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                EditorOutlinedButton(
-                    label = stringResource(R.string.templates_use_button),
-                    enabled = true,
-                    tone = EditorButtonTone.Primary,
-                    onClick = onUseClick,
-                    modifier = Modifier.weight(1f),
-                )
-                EditorOutlinedButton(
-                    label = stringResource(R.string.templates_customize_button),
-                    enabled = true,
-                    onClick = onCustomizeClick,
-                    modifier = Modifier.weight(1f),
+            IconButton(onClick = onUse) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Use template",
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
     }
-}
-
-private fun templatesErrorStringRes(error: TemplatesError): Int = when (error) {
-    TemplatesError.LOAD_FAILED -> R.string.error_load_failed
-    TemplatesError.SAVE_FAILED -> R.string.error_save_failed
-    TemplatesError.DELETE_FAILED -> R.string.error_delete_failed
 }
