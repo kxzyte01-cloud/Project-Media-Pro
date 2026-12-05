@@ -25,13 +25,17 @@ import com.projectmediapro.feature.captions.LyricsPacingEngine
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.SrtCaptionCodec
 import com.projectmediapro.feature.captions.TranscriptionEngine
+import com.projectmediapro.feature.captions.WhisperNativeBridge
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -46,7 +50,21 @@ class EditorCaptionsAndBeatsCoordinator(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val idProvider: () -> String = { UUID.randomUUID().toString() },
 ) {
+    private val activeCaptionRunId = AtomicLong(0L)
+
+    fun cancelActiveCaptions() {
+        activeCaptionRunId.incrementAndGet()
+        runCatching { WhisperNativeBridge.requestAbort() }
+        store.updateLoaded {
+            it.copy(
+                isTranscribingCaptions = false,
+                captionProgressStage = CaptionProgressStage.IDLE,
+            )
+        }
+    }
+
     suspend fun generateCaptions(providedScript: String?) {
+        val runId = activeCaptionRunId.incrementAndGet()
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
         val audioSource = loaded.project.audioClips().firstOrNull()
@@ -59,7 +77,14 @@ class EditorCaptionsAndBeatsCoordinator(
             store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
             return
         }
-        store.updateLoaded { it.copy(isTranscribingCaptions = true, error = null) }
+        store.updateLoaded {
+            it.copy(
+                activeDialog = null,
+                isTranscribingCaptions = true,
+                captionProgressStage = CaptionProgressStage.EXTRACTING_AUDIO,
+                error = null,
+            )
+        }
         try {
             val generated = withContext(ioDispatcher) {
                 val pcm = pcmAudioExtractor.extractMono16k(
@@ -67,6 +92,10 @@ class EditorCaptionsAndBeatsCoordinator(
                     trimStartMs = TimelineSanitizer.effectiveTrimStartMs(audioSource),
                     trimEndMs = TimelineSanitizer.effectiveTrimEndMs(audioSource),
                 )
+                currentCoroutineContext().ensureActive()
+                if (activeCaptionRunId.get() == runId) {
+                    store.updateLoaded { it.copy(captionProgressStage = CaptionProgressStage.TRANSCRIBING) }
+                }
                 val rawDoc = transcriptionEngine.transcribe(
                     projectId = loaded.project.id,
                     pcm16k = pcm,
@@ -100,29 +129,48 @@ class EditorCaptionsAndBeatsCoordinator(
                     rawDoc
                 }
             }
+            currentCoroutineContext().ensureActive()
+            if (activeCaptionRunId.get() != runId) return
             if (generated.lines.isEmpty()) {
                 store.updateLoaded {
                     it.copy(
                         isTranscribingCaptions = false,
+                        captionProgressStage = CaptionProgressStage.IDLE,
                         error = EditorError.CAPTIONS_FAILED,
                     )
                 }
                 return
             }
+            store.updateLoaded { it.copy(captionProgressStage = CaptionProgressStage.SYNCING_TIMELINE) }
             withContext(ioDispatcher) { captionRepository.saveCaptions(generated) }
+            if (activeCaptionRunId.get() != runId) return
             store.updateLoaded {
                 it.copy(
                     captionDocument = generated,
                     isTranscribingCaptions = false,
+                    captionProgressStage = CaptionProgressStage.IDLE,
                     error = null,
                 )
             }
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(isTranscribingCaptions = false) }
+            if (activeCaptionRunId.get() == runId) {
+                store.updateLoaded {
+                    it.copy(
+                        isTranscribingCaptions = false,
+                        captionProgressStage = CaptionProgressStage.IDLE,
+                    )
+                }
+            }
             throw cancelled
         } catch (ignored: Exception) {
-            store.updateLoaded {
-                it.copy(isTranscribingCaptions = false, error = EditorError.CAPTIONS_FAILED)
+            if (activeCaptionRunId.get() == runId) {
+                store.updateLoaded {
+                    it.copy(
+                        isTranscribingCaptions = false,
+                        captionProgressStage = CaptionProgressStage.IDLE,
+                        error = EditorError.CAPTIONS_FAILED,
+                    )
+                }
             }
         }
     }

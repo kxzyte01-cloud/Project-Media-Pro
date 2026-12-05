@@ -1,5 +1,7 @@
 package com.projectmediapro.app.editor
 
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LastPage
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -62,12 +65,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeLargeStyle
@@ -118,6 +127,7 @@ fun EditorBottomToolbar(
                 add(ToolbarActionItem("add_text", "+ Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenAddText) })
                 add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
                 add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
+                add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })
                 add(ToolbarActionItem("voiceover", "Voiceover", Icons.Rounded.Mic, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVoiceover) })
                 add(ToolbarActionItem("canvas", "Canvas", Icons.Rounded.AspectRatio) { onEvent(EditorEvent.OpenCanvas) })
             } else {
@@ -189,6 +199,7 @@ fun EditorBottomToolbar(
 
                 add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
                 add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
+                add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })
                 add(
                     ToolbarActionItem("delete", "Delete", Icons.Rounded.Delete, Color(0xFFFB7185)) {
                         onEvent(EditorEvent.RequestRemoveClip(selected.clip.id))
@@ -378,6 +389,91 @@ fun EditorExportOverlay(
                             Text("Done")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Dedicated dark-studio full-screen loading overlay for offline Whisper caption generation:
+ * blocks accidental edits while showing live stage text, tabular elapsed timer, and a Cancel CTA.
+ */
+@Composable
+fun EditorCaptionLoadingOverlay(
+    stage: CaptionProgressStage,
+    onCancel: () -> Unit,
+) {
+    BackHandler(onBack = onCancel)
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val startedAt = SystemClock.elapsedRealtime()
+        while (true) {
+            elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            delay(250L)
+        }
+    }
+    val stageLabel = when (stage) {
+        CaptionProgressStage.EXTRACTING_AUDIO -> "Extracting audio track…"
+        CaptionProgressStage.TRANSCRIBING -> "Transcribing with offline Whisper…"
+        CaptionProgressStage.SYNCING_TIMELINE -> "Syncing captions to timeline…"
+        CaptionProgressStage.IDLE -> "Preparing captions…"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xD905080F))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .padding(16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(44.dp),
+                    strokeWidth = 3.5.dp,
+                )
+                Text(
+                    text = "Generating Captions",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stageLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = TimeFormat.standard(elapsedMs),
+                    style = MediaProTimecodeLargeStyle,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("Cancel")
                 }
             }
         }

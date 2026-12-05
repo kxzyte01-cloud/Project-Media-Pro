@@ -12,6 +12,8 @@ import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.NewsBrandPreset
+import com.projectmediapro.core.model.NewsOverlayItem
 import com.projectmediapro.core.model.OverlayKeyframe
 import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.SpeedRampPreset
@@ -70,6 +72,7 @@ sealed interface EditorEvent {
     data object OpenTextTiming : EditorEvent
     data object OpenKeyframes : EditorEvent
     data object OpenCaptions : EditorEvent
+    data object OpenNewsStudio : EditorEvent
     data object OpenBeats : EditorEvent
     data object OpenSilenceCut : EditorEvent
     data object OpenCanvas : EditorEvent
@@ -171,6 +174,7 @@ sealed interface EditorEvent {
 
     // ---- Captions ----
     data class GenerateCaptions(val providedScript: String? = null) : EditorEvent
+    data object CancelCaptions : EditorEvent
     data class SelectCaptionPreset(val presetId: String) : EditorEvent
     data class SelectCaptionTemplate(val templateId: CaptionTemplateId) : EditorEvent
     data class UpdateCaptionOffsetUs(val offsetUs: Long) : EditorEvent
@@ -179,6 +183,12 @@ sealed interface EditorEvent {
     data class ImportSrtCaptions(val srtText: String) : EditorEvent
     data object ClearCaptions : EditorEvent
     data object ReportCaptionError : EditorEvent
+
+    // ---- Broadcast News Studio ----
+    data class AddNewsOverlay(val item: NewsOverlayItem) : EditorEvent
+    data class UpdateNewsOverlay(val item: NewsOverlayItem) : EditorEvent
+    data class RemoveNewsOverlay(val overlayId: String) : EditorEvent
+    data class ApplyNewsBrandPresetToAll(val preset: NewsBrandPreset) : EditorEvent
 
 
     // ---- Export ----

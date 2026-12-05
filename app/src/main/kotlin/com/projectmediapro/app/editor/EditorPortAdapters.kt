@@ -30,14 +30,24 @@ internal fun storageMediaIndex(storage: ProjectMediaStorage): EditorMediaIndexPo
         override fun index(project: Project): EditorMediaIndex {
             val overlayPaths = buildMap {
                 for (clip in project.overlayClips()) {
-                    val file = storage.resolve(clip.mediaUri)
+                    val file = if (clip.isVideo) {
+                        storage.resolvePreviewFile(clip.mediaUri)
+                    } else {
+                        storage.resolve(clip.mediaUri)
+                    }
                     if (file != null && ProjectMediaHealthChecker.isHealthyMediaFile(file)) {
                         put(clip.id, file.absolutePath)
                     }
                 }
             }
             val clipPaths = buildMap {
-                for (clip in project.videoClips() + project.audioClips()) {
+                for (clip in project.videoClips()) {
+                    val file = storage.resolvePreviewFile(clip.mediaUri)
+                    if (file != null && ProjectMediaHealthChecker.isHealthyMediaFile(file)) {
+                        put(clip.id, file.absolutePath)
+                    }
+                }
+                for (clip in project.audioClips()) {
                     val file = storage.resolve(clip.mediaUri)
                     if (file != null && ProjectMediaHealthChecker.isHealthyMediaFile(file)) {
                         put(clip.id, file.absolutePath)

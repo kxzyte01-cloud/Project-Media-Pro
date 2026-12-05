@@ -9,6 +9,15 @@ import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.feature.captions.CaptionDocument
 
 
+/** Progress stage for the dedicated cancelable caption generation loading overlay. */
+enum class CaptionProgressStage {
+    IDLE,
+    EXTRACTING_AUDIO,
+    TRANSCRIBING,
+    SYNCING_TIMELINE,
+}
+
+
 /** Lifecycle of a single export run, rendered by the full-screen stopwatch overlay. */
 sealed interface ExportUiState {
     data object Idle : ExportUiState
@@ -51,6 +60,7 @@ sealed interface EditorUiState {
         val pendingRemoveClipId: String? = null,
         val captionDocument: CaptionDocument? = null,
         val isTranscribingCaptions: Boolean = false,
+        val captionProgressStage: CaptionProgressStage = CaptionProgressStage.IDLE,
         val isDetectingBeats: Boolean = false,
         val silenceScan: SilenceScanUiState? = null,
         val export: ExportUiState = ExportUiState.Idle,

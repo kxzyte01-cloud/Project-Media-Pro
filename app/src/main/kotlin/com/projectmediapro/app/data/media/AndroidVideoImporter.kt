@@ -3,6 +3,7 @@ package com.projectmediapro.app.data.media
 import android.content.Context
 import com.projectmediapro.app.data.media.VideoImportException.Reason
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -36,6 +37,20 @@ class AndroidVideoImporter(
                     probed
                 },
             )
+            try {
+                VideoProxyGenerator.generateIfNeeded(
+                    context = appContext,
+                    storage = storage,
+                    relativePath = relativePath,
+                    width = info.width,
+                    height = info.height,
+                    durationMs = info.durationMs,
+                    rotationDegrees = info.rotationDegrees,
+                )
+            } catch (cancelled: CancellationException) {
+                storage.deleteClipFile(relativePath)
+                throw cancelled
+            }
             ImportedVideo(
                 relativePath = relativePath,
                 durationMs = info.durationMs,

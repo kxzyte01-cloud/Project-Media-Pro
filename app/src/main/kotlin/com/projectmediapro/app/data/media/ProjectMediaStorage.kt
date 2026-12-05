@@ -36,10 +36,41 @@ class ProjectMediaStorage(
         }
     }
 
+    fun proxyFileFor(relativePath: String): File? {
+        val original = resolve(relativePath) ?: return null
+        val parent = original.parentFile ?: return null
+        val stem = original.nameWithoutExtension
+        if (stem.isEmpty()) return null
+        val proxyDir = File(parent, PROXIES_SUBDIR)
+        val candidate = try {
+            File(proxyDir, "${stem}_proxy.mp4").canonicalFile
+        } catch (ignored: IOException) {
+            return null
+        } catch (ignored: SecurityException) {
+            return null
+        }
+        return if (candidate.path.startsWith(cachedRootPrefix)) candidate else null
+    }
+
+    fun resolvePreviewFile(relativePath: String): File? {
+        val master = resolve(relativePath) ?: return null
+        if (!ProjectMediaHealthChecker.isHealthyMediaFile(master)) return null
+        val proxy = proxyFileFor(relativePath)
+        if (proxy != null && ProjectMediaHealthChecker.isHealthyMediaFile(proxy)) {
+            return proxy
+        }
+        return master
+    }
+
     fun deleteClipFile(relativePath: String) {
         val file = resolve(relativePath) ?: return
         try {
             if (file.isFile) file.delete()
+        } catch (ignored: SecurityException) {
+        }
+        val proxy = proxyFileFor(relativePath)
+        try {
+            if (proxy != null && proxy.isFile) proxy.delete()
         } catch (ignored: SecurityException) {
         }
     }
@@ -106,6 +137,7 @@ class ProjectMediaStorage(
 
     companion object {
         const val DEFAULT_EXTENSION = "mp4"
+        private const val PROXIES_SUBDIR = "proxies"
         private val ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
         private val EXT_REGEX = Regex("^[a-z0-9]{1,5}$")
     }

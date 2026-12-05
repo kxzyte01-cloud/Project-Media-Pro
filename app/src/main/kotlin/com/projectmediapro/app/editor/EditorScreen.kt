@@ -338,6 +338,14 @@ fun EditorScreen(
                         )
                     }
 
+                    // Dedicated Cancelable Caption Loading Overlay
+                    if (uiState.isTranscribingCaptions) {
+                        EditorCaptionLoadingOverlay(
+                            stage = uiState.captionProgressStage,
+                            onCancel = { dispatchEvent(EditorEvent.CancelCaptions) },
+                        )
+                    }
+
                     // Full-screen Export Stopwatch / Done overlay
                     if (uiState.export !is ExportUiState.Idle) {
                         EditorExportOverlay(

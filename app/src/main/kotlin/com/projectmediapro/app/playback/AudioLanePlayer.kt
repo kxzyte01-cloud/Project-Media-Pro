@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -35,6 +36,11 @@ class AudioLanePlayer(
 ) {
     val processor = LiveAudioEnhanceProcessor()
     val player: ExoPlayer = ExoPlayer.Builder(context, buildLiveAudioRenderersFactory(context, processor))
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_500, 15_000, 500, 1_000)
+                .build(),
+        )
         .build()
         .apply {
             playWhenReady = false

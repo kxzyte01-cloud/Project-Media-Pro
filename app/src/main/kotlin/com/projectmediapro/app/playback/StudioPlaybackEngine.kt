@@ -16,6 +16,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import com.google.common.collect.ImmutableList
@@ -59,6 +60,10 @@ class StudioPlaybackEngine(
 
     val videoPlayer: ExoPlayer = ExoPlayer.Builder(
         appContext, buildLiveAudioRenderersFactory(appContext, videoProcessor),
+    ).setLoadControl(
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(2_500, 15_000, 500, 1_000)
+            .build(),
     ).build().apply {
         playWhenReady = false
         setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)

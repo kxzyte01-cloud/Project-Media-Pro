@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -60,6 +61,7 @@ class EditorViewModel(
 ) : ViewModel() {
 
     val uiState: StateFlow<EditorUiState> = store.uiState
+    private var captionJob: Job? = null
     val effects: Flow<EditorEffect> = effectChannel.receiveAsFlow()
     private val serialEvents = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -164,6 +166,7 @@ class EditorViewModel(
                 EditorDialog.Keyframes(it)
             }
             EditorEvent.OpenCaptions -> openGlobalDialog(EditorDialog.Captions)
+            EditorEvent.OpenNewsStudio -> openGlobalDialog(EditorDialog.NewsStudio)
             EditorEvent.OpenBeats -> openGlobalDialog(EditorDialog.Beats)
             EditorEvent.OpenSilenceCut -> openSilenceCutDialog()
             EditorEvent.OpenCanvas -> openGlobalDialog(EditorDialog.Canvas)
@@ -338,8 +341,18 @@ class EditorViewModel(
             EditorEvent.ApplySilenceCut -> launchSerial { mediaCoordinator.applySilenceCut() }
 
             // ---- Captions ----
-            is EditorEvent.GenerateCaptions -> launchSerial {
-                captionsAndBeatsCoordinator.generateCaptions(event.providedScript)
+            is EditorEvent.GenerateCaptions -> {
+                if (captionJob?.isActive != true) {
+                    playback.pause()
+                    captionJob = viewModelScope.launch {
+                        captionsAndBeatsCoordinator.generateCaptions(event.providedScript)
+                    }
+                }
+            }
+            EditorEvent.CancelCaptions -> {
+                captionJob?.cancel()
+                captionJob = null
+                captionsAndBeatsCoordinator.cancelActiveCaptions()
             }
             is EditorEvent.SelectCaptionPreset -> launchSerial {
                 captionsAndBeatsCoordinator.selectCaptionPreset(event.presetId)
@@ -362,6 +375,10 @@ class EditorViewModel(
             EditorEvent.ClearCaptions -> launchSerial {
                 captionsAndBeatsCoordinator.clearCaptions()
             }
+            is EditorEvent.AddNewsOverlay -> launchSerial { timelineCoordinator.addNewsOverlay(event.item) }
+            is EditorEvent.UpdateNewsOverlay -> launchSerial { timelineCoordinator.updateNewsOverlay(event.item) }
+            is EditorEvent.RemoveNewsOverlay -> launchSerial { timelineCoordinator.removeNewsOverlay(event.overlayId) }
+            is EditorEvent.ApplyNewsBrandPresetToAll -> launchSerial { timelineCoordinator.applyNewsBrandPresetToAll(event.preset) }
             EditorEvent.ReportCaptionError -> {
                 store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
             }
@@ -398,6 +415,7 @@ class EditorViewModel(
     }
 
     override fun onCleared() {
+        captionJob?.cancel()
         exportCoordinator.cancelExport()
         mediaCoordinator.cancelSilenceScan()
         playback.release()
