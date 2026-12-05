@@ -59,6 +59,7 @@ class EditorCaptionsAndBeatsCoordinator(
             it.copy(
                 isTranscribingCaptions = false,
                 captionProgressStage = CaptionProgressStage.IDLE,
+                captionProgressPercent = 0,
             )
         }
     }
@@ -82,6 +83,7 @@ class EditorCaptionsAndBeatsCoordinator(
                 activeDialog = null,
                 isTranscribingCaptions = true,
                 captionProgressStage = CaptionProgressStage.EXTRACTING_AUDIO,
+                captionProgressPercent = 0,
                 error = null,
             )
         }
@@ -93,14 +95,27 @@ class EditorCaptionsAndBeatsCoordinator(
                     trimEndMs = TimelineSanitizer.effectiveTrimEndMs(audioSource),
                 )
                 currentCoroutineContext().ensureActive()
-                if (activeCaptionRunId.get() == runId) {
-                    store.updateLoaded { it.copy(captionProgressStage = CaptionProgressStage.TRANSCRIBING) }
+                store.updateLoaded { state ->
+                    if (state.isTranscribingCaptions && activeCaptionRunId.get() == runId) {
+                        state.copy(captionProgressStage = CaptionProgressStage.TRANSCRIBING)
+                    } else {
+                        state
+                    }
                 }
                 val rawDoc = transcriptionEngine.transcribe(
                     projectId = loaded.project.id,
                     pcm16k = pcm,
                     existingStyle = loaded.captionDocument?.style ?: CaptionStyle(),
                     providedScript = providedScript,
+                    onProgress = { pct ->
+                        store.updateLoaded { state ->
+                            if (state.isTranscribingCaptions && activeCaptionRunId.get() == runId) {
+                                state.copy(captionProgressPercent = pct.coerceIn(0, 100))
+                            } else {
+                                state
+                            }
+                        }
+                    },
                 )
                 val shiftUs = audioSource.startTimeMs.coerceAtLeast(0L) * 1_000L
                 val speed = TimelineSanitizer.effectiveSpeed(audioSource).toDouble().coerceAtLeast(0.1)
@@ -136,6 +151,7 @@ class EditorCaptionsAndBeatsCoordinator(
                     it.copy(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
+                captionProgressPercent = 0,
                         error = EditorError.CAPTIONS_FAILED,
                     )
                 }
@@ -149,6 +165,7 @@ class EditorCaptionsAndBeatsCoordinator(
                     captionDocument = generated,
                     isTranscribingCaptions = false,
                     captionProgressStage = CaptionProgressStage.IDLE,
+                captionProgressPercent = 0,
                     error = null,
                 )
             }
@@ -158,6 +175,7 @@ class EditorCaptionsAndBeatsCoordinator(
                     it.copy(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
+                captionProgressPercent = 0,
                     )
                 }
             }
@@ -168,6 +186,7 @@ class EditorCaptionsAndBeatsCoordinator(
                     it.copy(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
+                captionProgressPercent = 0,
                         error = EditorError.CAPTIONS_FAILED,
                     )
                 }

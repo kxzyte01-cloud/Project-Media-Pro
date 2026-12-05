@@ -61,6 +61,7 @@ sealed interface EditorUiState {
         val captionDocument: CaptionDocument? = null,
         val isTranscribingCaptions: Boolean = false,
         val captionProgressStage: CaptionProgressStage = CaptionProgressStage.IDLE,
+        val captionProgressPercent: Int = 0,
         val isDetectingBeats: Boolean = false,
         val silenceScan: SilenceScanUiState? = null,
         val export: ExportUiState = ExportUiState.Idle,

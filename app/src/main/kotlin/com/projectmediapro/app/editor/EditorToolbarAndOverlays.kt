@@ -403,6 +403,7 @@ fun EditorExportOverlay(
 @Composable
 fun EditorCaptionLoadingOverlay(
     stage: CaptionProgressStage,
+    progressPercent: Int = 0,
     onCancel: () -> Unit,
 ) {
     BackHandler(onBack = onCancel)
@@ -462,11 +463,23 @@ fun EditorCaptionLoadingOverlay(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-                Text(
-                    text = TimeFormat.standard(elapsedMs),
-                    style = MediaProTimecodeLargeStyle,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                if (stage == CaptionProgressStage.TRANSCRIBING && progressPercent > 0) {
+                    LinearProgressIndicator(
+                        progress = { (progressPercent.coerceIn(0, 100)) / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "$progressPercent%  •  ${TimeFormat.standard(elapsedMs)}",
+                        style = MediaProTimecodeLargeStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    Text(
+                        text = TimeFormat.standard(elapsedMs),
+                        style = MediaProTimecodeLargeStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 OutlinedButton(
                     onClick = onCancel,
                     modifier = Modifier

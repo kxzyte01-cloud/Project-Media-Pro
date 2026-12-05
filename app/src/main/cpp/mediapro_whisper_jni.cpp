@@ -43,6 +43,7 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeInitContext(
         return 0L;
     }
     struct whisper_context_params cparams = whisper_context_default_params();
+    g_whisper_abort.store(false, std::memory_order_relaxed);
     struct whisper_context *ctx = whisper_init_from_file_with_params(modelPath, cparams);
     env->ReleaseStringUTFChars(modelPathStr, modelPath);
     return reinterpret_cast<jlong>(ctx);
@@ -84,7 +85,7 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscri
 
 
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-    params.n_threads = (numThreads > 0 && numThreads <= 4) ? numThreads : 4;
+    params.n_threads = (numThreads > 0 && numThreads <= 6) ? numThreads : 4;
     params.print_progress = false;
     params.print_special = false;
     params.print_realtime = false;
@@ -95,14 +96,16 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscri
     params.single_segment = false;
     params.token_timestamps = false;
     params.greedy.best_of = 1;
-    // Cuts hallucination fallback retries from 5 to 2 without causing long-music loop freezes.
-    params.temperature_inc = 0.4f;
+    // Strict single-pass greedy decoding: eliminates multi-retry stalls on noisy music sections.
+    params.temperature = 0.0f;
+    params.temperature_inc = 0.0f;
+    params.max_initial_ts = 1.0f;
     params.suppress_blank = true;
+    params.suppress_nst = true;
     params.no_speech_thold = 0.6f;
 
 
-    // Clear any stale abort from a previous cancelled run BEFORE inference begins.
-    g_whisper_abort.store(false, std::memory_order_relaxed);
+    // Abort flag is cleared once in nativeInitContext so mid-chunk/between-chunk Cancel is never dropped.
     params.abort_callback = mediapro_whisper_abort_cb;
     params.abort_callback_user_data = nullptr;
 

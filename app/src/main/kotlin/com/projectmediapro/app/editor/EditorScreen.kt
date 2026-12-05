@@ -342,6 +342,7 @@ fun EditorScreen(
                     if (uiState.isTranscribingCaptions) {
                         EditorCaptionLoadingOverlay(
                             stage = uiState.captionProgressStage,
+                            progressPercent = uiState.captionProgressPercent,
                             onCancel = { dispatchEvent(EditorEvent.CancelCaptions) },
                         )
                     }
