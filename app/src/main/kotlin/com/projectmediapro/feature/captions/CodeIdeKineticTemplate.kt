@@ -88,7 +88,6 @@ class CodeIdeKineticTemplate(
     private var x0 = 0f
     private var gutterX = 0f
     private var yActive = 0f
-    private val sheetRect = RectF()
     private val smallRect = RectF()
 
     /* ---- paints / fx (pre-allocated) ---- */
@@ -187,7 +186,6 @@ class CodeIdeKineticTemplate(
         sheet.ensure(sheetW, sheetH)
         small.ensure(max(1, sheetW / 6), max(1, sheetH / 6))
         dof.ensure(w, h)
-        sheetRect.set(0f, 0f, sheetW.toFloat(), sheetH.toFloat())
         smallRect.set(0f, 0f, max(1, sheetW / 6).toFloat(), max(1, sheetH / 6).toFloat())
         fs = vh * 0.075f * 1.5f
         lineH = fs * 1.5f
@@ -731,7 +729,7 @@ class CodeIdeKineticTemplate(
         // tilt-shift DOF: downscaled soft copy masked to top/bottom 22%
         val smc = small.ensure(max(1, sheetW / 6), max(1, sheetH / 6))
         small.clear()
-        smc.drawBitmap(sheetBmp, sheetRect, smallRect, filterP)
+        smc.drawBitmap(sheetBmp, null, smallRect, filterP)
         val smallBmp = small.bitmap
         val dc = dof.ensure(vw, vh)
         dof.clear()
