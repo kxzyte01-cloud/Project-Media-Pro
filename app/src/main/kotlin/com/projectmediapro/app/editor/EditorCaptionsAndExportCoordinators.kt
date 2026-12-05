@@ -208,7 +208,21 @@ class EditorCaptionsAndBeatsCoordinator(
     }
 
     suspend fun updateCaptionStyle(style: CaptionStyle) {
-        updateCaptionDocument { doc -> doc.copy(style = style) }
+        updateCaptionDocument { doc ->
+            val repace = doc.rawWords.isNotEmpty() && (
+                doc.style.pacingMode != style.pacingMode ||
+                    doc.style.fontSizeScale != style.fontSizeScale ||
+                    doc.style.templateId != style.templateId
+                )
+            if (repace) {
+                doc.copy(
+                    style = style,
+                    lines = LyricsPacingEngine.buildLines(doc.rawWords, style),
+                )
+            } else {
+                doc.copy(style = style)
+            }
+        }
     }
 
     suspend fun updateCaptionWordText(wordId: String, newText: String) {

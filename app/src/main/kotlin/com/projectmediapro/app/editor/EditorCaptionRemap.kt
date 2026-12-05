@@ -1,19 +1,56 @@
 package com.projectmediapro.app.editor
 
-
+import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
-import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.SpeedRampPreset
+import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.LyricsPacingEngine
 
+/**
+ * Resolves the instantaneous playback speed (including speed-ramp curves) governing caption timing
+ * at [positionMs]. When audio clips exist (music/voiceover), the active audio clip drives caption
+ * speed; otherwise the active video clip drives it.
+ */
+internal fun resolveCaptionPlaybackSpeed(project: Project, positionMs: Long): Float {
+    val audio = project.audioClips()
+    val lane = if (audio.isNotEmpty()) audio else project.videoClips()
+    if (lane.isEmpty()) return Clip.DEFAULT_PLAYBACK_SPEED
+    val active = lane.firstOrNull { clip ->
+        val start = clip.startTimeMs.coerceAtLeast(0L)
+        val end = start + TimelineSanitizer.effectiveDurationMs(clip)
+        positionMs >= start && positionMs < end
+    } ?: lane.lastOrNull()?.takeIf { last ->
+        val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
+        positionMs == end
+    } ?: return Clip.DEFAULT_PLAYBACK_SPEED
+
+    if (active.speedRamp == SpeedRampPreset.NONE) {
+        return TimelineSanitizer.effectiveSpeed(active)
+    }
+    val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(active).coerceAtLeast(1L)
+    val relTimelineMs = (positionMs - active.startTimeMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    val relSourceMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+        timelineOffsetMs = relTimelineMs,
+        sourceSpanMs = sourceSpanMs,
+        baseSpeed = active.playbackSpeed,
+        preset = active.speedRamp,
+    )
+    return SpeedRampEvaluator.speedAt(
+        preset = active.speedRamp,
+        sourceTimeUs = relSourceMs * 1_000L,
+        sourceDurationUs = sourceSpanMs * 1_000L,
+    )
+}
 
 /**
- * Piece-wise remaps [document] word timestamps when video clip boundaries, trims, order,
- * or speed ramps change between [previousProject] and [targetProject].
- * Returns null when the video timeline layout is unchanged.
+ * Piece-wise remaps [document] word timestamps when the governing timing track (audio track if
+ * present, else video track) changes clip boundaries, trims, order, playback speed, or speed ramps
+ * between [previousProject] and [targetProject].
+ * Returns null when the governing track layout is unchanged.
  */
 internal fun remapCaptionDocumentForTimelineChange(
     previousProject: Project,
@@ -21,10 +58,17 @@ internal fun remapCaptionDocumentForTimelineChange(
     document: CaptionDocument,
 ): CaptionDocument? {
     if (document.rawWords.isEmpty()) return null
-    // Audio-track songs own caption timing independently of video-track copies/edits.
-    if (previousProject.audioClips().isNotEmpty() && targetProject.audioClips().isNotEmpty()) return null
-    val oldClips = previousProject.videoClips()
-    val newClips = targetProject.videoClips()
+    val hadAudio = previousProject.audioClips().isNotEmpty()
+    val hasAudio = targetProject.audioClips().isNotEmpty()
+    val (oldClips, newClips) = if (hadAudio && hasAudio) {
+        previousProject.audioClips() to targetProject.audioClips()
+    } else if (!hadAudio && !hasAudio) {
+        previousProject.videoClips() to targetProject.videoClips()
+    } else {
+        // Audio track was newly added or removed; keep existing caption timings untouched.
+        return null
+    }
+
     val unchanged = oldClips.size == newClips.size && oldClips.indices.all { i ->
         val a = oldClips[i]
         val b = newClips[i]

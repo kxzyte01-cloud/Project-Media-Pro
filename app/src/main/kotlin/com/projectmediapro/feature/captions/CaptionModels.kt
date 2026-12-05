@@ -46,6 +46,13 @@ data class CaptionLine(
 )
 
 @Serializable
+enum class LyricPacingMode {
+    MELODIC,
+    SPEECH,
+    FAST
+}
+
+@Serializable
 data class CaptionStyle(
     val templateId: CaptionTemplateId = CaptionTemplateId.entries.first(),
     val fontSizeScale: Float = 1.0f,
@@ -54,7 +61,8 @@ data class CaptionStyle(
     val backgroundAlpha: Float = 0.0f,
     val yFraction: Float = 0.78f,
     val uppercase: Boolean = false,
-    val customFontPath: String? = null
+    val customFontPath: String? = null,
+    val pacingMode: LyricPacingMode? = null
 )
 
 @Serializable

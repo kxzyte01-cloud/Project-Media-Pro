@@ -68,6 +68,7 @@ import com.projectmediapro.feature.captions.CaptionLine
 import com.projectmediapro.feature.captions.CaptionPresets
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
+import com.projectmediapro.feature.captions.LyricPacingMode
 import com.projectmediapro.feature.captions.CaptionWord
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -711,6 +712,29 @@ internal fun CaptionsSheet(
             )
         }
 
+        // Pacing Mode (Auto / Melodic / Speech / Fast)
+        Text("Pacing & Animation Tempo", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val pacingOptions = listOf(
+                null to "Auto",
+                LyricPacingMode.MELODIC to "Melodic",
+                LyricPacingMode.SPEECH to "Speech",
+                LyricPacingMode.FAST to "Fast",
+            )
+            for ((mode, label) in pacingOptions) {
+                FilterChip(
+                    selected = activeStyle.pacingMode == mode,
+                    onClick = {
+                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(pacingMode = mode)))
+                    },
+                    label = { Text(label) },
+                )
+            }
+        }
+
         if (doc != null && doc.lines.isNotEmpty()) {
             LabeledSlider(
                 label = "Sync Offset",
@@ -722,6 +746,40 @@ internal fun CaptionsSheet(
                     onEvent(EditorEvent.UpdateCaptionOffsetUs(localOffsetMs.toLong() * 1_000L))
                 },
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val nextMs = (localOffsetMs - 50f).coerceIn(-1_500f, 1_500f)
+                        localOffsetMs = nextMs
+                        onEvent(EditorEvent.UpdateCaptionOffsetUs(nextMs.toLong() * 1_000L))
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("-50 ms")
+                }
+                OutlinedButton(
+                    onClick = {
+                        localOffsetMs = 0f
+                        onEvent(EditorEvent.UpdateCaptionOffsetUs(0L))
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Reset")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val nextMs = (localOffsetMs + 50f).coerceIn(-1_500f, 1_500f)
+                        localOffsetMs = nextMs
+                        onEvent(EditorEvent.UpdateCaptionOffsetUs(nextMs.toLong() * 1_000L))
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("+50 ms")
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

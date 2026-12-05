@@ -42,6 +42,28 @@ object LyricsPresetRegistry {
         else -> speech
     }
 
+    fun forMode(mode: LyricPacingMode): LyricsPacingPreset = when (mode) {
+        LyricPacingMode.MELODIC -> musicSlow
+        LyricPacingMode.SPEECH -> speech
+        LyricPacingMode.FAST -> musicFast
+    }
+
+    fun resolveForStyle(style: CaptionStyle): LyricsPacingPreset =
+        style.pacingMode?.let { forMode(it) } ?: forTemplate(style.templateId)
+
+    /**
+     * Motion duration multiplier for animation pacing:
+     * MELODIC breathes slower (1.25x), SPEECH is neutral (1.0x), FAST snaps tighter (0.72x).
+     */
+    fun resolveMotionTempoScale(style: CaptionStyle): Float {
+        val preset = resolveForStyle(style)
+        return when (preset.id) {
+            MUSIC_SLOW_ID -> 1.25f
+            MUSIC_FAST_ID -> 0.72f
+            else -> 1.0f
+        }
+    }
+
     fun forTemplate(templateId: CaptionTemplateId): LyricsPacingPreset = when (templateId) {
         CaptionTemplateId.MIDNIGHT_RIDE,
         CaptionTemplateId.CHROME_VELOCITY,
@@ -86,7 +108,7 @@ object LyricsPacingEngine {
     }
 
     fun buildLines(words: List<CaptionWord>, style: CaptionStyle): List<CaptionLine> {
-        val base = LyricsPresetRegistry.forTemplate(style.templateId)
+        val base = LyricsPresetRegistry.resolveForStyle(style)
         val scale = style.fontSizeScale.coerceIn(0.6f, 2.0f)
         val scaledMaxWords = (base.maxWordsPerLine / scale).roundToInt().coerceIn(1, 12)
         return buildLines(words, base.copy(maxWordsPerLine = scaledMaxWords))

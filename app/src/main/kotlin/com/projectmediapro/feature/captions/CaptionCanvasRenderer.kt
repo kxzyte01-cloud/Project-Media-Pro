@@ -118,6 +118,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     @Volatile private var danceSettings: LyricDanceSettings = LyricDanceSettings()
     @Volatile private var danceGain: Float = 1f
     @Volatile private var customTypeface: Typeface? = null
+    @Volatile private var speedProvider: (Long) -> Float = { 1f }
 
     private val revisionState = MutableStateFlow(0L)
 
@@ -159,6 +160,9 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var fPosMs = 0f
     private var fLocalUs = 0L
     private var fLineElapsedMs = 0f
+    private var fLineDurMs = 1000f
+    private var fTempoScale = 1f
+    private var fClipSpeed = 1f
     private var fExitFade = 1f
     private var fExitDrift = 0f
     private var fLineEntAlpha = 1f
@@ -205,6 +209,14 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     }
 
     /**
+     * Supplies instantaneous playback speed (e.g. 0.5x..2.0x or speed-ramp rate) at a timeline
+     * timestamp so entrances, word pops, exits, and continuous sway scale in lockstep with video.
+     */
+    fun updateSpeedProvider(provider: (Long) -> Float) {
+        speedProvider = provider
+    }
+
+    /**
      * Returns an isolated renderer instance with the current document, dance gain, and typeface
      * so background video export never contends with live preview on [drawLock] or layout cache.
      */
@@ -213,6 +225,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         copy.danceSettings = this.danceSettings
         copy.danceGain = this.danceGain
         copy.customTypeface = this.customTypeface
+        copy.speedProvider = this.speedProvider
         copy.beatGlowValue = 0f
     }
 
@@ -291,15 +304,25 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         )
         if (layout.count == 0) return false
 
-        // ---- Frame constants ----
+        // ---- Frame constants (offset-shifted + speed- & duration-locked) ----
         val remainingMs = (line.endTimeUs - localUs) / 1000f
-        fPosMs = positionMs.toFloat()
+        val lineDurMs = max(1f, (line.endTimeUs - line.startTimeUs) / 1000f)
+        val rawSpeed = speedProvider(positionMs)
+        val clipSpeed = if (rawSpeed.isFinite()) rawSpeed.coerceIn(0.25f, 4.0f) else 1f
+        val pacingScale = LyricsPresetRegistry.resolveMotionTempoScale(style)
+        val tempoScale = (pacingScale / clipSpeed).coerceIn(0.22f, 2.6f)
+        fClipSpeed = clipSpeed
+        fTempoScale = tempoScale
+        fLineDurMs = lineDurMs
+        // Use offset-shifted local clock scaled by clip speed so +/- sync nudges and speed changes
+        // move sway, float, wave, and cursor phase in exact lockstep with the lyrics.
+        fPosMs = (localUs / 1000f) * clipSpeed
         fLocalUs = localUs
         fLineElapsedMs = (localUs - line.startTimeUs) / 1000f
-        fExitFade = KineticMotion.exitFade(spec, remainingMs)
-        fExitDrift = KineticMotion.exitDrift(spec, remainingMs)
+        fExitFade = KineticMotion.exitFadeScaled(spec, remainingMs, tempoScale, lineDurMs)
+        fExitDrift = KineticMotion.exitDriftScaled(spec, remainingMs, tempoScale, lineDurMs)
         if (fExitFade <= 0.003f) return false
-        val lineRaw = KineticMotion.entranceRaw(spec, fLineElapsedMs, 0f)
+        val lineRaw = KineticMotion.entranceRawScaled(spec, fLineElapsedMs, 0f, tempoScale, lineDurMs)
         fLineEntAlpha = KineticMotion.lerp(PAUSE_ALPHA_FLOOR, 1f, MotionCurves.smoothstep(lineRaw))
         fLineEntCurved = KineticMotion.entranceCurved(spec, lineRaw)
         fBeat = beatGlow
@@ -325,7 +348,9 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         fCrest = if (activeIdx >= 0) {
             val prev = max(0, activeIdx - 1).toFloat()
             val since = (localUs - layout.startUs[activeIdx]) / 1000f
-            prev + (activeIdx - prev) * MotionCurves.easeOutCubic(KineticMotion.clamp01(since / 200f))
+            val wordDur = max(1f, (layout.endUs[activeIdx] - layout.startUs[activeIdx]) / 1000f)
+            val crestMs = KineticMotion.adaptiveWordWindowMs(200f, tempoScale, wordDur, 0.75f, 24f)
+            prev + (activeIdx - prev) * MotionCurves.easeOutCubic(KineticMotion.clamp01(since / crestMs))
         } else if (lastPast >= 0) {
             lastPast.toFloat()
         } else {
@@ -335,8 +360,10 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         fJitterDy = 0f
         if (spec.jitterPx > 0f && activeIdx >= 0) {
             val since = (localUs - layout.startUs[activeIdx]) / 1000f
-            val decay = 1f - MotionCurves.smoothstep(KineticMotion.clamp01(since / 140f))
-            fJitterDy = min(spec.jitterPx, 1.45f) * fLocalScale * decay * sin(since * 0.35f)
+            val wordDur = max(1f, (layout.endUs[activeIdx] - layout.startUs[activeIdx]) / 1000f)
+            val jitterMs = KineticMotion.adaptiveWordWindowMs(140f, tempoScale, wordDur, 0.65f, 20f)
+            val decay = 1f - MotionCurves.smoothstep(KineticMotion.clamp01(since / jitterMs))
+            fJitterDy = min(spec.jitterPx, 1.45f) * fLocalScale * decay * sin(since * 0.35f * clipSpeed)
         }
 
         configureTextPaints(spec, layout)
@@ -745,17 +772,22 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         if (idx < 0) return false
         val sinceStartMs = (fLocalUs - layout.startUs[idx]) / 1000f
         val sinceEndMs = (fLocalUs - layout.endUs[idx]) / 1000f
+        val wordDurMs = max(1f, (layout.endUs[idx] - layout.startUs[idx]) / 1000f)
+        val pillFadeMs = KineticMotion.adaptiveWordWindowMs(160f, fTempoScale, wordDurMs, 0.75f, 20f)
         var alpha = fLineEntAlpha * fExitFade
         if (sinceEndMs > 0f) {
-            alpha *= 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / 160f))
+            alpha *= 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / pillFadeMs))
         }
         if (alpha <= 0.01f) return false
 
         wordPillRect(layout, idx, rectB)
-        val pop = MotionCurves.easeOutBack(KineticMotion.clamp01(sinceStartMs / 170f))
-        if (idx > 0 && sinceStartMs < 260f) {
+        val pillPopMs = KineticMotion.adaptiveWordWindowMs(170f, fTempoScale, wordDurMs, 0.65f, 20f)
+        val pillSlideMs = KineticMotion.adaptiveWordWindowMs(190f, fTempoScale, wordDurMs, 0.70f, 20f)
+        val pillSlideWindowMs = KineticMotion.adaptiveWordWindowMs(260f, fTempoScale, wordDurMs, 0.90f, 28f)
+        val pop = MotionCurves.easeOutBack(KineticMotion.clamp01(sinceStartMs / pillPopMs))
+        if (idx > 0 && sinceStartMs < pillSlideWindowMs) {
             wordPillRect(layout, idx - 1, rectC)
-            val t = MotionCurves.easeOutCubic(KineticMotion.clamp01(sinceStartMs / 190f))
+            val t = MotionCurves.easeOutCubic(KineticMotion.clamp01(sinceStartMs / pillSlideMs))
             rectA.set(
                 KineticMotion.lerp(rectC.left, rectB.left, t),
                 KineticMotion.lerp(rectC.top, rectB.top, t),
@@ -768,13 +800,15 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             val halfH = rectB.height() * 0.5f * k
             rectA.set(rectB.centerX() - halfW, rectB.centerY() - halfH, rectB.centerX() + halfW, rectB.centerY() + halfH)
         }
-        val delay = KineticMotion.staggerDelayMs(spec, idx, layout.count)
-        val raw = KineticMotion.entranceRaw(spec, fLineElapsedMs, delay)
+        val delay = KineticMotion.staggerDelayMs(spec, idx, layout.count, fTempoScale, fLineDurMs)
+        val raw = KineticMotion.entranceRawScaled(spec, fLineElapsedMs, delay, fTempoScale, fLineDurMs)
         val ent = 1f - KineticMotion.entranceCurved(spec, raw)
+        val mixInMs = KineticMotion.adaptiveWordWindowMs(120f, fTempoScale, wordDurMs, 0.50f, 16f)
+        val mixOutMs = KineticMotion.adaptiveWordWindowMs(220f, fTempoScale, wordDurMs, 0.85f, 24f)
         val activeMix = if (sinceEndMs < 0f) {
-            MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / 120f))
+            MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / mixInMs))
         } else {
-            1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / 220f))
+            1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / mixOutMs))
         }
         computeWordOffset(layout, spec, idx, false, ent, activeMix)
         rectA.offset(scratchDx, scratchDy)
@@ -793,14 +827,15 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         for (i in 0 until layout.count) {
             val sinceStartMs = (fLocalUs - layout.startUs[i]) / 1000f
             val sinceEndMs = (fLocalUs - layout.endUs[i]) / 1000f
-            if (sinceStartMs < 0f || sinceEndMs > MARKER_FADE_MS) continue
-
             val durMs = max(1f, (layout.endUs[i] - layout.startUs[i]) / 1000f)
-            val sweepMs = (durMs * 0.85f).coerceIn(140f, 360f)
+            val markerFadeMs = KineticMotion.adaptiveWordWindowMs(MARKER_FADE_MS, fTempoScale, durMs, 0.85f, 24f)
+            if (sinceStartMs < 0f || sinceEndMs > markerFadeMs) continue
+
+            val sweepMs = (durMs * 0.85f).coerceIn(28f, 360f * fTempoScale)
             val sweep = MotionCurves.easeOutCubic(KineticMotion.clamp01(sinceStartMs / sweepMs))
             var alpha = fLineEntAlpha * fExitFade
             if (sinceEndMs > 0f) {
-                alpha *= 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / 180f))
+                alpha *= 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / markerFadeMs))
             }
             if (alpha <= 0.01f || sweep <= 0.001f) continue
 
@@ -814,13 +849,15 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 left + fullW * sweep,
                 baseline + layout.sizePx * 0.12f * rs
             )
-            val delay = KineticMotion.staggerDelayMs(spec, i, layout.count)
-            val raw = KineticMotion.entranceRaw(spec, fLineElapsedMs, delay)
+            val delay = KineticMotion.staggerDelayMs(spec, i, layout.count, fTempoScale, fLineDurMs)
+            val raw = KineticMotion.entranceRawScaled(spec, fLineElapsedMs, delay, fTempoScale, fLineDurMs)
             val ent = 1f - KineticMotion.entranceCurved(spec, raw)
+            val mixInMs = KineticMotion.adaptiveWordWindowMs(120f, fTempoScale, durMs, 0.50f, 16f)
+            val mixOutMs = KineticMotion.adaptiveWordWindowMs(220f, fTempoScale, durMs, 0.85f, 24f)
             val activeMix = if (sinceEndMs < 0f) {
-                MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / 120f))
+                MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / mixInMs))
             } else {
-                1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / 220f))
+                1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / mixOutMs))
             }
             computeWordOffset(layout, spec, i, false, ent, activeMix)
             rectA.offset(scratchDx, scratchDy)
@@ -860,9 +897,9 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         val rs = if (hero) 1f else layout.rowScale
         val wPx = layout.w[i]
 
-        // ---- Entrance (staggered, curved) ----
-        val delay = if (hero) 0f else KineticMotion.staggerDelayMs(spec, i, layout.count)
-        val raw = KineticMotion.entranceRaw(spec, fLineElapsedMs, delay)
+        // ---- Entrance (staggered, curved, speed- & duration-locked) ----
+        val delay = if (hero) 0f else KineticMotion.staggerDelayMs(spec, i, layout.count, fTempoScale, fLineDurMs)
+        val raw = KineticMotion.entranceRawScaled(spec, fLineElapsedMs, delay, fTempoScale, fLineDurMs)
         val ep = KineticMotion.entranceCurved(spec, raw)
         val ent = 1f - ep
 
@@ -873,27 +910,31 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
 
         // ---- Active / settled mix (drives accent colour and lift) ----
+        val mixInMs = KineticMotion.adaptiveWordWindowMs(120f, fTempoScale, durMs, 0.50f, 16f)
+        val mixOutMs = KineticMotion.adaptiveWordWindowMs(220f, fTempoScale, durMs, 0.85f, 24f)
         val activeMix = if (upcoming) {
             0f
         } else if (active) {
-            MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / 120f))
+            MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / mixInMs))
         } else {
-            1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / 220f))
+            1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceEndMs / mixOutMs))
         }
 
         // ---- Scale and alpha ----
-        var alphaState = KineticMotion.stateAlpha(spec, sinceStartMs, sinceEndMs)
+        var alphaState = KineticMotion.stateAlphaScaled(spec, sinceStartMs, sinceEndMs, fTempoScale, durMs)
         var scale: Float
         if (hero) {
             val heroBase = min(spec.heroScale, layout.heroMaxScale[i])
-            val pop = MotionCurves.easeOutBack(KineticMotion.clamp01(sinceStartMs / HERO_POP_MS))
+            val heroPopMs = KineticMotion.adaptiveWordWindowMs(HERO_POP_MS, fTempoScale, durMs, 0.65f, 20f)
+            val heroAlphaMs = KineticMotion.adaptiveWordWindowMs(110f, fTempoScale, durMs, 0.45f, 16f)
+            val pop = MotionCurves.easeOutBack(KineticMotion.clamp01(sinceStartMs / heroPopMs))
             scale = heroBase * (0.86f + 0.14f * pop)
             if (active) {
-                alphaState *= KineticMotion.lerp(0.35f, 1f, MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / 110f)))
+                alphaState *= KineticMotion.lerp(0.35f, 1f, MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / heroAlphaMs)))
             }
         } else {
             scale = rs *
-                KineticMotion.activeScale(spec, sinceStartMs, sinceEndMs) *
+                KineticMotion.activeScaleScaled(spec, sinceStartMs, sinceEndMs, fTempoScale, durMs) *
                 KineticMotion.lerp(spec.entranceScaleFrom, 1f, ep)
         }
         var alpha = alphaState * fExitFade
@@ -958,7 +999,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
         // 1. Motion echo (chrome): ghost trail while sliding in / right after word onset
         if (spec.has(KineticFx.MOTION_ECHO)) {
-            val onset = if (active) 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / 170f)) else 0f
+            val echoMs = KineticMotion.adaptiveWordWindowMs(170f, fTempoScale, durMs, 0.65f, 20f)
+            val onset = if (active) 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / echoMs)) else 0f
             val echoP = max(ent, onset)
             if (echoP > 0.02f) {
                 auxPaint.shader = null
@@ -1003,7 +1045,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             var glowA = spec.glowAlpha *
                 (KineticMotion.INACTIVE_GLOW_FACTOR + (1f - KineticMotion.INACTIVE_GLOW_FACTOR) * activeMix)
             if (spec.has(KineticFx.HEADLIGHT)) {
-                val burst = if (active) 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / 340f)) else 0f
+                val burstMs = KineticMotion.adaptiveWordWindowMs(340f, fTempoScale, durMs, 0.90f, 32f)
+                val burst = if (active) 1f - MotionCurves.smoothstep(KineticMotion.clamp01(sinceStartMs / burstMs)) else 0f
                 radius *= 1f + activeMix * (1.1f * (0.55f + 0.45f * burst) + 0.35f * fBeat * fGain)
                 glowA += 0.25f * burst
             }
@@ -1036,7 +1079,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
         // 5. RGB split echo on onset and strong beats, then a sharp lock
         if (spec.has(KineticFx.RGB_SPLIT) && active) {
-            val onset = 1f - KineticMotion.clamp01(sinceStartMs / 90f)
+            val splitMs = KineticMotion.adaptiveWordWindowMs(90f, fTempoScale, durMs, 0.45f, 16f)
+            val onset = 1f - KineticMotion.clamp01(sinceStartMs / splitMs)
             val beatK = KineticMotion.clamp01((beatAmt - 0.72f) / 0.28f)
             val split = max(onset, beatK * 0.7f)
             if (split > 0.02f) {
@@ -1065,7 +1109,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             strokePaint.color = KineticMotion.withAlpha(outline, wAlpha)
             drawGlyphs(canvas, text, shown, tx, 0f, strokePaint)
             if (activeMix > 0.01f) {
-                val pop = MotionCurves.lyricPopIn(KineticMotion.clamp01(sinceStartMs / 200f))
+                val hollowPopMs = KineticMotion.adaptiveWordWindowMs(200f, fTempoScale, durMs, 0.70f, 20f)
+                val pop = MotionCurves.lyricPopIn(KineticMotion.clamp01(sinceStartMs / hollowPopMs))
                 val fillA = wAlpha * activeMix * (if (pop.isNaN()) 1f else pop.coerceIn(0f, 1f))
                 fillPaint.color = KineticMotion.withAlpha(fAccent, fillA)
                 drawGlyphs(canvas, text, shown, tx, 0f, fillPaint)

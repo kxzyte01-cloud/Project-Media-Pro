@@ -145,14 +145,41 @@ internal object KineticMotion {
     /** Width available for text: the frame minus [SAFE_MARGIN_FRACTION] on each side. */
     fun safeTextWidthPx(widthPx: Int): Float = widthPx * (1f - 2f * SAFE_MARGIN_FRACTION)
 
-    fun staggerDelayMs(spec: KineticTemplateSpec, wordIndex: Int, wordCount: Int): Float {
+    fun staggerDelayMs(spec: KineticTemplateSpec, wordIndex: Int, wordCount: Int): Float =
+        staggerDelayMs(spec, wordIndex, wordCount, 1f, Float.MAX_VALUE)
+
+    fun staggerDelayMs(
+        spec: KineticTemplateSpec,
+        wordIndex: Int,
+        wordCount: Int,
+        tempoScale: Float,
+        lineDurationMs: Float
+    ): Float {
         if (wordCount <= 1) return 0f
-        val perWord = minOf(spec.staggerMs, MAX_STAGGER_TOTAL_MS / (wordCount - 1))
+        val maxTotal = minOf(MAX_STAGGER_TOTAL_MS * tempoScale, lineDurationMs * 0.28f).coerceAtLeast(0f)
+        val perWord = minOf(spec.staggerMs * tempoScale, maxTotal / (wordCount - 1))
         return perWord * wordIndex
     }
 
+    fun adaptiveEntranceMs(spec: KineticTemplateSpec, tempoScale: Float, lineDurationMs: Float): Float =
+        minOf(spec.entranceMs * tempoScale, lineDurationMs * 0.35f).coerceAtLeast(24f)
+
+    fun adaptiveExitMs(spec: KineticTemplateSpec, tempoScale: Float, lineDurationMs: Float): Float =
+        minOf(spec.exitMs * tempoScale, lineDurationMs * 0.32f).coerceAtLeast(24f)
+
+    fun adaptiveWordWindowMs(baseMs: Float, tempoScale: Float, wordDurationMs: Float, maxFrac: Float, minMs: Float = 16f): Float =
+        minOf(baseMs * tempoScale, wordDurationMs * maxFrac).coerceAtLeast(minMs)
+
     fun entranceRaw(spec: KineticTemplateSpec, lineElapsedMs: Float, delayMs: Float): Float =
         clamp01((lineElapsedMs - delayMs) / spec.entranceMs)
+
+    fun entranceRawScaled(
+        spec: KineticTemplateSpec,
+        lineElapsedMs: Float,
+        delayMs: Float,
+        tempoScale: Float,
+        lineDurationMs: Float
+    ): Float = clamp01((lineElapsedMs - delayMs) / adaptiveEntranceMs(spec, tempoScale, lineDurationMs))
 
     /** Curved entrance progress. Exactly 0 at raw 0 and exactly 1 at raw 1; may overshoot between. */
     fun entranceCurved(spec: KineticTemplateSpec, raw: Float): Float {
@@ -171,35 +198,78 @@ internal object KineticMotion {
     fun exitProgress(spec: KineticTemplateSpec, remainingMs: Float): Float =
         clamp01(1f - remainingMs / spec.exitMs)
 
+    fun exitProgressScaled(
+        spec: KineticTemplateSpec,
+        remainingMs: Float,
+        tempoScale: Float,
+        lineDurationMs: Float
+    ): Float = clamp01(1f - remainingMs / adaptiveExitMs(spec, tempoScale, lineDurationMs))
+
     /** 1 until the last [KineticTemplateSpec.exitMs] of the line, then an ease-in-cubic fade to 0. */
     fun exitFade(spec: KineticTemplateSpec, remainingMs: Float): Float =
         1f - MotionCurves.easeInCubic(exitProgress(spec, remainingMs))
 
+    fun exitFadeScaled(
+        spec: KineticTemplateSpec,
+        remainingMs: Float,
+        tempoScale: Float,
+        lineDurationMs: Float
+    ): Float = 1f - MotionCurves.easeInCubic(exitProgressScaled(spec, remainingMs, tempoScale, lineDurationMs))
+
     fun exitDrift(spec: KineticTemplateSpec, remainingMs: Float): Float =
         MotionCurves.easeInCubic(exitProgress(spec, remainingMs))
+
+    fun exitDriftScaled(
+        spec: KineticTemplateSpec,
+        remainingMs: Float,
+        tempoScale: Float,
+        lineDurationMs: Float
+    ): Float = MotionCurves.easeInCubic(exitProgressScaled(spec, remainingMs, tempoScale, lineDurationMs))
 
     /**
      * Scale of a word: pops to [KineticTemplateSpec.activePop] with an ease-out-back when it
      * starts, then settles smoothly back to 1 after it has been spoken.
      */
-    fun activeScale(spec: KineticTemplateSpec, sinceStartMs: Float, sinceEndMs: Float): Float {
+    fun activeScale(spec: KineticTemplateSpec, sinceStartMs: Float, sinceEndMs: Float): Float =
+        activeScaleScaled(spec, sinceStartMs, sinceEndMs, 1f, Float.MAX_VALUE)
+
+    fun activeScaleScaled(
+        spec: KineticTemplateSpec,
+        sinceStartMs: Float,
+        sinceEndMs: Float,
+        tempoScale: Float,
+        wordDurationMs: Float
+    ): Float {
         if (sinceStartMs < 0f) return 1f
         val pop = spec.activePop - 1f
         if (sinceEndMs < 0f) {
-            return 1f + pop * MotionCurves.easeOutBack(clamp01(sinceStartMs / POP_IN_MS))
+            val popMs = adaptiveWordWindowMs(POP_IN_MS, tempoScale, wordDurationMs, 0.55f, 18f)
+            return 1f + pop * MotionCurves.easeOutBack(clamp01(sinceStartMs / popMs))
         }
-        val remaining = 1f - MotionCurves.smoothstep(clamp01(sinceEndMs / SETTLE_MS))
+        val settleMs = adaptiveWordWindowMs(SETTLE_MS, tempoScale, wordDurationMs, 0.75f, 24f)
+        val remaining = 1f - MotionCurves.smoothstep(clamp01(sinceEndMs / settleMs))
         return 1f + pop * remaining
     }
 
     /** Dimmed upcoming words, full-strength active word, settled past words. */
-    fun stateAlpha(spec: KineticTemplateSpec, sinceStartMs: Float, sinceEndMs: Float): Float {
+    fun stateAlpha(spec: KineticTemplateSpec, sinceStartMs: Float, sinceEndMs: Float): Float =
+        stateAlphaScaled(spec, sinceStartMs, sinceEndMs, 1f, Float.MAX_VALUE)
+
+    fun stateAlphaScaled(
+        spec: KineticTemplateSpec,
+        sinceStartMs: Float,
+        sinceEndMs: Float,
+        tempoScale: Float,
+        wordDurationMs: Float
+    ): Float {
         if (sinceStartMs < 0f) return spec.upcomingAlpha
         if (sinceEndMs < 0f) {
-            val t = MotionCurves.smoothstep(clamp01(sinceStartMs / ALPHA_IN_MS))
+            val inMs = adaptiveWordWindowMs(ALPHA_IN_MS, tempoScale, wordDurationMs, 0.50f, 16f)
+            val t = MotionCurves.smoothstep(clamp01(sinceStartMs / inMs))
             return lerp(spec.upcomingAlpha, 1f, t)
         }
-        val t = MotionCurves.smoothstep(clamp01(sinceEndMs / ALPHA_OUT_MS))
+        val outMs = adaptiveWordWindowMs(ALPHA_OUT_MS, tempoScale, wordDurationMs, 0.80f, 24f)
+        val t = MotionCurves.smoothstep(clamp01(sinceEndMs / outMs))
         return lerp(1f, spec.pastAlpha, t)
     }
 

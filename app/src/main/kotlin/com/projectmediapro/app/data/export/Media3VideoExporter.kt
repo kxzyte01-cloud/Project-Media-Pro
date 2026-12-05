@@ -31,6 +31,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.editor.EditorPlaybackMapper
+import com.projectmediapro.app.editor.resolveCaptionPlaybackSpeed
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
@@ -222,7 +223,7 @@ class Media3VideoExporter(
         if (hasOverlays) {
             val hasRainExport = project.videoClips().any { it.visualEffects?.rainGlass?.enabled == true }
             val exportCaptionSource = if (captionDocument != null || hasRainExport) {
-                val exportRenderer = captionDocument?.let { doc -> CaptionCanvasRenderer().apply { updateDanceSettings(project.lyricDanceSettings); updateDocument(doc) } }
+                val exportRenderer = captionDocument?.let { doc -> CaptionCanvasRenderer().apply { updateSpeedProvider { ms -> resolveCaptionPlaybackSpeed(project, ms) }; updateDanceSettings(project.lyricDanceSettings); updateDocument(doc) } }
                 val exportRainRenderer = CaptionRainGlassRenderer()
                 val exportVideoClips = project.videoClips()
                 CaptionFrameSource { canvas, w, h, posMs ->
