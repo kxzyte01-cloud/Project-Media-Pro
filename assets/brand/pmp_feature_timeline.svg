@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" fill="none">
+  <defs>
+    <linearGradient id="tlBg" x1="0" y1="0" x2="1200" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#060911"/>
+      <stop offset="55%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </linearGradient>
+    <radialGradient id="tlCyan" cx="240" cy="130" r="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tlCrimson" cx="960" cy="130" r="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF2D3A" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#FF2D3A" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="tlGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="0.7" stroke-opacity="0.4"/>
+    </pattern>
+    <linearGradient id="vidClip" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="lyrClip" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7F1D1D"/>
+      <stop offset="100%" stop-color="#FF2D3A"/>
+    </linearGradient>
+    <linearGradient id="audClip" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#064E3B"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Frame -->
+  <rect x="2" y="2" width="1196" height="256" rx="20" fill="url(#tlBg)" stroke="#1E293B" stroke-width="2"/>
+  <rect x="2" y="2" width="1196" height="256" rx="20" fill="url(#tlGrid)"/>
+  <rect x="2" y="2" width="1196" height="256" rx="20" fill="url(#tlCyan)"/>
+  <rect x="2" y="2" width="1196" height="256" rx="20" fill="url(#tlCrimson)"/>
+
+  <!-- HUD Brackets -->
+  <path d="M 24 44 L 24 24 L 44 24" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 1156 24 L 1176 24 L 1176 44" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 24 216 L 24 236 L 44 236" stroke="#FF2D3A" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 1156 236 L 1176 236 L 1176 216" stroke="#FF2D3A" stroke-width="2.2" stroke-linecap="round"/>
+
+  <!-- Header -->
+  <circle cx="48" cy="44" r="4.5" fill="#38BDF8">
+    <animate attributeName="opacity" values="1;0.25;1" dur="1.8s" repeatCount="indefinite"/>
+  </circle>
+  <text x="62" y="49" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" letter-spacing="2.5">
+    SUBSYSTEM 01  //  TIMELINE_CORE  ·  MICROSECOND CLOCK &amp; SPEED RAMPS
+  </text>
+  <rect x="976" y="31" width="180" height="24" rx="6" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+  <text x="1066" y="47" text-anchor="middle" fill="#38BDF8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="1">
+    PREVIEW == EXPORT
+  </text>
+
+  <!-- Left Multi-Track Timeline Panel -->
+  <rect x="44" y="68" width="760" height="162" rx="12" fill="#090E1A" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- Ruler ticks -->
+  <line x1="164" y1="92" x2="788" y2="92" stroke="#1E293B" stroke-width="1"/>
+  <text x="172" y="85" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">00:00</text>
+  <text x="316" y="85" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">00:04</text>
+  <text x="460" y="85" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">00:08</text>
+  <text x="604" y="85" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">00:12</text>
+  <text x="748" y="85" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">00:16</text>
+
+  <!-- Track Labels -->
+  <text x="60" y="122" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11" font-weight="700">V1  VIDEO</text>
+  <text x="60" y="164" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11" font-weight="700">T1  LYRICS</text>
+  <text x="60" y="206" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11" font-weight="700">A1  AUDIO</text>
+
+  <!-- Video Track Clips -->
+  <rect x="170" y="102" width="236" height="30" rx="6" fill="url(#vidClip)" fill-opacity="0.85" stroke="#38BDF8" stroke-width="1"/>
+  <text x="182" y="121" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="11">CLIP_01.MP4  ·  60FPS</text>
+  <rect x="414" y="102" width="184" height="30" rx="6" fill="url(#vidClip)" fill-opacity="0.72" stroke="#38BDF8" stroke-width="1"/>
+  <text x="426" y="121" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="11">RAMP_2.4X  ·  LUT</text>
+  <rect x="606" y="102" width="174" height="30" rx="6" fill="url(#vidClip)" fill-opacity="0.85" stroke="#38BDF8" stroke-width="1"/>
+  <text x="618" y="121" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="11">OUTRO_PIP.MP4</text>
+
+  <!-- Lyrics Track Clips -->
+  <rect x="190" y="144" width="150" height="28" rx="6" fill="url(#lyrClip)" fill-opacity="0.88" stroke="#FB7185" stroke-width="1"/>
+  <text x="202" y="162" fill="#FFF1F2" font-family="ui-monospace, monospace" font-size="11">Sing us a song</text>
+  <rect x="352" y="144" width="188" height="28" rx="6" fill="url(#lyrClip)" fill-opacity="0.88" stroke="#FB7185" stroke-width="1"/>
+  <text x="364" y="162" fill="#FFF1F2" font-family="ui-monospace, monospace" font-size="11">you're the piano man</text>
+  <rect x="556" y="144" width="208" height="28" rx="6" fill="url(#lyrClip)" fill-opacity="0.76" stroke="#FB7185" stroke-width="1"/>
+  <text x="568" y="162" fill="#FFF1F2" font-family="ui-monospace, monospace" font-size="11">Sing us a song tonight</text>
+
+  <!-- Audio Track Clip + Animated Waveform Bars -->
+  <rect x="170" y="186" width="610" height="30" rx="6" fill="url(#audClip)" fill-opacity="0.45" stroke="#10B981" stroke-width="1"/>
+  <g fill="#34D399">
+    <rect x="184" y="196" width="4" height="10" rx="2"><animate attributeName="height" values="8;20;8" dur="1.1s" repeatCount="indefinite"/><animate attributeName="y" values="197;191;197" dur="1.1s" repeatCount="indefinite"/></rect>
+    <rect x="200" y="193" width="4" height="16" rx="2"><animate attributeName="height" values="16;6;16" dur="0.9s" repeatCount="indefinite"/><animate attributeName="y" values="193;198;193" dur="0.9s" repeatCount="indefinite"/></rect>
+    <rect x="216" y="191" width="4" height="20" rx="2"><animate attributeName="height" values="10;22;10" dur="1.3s" repeatCount="indefinite"/><animate attributeName="y" values="196;190;196" dur="1.3s" repeatCount="indefinite"/></rect>
+    <rect x="232" y="195" width="4" height="12" rx="2"/>
+    <rect x="248" y="192" width="4" height="18" rx="2"><animate attributeName="height" values="18;8;18" dur="1.0s" repeatCount="indefinite"/><animate attributeName="y" values="192;197;192" dur="1.0s" repeatCount="indefinite"/></rect>
+    <rect x="264" y="196" width="4" height="10" rx="2"/>
+    <rect x="280" y="190" width="4" height="22" rx="2"><animate attributeName="height" values="12;22;12" dur="0.85s" repeatCount="indefinite"/><animate attributeName="y" values="195;190;195" dur="0.85s" repeatCount="indefinite"/></rect>
+    <rect x="296" y="194" width="4" height="14" rx="2"/>
+    <rect x="312" y="192" width="4" height="18" rx="2"><animate attributeName="height" values="8;20;8" dur="1.2s" repeatCount="indefinite"/><animate attributeName="y" values="197;191;197" dur="1.2s" repeatCount="indefinite"/></rect>
+    <rect x="328" y="195" width="4" height="12" rx="2"/>
+    <rect x="344" y="191" width="4" height="20" rx="2"/>
+    <rect x="360" y="193" width="4" height="16" rx="2"><animate attributeName="height" values="16;6;16" dur="1.05s" repeatCount="indefinite"/><animate attributeName="y" values="193;198;193" dur="1.05s" repeatCount="indefinite"/></rect>
+    <rect x="376" y="196" width="4" height="10" rx="2"/>
+    <rect x="392" y="191" width="4" height="20" rx="2"/>
+    <rect x="408" y="193" width="4" height="16" rx="2"><animate attributeName="height" values="10;22;10" dur="0.95s" repeatCount="indefinite"/><animate attributeName="y" values="196;190;196" dur="0.95s" repeatCount="indefinite"/></rect>
+    <rect x="424" y="195" width="4" height="12" rx="2"/>
+    <rect x="440" y="190" width="4" height="22" rx="2"/>
+    <rect x="456" y="194" width="4" height="14" rx="2"><animate attributeName="height" values="18;8;18" dur="1.15s" repeatCount="indefinite"/><animate attributeName="y" values="192;197;192" dur="1.15s" repeatCount="indefinite"/></rect>
+    <rect x="472" y="192" width="4" height="18" rx="2"/>
+    <rect x="488" y="196" width="4" height="10" rx="2"/>
+    <rect x="504" y="191" width="4" height="20" rx="2"><animate attributeName="height" values="8;20;8" dur="0.9s" repeatCount="indefinite"/><animate attributeName="y" values="197;191;197" dur="0.9s" repeatCount="indefinite"/></rect>
+    <rect x="520" y="193" width="4" height="16" rx="2"/>
+    <rect x="536" y="195" width="4" height="12" rx="2"/>
+    <rect x="552" y="190" width="4" height="22" rx="2"><animate attributeName="height" values="14;22;14" dur="1.0s" repeatCount="indefinite"/><animate attributeName="y" values="194;190;194" dur="1.0s" repeatCount="indefinite"/></rect>
+    <rect x="568" y="194" width="4" height="14" rx="2"/>
+    <rect x="584" y="192" width="4" height="18" rx="2"/>
+    <rect x="600" y="196" width="4" height="10" rx="2"/>
+    <rect x="616" y="191" width="4" height="20" rx="2"><animate attributeName="height" values="10;22;10" dur="1.1s" repeatCount="indefinite"/><animate attributeName="y" values="196;190;196" dur="1.1s" repeatCount="indefinite"/></rect>
+    <rect x="632" y="194" width="4" height="14" rx="2"/>
+    <rect x="648" y="192" width="4" height="18" rx="2"/>
+    <rect x="664" y="195" width="4" height="12" rx="2"><animate attributeName="height" values="16;6;16" dur="0.95s" repeatCount="indefinite"/><animate attributeName="y" values="193;198;193" dur="0.95s" repeatCount="indefinite"/></rect>
+    <rect x="680" y="191" width="4" height="20" rx="2"/>
+    <rect x="696" y="193" width="4" height="16" rx="2"/>
+    <rect x="712" y="196" width="4" height="10" rx="2"/>
+    <rect x="728" y="192" width="4" height="18" rx="2"><animate attributeName="height" values="8;20;8" dur="1.25s" repeatCount="indefinite"/><animate attributeName="y" values="197;191;197" dur="1.25s" repeatCount="indefinite"/></rect>
+    <rect x="744" y="194" width="4" height="14" rx="2"/>
+    <rect x="760" y="195" width="4" height="12" rx="2"/>
+  </g>
+
+  <!-- Gliding Crimson Playhead -->
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0 0; 580 0; 0 0" dur="6.5s" repeatCount="indefinite"/>
+    <polygon points="172,78 184,78 184,86 178,92 172,86" fill="#FF2D3A"/>
+    <line x1="178" y1="90" x2="178" y2="224" stroke="#FF2D3A" stroke-width="2.5"/>
+  </g>
+
+  <!-- Right Speed Ramp Bezier Card -->
+  <rect x="822" y="68" width="334" height="162" rx="12" fill="#090E1A" stroke="#1E293B" stroke-width="1.5"/>
+  <text x="840" y="92" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="12" font-weight="700" letter-spacing="1">SPEED RAMP CURVE</text>
+  <text x="1084" y="92" fill="#38BDF8" font-family="ui-monospace, monospace" font-size="11">0.5x – 2.4x</text>
+
+  <!-- Curve Grid -->
+  <line x1="840" y1="120" x2="1136" y2="120" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="840" y1="156" x2="1136" y2="156" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="840" y1="192" x2="1136" y2="192" stroke="#1E293B" stroke-width="1"/>
+
+  <!-- Bezier Ramp Path -->
+  <path id="rampPath" d="M 844 186 C 905 186, 925 114, 988 114 C 1050 114, 1072 174, 1132 162" stroke="#38BDF8" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <circle cx="844" cy="186" r="4" fill="#F8FAFC" stroke="#38BDF8" stroke-width="2"/>
+  <circle cx="988" cy="114" r="4.5" fill="#FF2D3A" stroke="#F8FAFC" stroke-width="1.5"/>
+  <circle cx="1132" cy="162" r="4" fill="#F8FAFC" stroke="#38BDF8" stroke-width="2"/>
+
+  <!-- Animated Bead Moving Along Speed Ramp -->
+  <circle r="6" fill="#FF2D3A">
+    <animateMotion dur="4.2s" repeatCount="indefinite" path="M 844 186 C 905 186, 925 114, 988 114 C 1050 114, 1072 174, 1132 162"/>
+  </circle>
+
+  <text x="840" y="216" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">Beat-locked · Zero A/V drift · ±50ms sync</text>
+</svg>

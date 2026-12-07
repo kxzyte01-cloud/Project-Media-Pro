@@ -1,158 +1,96 @@
 <div align="center">
 
-<a href="assets/brand/pmp_app_icon.svg">
-  <img src="assets/brand/pmp_hero_banner.svg" alt="Project Media Pro — Unit PMP-01 Air-Gapped Signal Forge" width="100%" />
-</a>
+<img src="assets/brand/pmp_hero_banner.svg" alt="Project Media Pro — Air-Gapped Signal Forge" width="100%" />
 
-<br/>
+<br />
 
-[![License: GPL v3](https://img.shields.io/badge/LICENSE-GPL--3.0-FF2D3A?style=for-the-badge)](LICENSE)
-[![Host: Android 8-16](https://img.shields.io/badge/HOST-ANDROID%208--16%20(API%2026--36)-0B1120?style=for-the-badge&logo=android&logoColor=38BDF8)](app/build.gradle.kts)
-[![Core: Kotlin + Compose](https://img.shields.io/badge/CORE-KOTLIN%20%2B%20COMPOSE-0F172A?style=for-the-badge&logo=kotlin&logoColor=A855F7)](app/src/main/kotlin/com/projectmediapro)
-[![Engines: 31 Kinetic Rigs](https://img.shields.io/badge/ENGINES-31%20KINETIC%20RIGS-111827?style=for-the-badge&logo=youtube&logoColor=FF2D3A)](app/src/main/kotlin/com/projectmediapro/feature/captions)
-[![Network: Offline First](https://img.shields.io/badge/NETWORK-AIR--GAPPED-059669?style=for-the-badge)](#03--operating-doctrine)
+### `// TRANSMISSION 03:12 AM — AIR-GAPPED SIGNAL FORGE`
+
+**No cloud. No subscription. No telemetry. No permission to phone home.**  
+*Just silicon, shaders, and raw frames bent to your will.*
+
+![License: GPL v3](https://img.shields.io/badge/LICENSE-GPL--3.0-DC2626?style=for-the-badge)
+![Platform: Android](https://img.shields.io/badge/HOST-ANDROID%208--16%20(API%2026--36)-0F172A?style=for-the-badge&logo=android&logoColor=38BDF8)
+![Engine: Kotlin + Compose](https://img.shields.io/badge/CORE-KOTLIN%20%2B%20COMPOSE-1E293B?style=for-the-badge&logo=kotlin&logoColor=A855F7)
+![Status: Air-Gapped](https://img.shields.io/badge/NETWORK-OFFLINE%20FIRST-059669?style=for-the-badge)
 
 </div>
 
 ---
 
-## 01 // RECOVERED DOSSIER
+## 01 // WHAT WAS RECOVERED
 
-> **LOG 03:12:04** — *An air-gapped pocket darkroom was recovered on local silicon. Zero cloud hooks. Zero subscriptions. Zero telemetry packets detected.*
+Someone built a pocket-sized darkroom that refuses to ask a server for permission.
 
-Feed it raw frames and soundwaves. **Unit PMP-01** strips audio on-device, transcribes every syllable locally without touching a server, locks typography and 3D cameras to microsecond speed ramps, bends light across rain-soaked glass shaders, and burns the final cut straight to disk.
+You feed it raw moving pictures and soundwaves. It pulls the audio apart on-device, isolates vocals and aligns every syllable without touching the internet, maps beats and speed ramps in microseconds, bends typography across 3D cameras and rain-soaked glass, and burns the final signal straight back to disk.
 
-Turn on Airplane Mode. Walk into a concrete bunker. **It doesn't even notice.**
+Everything happens locally. If you turn on Airplane Mode and walk into a bunker, **Unit PMP-01 doesn't even notice.**
 
 ---
 
-## 02 // SUBSYSTEM MATRIX
+## 02 // LIVE SUBSYSTEM TELEMETRY
 
-| Subsystem | Module | Capability |
+<div align="center">
+  <img src="assets/brand/pmp_feature_timeline.svg" alt="Multi-Track Timeline and Speed Ramps" width="100%" />
+  <br /><br />
+  <img src="assets/brand/pmp_feature_lyrics_ai.svg" alt="Two-Mode Offline Captions and Lyrics AI" width="100%" />
+  <br /><br />
+  <img src="assets/brand/pmp_feature_shaders.svg" alt="31 Kinetic Lyric Engines and OpenGL ES Shaders" width="100%" />
+</div>
+
+---
+
+## 03 // SUBSYSTEM MANIFEST
+
+| Subsystem | Codename | What It Actually Does |
 | :--- | :--- | :--- |
-| **Timeline Core** | [`core/model`](core/model/src/main/kotlin/com/projectmediapro/core/model) | Center-locked playhead, trim, split, copy, freeze-frame, PiP overlays, chroma key, and microsecond speed-ramp math. |
-| **Typography Reactor** | [`feature/captions`](app/src/main/kotlin/com/projectmediapro/feature/captions) | **31 lyric & caption engines** — 20 studio kinetic styles + 11 art-directed cinematic rigs (3D follow-cam IDE terminals, crimson duotone cutouts, editorial collage, grunge flash, misty Tetris stacks, RGB monitor walls, matte windows, and a `28×20` fisheye dome with backlit rain). |
-| **Temporal Sync Lock** | [`EditorCaptionRemap.kt`](app/src/main/kotlin/com/projectmediapro/app/editor/EditorCaptionRemap.kt) | Speed-coupled and offset-locked animations (`-50ms` / `+50ms` nudges + **Melodic / Speech / Fast** cadence). Live preview and Media3 export render identical frames. |
-| **Offline Ear** | [`WhisperTranscriptionEngine.kt`](app/src/main/kotlin/com/projectmediapro/feature/captions/WhisperTranscriptionEngine.kt) | On-device speech-to-text via native `whisper.cpp` (`v1.7.5`, 16 KB ELF aligned), instant script alignment, and `.srt` import. |
-| **Optics & Shaders** | [`playback/effects`](app/src/main/kotlin/com/projectmediapro/app/playback/effects) | OpenGL ES color LUTs, beat-reactive glow, and refractive Raindrop Glass composited behind or over lyrics via ping-pong `BitmapOverlay`. |
-| **Acoustic Rig** | [`playback/dsp`](app/src/main/kotlin/com/projectmediapro/app/playback/dsp) | Real-time biquad EQ presets, muffled sweep envelopes, soft-knee limiter, silence-cut scanner, voiceover capture, and speed-ramped beat detection. |
+| **Multi-Track Deck** | `TIMELINE_CORE` | Center-locked playhead, trim, split, copy, freeze-frame, snapshots, PiP overlays, chroma key, and microsecond-precision speed ramps. |
+| **Typography Reactor** | `31_KINETIC_ENGINES` | **31 lyric & caption engines** — 20 kinetic studio styles + 11 art-directed cinematic rigs (3D follow-cam IDE terminals, crimson duotone cutouts, editorial collage, grunge flash, misty Tetris stacks, RGB monitor walls, matte windows, and a 28×20 fisheye dome with backlit rain). |
+| **Temporal Lock** | `SYNC_COUPLED_CLOCK` | Animations never drift when you shift timing (`±50ms` / `±0.5s` instant sync over `±10s`), change clip speed, or switch cadence (**Melodic / Speech / Fast**). Preview and export render the exact same frame. |
+| **Offline Ear** | `TWO_MODE_LOCAL_AI` | On-device **Captions Mode** (`whisper.cpp v1.7.5` with anti-hallucination filtering) + **Lyrics Mode** (`sherpa-onnx` vocal isolation, Silero-VAD solo masking, forced alignment, and multilingual CTC), plus instant `.lrc` (including enhanced `<mm:ss.xx>` word tags) and `.srt` import. |
+| **Optics & Atmosphere** | `GL_SHADER_PIPE` | OpenGL ES color grading LUTs, beat-reactive FX, and refractive Raindrop Glass rendered behind or over typography via double-buffered Media3 overlays. |
+| **Acoustic Rig** | `AUDIO_DSP_CHAIN` | Live biquad EQ presets, muffled sweep envelopes, soft-knee limiter, silence-cut scanner, voiceover recording, and speed-ramped onset beat detection. |
 
 ---
 
-## 03 // OPERATING DOCTRINE
+## 04 // OPERATING DOCTRINE
 
 ```text
-[01] AIR-GAPPED BY DEFAULT  -> Footage and audio never leave your phone.
-[02] ZERO-GC HOT PATHS      -> Pre-allocated paints, meshes, and ping-pong buffers.
-[03] PREVIEW == EXPORT      -> Shared Canvas renderer, shared clock, deterministic seeks.
-[04] COPYLEFT PACT          -> GPL-3.0 forever. Paywall a fork and you owe the world the code.
+RULE 01 :: ZERO CLOUD DEPENDENCY   -> Your footage never leaves your device.
+RULE 02 :: ZERO PER-FRAME GARBAGE  -> Pre-allocated paints, meshes, and ping-pong buffers.
+RULE 03 :: PREVIEW == EXPORT       -> Same Canvas renderer, same clock, same math.
+RULE 04 :: FREE FOREVER            -> Copyleft under GPL-3.0. Paywall it and you owe the world the code.
 ```
-
----
-
-## 04 // PLAYABLE MINI-GAME: `SIGNAL BREACH`
-
-> **MISSION:** A rogue cloud-telemetry daemon is trying to hijack your `03:12 AM` export at frame `1,150`. Cut the signal cleanly before the render finishes. **Click a terminal command below to play directly inside this README:**
-
-<details>
-<summary><b>▶ BOOT TERMINAL // START SIGNAL BREACH</b></summary>
-
-<br/>
-
-```text
-[ALERT] UNKNOWN PACKET DETECTED ON EXPORT PIPELINE
-[PLAYHEAD] 00:01.150  |  SPEED: 1.50x  |  DRIFT: +50ms
-Choose your countermeasure:
-```
-
-<details>
-<summary><b>[A] Slice the timeline at 00:01.150 and engage Air-Gap Kill Switch</b></summary>
-
-<br/>
-
-```text
-> CUTTING TRACK... CLEAN FRAME LOCK.
-> CLOUD DAEMON ISOLATED IN BUFFER 0.
-> FINAL GATE: The daemon is spoofing your caption timing by +50ms.
-```
-
-<details>
-<summary><b>[A1] Nudge Sync Offset -50ms + switch cadence to FAST</b></summary>
-
-<br/>
-
-```text
-╔══════════════════════════════════════════════════════════════╗
-║  SIGNAL SECURED // RANK: S+  (GHOST IN THE TIMELINE)        ║
-║  0 dropped frames • 0ms drift • 0 bytes sent to cloud       ║
-║  EXPORT COMPLETE -> ProjectMediaPro_Master.mp4              ║
-╚══════════════════════════════════════════════════════════════╝
-```
-*You beat `SIGNAL BREACH` cleanly. Star the repo to log your callsign.*
-
-</details>
-
-<details>
-<summary><b>[A2] Ignore the drift and hit Export anyway</b></summary>
-
-<br/>
-
-```text
-[WARN] RENDER FINISHED... BUT THE LYRICS ARE 50ms LATE.
-[RANK: C]  The video feels sloppy. Collapse and retry [A1]!
-```
-
-</details>
-
-</details>
-
-<details>
-<summary><b>[B] Upload the project to a random cloud editor to "fix it"</b></summary>
-
-<br/>
-
-```text
-[FATAL] RULE 01 VIOLATED.
-> Your footage was compressed to 720p, watermarked, and locked behind a $19.99/mo paywall.
-[GAME OVER]  Collapse this branch and choose [A] to stay air-gapped.
-```
-
-</details>
-
-</details>
 
 ---
 
 <details>
-<summary><b>05 // DECLASSIFIED ARCHITECTURE & BUILD SPECS (Engineers & Recruiters)</b></summary>
+<summary><b>05 // DECLASSIFIED ARCHITECTURE &amp; BUILD SPECS (For Engineers &amp; Recruiters)</b></summary>
 
-<br/>
+<br>
 
-**Project Media Pro** is a native, offline-first Android video editor architected across `:app`, `:core:model`, and `:core:designsystem` with strict preview/export rendering parity.
+**Project Media Pro** is a native, offline-first Android video editor architected from the ground up with clean module separation (`:app`, `:core:model`, `:core:designsystem`) and deterministic rendering across live playback and Media3 export.
 
-- **Stack:** Kotlin `1.9.24`, Jetpack Compose (`BOM 2024.06.00`, Material 3), `StateFlow` unidirectional architecture
-- **Media Engine:** AndroidX Media3 `1.4.1` (`ExoPlayer`, `Transformer`, `OverlayEffect`, ping-pong `BitmapOverlay`), OpenGL ES shaders, custom software/hardware-safe `Canvas` renderers
-- **Native ASR:** `whisper.cpp` `v1.7.5` (16 KB ELF page-aligned for Android 15/16)
-- **SDK & Build:** `minSdk = 26` → `compileSdk / targetSdk = 36` | AGP `8.9.1` | Gradle `8.11.1` | JDK `17`
+- **Language & UI:** Kotlin `1.9.24`, Jetpack Compose (`BOM 2024.06.00`, Material 3), lifecycle-aware `StateFlow` architecture
+- **Media & Export Pipeline:** AndroidX Media3 `1.4.1` (`ExoPlayer`, `Transformer`, `OverlayEffect`, ping-pong `BitmapOverlay`), OpenGL ES shaders, custom software/hardware-parity `Canvas` compositing
+- **Native Offline ML:** `whisper.cpp v1.7.5` + `sherpa-onnx v2.0.2` (`arm64-v8a`, Apache-2.0, ONNX Runtime 1.28.2) verified with automated CI 16 KB (`0x4000`) ELF page-alignment gates for Android 15/16 readiness
+- **SDK Targets:** `minSdk = 26` (Android 8.0) → `compileSdk / targetSdk = 36` (Android 16)
+- **Toolchain:** AGP `8.9.1`, Gradle `8.11.1`, JDK `17`
+
+### Build Locally
 
 ```bash
 git clone https://github.com/kxzyte01-cloud/Project-Media-Pro.git
 cd Project-Media-Pro
 ./gradlew assembleDebug
-./gradlew testDebugUnitTest
 ```
 
 </details>
 
 ---
 
-## 06 // LICENSE & SIGNAL PACT
-
-Licensed under the **[GNU General Public License v3.0](LICENSE)**.  
-Fork it, dissect it, build wilder shaders on top of it—**just keep every distributed modification open under GPL-3.0.**
-
 <div align="center">
 
-`// END OF TRANSMISSION`
+**GNU General Public License v3.0** — See [`LICENSE`](LICENSE) for full copyleft terms.
 
 </div>

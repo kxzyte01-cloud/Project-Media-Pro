@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" fill="none">
+  <defs>
+    <linearGradient id="fxBg" x1="0" y1="0" x2="1200" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#060911"/>
+      <stop offset="55%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </linearGradient>
+    <radialGradient id="fxPurple" cx="600" cy="145" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF2D3A" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FF2D3A" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="fxGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="0.7" stroke-opacity="0.4"/>
+    </pattern>
+  </defs>
+
+  <!-- Frame -->
+  <rect x="2" y="2" width="1196" height="256" rx="20" fill="url(#fxBg)" stroke="#1E293B" stroke-width="2"/>
+  <rect x="2" y="2" width="1196" height="256" rx="20" fill="url(#fxGrid)"/>
+  <rect x="2" y="2" width="1196" height="256" rx="20" fill="url(#fxPurple)"/>
+
+  <!-- HUD Brackets -->
+  <path d="M 24 44 L 24 24 L 44 24" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 1156 24 L 1176 24 L 1176 44" stroke="#FF2D3A" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 24 216 L 24 236 L 44 236" stroke="#FF2D3A" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 1156 236 L 1176 236 L 1176 216" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+
+  <!-- Header -->
+  <circle cx="48" cy="44" r="4.5" fill="#A855F7">
+    <animate attributeName="opacity" values="1;0.25;1" dur="1.7s" repeatCount="indefinite"/>
+  </circle>
+  <text x="62" y="49" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" letter-spacing="2.5">
+    SUBSYSTEM 03  //  31_KINETIC_ENGINES  ·  CINEMATIC TYPOGRAPHY &amp; GL SHADERS
+  </text>
+
+  <!-- Card 1: CODE_IDE_KINETIC -->
+  <rect x="44" y="70" width="356" height="158" rx="12" fill="#090E1A" stroke="#334155" stroke-width="1.5"/>
+  <rect x="44" y="70" width="356" height="26" rx="12" fill="#111827"/>
+  <circle cx="62" cy="83" r="4" fill="#EF4444"/>
+  <circle cx="76" cy="83" r="4" fill="#F59E0B"/>
+  <circle cx="90" cy="83" r="4" fill="#10B981"/>
+  <text x="112" y="87" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">CODE_IDE_KINETIC.kt</text>
+
+  <text x="62" y="122" fill="#64748B" font-family="ui-monospace, monospace" font-size="12">01</text>
+  <text x="88" y="122" fill="#38BDF8" font-family="ui-monospace, monospace" font-size="12">val</text>
+  <text x="116" y="122" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="12">vibe = "MIDNIGHT"</text>
+
+  <text x="62" y="148" fill="#64748B" font-family="ui-monospace, monospace" font-size="12">02</text>
+  <text x="88" y="148" fill="#C084FC" font-family="ui-monospace, monospace" font-size="12">emit</text>
+  <text x="124" y="148" fill="#FB7185" font-family="ui-monospace, monospace" font-size="12">("neon lights")</text>
+
+  <text x="62" y="174" fill="#64748B" font-family="ui-monospace, monospace" font-size="12">03</text>
+  <text x="88" y="174" fill="#34D399" font-family="ui-monospace, monospace" font-size="12">sync(0.00s)</text>
+  <rect x="176" y="162" width="8" height="15" fill="#38BDF8">
+    <animate attributeName="opacity" values="1;0;1" dur="0.9s" repeatCount="indefinite"/>
+  </rect>
+  <text x="62" y="212" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">3D follow-cam · Syntax kinetic type</text>
+
+  <!-- Card 2: CRIMSON_DOME_RAIN -->
+  <rect x="422" y="70" width="356" height="158" rx="12" fill="#0D060A" stroke="#FF2D3A" stroke-width="1.5"/>
+  <!-- Dome Grid Arcs -->
+  <ellipse cx="600" cy="148" rx="150" ry="62" stroke="#FF2D3A" stroke-opacity="0.28" stroke-width="1"/>
+  <ellipse cx="600" cy="148" rx="95" ry="42" stroke="#FF2D3A" stroke-opacity="0.35" stroke-width="1"/>
+  <line x1="450" y1="148" x2="750" y2="148" stroke="#FF2D3A" stroke-opacity="0.25" stroke-width="1"/>
+  <line x1="600" y1="86" x2="600" y2="210" stroke="#FF2D3A" stroke-opacity="0.25" stroke-width="1"/>
+
+  <!-- Falling Animated Backlit Rain Streaks -->
+  <g stroke="#FDA4AF" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.75">
+    <line x1="472" y1="78" x2="466" y2="98"><animateTransform attributeName="transform" type="translate" values="0 0; -14 130" dur="1.3s" repeatCount="indefinite"/></line>
+    <line x1="534" y1="74" x2="528" y2="96"><animateTransform attributeName="transform" type="translate" values="0 0; -14 130" dur="1.05s" begin="0.3s" repeatCount="indefinite"/></line>
+    <line x1="658" y1="76" x2="652" y2="98"><animateTransform attributeName="transform" type="translate" values="0 0; -14 130" dur="1.2s" begin="0.6s" repeatCount="indefinite"/></line>
+    <line x1="726" y1="78" x2="720" y2="98"><animateTransform attributeName="transform" type="translate" values="0 0; -14 130" dur="0.95s" begin="0.15s" repeatCount="indefinite"/></line>
+  </g>
+
+  <text x="600" y="156" text-anchor="middle" fill="#FFF1F2" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="26" font-weight="900" letter-spacing="3">
+    CRIMSON DOME
+    <animate attributeName="opacity" values="0.75;1;0.75" dur="2.2s" repeatCount="indefinite"/>
+  </text>
+  <text x="440" y="212" fill="#FDA4AF" font-family="ui-monospace, monospace" font-size="10">28×20 fisheye mesh · Backlit rain glass</text>
+
+  <!-- Card 3: GL_SHADER_PIPE -->
+  <rect x="800" y="70" width="356" height="158" rx="12" fill="#090E1A" stroke="#334155" stroke-width="1.5"/>
+  <text x="820" y="96" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="11" font-weight="700" letter-spacing="1">OPENGL ES SHADER PIPE</text>
+
+  <!-- Animated RGB Split / LUT Bars -->
+  <rect x="820" y="114" width="316" height="14" rx="7" fill="#111827"/>
+  <rect x="820" y="114" width="210" height="14" rx="7" fill="#FF2D3A" fill-opacity="0.85">
+    <animate attributeName="width" values="140;265;140" dur="3.0s" repeatCount="indefinite"/>
+  </rect>
+
+  <rect x="820" y="138" width="316" height="14" rx="7" fill="#111827"/>
+  <rect x="820" y="138" width="240" height="14" rx="7" fill="#10B981" fill-opacity="0.85">
+    <animate attributeName="width" values="240;155;240" dur="2.6s" repeatCount="indefinite"/>
+  </rect>
+
+  <rect x="820" y="162" width="316" height="14" rx="7" fill="#111827"/>
+  <rect x="820" y="162" width="185" height="14" rx="7" fill="#38BDF8" fill-opacity="0.85">
+    <animate attributeName="width" values="185;290;185" dur="3.4s" repeatCount="indefinite"/>
+  </rect>
+
+  <text x="820" y="212" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">LUTs · Chroma key · Ping-pong Media3 GL</text>
+</svg>

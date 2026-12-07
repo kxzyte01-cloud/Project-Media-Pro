@@ -47,7 +47,7 @@ class SherpaOnnxSpikeHarnessTest {
         val result = LyricTextNormalizer.normalizeForAlignment(raw)
         assertEquals(2, result.strippedHeadersCount)
         assertEquals("Sing us a song you're the piano man Sing us a song tonight", result.cleanedText)
-        assertEquals(12, result.tokens.size)
+        assertEquals(13, result.tokens.size)
     }
 
     @Test
