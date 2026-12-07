@@ -23,6 +23,7 @@ import com.projectmediapro.feature.captions.CaptionPresets
 import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
+import com.projectmediapro.feature.captions.LrcCaptionCodec
 import com.projectmediapro.feature.captions.LyricsPacingEngine
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.SrtCaptionCodec
@@ -266,14 +267,76 @@ class EditorCaptionsAndBeatsCoordinator(
 
     suspend fun importSrtCaptions(srtText: String) {
         val loaded = store.loadedOrNull ?: return
-        val parsed = SrtCaptionCodec.decode(
-            projectId = loaded.project.id,
-            srtText = srtText,
-            style = loaded.captionDocument?.style ?: CaptionStyle(),
-        )
-        if (parsed.lines.isEmpty()) {
+        val existingStyle = loaded.captionDocument?.style ?: CaptionStyle()
+        val rawParsed = if (LrcCaptionCodec.looksLikeLrc(srtText)) {
+            LrcCaptionCodec.decode(
+                projectId = loaded.project.id,
+                lrcText = srtText,
+                style = existingStyle,
+            )
+        } else {
+            SrtCaptionCodec.decode(
+                projectId = loaded.project.id,
+                srtText = srtText,
+                style = existingStyle,
+            )
+        }
+        if (rawParsed.lines.isEmpty()) {
             store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
             return
+        }
+        val activeSource = loaded.project.audioClips().firstOrNull()
+            ?: loaded.project.videoClips().firstOrNull { !it.isStillImage }
+        val parsed = if (activeSource != null) {
+            val trimStartUs = TimelineSanitizer.effectiveTrimStartMs(activeSource) * 1_000L
+            val trimEndUs = TimelineSanitizer.effectiveTrimEndMs(activeSource) * 1_000L
+            val shiftUs = activeSource.startTimeMs.coerceAtLeast(0L) * 1_000L
+            val speed = TimelineSanitizer.effectiveSpeed(activeSource).coerceAtLeast(0.1f)
+            val hasRamp = activeSource.speedRamp != SpeedRampPreset.NONE
+            val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(activeSource).coerceAtLeast(1L)
+            if (trimStartUs > 0L || shiftUs > 0L || speed != 1.0f || hasRamp) {
+                fun mapSourceUs(srcUs: Long): Long {
+                    val relUs = (srcUs - trimStartUs).coerceAtLeast(0L)
+                    return if (hasRamp) {
+                        val timelineMs = SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                            sourceOffsetMs = (relUs / 1_000L).coerceIn(0L, sourceSpanMs),
+                            sourceSpanMs = sourceSpanMs,
+                            baseSpeed = speed,
+                            preset = activeSource.speedRamp,
+                        )
+                        timelineMs * 1_000L + shiftUs
+                    } else {
+                        (relUs.toDouble() / speed.toDouble()).toLong() + shiftUs
+                    }
+                }
+                val mappedLines = rawParsed.lines.mapNotNull { line ->
+                    if (trimEndUs > trimStartUs && (line.endTimeUs <= trimStartUs || line.startTimeUs >= trimEndUs)) {
+                        return@mapNotNull null
+                    }
+                    val start = mapSourceUs(line.startTimeUs.coerceAtLeast(trimStartUs))
+                    val end = mapSourceUs(line.endTimeUs.coerceAtMost(if (trimEndUs > trimStartUs) trimEndUs else line.endTimeUs))
+                        .coerceAtLeast(start + 120_000L)
+                    val mappedWords = line.words.map { w ->
+                        val ws = mapSourceUs(w.startUs.coerceAtLeast(trimStartUs))
+                        val we = mapSourceUs(w.endUs.coerceAtMost(if (trimEndUs > trimStartUs) trimEndUs else w.endUs))
+                            .coerceAtLeast(ws + 40_000L)
+                        w.copy(startUs = ws, endUs = we)
+                    }
+                    line.copy(startTimeUs = start, endTimeUs = end, words = mappedWords)
+                }
+                if (mappedLines.isNotEmpty()) {
+                    rawParsed.copy(
+                        rawWords = mappedLines.flatMap { it.words },
+                        lines = mappedLines,
+                    )
+                } else {
+                    rawParsed
+                }
+            } else {
+                rawParsed
+            }
+        } else {
+            rawParsed
         }
         withContext(ioDispatcher) { captionRepository.saveCaptions(parsed) }
         store.updateLoaded { it.copy(captionDocument = parsed, error = null) }

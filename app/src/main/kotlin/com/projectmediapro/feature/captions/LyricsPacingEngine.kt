@@ -17,21 +17,21 @@ object LyricsPresetRegistry {
 
     private val speech = LyricsPacingPreset(
         id = SPEECH_ID,
-        maxWordsPerLine = 7,
+        maxWordsPerLine = 6,
         maxLineDurationUs = 3_500_000L,
         maxGapUs = 700_000L
     )
     private val musicFast = LyricsPacingPreset(
         id = MUSIC_FAST_ID,
-        maxWordsPerLine = 4,
-        maxLineDurationUs = 2_200_000L,
-        maxGapUs = 450_000L
+        maxWordsPerLine = 3,
+        maxLineDurationUs = 1_800_000L,
+        maxGapUs = 400_000L
     )
     private val musicSlow = LyricsPacingPreset(
         id = MUSIC_SLOW_ID,
-        maxWordsPerLine = 6,
-        maxLineDurationUs = 4_500_000L,
-        maxGapUs = 1_100_000L
+        maxWordsPerLine = 8,
+        maxLineDurationUs = 5_200_000L,
+        maxGapUs = 1_300_000L
     )
 
     val allIds: List<String> = listOf(SPEECH_ID, MUSIC_FAST_ID, MUSIC_SLOW_ID)

@@ -38,9 +38,9 @@ enum class LyricsPacingMode(
     val shakeAmp: Float,
     val animRateMul: Float,
 ) {
-    MELODIC(0.34f, 0.16f, 0.02f, 1.25f, 0.000f, 0.78f),
-    SPEECH(0.22f, 0.10f, 0.05f, 1.00f, 0.004f, 1.00f),
-    FAST(0.12f, 0.06f, 0.08f, 0.85f, 0.020f, 1.45f);
+    MELODIC(0.48f, 0.24f, 0.01f, 1.55f, 0.000f, 0.55f),
+    SPEECH(0.22f, 0.10f, 0.05f, 1.00f, 0.005f, 1.00f),
+    FAST(0.08f, 0.04f, 0.12f, 0.85f, 0.028f, 2.10f);
 
     companion object {
         const val MUSIC_SLOW_ID = LyricsPresetRegistry.MUSIC_SLOW_ID

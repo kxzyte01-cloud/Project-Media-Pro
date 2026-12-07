@@ -618,7 +618,7 @@ internal fun CaptionsSheet(
                 enabled = !loaded.isTranscribingCaptions,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Import SRT")
+                Text("Import LRC / SRT")
             }
         }
 
@@ -629,7 +629,7 @@ internal fun CaptionsSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "For automatic speech-to-text, download an offline Whisper model in Settings. Or paste lyrics/script above for instant offline timing, or tap Import SRT.",
+                    text = "For automatic speech-to-text, download an offline Whisper model in Settings. Or paste lyrics/script above for instant offline timing, or tap Import LRC / SRT to load a synced .lrc or .srt lyrics file.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),
                     modifier = Modifier.padding(12.dp),

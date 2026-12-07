@@ -1,0 +1,217 @@
+package com.projectmediapro.feature.captions
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class LyricsIsolationAndAlignEngineTest {
+
+    @Test
+    fun applyVoicedRegionsInPlace_zerosInstrumentalSoloAndPreservesSampleIndices() {
+        val sampleRate = 16_000
+        // 4 seconds total: 0-1s vocals, 1-3s guitar solo, 3-4s vocals
+        val samples = FloatArray(sampleRate * 4) { 0.5f }
+        val voiced = listOf(
+            VoicedSampleSegment(startSample = 0, endSample = sampleRate),
+            VoicedSampleSegment(startSample = sampleRate * 3, endSample = sampleRate * 4),
+        )
+
+        val result = SoloMaskingAndAlignmentMath.applyVoicedRegionsInPlace(
+            monoSamples = samples,
+            voicedSegments = voiced,
+            sampleRateHz = sampleRate,
+            fadeMs = 10,
+        )
+
+        assertEquals(sampleRate * 4, result.totalSamples)
+        assertEquals(sampleRate * 2, result.voicedSamples)
+        assertEquals(0.5f, result.maskedSoloRatio, 0.001f)
+        // Instrumental solo (middle of 1-3s) must be strictly zeroed while keeping array length intact
+        assertEquals(0f, samples[sampleRate * 2], 0.0001f)
+        // Mid-point of second vocal section (3.5s) remains untouched at exact original index
+        assertEquals(0.5f, samples[(sampleRate * 3.5).toInt()], 0.0001f)
+    }
+
+    @Test
+    fun alignPastedLyricsToTimedTokens_locksEnglishAndHindiWithoutInventingWords() {
+        val pasted = listOf("Sing", "us", "a", "song", "तुम्हारी", "यादें")
+        val ctcTokens = listOf(
+            TimedAcousticToken("sing", 1.0, 1.4),
+            TimedAcousticToken("us", 1.45, 1.7),
+            TimedAcousticToken("wrong_hallucination", 1.75, 1.9),
+            TimedAcousticToken("song", 2.0, 2.5),
+            TimedAcousticToken("तुम्हारी", 4.0, 4.7),
+            TimedAcousticToken("यादें", 4.8, 5.4),
+        )
+
+        val aligned = SoloMaskingAndAlignmentMath.alignPastedLyricsToTimedTokens(
+            pastedWords = pasted,
+            acousticTokens = ctcTokens,
+            audioDurationUs = 6_000_000L,
+        )
+
+        assertEquals(pasted, aligned.map { it.text })
+        assertEquals(1_000_000L, aligned[0].startUs)
+        assertEquals(2_000_000L, aligned[3].startUs)
+        assertEquals(4_000_000L, aligned[4].startUs)
+        for (i in 1 until aligned.size) {
+            assertTrue("Timestamps must be strictly monotonic", aligned[i].startUs >= aligned[i - 1].endUs)
+        }
+    }
+
+    @Test
+    fun alignPastedLyricsToTimedTokens_distinguishesHindiMatrasAndHandlesOvershootingAudioDuration() {
+        val pasted = listOf("काम", "किम")
+        val ctcTokens = listOf(
+            TimedAcousticToken("किम", 0.5, 0.8),
+            TimedAcousticToken("काम", 1.0, 1.4),
+            TimedAcousticToken("किम", 1.6, 2.0),
+        )
+
+        // Intentionally pass audioDurationUs = 0L to verify coerceIn never throws IllegalArgumentException
+        val aligned = SoloMaskingAndAlignmentMath.alignPastedLyricsToTimedTokens(
+            pastedWords = pasted,
+            acousticTokens = ctcTokens,
+            audioDurationUs = 0L,
+        )
+
+        assertEquals(pasted, aligned.map { it.text })
+        assertEquals(1_000_000L, aligned[0].startUs)
+        assertEquals(1_600_000L, aligned[1].startUs)
+    }
+
+    @Test
+    fun engine_lyricsAuto_runsTwoPassOmnilingualThenMfaWordSnap() = runBlocking {
+        val fakeDir = createTempDirCompat("sherpa_fake_models")
+        try {
+            val vadFile = File(fakeDir, "silero_vad.onnx").apply { writeText("stub") }
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = stereo
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, mono16k.size))
+
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                ) = listOf(
+                    TimedAcousticToken("Midnight", 0.5, 1.2),
+                    TimedAcousticToken("highway", 1.3, 2.0),
+                )
+
+                override suspend fun forceAlignEnglish(
+                    mono16k: FloatArray,
+                    cleanedText: String,
+                    mfaModelDir: File,
+                ) = listOf(
+                    TimedAcousticToken("Midnight", 0.52, 1.15),
+                    TimedAcousticToken("highway", 1.22, 1.94),
+                )
+            }
+
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 3) { 0.2f }, FloatArray(44_100 * 3) { 0.2f }, 44_100)
+            val result = engine.processStereoBuffer(
+                projectId = "p1",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, enablePass2MfaSnap = true),
+                modelPaths = SherpaModelPaths(
+                    spleeterDir = fakeDir,
+                    sileroVadFile = vadFile,
+                    englishMfaDir = fakeDir,
+                    omnilingualDir = fakeDir,
+                ),
+            )
+
+            assertTrue(result.usedVocalSeparation)
+            assertTrue(result.usedSileroVad)
+            assertEquals("two_pass_omnilingual_ctc_plus_mfa", result.alignmentMethod)
+            assertEquals(2, result.document.rawWords.size)
+            assertEquals(520_000L, result.document.rawWords[0].startUs)
+        } finally {
+            fakeDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun engine_pastedHindiLyrics_routesToOmnilingualCtcAnchorInsteadOfEnglishMfa() = runBlocking {
+        val fakeDir = createTempDirCompat("sherpa_hindi_models")
+        try {
+            var mfaCalled = false
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = stereo
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) = null
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File): List<TimedAcousticToken>? {
+                    mfaCalled = true
+                    return null
+                }
+
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                ) = listOf(
+                    TimedAcousticToken("तुम्हारी", 0.8, 1.5),
+                    TimedAcousticToken("यादें", 1.6, 2.3),
+                )
+            }
+
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 3) { 0.2f }, FloatArray(44_100 * 3) { 0.2f }, 44_100)
+            val result = engine.processStereoBuffer(
+                projectId = "p2",
+                stereo = stereo,
+                config = LyricsEngineConfig(
+                    mode = LyricsPipelineMode.LYRICS_PASTED_SYNC,
+                    pastedLyrics = "[Chorus]\nतुम्हारी यादें ×2",
+                ),
+                modelPaths = SherpaModelPaths(
+                    englishMfaDir = fakeDir,
+                    omnilingualDir = fakeDir,
+                ),
+            )
+
+            assertTrue("English MFA must not be called for Devanagari lyrics", !mfaCalled)
+            assertEquals("pasted_ctc_anchor_omnilingual_ctc", result.alignmentMethod)
+            assertEquals(listOf("तुम्हारी", "यादें"), result.document.rawWords.map { it.text })
+        } finally {
+            fakeDir.deleteRecursively()
+        }
+    }
+
+    @Test(expected = CancellationException::class)
+    fun engine_rethrowsCancellationExceptionCleanly() = runBlocking {
+        val fakeDir = createTempDirCompat("sherpa_cancel")
+        try {
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File): StereoAudioBuffer? {
+                    throw CancellationException("User cancelled")
+                }
+
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) = null
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
+                override suspend fun transcribeOffline(mono16k: FloatArray, modelDir: File, modelKind: SherpaAsrModelKind) = null
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100) { 0.1f }, FloatArray(44_100) { 0.1f }, 44_100)
+            engine.processStereoBuffer(
+                projectId = "p3",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO),
+                modelPaths = SherpaModelPaths(spleeterDir = fakeDir),
+            )
+            Unit
+        } finally {
+            fakeDir.deleteRecursively()
+        }
+    }
+
+    private fun createTempDirCompat(prefix: String): File =
+        File(System.getProperty("java.io.tmpdir"), "${prefix}_${System.nanoTime()}").apply { mkdirs() }
+}

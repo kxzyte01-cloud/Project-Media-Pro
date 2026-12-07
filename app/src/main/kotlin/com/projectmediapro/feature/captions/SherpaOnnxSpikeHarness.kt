@@ -15,7 +15,7 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * Chunk 1 pinned model metadata for the Two-Mode Offline Captions & Lyrics Engine (sherpa-onnx).
+ * Pinned model metadata for the Two-Mode Offline Captions & Lyrics Engine (sherpa-onnx).
  * Actual on-demand downloading & SHA-256 verification UI ships in Chunk 3 (OnnxModelManager).
  */
 data class SherpaModelSpec(
@@ -46,15 +46,23 @@ object SherpaModelCatalog {
     val ENGLISH_MFA_V3_1_0 = SherpaModelSpec(
         id = "english-mfa-v3.1.0",
         displayName = "English MFA v3.1.0 (Forced Alignment)",
-        role = "Zero-Hallucination Lyric Sync",
+        role = "Zero-Hallucination English Word Sync",
         approxSizeMb = 47.4,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2",
+    )
+
+    val OMNILINGUAL_300M_CTC_INT8 = SherpaModelSpec(
+        id = "omnilingual-300m-ctc-int8",
+        displayName = "Omnilingual ASR 300M CTC Int8 (1,600+ Languages)",
+        role = "Universal Multilingual Lyrics & Sync",
+        approxSizeMb = 235.0,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12.tar.bz2",
     )
 
     val SENSE_VOICE_INT8 = SherpaModelSpec(
         id = "sense-voice-int8",
         displayName = "SenseVoice Int8 (Multilingual)",
-        role = "Lyrics Auto Primary ASR",
+        role = "Lyrics Auto Alternative ASR",
         approxSizeMb = 230.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
     )
@@ -71,6 +79,7 @@ object SherpaModelCatalog {
         SPLEETER_2STEMS_FP16,
         SILERO_VAD,
         ENGLISH_MFA_V3_1_0,
+        OMNILINGUAL_300M_CTC_INT8,
         SENSE_VOICE_INT8,
         ZIPFORMER_EN_CTC_INT8,
     )
@@ -255,6 +264,8 @@ object SherpaOnnxSpikeHarness {
     fun readProcessMemory(): ProcessMemorySnapshot {
         val statusText = try {
             File("/proc/self/status").takeIf { it.canRead() }?.readText().orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             ""
         }
@@ -334,34 +345,30 @@ object SherpaOnnxSpikeHarness {
 
         val totalFrames = SPIKE_SAMPLE_RATE * SPIKE_DURATION_SEC
         val startNs = System.nanoTime()
-        try {
-            val left = FloatArray(totalFrames)
-            val right = FloatArray(totalFrames)
-            val twoPi = 2.0 * PI
-            val phaseStepL = twoPi * 220.0 / SPIKE_SAMPLE_RATE
-            val phaseStepR = twoPi * 440.0 / SPIKE_SAMPLE_RATE
-            var idx = 0
-            while (idx < totalFrames) {
-                if ((idx and 0xFFFF) == 0) {
-                    coroutineContext.ensureActive()
-                }
-                left[idx] = (sin(idx * phaseStepL) * 0.4).toFloat()
-                right[idx] = (sin(idx * phaseStepR) * 0.4).toFloat()
-                idx++
+        val left = FloatArray(totalFrames)
+        val right = FloatArray(totalFrames)
+        val twoPi = 2.0 * PI
+        val phaseStepL = twoPi * 220.0 / SPIKE_SAMPLE_RATE
+        val phaseStepR = twoPi * 440.0 / SPIKE_SAMPLE_RATE
+        var idx = 0
+        while (idx < totalFrames) {
+            if ((idx and 0xFFFF) == 0) {
+                coroutineContext.ensureActive()
             }
-            // Simulate Spleeter -> Silero-VAD 16 kHz mono downmix buffer preparation
-            val mono16kLen = 16_000 * SPIKE_DURATION_SEC
-            val mono16k = FloatArray(mono16kLen)
-            val ratio = totalFrames.toDouble() / mono16kLen.toDouble()
-            for (i in 0 until mono16kLen) {
-                if ((i and 0x7FFF) == 0) {
-                    coroutineContext.ensureActive()
-                }
-                val src = (i * ratio).toInt().coerceIn(0, totalFrames - 1)
-                mono16k[i] = (left[src] + right[src]) * 0.5f
+            left[idx] = (sin(idx * phaseStepL) * 0.4).toFloat()
+            right[idx] = (sin(idx * phaseStepR) * 0.4).toFloat()
+            idx++
+        }
+        // Simulate Spleeter -> Silero-VAD 16 kHz mono downmix buffer preparation
+        val mono16kLen = 16_000 * SPIKE_DURATION_SEC
+        val mono16k = FloatArray(mono16kLen)
+        val ratio = totalFrames.toDouble() / mono16kLen.toDouble()
+        for (i in 0 until mono16kLen) {
+            if ((i and 0x7FFF) == 0) {
+                coroutineContext.ensureActive()
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
+            val src = (i * ratio).toInt().coerceIn(0, totalFrames - 1)
+            mono16k[i] = (left[src] + right[src]) * 0.5f
         }
 
         val elapsedMs = max(1L, (System.nanoTime() - startNs) / 1_000_000L)

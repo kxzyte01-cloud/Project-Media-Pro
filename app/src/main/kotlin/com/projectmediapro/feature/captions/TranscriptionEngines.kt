@@ -247,7 +247,7 @@ class WhisperTranscriptionEngine(
         val speechMs = candidateIntervals.sumOf { (it.packedEndMs - it.packedStartMs).coerceAtLeast(0L) }
         val useCompaction = candidateIntervals.isNotEmpty() &&
             totalDurationMs > 0L &&
-            (totalDurationMs - speechMs) * 100L >= totalDurationMs * 15L
+            (totalDurationMs - speechMs) * 100L >= totalDurationMs * 30L
         val intervals = if (useCompaction) candidateIntervals else emptyList()
         val compacted = if (useCompaction) SilenceDetector.compactSpeechPcm(pcm16k, intervals) else ShortArray(0)
         val actuallyCompacted = useCompaction && compacted.isNotEmpty()
@@ -266,11 +266,24 @@ class WhisperTranscriptionEngine(
         }
 
         val timed = ArrayList<TimedSegment>()
+        var lastNormalized = ""
+        var repeatRun = 0
         for (segment in segments) {
             val text = cleanSegmentText(segment.text)
-            if (text.isEmpty()) continue
-            val end = if (segment.endMs > segment.startMs) segment.endMs else segment.startMs + 1L
-            timed.add(TimedSegment(text, segment.startMs, end))
+            if (text.isEmpty() || isLikelyHallucination(text)) continue
+            val norm = text.lowercase()
+            if (norm == lastNormalized) {
+                repeatRun++
+                if (repeatRun >= 2) continue
+            } else {
+                lastNormalized = norm
+                repeatRun = 0
+            }
+            val wordCount = CaptionWordTiming.splitWords(text).size.coerceAtLeast(1)
+            val maxReasonableSpanMs = max(1_800L, wordCount.toLong() * 1_100L)
+            val rawEnd = if (segment.endMs > segment.startMs) segment.endMs else segment.startMs + 400L
+            val clampedEnd = min(rawEnd, segment.startMs + maxReasonableSpanMs)
+            timed.add(TimedSegment(text, segment.startMs, clampedEnd))
         }
         if (timed.isEmpty()) return null
 
@@ -339,8 +352,29 @@ class WhisperTranscriptionEngine(
         return WHITESPACE.replace(withoutTags, " ").trim()
     }
 
+    private fun isLikelyHallucination(text: String): Boolean {
+        val lower = text.lowercase().trim()
+        if (lower.length <= 1 || lower.all { !it.isLetterOrDigit() }) return true
+        for (phrase in HALLUCINATION_PHRASES) {
+            if (lower == phrase || lower.contains(phrase)) return true
+        }
+        return false
+    }
+
     private companion object {
         val BRACKET_TAGS = Regex("""\[[^\]]*\]|<\|[^|]*\|>""")
         val WHITESPACE = Regex("\\s+")
+        val HALLUCINATION_PHRASES = listOf(
+            "thanks for watching",
+            "thank you for watching",
+            "please subscribe",
+            "like and subscribe",
+            "subtitles by",
+            "captions by",
+            "amara.org",
+            "www.",
+            "http://",
+            "https://",
+        )
     }
 }

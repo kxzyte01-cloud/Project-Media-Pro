@@ -176,6 +176,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var fPosMs = 0f
     private var fSpeed = 1f
     private var fAnimRate = 1f
+    private var fPacingMode = LyricsPacingMode.SPEECH
     private var fLocalUs = 0L
     private var fLineElapsedMs = 0f
     private var fExitFade = 1f
@@ -369,7 +370,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
         // ---- Frame constants (sync-shifted & speed/pacing coupled) ----
         fSpeed = resolvedSpeed
-        fAnimRate = (resolvedSpeed * pacingMode.animRateMul).coerceIn(0.25f, 5f)
+        fPacingMode = pacingMode
+        fAnimRate = (resolvedSpeed * pacingMode.animRateMul).coerceIn(0.25f, 6f)
         val remainingMs = ((line.endTimeUs - localUs) / 1000f) * fAnimRate
         fPosMs = (localUs / 1000f) * fSpeed
         fLocalUs = localUs
@@ -998,7 +1000,12 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         computeWordOffset(layout, spec, i, hero, ent, activeMix)
         val dx = scratchDx
         val dy = scratchDy
-        scale *= 1f + layout.feel.thump * fBeat * 0.05f * fGain * (0.4f + 0.6f * activeMix)
+        val pacingPopBoost = when (fPacingMode) {
+            LyricsPacingMode.MELODIC -> 0.00f
+            LyricsPacingMode.SPEECH -> 0.03f * activeMix
+            LyricsPacingMode.FAST -> 0.11f * activeMix
+        }
+        scale *= 1f + pacingPopBoost + layout.feel.thump * fBeat * 0.05f * fGain * (0.4f + 0.6f * activeMix)
 
         var rot = 0f
         if (!hero && spec.has(KineticFx.ALT_TILT)) {

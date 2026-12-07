@@ -326,7 +326,7 @@ fun EditorScreen(
                             playheadFlow = playheadFlow,
                             mediaStorage = mediaStorage,
                             onEvent = dispatchEvent,
-                            onImportSrt = { importSrtLauncher.launch(arrayOf("text/*", "application/x-subrip")) },
+                            onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
                         )
                     }
 
