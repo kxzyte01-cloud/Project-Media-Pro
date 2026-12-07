@@ -123,7 +123,7 @@ data class RainGlassConfig(
                 dropSize = 1.10f,
                 fallSpeed = 0.65f,
                 refraction = 0.90f,
-                fogBlur = 0.05f,
+                fogBlur = 0.0f,
                 gloss = 1.05f,
                 layer = layer,
             )

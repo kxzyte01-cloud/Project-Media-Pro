@@ -22,8 +22,10 @@ import androidx.media3.exoplayer.SeekParameters
 import com.google.common.collect.ImmutableList
 import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
+import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
+import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.RainLayerOrder
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.SpeedRampEvaluator
@@ -114,6 +116,8 @@ class StudioPlaybackEngine(
     private var hasEverMountedEffects = false
     private var lastSegmentIndex = -1
     private var lastVideoDspConfig: AudioDspConfig? = null
+    private var lastAppliedGrade: ColorGradeParams? = null
+    private var lastAppliedRain: RainGlassParams? = null
     private val activePipIdsScratch = HashSet<String>(4)
     private var lastVideoSpeed = 1f
     private var lastSpeedChangeAtMs = 0L
@@ -296,11 +300,25 @@ class StudioPlaybackEngine(
         }
         lastSegmentIndex = -1
         lastVideoDspConfig = null
-        clock.activeAt(preserveMs)?.let { active ->
-            currentRainOrder = active.segment.rain.layerOrder
+        val activeAtPreserve = clock.activeAt(preserveMs)?.segment
+        if (activeAtPreserve != null) {
+            currentRainOrder = activeAtPreserve.rain.layerOrder
         }
+        val visualParamsChanged = activeAtPreserve != null && (
+            activeAtPreserve.grade != lastAppliedGrade ||
+                activeAtPreserve.rain != lastAppliedRain
+            )
         val effectsChanged = rebuildVideoEffects(force = false)
-        if (videoChanged || lanesChanged || (effectsChanged && !_isPlaying.value && clock.playableCount > 0)) {
+        if (activeAtPreserve != null) {
+            gradeEffect.update(activeAtPreserve.grade)
+            rainEffect.update(activeAtPreserve.rain)
+            lastAppliedGrade = activeAtPreserve.grade
+            lastAppliedRain = activeAtPreserve.rain
+        }
+        if (videoChanged || lanesChanged ||
+            (effectsChanged && clock.playableCount > 0) ||
+            (visualParamsChanged && !_isPlaying.value && clock.playableCount > 0)
+        ) {
             seekInternal(preserveMs, isScrubbing = false)
         }
         scheduleTick()
@@ -513,10 +531,11 @@ class StudioPlaybackEngine(
 
     private fun rebuildVideoEffects(force: Boolean): Boolean {
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
-        // Raindrop Glass is rendered cleanly in CaptionRainGlassRenderer strictly on active captions (60 FPS).
+        val anyRain = timeline.videoSegments.any { it.rain.enabled }
+        // GPU RainGlassGlEffect renders optical refraction + 5-tap fog directly on video (60 FPS).
         val wantOver = false
         val wantGrade = anyGrade
-        val wantRain = false
+        val wantRain = anyRain
         if (!force &&
             wantGrade == mountedGrade &&
             wantRain == mountedRain &&
@@ -616,6 +635,8 @@ class StudioPlaybackEngine(
         gradeEffect.update(segment.grade)
         gradeEffect.updateBeat(beatFxProvider(timelineMs))
         rainEffect.update(segment.rain)
+        lastAppliedGrade = segment.grade
+        lastAppliedRain = segment.rain
         if (segment.rain.layerOrder != currentRainOrder) {
             currentRainOrder = segment.rain.layerOrder
             rebuildVideoEffects(force = false)

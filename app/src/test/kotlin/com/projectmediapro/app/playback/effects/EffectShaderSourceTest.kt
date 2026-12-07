@@ -66,7 +66,7 @@ class EffectShaderSourceTest {
     }
 
     @Test
-    fun `rain glass implements convex refraction dispersion specular caustics and fp16 safety`() {
+    fun `rain glass implements convex refraction dispersion specular caustics 5-tap fog and preset physics`() {
         val src = RainGlassGlEffect.FRAGMENT_SHADER
         assertTrue("no analytic normal", src.contains("normalize(vec3(grad"))
         assertTrue("no refraction offset clamp", src.contains("clamp(uv - refractOffset, 0.001, 0.999)"))
@@ -74,6 +74,12 @@ class EffectShaderSourceTest {
         assertTrue("no specular highlight", src.contains("32.0"))
         assertTrue("no bottom caustic glow", src.contains("caustic"))
         assertTrue("no Vogel disk bokeh", src.contains("2.39996"))
+        assertTrue("fog loop must stay at 5 taps for budget GPUs", src.contains("for (int i = 0; i < 5; i++)"))
+        assertTrue("no conditional refraction guard", src.contains("if (dropMask > 0.01)"))
+        assertTrue("no preset wind slant", src.contains("uWindSlant"))
+        assertTrue("no preset streak boost", src.contains("uStreakBoost"))
+        assertTrue("no preset micro boost", src.contains("uMicroBoost"))
+        assertTrue("no preset fog tint", src.contains("uFogTint"))
         assertTrue("no fp16 mod-128 hash guard", src.contains("mod(p, 128.0)"))
         assertTrue("no aspect-ratio inverse scaling", src.contains("1.0 / max(uAspect, 0.001)"))
         assertTrue("wall-clock risk: shader must only use uTimeSec", !src.contains("uWallTime"))

@@ -1,5 +1,6 @@
 package com.projectmediapro.app.playback.effects
 
+import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.RainGlassPreset
 
 
@@ -145,10 +146,6 @@ data class ChromaKeyParams(
 enum class RainLayerOrder { BEHIND_LYRICS, OVER_LYRICS }
 
 
-/** Clean 1-tap Raindrop Glass presets (Node-Video look, zero green-screen workarounds). */
-// Uses canonical com.projectmediapro.core.model.RainGlassPreset (SOFT_MIST, MIDNIGHT_RAIN, HEAVY_STORM, CLEAR_DROPS)
-
-
 /**
  * Immutable Raindrop-on-Glass snapshot. All animation is driven strictly from
  * presentationTimeUs (never wall clock) so scrubbing moves rain forward/backward deterministically
@@ -163,35 +160,59 @@ data class RainGlassParams(
     val fogBlur: Float = 0.5f,
     val gloss: Float = 0.7f,
     val layerOrder: RainLayerOrder = RainLayerOrder.BEHIND_LYRICS,
+    val preset: RainGlassPreset = RainGlassPreset.MIDNIGHT_RAIN,
 ) {
     fun sanitized(): RainGlassParams = copy(
         density = clamp01(density),
         dropSize = if (dropSize.isFinite()) dropSize.coerceIn(0.5f, 2.0f) else 1f,
         fallSpeed = if (fallSpeed.isFinite()) fallSpeed.coerceIn(0f, 2.5f) else 1f,
-        refraction = clamp01(refraction),
+        refraction = if (refraction.isFinite()) refraction.coerceIn(0f, 1.5f) else 0f,
         fogBlur = clamp01(fogBlur),
-        gloss = clamp01(gloss),
+        gloss = if (gloss.isFinite()) gloss.coerceIn(0f, 1.5f) else 0f,
     )
+
+    fun windSlant(): Float = when (preset) {
+        RainGlassPreset.SOFT_MIST -> 0.00f
+        RainGlassPreset.MIDNIGHT_RAIN -> 0.06f
+        RainGlassPreset.HEAVY_STORM -> 0.26f
+        RainGlassPreset.CLEAR_DROPS -> 0.00f
+    }
+
+    fun streakBoost(): Float = when (preset) {
+        RainGlassPreset.SOFT_MIST -> 0.60f
+        RainGlassPreset.MIDNIGHT_RAIN -> 1.15f
+        RainGlassPreset.HEAVY_STORM -> 1.65f
+        RainGlassPreset.CLEAR_DROPS -> 0.85f
+    }
+
+    fun microBoost(): Float = when (preset) {
+        RainGlassPreset.SOFT_MIST -> 1.55f
+        RainGlassPreset.MIDNIGHT_RAIN -> 1.00f
+        RainGlassPreset.HEAVY_STORM -> 1.30f
+        RainGlassPreset.CLEAR_DROPS -> 0.45f
+    }
+
+    fun fogTint(): FloatArray = when (preset) {
+        RainGlassPreset.SOFT_MIST -> floatArrayOf(0.95f, 0.97f, 1.01f)
+        RainGlassPreset.MIDNIGHT_RAIN -> floatArrayOf(0.84f, 0.90f, 1.07f)
+        RainGlassPreset.HEAVY_STORM -> floatArrayOf(0.81f, 0.87f, 0.97f)
+        RainGlassPreset.CLEAR_DROPS -> floatArrayOf(1.00f, 1.00f, 1.00f)
+    }
 
 
     companion object {
-        fun fromPreset(preset: RainGlassPreset): RainGlassParams = when (preset) {
-            RainGlassPreset.SOFT_MIST -> RainGlassParams(
-                enabled = true, density = 0.35f, dropSize = 0.8f, fallSpeed = 0.5f,
-                refraction = 0.35f, fogBlur = 0.75f, gloss = 0.4f,
-            )
-            RainGlassPreset.MIDNIGHT_RAIN -> RainGlassParams(
-                enabled = true, density = 0.6f, dropSize = 1.1f, fallSpeed = 1.0f,
-                refraction = 0.7f, fogBlur = 0.5f, gloss = 0.75f,
-            )
-            RainGlassPreset.HEAVY_STORM -> RainGlassParams(
-                enabled = true, density = 0.95f, dropSize = 1.35f, fallSpeed = 1.9f,
-                refraction = 0.85f, fogBlur = 0.35f, gloss = 0.85f,
-            )
-            RainGlassPreset.CLEAR_DROPS -> RainGlassParams(
-                enabled = true, density = 0.55f, dropSize = 1.2f, fallSpeed = 1.1f,
-                refraction = 0.9f, fogBlur = 0f, gloss = 0.9f,
-            )
+        fun fromPreset(preset: RainGlassPreset): RainGlassParams {
+            val cfg = RainGlassConfig.forPreset(preset = preset, enabled = true).sanitized()
+            return RainGlassParams(
+                enabled = cfg.enabled,
+                density = cfg.density,
+                dropSize = cfg.dropSize,
+                fallSpeed = cfg.fallSpeed,
+                refraction = cfg.refraction,
+                fogBlur = cfg.fogBlur,
+                gloss = cfg.gloss,
+                preset = cfg.preset,
+            ).sanitized()
         }
     }
 }

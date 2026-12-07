@@ -32,3 +32,4 @@
 # Keep every custom Media3 GL effect (chroma key, optical flow, live grade, rain glass).
 -keep class com.projectmediapro.app.data.export.**GlEffect** { *; }
 -keep class com.projectmediapro.app.editor.**GlEffect** { *; }
+-keep class com.projectmediapro.app.playback.effects.**GlEffect** { *; }

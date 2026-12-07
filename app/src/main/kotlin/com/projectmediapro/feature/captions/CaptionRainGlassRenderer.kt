@@ -7,18 +7,19 @@ import android.graphics.Path
 import android.graphics.RectF
 import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.RainGlassLayer
+import com.projectmediapro.core.model.RainGlassPreset
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Lightweight, zero-allocation 60 FPS procedural Raindrop-on-Glass renderer:
- * - When a caption line is active at [positionMs], rain merges strictly onto the active caption's
- *   rounded glass band (either [RainGlassLayer.BEHIND_LYRICS] or [RainGlassLayer.OVER_LYRICS]).
- * - When no caption line is active at [positionMs], rain renders smoothly over the full video frame.
+ * Lightweight, zero-allocation foreground glass glint pass for [RainGlassLayer.OVER_LYRICS].
  *
- * Shared 1:1 between live preview ([LiveCaptionPreviewOverlay]) and export ([Media3VideoExporter]),
- * eliminating the 17-tap full-screen GL shader lag and preventing captions from ever disappearing.
+ * Full-frame optical refraction, condensation fog blur, and wiped wet trails are rendered on the
+ * GPU by [com.projectmediapro.app.playback.effects.RainGlassGlEffect] for both live preview and
+ * export. When the user selects [RainGlassLayer.OVER_LYRICS], this renderer adds subtle specular
+ * glints and micro-droplet highlights across the active caption band so lyrics sit cleanly behind
+ * wet glass without losing legibility.
  */
 class CaptionRainGlassRenderer {
 
@@ -29,7 +30,6 @@ class CaptionRainGlassRenderer {
     }
     private val clipPath = Path()
     private val bandRect = RectF()
-    private val dropRect = RectF()
 
     fun hasActiveCaptionAt(doc: CaptionDocument?, positionMs: Long): Boolean {
         if (positionMs < 0L) return false
@@ -40,10 +40,9 @@ class CaptionRainGlassRenderer {
     }
 
     /**
-     * Draws Raindrop Glass for the requested [layer] pass.
-     * - If a caption is active: draws strictly on the caption band for the matching [config.layer].
-     * - If no caption is active: draws over the full screen once (on the [RainGlassLayer.OVER_LYRICS] pass
-     *   when config.layer == OVER_LYRICS, or BEHIND_LYRICS pass when config.layer == BEHIND_LYRICS).
+     * Draws subtle foreground wet-glass specular glints over active captions when
+     * [RainGlassLayer.OVER_LYRICS] is selected. Returns `false` for [RainGlassLayer.BEHIND_LYRICS]
+     * or when no caption is active (handled 100% by the GPU `RainGlassGlEffect`).
      */
     fun drawForActiveCaption(
         canvas: Canvas,
@@ -54,150 +53,68 @@ class CaptionRainGlassRenderer {
         config: RainGlassConfig?,
         layer: RainGlassLayer,
     ): Boolean {
-        if (config == null || !config.enabled || config.layer != layer) return false
+        if (layer != RainGlassLayer.OVER_LYRICS) return false
+        if (config == null || !config.enabled || config.layer != RainGlassLayer.OVER_LYRICS) return false
         if (widthPx <= 0 || heightPx <= 0) return false
+        if (doc == null || !hasActiveCaptionAt(doc, positionMs)) return false
 
         val w = widthPx.toFloat()
         val h = heightPx.toFloat()
         val unit = min(w, h)
         val safe = config.sanitized()
         val density = safe.density.coerceIn(0.05f, 1.0f)
-        val dropSize = safe.dropSize.coerceIn(0.5f, 1.8f)
-        val fallSpeed = safe.fallSpeed.coerceIn(0.1f, 2.0f)
-        val refraction = safe.refraction.coerceIn(0.1f, 1.5f)
-        val fogBlur = safe.fogBlur.coerceIn(0f, 1f)
+        val dropSize = safe.dropSize.coerceIn(0.5f, 2.0f)
+        val fallSpeed = safe.fallSpeed.coerceIn(0f, 2.5f)
         val gloss = safe.gloss.coerceIn(0f, 1.5f)
-
-        val captionActive = hasActiveCaptionAt(doc, positionMs)
-        val left: Float
-        val top: Float
-        val right: Float
-        val bottom: Float
-        val cornerR: Float
-
-        if (captionActive && doc != null) {
-            // Scoped & merged strictly with the active caption band
-            val style = doc.style
-            val yCenter = h * style.yFraction.coerceIn(0.10f, 0.92f)
-            val fontScale = style.fontSizeScale.coerceIn(0.5f, 2.2f)
-            val bandHalfH = (unit * 0.088f * fontScale).coerceIn(unit * 0.055f, h * 0.22f)
-            val bandMarginX = w * 0.07f
-            top = (yCenter - bandHalfH).coerceAtLeast(unit * 0.02f)
-            bottom = (yCenter + bandHalfH).coerceAtMost(h - unit * 0.02f)
-            left = bandMarginX
-            right = w - bandMarginX
-            cornerR = (bottom - top) * 0.28f
-        } else {
-            // No caption on screen -> gentle full-screen raindrop glass
-            left = 0f
-            top = 0f
-            right = w
-            bottom = h
-            cornerR = 0f
+        if (gloss <= 0.005f) return false
+        val windSlant = when (safe.preset) {
+            RainGlassPreset.HEAVY_STORM -> 0.26f
+            RainGlassPreset.MIDNIGHT_RAIN -> 0.06f
+            RainGlassPreset.SOFT_MIST, RainGlassPreset.CLEAR_DROPS -> 0f
         }
+
+        val style = doc.style
+        val yCenter = h * style.yFraction.coerceIn(0.10f, 0.92f)
+        val fontScale = style.fontSizeScale.coerceIn(0.5f, 2.2f)
+        val bandHalfH = (unit * 0.088f * fontScale).coerceIn(unit * 0.055f, h * 0.22f)
+        val bandMarginX = w * 0.07f
+        val top = (yCenter - bandHalfH).coerceAtLeast(unit * 0.02f)
+        val bottom = (yCenter + bandHalfH).coerceAtMost(h - unit * 0.02f)
+        val left = bandMarginX
+        val right = w - bandMarginX
+        val cornerR = (bottom - top) * 0.28f
 
         bandRect.set(left, top, right, bottom)
         canvas.save()
-        if (cornerR > 0f) {
-            clipPath.reset()
-            clipPath.addRoundRect(bandRect, cornerR, cornerR, Path.Direction.CW)
-            canvas.clipPath(clipPath)
-        } else {
-            canvas.clipRect(bandRect)
-        }
+        clipPath.reset()
+        clipPath.addRoundRect(bandRect, cornerR, cornerR, Path.Direction.CW)
+        canvas.clipPath(clipPath)
 
         val timeSec = (positionMs.coerceAtLeast(0L) / 1_000f) % 120f
         val bandW = (right - left).coerceAtLeast(1f)
         val bandH = (bottom - top).coerceAtLeast(1f)
 
-        // 1. Soft frosted glass mist
-        if (fogBlur > 0.01f) {
-            val mistAlpha = when {
-                !captionActive -> (fogBlur * 0.16f * 255f).toInt().coerceIn(0, 60)
-                layer == RainGlassLayer.BEHIND_LYRICS -> (fogBlur * 0.42f * 255f).toInt().coerceIn(0, 140)
-                else -> (fogBlur * 0.14f * 255f).toInt().coerceIn(0, 52)
-            }
-            fillPaint.color = Color.argb(mistAlpha, 195, 222, 248)
-            if (cornerR > 0f) {
-                canvas.drawRoundRect(bandRect, cornerR, cornerR, fillPaint)
-                strokePaint.strokeWidth = (unit * 0.004f).coerceAtLeast(1.5f)
-                strokePaint.color = Color.argb((fogBlur * 0.34f * 255f).toInt().coerceIn(0, 110), 235, 246, 255)
-                canvas.drawRoundRect(bandRect, cornerR, cornerR, strokePaint)
-            } else {
-                canvas.drawRect(bandRect, fillPaint)
-            }
-        }
-
-        // 2. Micro-condensation beads
-        val microCount = if (captionActive) {
-            (18 + (density * 28f).toInt()).coerceIn(10, 48)
-        } else {
-            (28 + (density * 44f).toInt()).coerceIn(16, 72)
-        }
-        for (i in 0 until microCount) {
-            val hx = hash01(i * 19.37f + 1.13f)
-            val hy = hash01(i * 43.11f + 7.71f)
-            val hr = hash01(i * 11.89f + 3.07f)
-            val cx = left + hx * bandW
-            val cy = top + hy * bandH
-            val rad = (unit * (0.0045f + 0.007f * hr) * dropSize).coerceIn(1.5f, (bandH * 0.14f).coerceAtLeast(1.5f))
-
-            fillPaint.color = Color.argb((0.18f * refraction * 255f).toInt().coerceIn(18, 70), 10, 20, 35)
-            canvas.drawCircle(cx, cy + rad * 0.15f, rad * 1.05f, fillPaint)
-
-            fillPaint.color = Color.argb((0.26f * gloss * 255f).toInt().coerceIn(24, 120), 235, 248, 255)
-            canvas.drawCircle(cx - rad * 0.25f, cy - rad * 0.25f, rad * 0.42f, fillPaint)
-        }
-
-        // 3. Animated sliding teardrops with wiped trails, meniscus rim, specular & caustic glow
-        val dropCount = if (captionActive) {
-            (6 + (density * 14f).toInt()).coerceIn(5, 22)
-        } else {
-            (10 + (density * 20f).toInt()).coerceIn(8, 32)
-        }
-        val speedScale = if (captionActive) 0.28f else 0.14f
-        for (i in 0 until dropCount) {
-            val seed = i * 31.73f + 5.29f
+        // Subtle foreground specular beads & glints so lyrics remain crisp and readable
+        val beadCount = (10 + (density * 18f).toInt()).coerceIn(8, 30)
+        for (i in 0 until beadCount) {
+            val seed = i * 29.17f + 3.41f
             val baseX = hash01(seed)
             val speedVar = 0.55f + 0.85f * hash01(seed + 13.7f)
-            val sizeVar = 0.72f + 0.65f * hash01(seed + 29.3f)
+            val sizeVar = 0.65f + 0.60f * hash01(seed + 29.3f)
             val phase = hash01(seed + 47.1f)
 
-            val rawY = (phase + timeSec * fallSpeed * speedVar * speedScale) % 1.35f - 0.15f
-            val stickSlip = 0.025f * sin(rawY * 14f + seed)
-            val cy = top + (rawY + stickSlip) * bandH
-            val wiggle = sin(rawY * 9.5f + seed) * unit * 0.012f
-            val cx = left + baseX * bandW + wiggle
+            val rawY = (phase + timeSec * fallSpeed * speedVar * 0.22f) % 1.30f - 0.15f
+            val cy = top + rawY * bandH
+            val driftX = (rawY - 0.5f) * bandH * windSlant + sin(rawY * 8.5f + seed) * unit * 0.008f
+            val cx = left + baseX * bandW + driftX
+            val rad = (unit * 0.0065f * dropSize * sizeVar).coerceIn(1.8f, (bandH * 0.10f).coerceAtLeast(1.8f))
 
-            val rx = (unit * 0.013f * dropSize * sizeVar).coerceIn(3f, (bandH * 0.20f).coerceAtLeast(3f))
-            val ry = rx * 1.38f
+            strokePaint.strokeWidth = (rad * 0.28f).coerceAtLeast(1.0f)
+            strokePaint.color = Color.argb((0.18f * gloss * 255f).toInt().coerceIn(0, 64), 225, 242, 255)
+            canvas.drawCircle(cx, cy, rad, strokePaint)
 
-            val trailLen = (ry * 3.8f).coerceAtMost(bandH * 0.45f)
-            strokePaint.strokeWidth = (rx * 0.65f).coerceAtLeast(1.5f)
-            strokePaint.color = Color.argb((0.18f * gloss * 255f).toInt().coerceIn(14, 72), 220, 240, 255)
-            canvas.drawLine(cx - wiggle * 0.3f, (cy - trailLen).coerceAtLeast(top), cx, cy - ry * 0.6f, strokePaint)
-
-            dropRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
-            val bodyAlpha = if (layer == RainGlassLayer.OVER_LYRICS) {
-                (0.24f * refraction * 255f).toInt().coerceIn(22, 95)
-            } else {
-                (0.32f * refraction * 255f).toInt().coerceIn(28, 115)
-            }
-            fillPaint.color = Color.argb(bodyAlpha, 185, 224, 255)
-            canvas.drawOval(dropRect, fillPaint)
-
-            strokePaint.strokeWidth = (rx * 0.20f).coerceAtLeast(1.2f)
-            strokePaint.color = Color.argb((0.36f * refraction * 255f).toInt().coerceIn(28, 125), 12, 24, 42)
-            canvas.drawOval(dropRect, strokePaint)
-
-            val causticAlpha = (0.48f * gloss * 255f).toInt().coerceIn(30, 175)
-            fillPaint.color = Color.argb(causticAlpha, 225, 245, 255)
-            dropRect.set(cx - rx * 0.52f, cy + ry * 0.22f, cx + rx * 0.52f, cy + ry * 0.72f)
-            canvas.drawOval(dropRect, fillPaint)
-
-            val specAlpha = (0.78f * gloss * 255f).toInt().coerceIn(45, 235)
-            fillPaint.color = Color.argb(specAlpha, 255, 255, 255)
-            canvas.drawCircle(cx - rx * 0.30f, cy - ry * 0.32f, (rx * 0.28f).coerceAtLeast(1.2f), fillPaint)
+            fillPaint.color = Color.argb((0.52f * gloss * 255f).toInt().coerceIn(0, 170), 255, 255, 255)
+            canvas.drawCircle(cx - rad * 0.28f, cy - rad * 0.28f, (rad * 0.34f).coerceAtLeast(1.0f), fillPaint)
         }
 
         canvas.restore()

@@ -17,6 +17,7 @@ import com.projectmediapro.core.model.MuffledSweepConfig
 import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.RainGlassConfig
+import com.projectmediapro.core.model.RainGlassPreset
 import com.projectmediapro.core.model.Track
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.VideoFilterPreset
@@ -139,6 +140,12 @@ class EditorPlaybackAdapterTest {
             RainGlassParams(enabled = false),
             EditorPlaybackMapper.toRainGlassParams(RainGlassConfig(enabled = false, density = 0.8f)),
         )
+        val storm = EditorPlaybackMapper.toRainGlassParams(
+            RainGlassConfig.forPreset(RainGlassPreset.HEAVY_STORM),
+        )
+        assertTrue(storm.enabled)
+        assertEquals(RainGlassPreset.HEAVY_STORM, storm.preset)
+        assertTrue(storm.windSlant() > 0.2f)
     }
 
     @Test

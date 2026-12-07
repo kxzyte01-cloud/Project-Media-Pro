@@ -183,12 +183,9 @@ fun EditorPreviewStage(
                     )
                 }
 
-                // 3. Live Kinetic Captions + Raindrop Glass (merged on captions when active, full-screen when absent)
+                // 3. Live Kinetic Captions + optional OVER_LYRICS specular glints (GPU RainGlassGlEffect handles video rain)
                 val videoClipsSnapshot = remember(project) { project.videoClips() }
-                val hasAnyRainGlass = remember(videoClipsSnapshot) {
-                    videoClipsSnapshot.any { it.visualEffects?.rainGlass?.enabled == true }
-                }
-                if (loaded.captionDocument != null || hasAnyRainGlass) {
+                if (loaded.captionDocument != null) {
                     LiveCaptionPreviewOverlay(
                         renderer = captionRenderer,
                         playheadFlow = playheadFlow,

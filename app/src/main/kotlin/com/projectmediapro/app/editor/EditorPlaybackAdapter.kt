@@ -197,6 +197,7 @@ object EditorPlaybackMapper {
                 RainGlassLayer.BEHIND_LYRICS -> RainLayerOrder.BEHIND_LYRICS
                 RainGlassLayer.OVER_LYRICS -> RainLayerOrder.OVER_LYRICS
             },
+            preset = safe.preset,
         ).sanitized()
     }
 

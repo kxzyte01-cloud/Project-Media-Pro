@@ -35,6 +35,7 @@ import com.projectmediapro.app.editor.resolveActivePlaybackSpeed
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
+import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.SpeedRampEvaluator
@@ -217,42 +218,46 @@ class Media3VideoExporter(
 
         val compositionBuilder = Composition.Builder(sequences)
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
-        if (hasOverlays || project.canvasBackground != CanvasBackground.BLACK) {
+        val hasGlVideoEffects = project.videoClips().any { clip ->
+            clip.visualEffects?.rainGlass?.enabled == true ||
+                !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
+        }
+        if (hasOverlays || hasGlVideoEffects || project.canvasBackground != CanvasBackground.BLACK) {
             compositionBuilder.setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
         }
         var activeCompositor: ExportOverlayCompositor? = null
         if (hasOverlays) {
-            val hasRainExport = project.videoClips().any { it.visualEffects?.rainGlass?.enabled == true }
+            val hasOverLyricsRain = captionDocument != null && project.videoClips().any {
+                val r = it.visualEffects?.rainGlass
+                r?.enabled == true && r.layer == RainGlassLayer.OVER_LYRICS
+            }
             var exportRendererRef: CaptionCanvasRenderer? = null
-            val exportCaptionSource = if (captionDocument != null || hasRainExport) {
-                val exportRenderer = captionDocument?.let { doc ->
-                    CaptionCanvasRenderer().apply {
-                        updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
-                        updateDanceSettings(project.lyricDanceSettings)
-                        updateDocument(doc)
-                    }.also { exportRendererRef = it }
-                }
-                val exportRainRenderer = CaptionRainGlassRenderer()
+            val exportCaptionSource = if (captionDocument != null) {
+                val exportRenderer = CaptionCanvasRenderer().apply {
+                    updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
+                    updateDanceSettings(project.lyricDanceSettings)
+                    updateDocument(captionDocument)
+                }.also { exportRendererRef = it }
+                val exportRainRenderer = if (hasOverLyricsRain) CaptionRainGlassRenderer() else null
                 val exportVideoClips = project.videoClips()
                 CaptionFrameSource { canvas, w, h, posMs ->
-                    val activeClip = exportVideoClips.firstOrNull { c ->
-                        val start = c.startTimeMs.coerceAtLeast(0L)
-                        val end = start + TimelineSanitizer.effectiveDurationMs(c)
-                        posMs >= start && posMs < end
-                    } ?: exportVideoClips.lastOrNull()?.takeIf { last ->
-                        val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
-                        posMs == end
-                    }
-                    val rainCfg = if (captionDocument?.style?.templateId == CaptionTemplateId.CRIMSON_DOME_RAIN) null else activeClip?.visualEffects?.rainGlass
                     val glow = EditorPlaybackMapper.evaluateBeatFx(project, posMs).reactiveGlow
-                    val drewBack = exportRainRenderer.drawForActiveCaption(
-                        canvas, w, h, posMs, captionDocument, rainCfg, RainGlassLayer.BEHIND_LYRICS,
-                    )
-                    val drewText = exportRenderer?.drawFrame(canvas, w, h, posMs, glow) == true
-                    val drewFront = exportRainRenderer.drawForActiveCaption(
-                        canvas, w, h, posMs, captionDocument, rainCfg, RainGlassLayer.OVER_LYRICS,
-                    )
-                    drewBack || drewText || drewFront
+                    val drewText = exportRenderer.drawFrame(canvas, w, h, posMs, glow)
+                    var drewFront = false
+                    if (exportRainRenderer != null && captionDocument.style.templateId != CaptionTemplateId.CRIMSON_DOME_RAIN) {
+                        val activeClip = exportVideoClips.firstOrNull { c ->
+                            val start = c.startTimeMs.coerceAtLeast(0L)
+                            val end = start + TimelineSanitizer.effectiveDurationMs(c)
+                            posMs >= start && posMs < end
+                        } ?: exportVideoClips.lastOrNull()?.takeIf { last ->
+                            val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
+                            posMs == end
+                        }
+                        drewFront = exportRainRenderer.drawForActiveCaption(
+                            canvas, w, h, posMs, captionDocument, activeClip?.visualEffects?.rainGlass, RainGlassLayer.OVER_LYRICS,
+                        )
+                    }
+                    drewText || drewFront
                 }
             } else {
                 null
@@ -339,15 +344,18 @@ class Media3VideoExporter(
             )
         }
 
+        if (spec.enforceFrameRate && !clip.isStillImage) {
+            videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(spec.frameRate.toFloat()))
+        }
+
         val gradeParams = EditorPlaybackMapper.toColorGradeParams(clip.visualEffects)
         if (!gradeParams.isIdentity) {
             videoEffects.add(LiveColorGradeGlEffect().apply { update(gradeParams) })
         }
 
-        // Raindrop Glass is merged directly onto active captions via CaptionRainGlassRenderer (WYSIWYG).
-
-        if (spec.enforceFrameRate && !clip.isStillImage) {
-            videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(spec.frameRate.toFloat()))
+        val rainParams = EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass)
+        if (rainParams.enabled) {
+            videoEffects.add(RainGlassGlEffect().apply { update(rainParams) })
         }
 
         if (project.canvasBackground == CanvasBackground.BLACK) {

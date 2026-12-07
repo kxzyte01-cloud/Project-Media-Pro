@@ -616,25 +616,14 @@ internal fun ClipEffectsSheet(
     var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
 
     fun applyRainPreset(preset: RainGlassPreset) {
-        rainPreset = preset
-        when (preset) {
-            RainGlassPreset.SOFT_MIST -> {
-                rainDensity = 0.35f; rainDropSize = 0.75f; rainFallSpeed = 0.45f
-                rainRefraction = 0.45f; rainFogBlur = 0.65f; rainGloss = 0.55f
-            }
-            RainGlassPreset.MIDNIGHT_RAIN -> {
-                rainDensity = 0.62f; rainDropSize = 1.05f; rainFallSpeed = 0.85f
-                rainRefraction = 0.80f; rainFogBlur = 0.45f; rainGloss = 0.95f
-            }
-            RainGlassPreset.HEAVY_STORM -> {
-                rainDensity = 0.92f; rainDropSize = 1.35f; rainFallSpeed = 1.45f
-                rainRefraction = 1.00f; rainFogBlur = 0.55f; rainGloss = 1.15f
-            }
-            RainGlassPreset.CLEAR_DROPS -> {
-                rainDensity = 0.50f; rainDropSize = 1.10f; rainFallSpeed = 0.65f
-                rainRefraction = 0.90f; rainFogBlur = 0.05f; rainGloss = 1.05f
-            }
-        }
+        val cfg = RainGlassConfig.forPreset(preset = preset, enabled = rainEnabled, layer = rainLayer)
+        rainPreset = cfg.preset
+        rainDensity = cfg.density
+        rainDropSize = cfg.dropSize
+        rainFallSpeed = cfg.fallSpeed
+        rainRefraction = cfg.refraction
+        rainFogBlur = cfg.fogBlur
+        rainGloss = cfg.gloss
     }
 
     fun buildEffects(): ClipVisualEffects = init.copy(

@@ -1,8 +1,6 @@
 package com.projectmediapro.app.playback.effects
 
 import com.projectmediapro.core.model.RainGlassPreset
-
-
 import com.projectmediapro.app.playback.PingPongSelector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -46,14 +44,27 @@ class EffectParamsTest {
 
 
     @Test
-    fun `rain presets are clean-named, monotonic and sanitized`() {
+    fun `rain presets are clean-named, physically distinct, monotonic and sanitized`() {
         val mist = RainGlassParams.fromPreset(RainGlassPreset.SOFT_MIST)
+        val midnight = RainGlassParams.fromPreset(RainGlassPreset.MIDNIGHT_RAIN)
         val storm = RainGlassParams.fromPreset(RainGlassPreset.HEAVY_STORM)
         val clear = RainGlassParams.fromPreset(RainGlassPreset.CLEAR_DROPS)
         assertTrue(storm.density > mist.density)
         assertTrue(storm.fallSpeed > mist.fallSpeed)
         assertEquals(0f, clear.fogBlur)
         assertTrue(RainGlassPreset.entries.all { RainGlassParams.fromPreset(it).enabled })
+        assertTrue(storm.windSlant() > midnight.windSlant())
+        assertTrue(storm.streakBoost() > mist.streakBoost())
+        assertTrue(mist.microBoost() > clear.microBoost())
+        assertEquals(1f, clear.fogTint()[0], 0.001f)
+        assertEquals(1f, clear.fogTint()[1], 0.001f)
+        assertEquals(1f, clear.fogTint()[2], 0.001f)
+        for (preset in RainGlassPreset.entries) {
+            val p = RainGlassParams.fromPreset(preset)
+            assertEquals(preset, p.preset)
+            assertEquals(3, p.fogTint().size)
+            assertTrue(p.fogTint().all { it in 0.7f..1.2f })
+        }
         val wild = RainGlassParams(
             density = 9f, dropSize = 99f, fallSpeed = -2f,
             refraction = Float.NaN, fogBlur = 4f, gloss = -1f,
@@ -65,6 +76,12 @@ class EffectParamsTest {
         assertEquals(1f, wild.fogBlur)
         assertEquals(0f, wild.gloss)
         assertEquals(RainLayerOrder.BEHIND_LYRICS, wild.layerOrder)
+        val boosted = RainGlassParams(refraction = 1.4f, gloss = 1.35f).sanitized()
+        assertEquals(1.4f, boosted.refraction, 0.001f)
+        assertEquals(1.35f, boosted.gloss, 0.001f)
+        val overMax = RainGlassParams(refraction = 9f, gloss = 9f).sanitized()
+        assertEquals(1.5f, overMax.refraction, 0.001f)
+        assertEquals(1.5f, overMax.gloss, 0.001f)
     }
 
 

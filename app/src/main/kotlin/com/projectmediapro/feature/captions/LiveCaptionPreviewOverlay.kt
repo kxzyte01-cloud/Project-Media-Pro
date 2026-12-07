@@ -14,12 +14,12 @@ import com.projectmediapro.core.model.RainGlassLayer
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Draws the live caption preview merged cleanly with caption-scoped Raindrop Glass
- * ([RainGlassLayer.BEHIND_LYRICS] or [RainGlassLayer.OVER_LYRICS]).
+ * Draws the live caption preview plus optional subtle [RainGlassLayer.OVER_LYRICS] specular glints.
  *
+ * Full-screen optical raindrop refraction and condensation fog run directly on the GPU via
+ * `RainGlassGlEffect` in `StudioPlaybackEngine` and `Media3VideoExporter` (1:1 WYSIWYG parity).
  * Leaf composable: playhead ticks invalidate only the draw phase of this Canvas, never
- * recomposing the parent screen. Raindrop Glass draws ONLY when and where captions are visible,
- * keeping backgrounds clean and playback locked at 60 FPS.
+ * recomposing the parent screen.
  */
 @Composable
 fun LiveCaptionPreviewOverlay(
@@ -46,15 +46,6 @@ fun LiveCaptionPreviewOverlay(
         val native = drawContext.canvas.nativeCanvas
         val rainCfg = if (latestDoc?.style?.templateId == CaptionTemplateId.CRIMSON_DOME_RAIN) null else latestRainProvider(currentMs)
 
-        rainRenderer.drawForActiveCaption(
-            canvas = native,
-            widthPx = w,
-            heightPx = h,
-            positionMs = currentMs,
-            doc = latestDoc,
-            config = rainCfg,
-            layer = RainGlassLayer.BEHIND_LYRICS,
-        )
         renderer.drawFrame(
             canvas = native,
             widthPx = w,
