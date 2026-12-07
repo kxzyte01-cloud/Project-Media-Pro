@@ -3,6 +3,10 @@
 build/
 **/build/
 out/
+build-reports/
+
+# Fetched third-party native archives (downloaded on demand by CI / local scripts)
+app/libs/sherpa-onnx-*.aar
 
 # Local configuration and IDE files
 local.properties

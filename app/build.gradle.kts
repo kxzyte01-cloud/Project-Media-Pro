@@ -17,13 +17,22 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // Single-ABI arm64-v8a build keeps native .so budget (~20-35 MB for sherpa-onnx + whisper.cpp)
+            // lean while preserving standard app-debug.apk / app-release-unsigned.apk paths.
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Required for Android 15/16 16 KB page-aligned uncompressed .so mmap loading.
+            useLegacyPackaging = false
         }
     }
 
@@ -57,9 +66,15 @@ android {
     }
 }
 
+val sherpaOnnxAar = file("libs/sherpa-onnx-2.0.2.aar")
+
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:designsystem"))
+
+    if (sherpaOnnxAar.exists()) {
+        implementation(files(sherpaOnnxAar))
+    }
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

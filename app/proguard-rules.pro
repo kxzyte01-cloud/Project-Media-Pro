@@ -6,6 +6,13 @@
 -keep class com.projectmediapro.feature.captions.WhisperNativeBridge { *; }
 
 
+# Keep sherpa-onnx Kotlin/Java JNI classes and native methods for R8 release builds.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+
+
 # Keep Kotlin serialization metadata & enum valueOf/values used across schema v1 JSON.
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
 -keepclassmembers enum com.projectmediapro.** {
