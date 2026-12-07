@@ -110,7 +110,7 @@ object LrcCaptionCodec {
                     if (nextIsExplicitBreak) {
                         nextEventUs
                     } else {
-                        min(nextEventUs, startUs + max(estimatedNaturalUs, 4_500_000L))
+                        min(nextEventUs, startUs + MAX_SINGLE_LINE_CAP_US)
                     }
                 }
                 else -> startUs + max(DEFAULT_TAIL_US, estimatedNaturalUs)
