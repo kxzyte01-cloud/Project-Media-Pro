@@ -58,9 +58,9 @@ enum class LyricsPacingMode(
 /* ================= SYNC-COUPLED ANIMATION LAW ================= */
 
 object SyncMath {
-    fun clamp01(v: Float): Float = v.coerceIn(0f, 1f)
+    fun clamp01(v: Float): Float = if (v.isNaN()) 0f else v.coerceIn(0f, 1f)
     fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
-    fun speed(s: Float): Float = s.coerceIn(0.25f, 4f)
+    fun speed(s: Float): Float = if (s.isFinite()) s.coerceIn(0.25f, 4f) else 1f
 
     fun wordDur(w: CaptionWord): Float = max(60f, (w.endMs - w.startMs).toFloat())
     fun lineDur(l: CaptionLine): Float = max(120f, (l.endMs - l.startMs).toFloat())

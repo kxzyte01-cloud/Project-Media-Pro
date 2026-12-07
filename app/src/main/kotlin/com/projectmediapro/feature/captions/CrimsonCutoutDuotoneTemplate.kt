@@ -38,6 +38,9 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
     }
     private val vignetteP = Paint()
 
+    private val cameraRig = KineticCamera3D()
+    private val camPose = MutableCameraPose3D()
+
     private val wx = FloatArray(24)
     private val wy = FloatArray(24)
     private val wsz = FloatArray(24)
@@ -46,6 +49,7 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
     private var nWords = 0
     private var chorusLine = false
     private var heroFit = 0f
+    private var heroUpper = ""
 
     fun setSubjectMask(mask: Bitmap?) {
         subjectMask = mask
@@ -80,13 +84,16 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
         }
         chorusLine = nWords <= 2 && line.words[heroIdx].text.length <= 8
         val landscape = vw >= vh
+        heroUpper = line.words[heroIdx].text.uppercase(Locale.ROOT)
         inkP.typeface = black
+        inkP.letterSpacing = -0.02f
         heroFit = TextFit.fit(
             inkP,
-            line.words[heroIdx].text.uppercase(Locale.ROOT),
-            vw * 0.86f,
+            heroUpper,
+            vw * 0.76f,
             if (landscape) vh * 0.30f else vh * 0.20f,
         )
+        inkP.letterSpacing = -0.03f
         for (i in 0 until nWords) {
             val w = line.words[i]
             val h1 = HashRand.mix(line.startMs + i * 31L)
@@ -117,7 +124,7 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
         playbackSpeed: Float = 1f,
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
     ): Boolean {
-        if (line == null || line.words.isEmpty()) return false
+        if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
         val resized = ensureViewport(widthPx, heightPx)
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)
@@ -126,19 +133,38 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
 
         var aw = 0
         for (i in 0 until nWords) if (positionMs >= line.words[i].startMs) aw = i
+        val activeWord = line.words[aw]
         val hero = line.words[heroIdx]
         val heroActive = positionMs >= hero.startMs
         val stateB = heroActive && (beat > 0.62f || chorusLine)
 
-        val entry = SyncMath.entryMs(SyncMath.wordDur(line.words[aw]), pacingMode, sp)
-        val et = SyncMath.clamp01((positionMs - line.words[aw].startMs) / entry)
+        // Track 3D camera yaw/pitch toward the newly spoken word's position
+        val focusX = if (vw > 0) ((wx[aw] / vw.toFloat()) - 0.5f) * 2f else 0f
+        val focusY = if (vh > 0) ((wy[aw] / vh.toFloat()) - 0.5f) * 2f else 0f
+        CameraRigMath.evaluateInto(
+            out = camPose,
+            positionMs = positionMs,
+            wordStartMs = activeWord.startMs,
+            wordDurationMs = SyncMath.wordDur(activeWord),
+            wordIndex = aw,
+            lineSeed = line.startMs,
+            beatGlow = beat,
+            playbackSpeed = sp,
+            pacingMode = pacingMode,
+            unitPx = u,
+            intensity = if (stateB) 1.10f else 0.90f,
+            focusX = focusX,
+            focusY = focusY,
+        )
+
+        val entry = SyncMath.entryMs(SyncMath.wordDur(activeWord), pacingMode, sp)
+        val et = SyncMath.clamp01((positionMs - activeWord.startMs) / entry)
         val amp = when (pacingMode) {
             LyricsPacingMode.FAST -> 0.06f
             LyricsPacingMode.SPEECH -> 0.045f
             else -> 0.03f
         }
         val punch = 1f + amp * sin(Math.PI.toFloat() * et)
-        val tilt = if (pacingMode == LyricsPacingMode.FAST) 1.5f * sin(Math.PI.toFloat() * et) else 0f
 
         if (stateB) {
             val wc = wash.ensure(vw, vh)
@@ -147,7 +173,7 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
             wc.drawPaint(washFillP)
             washFillP.color = alphaOf(0xFFB00404.toInt(), 0.35f)
             wc.drawPaint(washFillP)
-            val txt = hero.text.uppercase(Locale.ROOT)
+            val txt = heroUpper
             val wp = SyncMath.wordProgress(positionMs, hero)
             val shown = if (SyncMath.wordDur(hero) > 500f && txt.length > 4) {
                 val chunks = (txt.length / 3).coerceIn(2, 4)
@@ -164,9 +190,9 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
             val full = cutP.measureText(txt)
             val cx = vw * 0.5f - full * 0.5f
             wc.save()
+            cameraRig.applyToCanvas(wc, vw, vh, camPose, depthScale = 1.0f)
             wc.translate(vw * 0.5f, vh * 0.5f)
             wc.scale(punch, punch)
-            wc.rotate(tilt)
             wc.drawText(txt, 0, shown, cx - vw * 0.5f, cutP.textSize * 0.34f, cutP)
             wc.restore()
             overP.alpha = (255 * 0.78f * fade).toInt()
@@ -178,11 +204,6 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
         } else {
             val tc = textLayer.ensure(vw, vh)
             textLayer.clear()
-            tc.save()
-            tc.translate(vw * 0.5f, vh * 0.5f)
-            tc.scale(punch, punch)
-            tc.rotate(tilt)
-            tc.translate(-vw * 0.5f, -vh * 0.5f)
             inkP.letterSpacing = -0.03f
             for (i in 0 until nWords) {
                 val w = line.words[i]
@@ -194,17 +215,25 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
                 inkP.typeface = if (wItalic[i]) blackItalic else sansBold
                 inkP.textSize = wsz[i]
                 val tw = inkP.measureText(w.text)
-                val alpha = (if (i == heroIdx) 0.86f else 0.78f) * SyncMath.easeOutCubic(e) * fade
+                val alpha = (if (i == heroIdx) 0.88f else 0.78f) * SyncMath.easeOutCubic(e) * fade
                 inkP.color = alphaOf(lerpColor(0xFFC80808.toInt(), 0xFFE01414.toInt(), HashRand.f01(w.startMs)), alpha)
-                inkP.setShadowLayer(4f * u, 0f, 2f * u, alphaOf(0xFF380000.toInt(), 0.35f * fade))
+                val depth = if (i == heroIdx) 1.05f else 0.68f
                 tc.save()
+                cameraRig.applyToCanvas(tc, vw, vh, camPose, depthScale = depth)
                 tc.translate(wx[i], wy[i])
-                tc.scale(s, s)
+                tc.scale(s * (if (i == aw) punch else 1f), s * (if (i == aw) punch else 1f))
+                if (i == aw) {
+                    // Draw echoes shadowless to avoid 3x CPU blur passes on software OffscreenLayer
+                    inkP.clearShadowLayer()
+                    cameraRig.drawWithMotionEcho(
+                        tc, inkP, w.text, -tw * 0.5f, inkP.textSize * 0.34f, camPose, drawPrimary = false,
+                    )
+                }
+                inkP.setShadowLayer(4f * u, 0f, 2f * u, alphaOf(0xFF380000.toInt(), 0.35f * fade))
                 tc.drawText(w.text, -tw * 0.5f, inkP.textSize * 0.34f, inkP)
                 tc.restore()
             }
             inkP.clearShadowLayer()
-            tc.restore()
             subjectMask?.let {
                 if (!it.isRecycled) tc.drawBitmap(it, maskM, maskP)
             }

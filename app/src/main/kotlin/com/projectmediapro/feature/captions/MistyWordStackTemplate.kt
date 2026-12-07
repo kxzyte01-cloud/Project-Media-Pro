@@ -32,6 +32,9 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
     private val tintP = Paint()
     private val rect = RectF()
 
+    private val cameraRig = KineticCamera3D()
+    private val camPose = MutableCameraPose3D()
+
     private class SW(
         var x: Float,
         var y: Float,
@@ -48,6 +51,7 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
     private var anchor = 0
     private var nWords = 0
     private var lightTone = true
+    private var singleUpper = ""
     private val connectors = setOf(
         "of", "the", "a", "an", "on", "in", "my", "to", "and", "i", "i'm", "your", "out", "hand",
     )
@@ -79,6 +83,7 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
             textP.typeface = tf
             textP.letterSpacing = 0.04f
             val up = line.words[0].text.uppercase(Locale.ROOT)
+            singleUpper = up
             val size = TextFit.fit(textP, up, vw * 0.75f, vh * 0.16f)
             val w = textP.measureText(up)
             sw.add(SW(0f, 0f, w, size, size, false, false, 0f, 0f))
@@ -182,10 +187,11 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
         playbackSpeed: Float = 1f,
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
     ): Boolean {
-        if (line == null || line.words.isEmpty()) return false
+        if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
         val resized = ensureViewport(widthPx, heightPx)
         val sp = SyncMath.speed(playbackSpeed)
         val es = SyncMath.effSec(positionMs, sp)
+        val beat = SyncMath.clamp01(beatGlow)
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
         if (lineChanged(line) || resized) buildLayout(line)
 
@@ -193,7 +199,8 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
         var maxX = -Float.MAX_VALUE
         var minY = Float.MAX_VALUE
         var maxY = -Float.MAX_VALUE
-        var latest = line.startMs
+        var latest = Long.MIN_VALUE
+        var latestIdx = 0
         var revealed = 0
         for (i in 0 until nWords) {
             if (positionMs < line.words[i].startMs) continue
@@ -203,13 +210,15 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
             maxX = max(maxX, o.x + o.w * 0.5f)
             minY = min(minY, o.y - o.h * 0.5f)
             maxY = max(maxY, o.y + o.h * 0.5f)
-            if (line.words[i].startMs > latest) latest = line.words[i].startMs
+            if (line.words[i].startMs >= latest) {
+                latest = line.words[i].startMs
+                latestIdx = i
+            }
         }
         if (revealed == 0) return false
         val bw = max(1f, maxX - minX)
         val bh = max(1f, maxY - minY)
-        var latestW = line.words[0]
-        for (i in 0 until nWords) if (line.words[i].startMs == latest) latestW = line.words[i]
+        val latestW = line.words[latestIdx]
         val camT = SyncMath.damped(
             SyncMath.clamp01((positionMs - latest) / SyncMath.entryMs(SyncMath.wordDur(latestW), pacingMode, sp)),
             pacingMode.overshoot,
@@ -219,12 +228,26 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
         val cx = (minX + maxX) * 0.5f
         val cy = (minY + maxY) * 0.5f
 
+        val focusX = (sw[latestIdx].x / max(1f, vw * 0.5f)).coerceIn(-1f, 1f)
+        val focusY = (sw[latestIdx].y / max(1f, vh * 0.5f)).coerceIn(-1f, 1f)
+        CameraRigMath.evaluateInto(
+            out = camPose,
+            positionMs = positionMs,
+            wordStartMs = latestW.startMs,
+            wordDurationMs = SyncMath.wordDur(latestW),
+            wordIndex = latestIdx,
+            lineSeed = line.startMs,
+            beatGlow = beat,
+            playbackSpeed = sp,
+            pacingMode = pacingMode,
+            unitPx = u,
+            intensity = 0.90f,
+            focusX = focusX,
+            focusY = focusY,
+        )
+
         val tc = textLayer.ensure(vw, vh)
         textLayer.clear()
-        tc.save()
-        tc.translate(vw * 0.5f, vh * 0.5f)
-        tc.scale(scale, scale)
-        tc.translate(-cx * camT, -cy * camT)
         val ink = if (lightTone) lightInk else darkInk
         for (i in 0 until nWords) {
             val w = line.words[i]
@@ -238,14 +261,29 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
             textP.letterSpacing = if (nWords == 1) 0.04f else if (o.size < vh * 0.06f) 0.02f else 0f
             textP.textSize = o.size
             textP.color = alphaOf(ink, (if (lightTone) 0.90f else 0.88f) * SyncMath.easeOutCubic(e) * fade)
-            val txt = if (nWords == 1) w.text.uppercase(Locale.ROOT) else w.text
+            val txt = if (nWords == 1) singleUpper else w.text
+            // Three parallax depth tiers: anchor foreground, content mid-ground, vertical connectors background
+            val depth = when {
+                i == anchor -> 1.05f
+                o.vertical -> 0.58f
+                else -> 0.82f
+            }
             tc.save()
-            tc.translate(o.x + o.slideX * slide, o.y + o.slideY * slide)
+            cameraRig.applyToCanvas(tc, vw, vh, camPose, depthScale = depth)
+            tc.translate(vw * 0.5f, vh * 0.5f)
+            tc.scale(scale, scale)
+            tc.translate(-cx * camT + o.x + o.slideX * slide, -cy * camT + o.y + o.slideY * slide)
             if (o.vertical) tc.rotate(-90f)
-            tc.drawText(txt, -textP.measureText(txt) * 0.5f, o.size * 0.34f, textP)
+            val drawX = -textP.measureText(txt) * 0.5f
+            if (i == latestIdx) {
+                cameraRig.drawWithMotionEcho(
+                    tc, textP, txt, drawX, o.size * 0.34f, camPose, maxEchoes = 1, rotatedCcw90 = o.vertical,
+                )
+            } else {
+                tc.drawText(txt, drawX, o.size * 0.34f, textP)
+            }
             tc.restore()
         }
-        tc.restore()
 
         erodeP.alpha = 56
         erosion?.let {
@@ -260,12 +298,15 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
         tintP.color = alphaOf(tint, 0.10f * fade)
         canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), tintP)
         wispP.strokeWidth = 1.2f * u
+        canvas.save()
+        cameraRig.applyToCanvas(canvas, vw, vh, camPose, depthScale = 1.35f)
         for (i in 0 until 11) {
             val bx = vw * HashRand.f01(line.startMs + i * 3L)
             val x = bx + sin(es * 0.2f + i * 1.3f) * 8f * u
             wispP.color = alphaOf(if (lightTone) lightInk else darkInk, 0.08f * fade)
             canvas.drawLine(x, vh * 0.3f, x + 3f * u, vh * 0.72f, wispP)
         }
+        canvas.restore()
         return true
     }
 
