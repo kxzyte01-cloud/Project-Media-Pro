@@ -91,6 +91,42 @@ class OnnxModelManagerTest {
     }
 
     @Test
+    fun buildDecodeWindows_splitsLongAudioInto12sChunksAndMergesShortGaps() {
+        val sr = 16_000
+        // 1. Short gap (0.5s) within 12s cap merges into a single window
+        val merged = ReflectiveSherpaBackend.buildDecodeWindows(
+            totalSamples = sr * 15,
+            voicedSegments = listOf(
+                VoicedSampleSegment(0, sr * 4),
+                VoicedSampleSegment(sr * 4 + sr / 2, sr * 9),
+            ),
+        )
+        assertEquals(1, merged.size)
+        assertEquals(0, merged[0].startSample)
+        assertEquals(sr * 9, merged[0].endSample)
+
+        // 2. Long 45s voiced span splits into non-overlapping <= 12s windows
+        val windows = ReflectiveSherpaBackend.buildDecodeWindows(
+            totalSamples = sr * 50,
+            voicedSegments = listOf(
+                VoicedSampleSegment(0, sr * 14),
+                VoicedSampleSegment(sr * 10, sr * 45), // overlapping input must not duplicate audio
+            ),
+        )
+        assertTrue("Expected at least 4 chunks for 45s voiced audio, got ${windows.size}", windows.size >= 4)
+        for (i in windows.indices) {
+            val w = windows[i]
+            assertTrue(
+                "Chunk exceeded 12s cap: ${w.endSample - w.startSample}",
+                w.endSample - w.startSample <= ReflectiveSherpaBackend.MAX_ASR_CHUNK_SAMPLES,
+            )
+            if (i > 0) {
+                assertTrue("Windows must not overlap", w.startSample >= windows[i - 1].endSample)
+            }
+        }
+    }
+
+    @Test
     fun allVariants_useHttpsPinnedGitHubReleaseUrls() {
         for (variant in OnnxModelVariant.entries) {
             assertTrue(

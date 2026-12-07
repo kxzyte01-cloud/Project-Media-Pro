@@ -5,7 +5,9 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -21,6 +23,7 @@ enum class SherpaAsrModelKind {
  */
 interface SherpaBackend {
     fun isNativeRuntimeAvailable(): Boolean
+    fun isSourceSeparationSupported(): Boolean = false
 
     suspend fun separateVocals(
         stereo: StereoAudioBuffer,
@@ -42,16 +45,23 @@ interface SherpaBackend {
         mono16k: FloatArray,
         modelDir: File,
         modelKind: SherpaAsrModelKind,
+        voicedSegments: List<VoicedSampleSegment> = emptyList(),
+        onChunkProgress: ((Int) -> Unit)? = null,
     ): List<TimedAcousticToken>?
 }
 
 /**
- * Live native runtime bridge to sherpa-onnx-2.0.2.aar using the compiler-verified javap
- * signatures from Chunk 1's sherpa-onnx-api-surface.txt:
+ * Live native runtime bridge to sherpa-onnx-2.0.2.aar using compiler-verified javap signatures:
  * - Vad + SileroVadModelConfig + VadModelConfig
- * - ForcedAligner + ForcedAlignerConfig + ForcedAlignmentResult (AlignmentTier / AlignmentInterval)
+ * - ForcedAligner + ForcedAlignerConfig + ForcedAlignmentResult
  * - OfflineRecognizer + OfflineRecognizerConfig + OfflineModelConfig
- *   (OfflineOmnilingualAsrCtcModelConfig, OfflineSenseVoiceModelConfig, OfflineZipformerCtcModelConfig)
+ *   (Omnilingual 300M CTC, SenseVoice, Zipformer CTC)
+ *
+ * Hardened for 4 GB RAM devices (realme C53):
+ * - Slices ASR input into <= 12-second voiced windows so Wav2Vec2/Omnilingual O(T^2) attention
+ *   memory stays bounded instead of OOM-crashing on multi-minute tracks.
+ * - Uses 1 ORT intra-op thread for 300M Omnilingual models to minimize native arena scratchpad.
+ * - Releases every OfflineStream per chunk and guards against OutOfMemoryError cleanly.
  */
 class ReflectiveSherpaBackend : SherpaBackend {
 
@@ -74,8 +84,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
         stereo: StereoAudioBuffer,
         spleeterModelDir: File,
     ): StereoAudioBuffer? {
-        // sherpa-onnx-2.0.2.aar does not expose OfflineSourceSeparation in Kotlin yet;
-        // return null cleanly so LyricsIsolationAndAlignEngine proceeds with original stereo mix.
+        // sherpa-onnx-2.0.2.aar does not expose OfflineSourceSeparation in Kotlin yet.
         return null
     }
 
@@ -101,13 +110,12 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
             val vadCfg = vadCfgCls.getDeclaredConstructor().newInstance()
             vadCfgCls.getMethod("setSileroVadModelConfig", sileroCls).invoke(vadCfg, sileroCfg)
-            vadCfgCls.getMethod("setSampleRate", Int::class.javaPrimitiveType).invoke(vadCfg, 16_000)
-            vadCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(vadCfg, 2)
+            vadCfgCls.getMethod("setSampleRate", Int::class.javaPrimitiveType).invoke(vadCfg, SAMPLE_RATE_HZ)
+            vadCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(vadCfg, 1)
             vadCfgCls.getMethod("setProvider", String::class.java).invoke(vadCfg, "cpu")
             vadCfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(vadCfg, false)
 
-            val vadCtor = vadCls.getConstructor(AssetManager::class.java, vadCfgCls)
-            vadInstance = vadCtor.newInstance(null, vadCfg)
+            vadInstance = vadCls.getConstructor(AssetManager::class.java, vadCfgCls).newInstance(null, vadCfg)
 
             val acceptMethod = vadCls.getMethod("acceptWaveform", FloatArray::class.java)
             val flushMethod = vadCls.getMethod("flush")
@@ -130,8 +138,15 @@ class ReflectiveSherpaBackend : SherpaBackend {
             segments
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "Silero VAD OOM: ${oom.message}")
+            null
         } catch (e: UnsatisfiedLinkError) {
             Log.w(TAG, "Silero VAD native link failure: ${e.message}")
+            null
+        } catch (e: InvocationTargetException) {
+            val cause = e.targetException ?: e
+            Log.w(TAG, "Silero VAD native invocation failed: ${cause.javaClass.simpleName}: ${cause.message}")
             null
         } catch (e: Exception) {
             Log.w(TAG, "Silero VAD inference failed: ${e.javaClass.simpleName}")
@@ -147,7 +162,13 @@ class ReflectiveSherpaBackend : SherpaBackend {
         mfaModelDir: File,
     ): List<TimedAcousticToken>? {
         val lexiconFile = File(mfaModelDir, "lexicon.txt")
-        if (!File(mfaModelDir, "meta.json").isFile || !lexiconFile.isFile || mono16k.isEmpty() || cleanedText.isBlank() || !nativeLoaded) {
+        if (!File(mfaModelDir, "meta.json").isFile ||
+            !lexiconFile.isFile ||
+            mono16k.isEmpty() ||
+            mono16k.size > MAX_MFA_SAMPLES ||
+            cleanedText.isBlank() ||
+            !nativeLoaded
+        ) {
             return null
         }
         coroutineContext.ensureActive()
@@ -167,7 +188,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             stream = alignerCls.getMethod("createStream").invoke(aligner) ?: return null
             val streamCls = stream.javaClass
             streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
-                .invoke(stream, mono16k, 16_000)
+                .invoke(stream, mono16k, SAMPLE_RATE_HZ)
 
             coroutineContext.ensureActive()
             val result = alignerCls.getMethod("compute", streamCls, String::class.java)
@@ -193,8 +214,15 @@ class ReflectiveSherpaBackend : SherpaBackend {
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "ForcedAligner OOM: ${oom.message}")
+            null
         } catch (e: UnsatisfiedLinkError) {
             Log.w(TAG, "ForcedAligner native link failure: ${e.message}")
+            null
+        } catch (e: InvocationTargetException) {
+            val cause = e.targetException ?: e
+            Log.w(TAG, "ForcedAligner native invocation failed: ${cause.javaClass.simpleName}: ${cause.message}")
             null
         } catch (e: Exception) {
             Log.w(TAG, "ForcedAligner inference failed: ${e.javaClass.simpleName}")
@@ -209,22 +237,28 @@ class ReflectiveSherpaBackend : SherpaBackend {
         mono16k: FloatArray,
         modelDir: File,
         modelKind: SherpaAsrModelKind,
+        voicedSegments: List<VoicedSampleSegment>,
+        onChunkProgress: ((Int) -> Unit)?,
     ): List<TimedAcousticToken>? {
         val tokensFile = File(modelDir, "tokens.txt")
         val modelFile = resolveOnnxModelFile(modelDir) ?: return null
         if (!tokensFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
         coroutineContext.ensureActive()
 
+        val windows = buildDecodeWindows(mono16k.size, voicedSegments)
+            .filterNot { isRangeNearSilent(mono16k, it.startSample, it.endSample) }
+        if (windows.isEmpty()) return emptyList()
+
         var recognizer: Any? = null
-        var stream: Any? = null
         return try {
             val modelCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineModelConfig") ?: return null
             val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return null
             val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return null
 
+            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC) 1 else 2
             val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
             modelCfgCls.getMethod("setTokens", String::class.java).invoke(modelCfg, tokensFile.absolutePath)
-            modelCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(modelCfg, 2)
+            modelCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(modelCfg, threads)
             modelCfgCls.getMethod("setProvider", String::class.java).invoke(modelCfg, "cpu")
             modelCfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(modelCfg, false)
 
@@ -259,42 +293,74 @@ class ReflectiveSherpaBackend : SherpaBackend {
             recCfgCls.getMethod("setDecodingMethod", String::class.java).invoke(recCfg, "greedy_search")
 
             recognizer = recCls.getConstructor(AssetManager::class.java, recCfgCls).newInstance(null, recCfg)
-            stream = recCls.getMethod("createStream").invoke(recognizer) ?: return null
-            val streamCls = stream.javaClass
-            streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
-                .invoke(stream, mono16k, 16_000)
+            val createStreamMethod = recCls.getMethod("createStream")
+            val allTokens = ArrayList<TimedAcousticToken>()
 
-            coroutineContext.ensureActive()
-            recCls.getMethod("decode", streamCls).invoke(recognizer, stream)
-            val result = recCls.getMethod("getResult", streamCls).invoke(recognizer, stream) ?: return null
+            for ((chunkIdx, window) in windows.withIndex()) {
+                coroutineContext.ensureActive()
+                val slice = mono16k.copyOfRange(window.startSample, window.endSample)
+                val chunkOffsetSec = window.startSample / SAMPLE_RATE_HZ.toDouble()
+                val chunkDurationSec = slice.size / SAMPLE_RATE_HZ.toDouble()
 
-            val tokens = result.javaClass.getMethod("getTokens").invoke(result) as? Array<*> ?: emptyArray<Any?>()
-            val timestamps = result.javaClass.getMethod("getTimestamps").invoke(result) as? FloatArray ?: FloatArray(0)
-            val durations = result.javaClass.getMethod("getDurations").invoke(result) as? FloatArray ?: FloatArray(0)
-            val fullText = (result.javaClass.getMethod("getText").invoke(result) as? String).orEmpty()
+                var stream: Any? = null
+                try {
+                    stream = createStreamMethod.invoke(recognizer) ?: continue
+                    val streamCls = stream.javaClass
+                    streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
+                        .invoke(stream, slice, SAMPLE_RATE_HZ)
 
-            val tokenStrings = tokens.map { it?.toString().orEmpty() }
-            val merged = mergeCtcTokensToWords(
-                tokens = tokenStrings,
-                timestamps = timestamps,
-                durations = durations,
-                audioDurationSec = mono16k.size / 16_000.0,
-            )
-            if (merged.isNotEmpty()) {
-                merged
-            } else {
-                fallbackSplitFullText(fullText, mono16k.size / 16_000.0)
+                    coroutineContext.ensureActive()
+                    recCls.getMethod("decode", streamCls).invoke(recognizer, stream)
+                    val result = recCls.getMethod("getResult", streamCls).invoke(recognizer, stream) ?: continue
+
+                    val tokens = result.javaClass.getMethod("getTokens").invoke(result) as? Array<*> ?: emptyArray<Any?>()
+                    val timestamps = result.javaClass.getMethod("getTimestamps").invoke(result) as? FloatArray ?: FloatArray(0)
+                    val durations = result.javaClass.getMethod("getDurations").invoke(result) as? FloatArray ?: FloatArray(0)
+                    val fullText = (result.javaClass.getMethod("getText").invoke(result) as? String).orEmpty()
+
+                    val tokenStrings = tokens.map { it?.toString().orEmpty() }
+                    val merged = mergeCtcTokensToWords(
+                        tokens = tokenStrings,
+                        timestamps = timestamps,
+                        durations = durations,
+                        audioDurationSec = chunkDurationSec,
+                    )
+                    val chunkWords = if (merged.isNotEmpty()) {
+                        merged
+                    } else {
+                        fallbackSplitFullText(fullText, chunkDurationSec)
+                    }
+                    for (w in chunkWords) {
+                        allTokens.add(
+                            TimedAcousticToken(
+                                text = w.text,
+                                startSec = w.startSec + chunkOffsetSec,
+                                endSec = w.endSec + chunkOffsetSec,
+                            ),
+                        )
+                    }
+                } finally {
+                    safeRelease(stream)
+                    onChunkProgress?.invoke(((chunkIdx + 1) * 100) / windows.size)
+                }
             }
+            allTokens
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "OfflineRecognizer OOM ($modelKind): ${oom.message}")
+            null
         } catch (e: UnsatisfiedLinkError) {
             Log.w(TAG, "OfflineRecognizer native link failure: ${e.message}")
+            null
+        } catch (e: InvocationTargetException) {
+            val cause = e.targetException ?: e
+            Log.w(TAG, "OfflineRecognizer native invocation failed: ${cause.javaClass.simpleName}: ${cause.message}")
             null
         } catch (e: Exception) {
             Log.w(TAG, "OfflineRecognizer inference failed: ${e.javaClass.simpleName}")
             null
         } finally {
-            safeRelease(stream)
             safeRelease(recognizer)
         }
     }
@@ -345,9 +411,88 @@ class ReflectiveSherpaBackend : SherpaBackend {
         }
     }
 
+    private fun isRangeNearSilent(samples: FloatArray, start: Int, end: Int): Boolean {
+        val lo = start.coerceIn(0, samples.size)
+        val hi = end.coerceIn(lo, samples.size)
+        var i = lo
+        while (i < hi) {
+            val s = samples[i]
+            if (s.isFinite() && abs(s) > 0.002f) return false
+            i += 4
+        }
+        return true
+    }
+
     companion object {
         private const val TAG = "SherpaNativeBridge"
+        private const val SAMPLE_RATE_HZ = 16_000
         private const val VAD_WINDOW_SIZE = 512
+
+        // 12-second decode cap cuts Wav2Vec2/Omnilingual O(T^2) attention peak RAM by >55% vs 18s
+        // so 300M int8 models stay safe on 4 GB RAM devices (realme C53).
+        const val MAX_ASR_CHUNK_SAMPLES = SAMPLE_RATE_HZ * 12
+        private const val MAX_GAP_MERGE_SAMPLES = SAMPLE_RATE_HZ * 1
+
+        // 5-minute single-pass cap for English MFA; longer songs fall back cleanly to chunked CTC.
+        private const val MAX_MFA_SAMPLES = SAMPLE_RATE_HZ * 60 * 5
+
+        /**
+         * Coalesces voiced segments separated by short breaths (< 1s) when the combined span
+         * fits within [maxChunkSamples], then splits any longer span into <= [maxChunkSamples]
+         * windows so Omnilingual 300M CTC never hits OOM on multi-minute tracks.
+         */
+        fun buildDecodeWindows(
+            totalSamples: Int,
+            voicedSegments: List<VoicedSampleSegment>,
+            maxChunkSamples: Int = MAX_ASR_CHUNK_SAMPLES,
+        ): List<VoicedSampleSegment> {
+            if (totalSamples <= 0 || maxChunkSamples <= 0) return emptyList()
+            val clean = voicedSegments
+                .map {
+                    VoicedSampleSegment(
+                        startSample = it.startSample.coerceIn(0, totalSamples),
+                        endSample = it.endSample.coerceIn(0, totalSamples),
+                    )
+                }
+                .filter { it.endSample > it.startSample }
+                .sortedBy { it.startSample }
+
+            val baseRanges = if (clean.isEmpty()) {
+                listOf(VoicedSampleSegment(0, totalSamples))
+            } else {
+                val coalesced = mutableListOf(clean.first())
+                for (i in 1 until clean.size) {
+                    val prev = coalesced.last()
+                    val next = clean[i]
+                    val mergedEnd = max(prev.endSample, next.endSample)
+                    if (next.startSample - prev.endSample <= MAX_GAP_MERGE_SAMPLES &&
+                        mergedEnd - prev.startSample <= maxChunkSamples
+                    ) {
+                        coalesced[coalesced.lastIndex] = VoicedSampleSegment(
+                            startSample = prev.startSample,
+                            endSample = mergedEnd,
+                        )
+                    } else {
+                        val clampedStart = max(prev.endSample, next.startSample)
+                        if (next.endSample > clampedStart) {
+                            coalesced.add(VoicedSampleSegment(clampedStart, next.endSample))
+                        }
+                    }
+                }
+                coalesced
+            }
+
+            val windows = ArrayList<VoicedSampleSegment>()
+            for (seg in baseRanges) {
+                var cursor = seg.startSample
+                while (cursor < seg.endSample) {
+                    val end = min(seg.endSample, cursor + maxChunkSamples)
+                    windows.add(VoicedSampleSegment(cursor, end))
+                    cursor = end
+                }
+            }
+            return windows
+        }
 
         /**
          * Merges SentencePiece (`▁` prefix) or space-delimited CTC subword tokens + frame

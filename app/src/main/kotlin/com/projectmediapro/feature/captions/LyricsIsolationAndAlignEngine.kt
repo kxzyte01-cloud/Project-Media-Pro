@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
+import kotlin.math.min
 
 enum class LyricsPipelineMode {
     CAPTIONS_SPEECH,
@@ -54,14 +55,17 @@ data class LyricsEngineResult(
 )
 
 /**
- * Chunk 2 Core Lyrics Engine (sherpa-onnx):
- * Orchestrates stereo decode -> Spleeter 2-stems FP16 vocal isolation -> Silero-VAD in-place
- * zero-muting (preserving exact timestamps across instrumental solos) -> English MFA Forced
- * Alignment OR Omnilingual ASR 300M CTC (1,600+ languages) + 1D monotone word-anchor sync.
- * All stages are cancelable via CancellationException.
+ * Core Lyrics Engine (sherpa-onnx):
+ * - Uses direct 16 kHz mono extraction (capped at 8 minutes / ~30.7 MB) whenever stereo vocal
+ *   separation is not active, avoiding unnecessary ~105 MB stereo allocations on 4 GB devices.
+ * - Runs Silero-VAD (or energy fallback) with in-place zero-muting to preserve exact timestamps
+ *   across instrumental solos.
+ * - Decodes via <= 12s voiced windows in Omnilingual 300M CTC (1,600+ languages), SenseVoice,
+ *   or Zipformer CTC, with optional English MFA forced alignment and monotonic progress updates.
  */
 class LyricsIsolationAndAlignEngine(
     private val stereoExtractor: StereoPcmAudioExtractor = MediaCodecStereoPcmAudioExtractor(),
+    private val monoExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor(),
     private val sherpaBackend: SherpaBackend = ReflectiveSherpaBackend(),
 ) {
     suspend fun processFile(
@@ -74,6 +78,38 @@ class LyricsIsolationAndAlignEngine(
         modelPaths: SherpaModelPaths = SherpaModelPaths(),
         onProgress: ((LyricsEngineProgress) -> Unit)? = null,
     ): LyricsEngineResult {
+        val spleeterDir = modelPaths.spleeterDir
+        val needsStereoSeparation = config.mode != LyricsPipelineMode.CAPTIONS_SPEECH &&
+            spleeterDir != null &&
+            spleeterDir.isDirectory &&
+            sherpaBackend.isSourceSeparationSupported()
+
+        if (!needsStereoSeparation) {
+            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.EXTRACTING_AUDIO, 5, "Decoding 16 kHz mono audio"))
+            coroutineContext.ensureActive()
+            val mono16k = runInterruptible(Dispatchers.IO) {
+                extractMono16kFloat(mediaFile, trimStartMs, trimEndMs)
+            }
+            if (mono16k.isEmpty()) {
+                return LyricsEngineResult(
+                    document = CaptionDocument(projectId = projectId, style = existingStyle),
+                    usedVocalSeparation = false,
+                    usedSileroVad = false,
+                    alignmentMethod = "empty_audio",
+                    maskedSoloRatio = 0f,
+                )
+            }
+            return processMono16kBuffer(
+                projectId = projectId,
+                mono16k = mono16k,
+                usedVocalSeparation = false,
+                existingStyle = existingStyle,
+                config = config,
+                modelPaths = modelPaths,
+                onProgress = onProgress,
+            )
+        }
+
         onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.EXTRACTING_AUDIO, 5, "Decoding stereo audio"))
         coroutineContext.ensureActive()
         val stereo = runInterruptible(Dispatchers.IO) {
@@ -108,12 +144,11 @@ class LyricsIsolationAndAlignEngine(
             )
         }
 
-        // Stage 1: Spleeter 2-stems FP16 vocal isolation (Lyrics modes only)
         var workingStereo = stereo
         var usedVocalSeparation = false
         val spleeterDir = modelPaths.spleeterDir
         if (config.mode != LyricsPipelineMode.CAPTIONS_SPEECH && spleeterDir != null && spleeterDir.isDirectory) {
-            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ISOLATING_VOCALS, 20, "Isolating vocals (Spleeter FP16)"))
+            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ISOLATING_VOCALS, 20, "Isolating vocals"))
             coroutineContext.ensureActive()
             val separated = sherpaBackend.separateVocals(stereo, spleeterDir)
             if (separated != null && !separated.isEmpty) {
@@ -122,14 +157,33 @@ class LyricsIsolationAndAlignEngine(
             }
         }
 
-        // Stage 2: Downmix to 16 kHz mono + Silero-VAD in-place solo zero-muting
-        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.MASKING_SOLOS, 40, "Masking instrumental solos"))
-        coroutineContext.ensureActive()
         val mono16k = StereoPcmResampler.downmixToMono16k(
             left = workingStereo.left,
             right = workingStereo.right,
             sourceSampleRateHz = workingStereo.sampleRateHz,
         )
+        processMono16kBuffer(
+            projectId = projectId,
+            mono16k = mono16k,
+            usedVocalSeparation = usedVocalSeparation,
+            existingStyle = existingStyle,
+            config = config,
+            modelPaths = modelPaths,
+            onProgress = onProgress,
+        )
+    }
+
+    private suspend fun processMono16kBuffer(
+        projectId: String,
+        mono16k: FloatArray,
+        usedVocalSeparation: Boolean,
+        existingStyle: CaptionStyle,
+        config: LyricsEngineConfig,
+        modelPaths: SherpaModelPaths,
+        onProgress: ((LyricsEngineProgress) -> Unit)?,
+    ): LyricsEngineResult = withContext(Dispatchers.Default) {
+        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.MASKING_SOLOS, 40, "Masking instrumental solos"))
+        coroutineContext.ensureActive()
 
         val vadFile = modelPaths.sileroVadFile
         val sileroSegments = if (vadFile != null && vadFile.isFile) {
@@ -147,7 +201,6 @@ class LyricsIsolationAndAlignEngine(
         )
         coroutineContext.ensureActive()
 
-        // Stage 3: Alignment or Auto Transcription (+ optional Pass-2 MFA word snap)
         val audioDurationUs = (mono16k.size.toLong() * 1_000_000L) / StereoPcmResampler.TARGET_MONO_RATE_HZ
         val (words, method) = when (config.mode) {
             LyricsPipelineMode.LYRICS_PASTED_SYNC -> runPastedLyricsSync(
@@ -161,13 +214,13 @@ class LyricsIsolationAndAlignEngine(
             LyricsPipelineMode.LYRICS_AUTO,
             LyricsPipelineMode.CAPTIONS_SPEECH -> runAutoLyrics(
                 mono16k = mono16k,
+                voicedSegments = maskResult.mergedSegments,
                 config = config,
                 modelPaths = modelPaths,
                 onProgress = onProgress,
             )
         }
 
-        // Stage 4: Finalize CaptionDocument with LyricsPacingEngine (resolves nullable pacingPresetId safely)
         onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.FINALIZING, 92, "Building synced lyric lines"))
         coroutineContext.ensureActive()
         val lines = LyricsPacingEngine.buildLines(words = words, style = existingStyle)
@@ -203,7 +256,7 @@ class LyricsIsolationAndAlignEngine(
 
         val mfaDir = modelPaths.englishMfaDir
         if (mfaDir != null && mfaDir.isDirectory && isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
-            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 65, "Aligning English phonemes (MFA)"))
+            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 55, "Aligning English phonemes (MFA)"))
             coroutineContext.ensureActive()
             val mfaSpans = sherpaBackend.forceAlignEnglish(mono16k, normalized.cleanedText, mfaDir)
             if (!mfaSpans.isNullOrEmpty()) {
@@ -211,14 +264,22 @@ class LyricsIsolationAndAlignEngine(
             }
         }
 
-        // Multilingual path (1,600+ languages including Hindi/Bengali/Hinglish): CTC tokens + 1D anchor alignment
         val (asrDir, asrKind) = selectBestAsrModel(modelPaths)
         if (asrDir != null && asrKind != null) {
             onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Extracting multilingual acoustic anchors"))
             coroutineContext.ensureActive()
-            val acousticTokens = sherpaBackend.transcribeOffline(mono16k, asrDir, asrKind)
+            val acousticTokens = sherpaBackend.transcribeOffline(
+                mono16k = mono16k,
+                modelDir = asrDir,
+                modelKind = asrKind,
+                voicedSegments = voicedSegments,
+                onChunkProgress = { pct ->
+                    val scaled = 60 + ((pct.coerceIn(0, 100) * 20) / 100)
+                    onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Analyzing vocal chunks"))
+                },
+            )
             if (!acousticTokens.isNullOrEmpty()) {
-                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 80, "Locking pasted lyrics to vocal timing"))
+                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 85, "Locking pasted lyrics to vocal timing"))
                 coroutineContext.ensureActive()
                 val aligned = SoloMaskingAndAlignmentMath.alignPastedLyricsToTimedTokens(
                     pastedWords = normalized.tokens,
@@ -229,7 +290,7 @@ class LyricsIsolationAndAlignEngine(
             }
         }
 
-        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 80, "Distributing lyrics across vocal regions"))
+        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 85, "Distributing lyrics across vocal regions"))
         val fallbackWords = SoloMaskingAndAlignmentMath.distributeWordsAcrossVoicedSegments(
             pastedWords = normalized.tokens,
             voicedSegments = voicedSegments,
@@ -240,6 +301,7 @@ class LyricsIsolationAndAlignEngine(
 
     private suspend fun runAutoLyrics(
         mono16k: FloatArray,
+        voicedSegments: List<VoicedSampleSegment>,
         config: LyricsEngineConfig,
         modelPaths: SherpaModelPaths,
         onProgress: ((LyricsEngineProgress) -> Unit)?,
@@ -249,20 +311,28 @@ class LyricsIsolationAndAlignEngine(
             return emptyList<CaptionWord>() to "no_asr_model_installed"
         }
 
-        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Transcribing isolated vocals"))
+        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Transcribing vocal chunks"))
         coroutineContext.ensureActive()
-        val rawTokens = sherpaBackend.transcribeOffline(mono16k, asrDir, asrKind).orEmpty()
+        val rawTokens = sherpaBackend.transcribeOffline(
+            mono16k = mono16k,
+            modelDir = asrDir,
+            modelKind = asrKind,
+            voicedSegments = voicedSegments,
+            onChunkProgress = { pct ->
+                val scaled = 60 + ((pct.coerceIn(0, 100) * 28) / 100)
+                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Transcribing vocal chunks ($pct%)"))
+            },
+        ).orEmpty()
         if (rawTokens.isEmpty()) {
             return emptyList<CaptionWord>() to "asr_empty_${asrKind.name.lowercase(Locale.ROOT)}"
         }
 
-        // Optional Pass-2 MFA word-snap for English auto-transcribed lyrics (0 MB extra download)
         val mfaDir = modelPaths.englishMfaDir
         if (config.enablePass2MfaSnap && mfaDir != null && mfaDir.isDirectory) {
             val joinedText = rawTokens.joinToString(" ") { it.text.trim() }.trim()
             val normalized = LyricTextNormalizer.normalizeForAlignment(joinedText)
             if (normalized.tokens.isNotEmpty() && isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
-                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 82, "Pass 2: snapping words with MFA"))
+                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 90, "Pass 2: snapping words with MFA"))
                 coroutineContext.ensureActive()
                 val snapped = sherpaBackend.forceAlignEnglish(mono16k, normalized.cleanedText, mfaDir)
                 if (!snapped.isNullOrEmpty()) {
@@ -273,6 +343,20 @@ class LyricsIsolationAndAlignEngine(
         }
 
         return SoloMaskingAndAlignmentMath.toCaptionWords(rawTokens) to "asr_${asrKind.name.lowercase(Locale.ROOT)}"
+    }
+
+    private fun extractMono16kFloat(
+        mediaFile: File,
+        trimStartMs: Long,
+        trimEndMs: Long,
+    ): FloatArray {
+        val safeStartMs = trimStartMs.coerceAtLeast(0L)
+        val maxEndMs = safeStartMs + MAX_LYRICS_MONO_MS
+        val effectiveEndMs = if (trimEndMs > safeStartMs) min(trimEndMs, maxEndMs) else maxEndMs
+        val pcmShort = monoExtractor.extractMono16k(mediaFile, safeStartMs, effectiveEndMs)
+        if (pcmShort.isEmpty()) return FloatArray(0)
+        val cappedLen = min(pcmShort.size, MAX_LYRICS_MONO_SAMPLES)
+        return FloatArray(cappedLen) { i -> (pcmShort[i] / 32768f).coerceIn(-1f, 1f) }
     }
 
     private fun selectBestAsrModel(paths: SherpaModelPaths): Pair<File?, SherpaAsrModelKind?> {
@@ -298,5 +382,11 @@ class LyricsIsolationAndAlignEngine(
             }
         }
         return letters > 0 && asciiLetters * 10 >= letters * 9
+    }
+
+    private companion object {
+        // Cap 16 kHz mono lyrics buffer at 8 minutes (~30.7 MB float32) to protect 4 GB RAM devices.
+        const val MAX_LYRICS_MONO_MS = 8L * 60L * 1000L
+        const val MAX_LYRICS_MONO_SAMPLES = 16_000 * 60 * 8
     }
 }

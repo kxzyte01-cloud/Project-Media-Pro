@@ -98,6 +98,8 @@ class LyricsIsolationAndAlignEngineTest {
                     mono16k: FloatArray,
                     modelDir: File,
                     modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
                 ) = listOf(
                     TimedAcousticToken("Midnight", 0.5, 1.2),
                     TimedAcousticToken("highway", 1.3, 2.0),
@@ -155,6 +157,8 @@ class LyricsIsolationAndAlignEngineTest {
                     mono16k: FloatArray,
                     modelDir: File,
                     modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
                 ) = listOf(
                     TimedAcousticToken("तुम्हारी", 0.8, 1.5),
                     TimedAcousticToken("यादें", 1.6, 2.3),
@@ -196,7 +200,7 @@ class LyricsIsolationAndAlignEngineTest {
 
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) = null
                 override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
-                override suspend fun transcribeOffline(mono16k: FloatArray, modelDir: File, modelKind: SherpaAsrModelKind) = null
+                override suspend fun transcribeOffline(mono16k: FloatArray, modelDir: File, modelKind: SherpaAsrModelKind, voicedSegments: List<VoicedSampleSegment>, onChunkProgress: ((Int) -> Unit)?) = null
             }
             val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
             val stereo = StereoAudioBuffer(FloatArray(44_100) { 0.1f }, FloatArray(44_100) { 0.1f }, 44_100)
