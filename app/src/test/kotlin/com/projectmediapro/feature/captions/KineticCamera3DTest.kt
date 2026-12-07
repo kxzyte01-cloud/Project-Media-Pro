@@ -41,7 +41,7 @@ class KineticCamera3DTest {
     @Test
     fun `fast pacing delivers stronger whip-pan, Dutch roll, and shutter blur than melodic`() {
         val fast = CameraRigMath.sample(
-            positionMs = 1_010L,
+            positionMs = 1_002L,
             wordStartMs = 1_000L,
             wordDurationMs = 300f,
             wordIndex = 0,
@@ -52,7 +52,7 @@ class KineticCamera3DTest {
             unitPx = 3f,
         )
         val melodic = CameraRigMath.sample(
-            positionMs = 1_010L,
+            positionMs = 1_002L,
             wordStartMs = 1_000L,
             wordDurationMs = 300f,
             wordIndex = 0,
