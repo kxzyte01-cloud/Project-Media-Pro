@@ -64,6 +64,81 @@ jobs:
           rm -rf app/src/main/cpp/whisper.cpp
           git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp.git app/src/main/cpp/whisper.cpp
 
+      - name: Fetch pinned sherpa-onnx Android AAR (v2.0.2, Apache-2.0, ORT 1.28.2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          AAR_PATH="app/libs/sherpa-onnx-2.0.2.aar"
+          AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.2/sherpa-onnx-2.0.2.aar"
+          curl -fSL --retry 3 --retry-delay 5 -o "$AAR_PATH" "$AAR_URL"
+          AAR_BYTES=$(stat -c%s "$AAR_PATH")
+          AAR_SHA256=$(sha256sum "$AAR_PATH" | awk '{print $1}')
+          echo "Fetched $AAR_PATH ($AAR_BYTES bytes, sha256=$AAR_SHA256)"
+          if [ "$AAR_BYTES" -lt 10000000 ]; then
+            echo "Error: sherpa-onnx AAR unexpectedly small ($AAR_BYTES bytes)"
+            exit 1
+          fi
+
+      - name: Inspect sherpa-onnx AAR 16 KB ELF alignment and Kotlin/JNI API surface
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAR_PATH="app/libs/sherpa-onnx-2.0.2.aar"
+          REPORT_DIR="build-reports"
+          REPORT_FILE="$REPORT_DIR/sherpa-onnx-api-surface.txt"
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          mkdir -p "$REPORT_DIR"
+
+          unzip -q "$AAR_PATH" -d "$TMP_DIR"
+
+          echo "=== sherpa-onnx-2.0.2.aar arm64-v8a .so 16 KB (0x4000) ELF alignment ===" | tee "$REPORT_FILE"
+          SO_COUNT=0
+          while IFS= read -r so_file; do
+            SO_COUNT=$((SO_COUNT + 1))
+            so_name=$(basename "$so_file")
+            so_size_mb=$(awk -v b="$(stat -c%s "$so_file")" 'BEGIN { printf "%.2f", b / 1048576 }')
+            aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
+            if [ -z "$aligns" ]; then
+              echo "Error: No LOAD segments found in $so_name" | tee -a "$REPORT_FILE"
+              exit 1
+            fi
+            for align in $aligns; do
+              align_dec=$((align))
+              if [ "$align_dec" -lt 16384 ]; then
+                echo "FAIL: $so_name has LOAD segment alignment $align ($align_dec bytes < 16384)" | tee -a "$REPORT_FILE"
+                exit 1
+              fi
+            done
+            echo "PASS: $so_name (${so_size_mb} MB) LOAD aligns: $(echo "$aligns" | tr '\n' ' ')" | tee -a "$REPORT_FILE"
+          done < <(find "$TMP_DIR/jni/arm64-v8a" -maxdepth 1 -type f -name "*.so" | sort)
+
+          if [ "$SO_COUNT" -eq 0 ]; then
+            echo "Error: No arm64-v8a .so files found in $AAR_PATH" | tee -a "$REPORT_FILE"
+            exit 1
+          fi
+
+          echo "" >> "$REPORT_FILE"
+          echo "=== com.k2fsa.sherpa.onnx classes in classes.jar ===" >> "$REPORT_FILE"
+          jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' | sort >> "$REPORT_FILE"
+
+          echo "" >> "$REPORT_FILE"
+          echo "=== Public Kotlin/JNI signatures (SourceSeparation, Vad, ForcedAlign, OfflineRecognizer) ===" >> "$REPORT_FILE"
+          TARGET_CLASSES=$(jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' | grep -E '(OfflineSourceSeparation|Vad|Align|Forced|OfflineRecognizer)' | grep -v '\$' | sed 's/\.class$//' | tr '/' '.' | sort -u || true)
+          if [ -n "$TARGET_CLASSES" ]; then
+            echo "Discovered target classes:" | tee -a "$REPORT_FILE"
+            echo "$TARGET_CLASSES" | tee -a "$REPORT_FILE"
+            echo "" >> "$REPORT_FILE"
+            while IFS= read -r cls; do
+              [ -z "$cls" ] && continue
+              javap -cp "$TMP_DIR/classes.jar" -public "$cls" >> "$REPORT_FILE" 2>&1 || true
+              echo "" >> "$REPORT_FILE"
+            done <<< "$TARGET_CLASSES"
+          else
+            echo "Warning: No matching target classes found in classes.jar" | tee -a "$REPORT_FILE"
+          fi
+
       - name: Run lint, all module unit tests, and build APKs
         run: |
           gradle \
@@ -75,6 +150,58 @@ jobs:
             :app:testDebugUnitTest \
             :app:assembleDebug \
             :app:assembleRelease
+
+      - name: Verify 16 KB (0x4000) ELF page alignment in built APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_ROOT=$(mktemp -d)
+          trap 'rm -rf "$TMP_ROOT"' EXIT
+          APK_IDX=0
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+            test -f "$apk"
+            APK_IDX=$((APK_IDX + 1))
+            TMP_APK="$TMP_ROOT/apk_$APK_IDX"
+            mkdir -p "$TMP_APK"
+            unzip -q "$apk" "lib/arm64-v8a/*.so" -d "$TMP_APK" || true
+            echo "=== APK 16 KB ELF Gate: $apk ==="
+            SO_COUNT=0
+            FOUND_SHERPA_JNI=0
+            TOTAL_BYTES=0
+            while IFS= read -r so_file; do
+              SO_COUNT=$((SO_COUNT + 1))
+              so_name=$(basename "$so_file")
+              if [ "$so_name" = "libsherpa-onnx-jni.so" ]; then
+                FOUND_SHERPA_JNI=1
+              fi
+              so_bytes=$(stat -c%s "$so_file")
+              TOTAL_BYTES=$((TOTAL_BYTES + so_bytes))
+              so_mb=$(awk -v b="$so_bytes" 'BEGIN { printf "%.2f", b / 1048576 }')
+              aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
+              if [ -z "$aligns" ]; then
+                echo "Error: No LOAD segments in $apk::$so_name"
+                exit 1
+              fi
+              for align in $aligns; do
+                align_dec=$((align))
+                if [ "$align_dec" -lt 16384 ]; then
+                  echo "FAIL: $apk::$so_name has LOAD alignment $align ($align_dec < 16384)"
+                  exit 1
+                fi
+              done
+              echo "  PASS: $so_name (${so_mb} MB) aligns=$(echo "$aligns" | tr '\n' ' ')"
+            done < <(find "$TMP_APK/lib/arm64-v8a" -type f -name "*.so" 2>/dev/null | sort)
+            TOTAL_MB=$(awk -v b="$TOTAL_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')
+            echo "  Total arm64-v8a native .so size in $apk: ${TOTAL_MB} MB ($SO_COUNT libraries)"
+            if [ "$SO_COUNT" -eq 0 ]; then
+              echo "Error: No arm64-v8a native .so libraries packaged in $apk"
+              exit 1
+            fi
+            if [ "$FOUND_SHERPA_JNI" -eq 0 ]; then
+              echo "Error: libsherpa-onnx-jni.so was not packaged in $apk"
+              exit 1
+            fi
+          done
 
       - name: Verify offline permission policy in APKs
         shell: bash
@@ -97,4 +224,13 @@ jobs:
           name: project-media-pro-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload sherpa-onnx API surface & 16 KB ELF report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sherpa-onnx-api-surface
+          path: build-reports/sherpa-onnx-api-surface.txt
+          if-no-files-found: warn
           retention-days: 14
