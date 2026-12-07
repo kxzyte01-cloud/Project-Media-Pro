@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -31,9 +33,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +50,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.projectmediapro.feature.captions.WhisperModelManager
 import com.projectmediapro.feature.captions.WhisperModelState
+import com.projectmediapro.feature.captions.OnnxModelManager
+import com.projectmediapro.feature.captions.OnnxModelState
+import com.projectmediapro.feature.captions.OnnxModelVariant
 import com.projectmediapro.feature.captions.WhisperModelVariant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -62,6 +72,10 @@ sealed interface SettingsEvent {
     data object DownloadWhisperModel : SettingsEvent
     data object CancelWhisperDownload : SettingsEvent
     data object DeleteWhisperModel : SettingsEvent
+    data class SelectOnnxVariant(val variant: OnnxModelVariant) : SettingsEvent
+    data object DownloadOnnxModel : SettingsEvent
+    data object CancelOnnxDownload : SettingsEvent
+    data object DeleteOnnxModel : SettingsEvent
     data object ClearExportCache : SettingsEvent
     data object RefreshStorage : SettingsEvent
 }
@@ -71,6 +85,9 @@ data class SettingsUiState(
     val selectedWhisperVariant: WhisperModelVariant = WhisperModelVariant.TINY,
     val installedVariants: Set<WhisperModelVariant> = emptySet(),
     val whisperState: WhisperModelState = WhisperModelState.NotInstalled,
+    val selectedOnnxVariant: OnnxModelVariant = OnnxModelVariant.OMNILINGUAL_300M,
+    val installedOnnxVariants: Set<OnnxModelVariant> = emptySet(),
+    val onnxState: OnnxModelState = OnnxModelState.NotInstalled,
     val storage: StorageBreakdown = StorageBreakdown(),
     val privacyPolicyText: String = "",
     val appVersionName: String = "",
@@ -90,6 +107,7 @@ class SettingsViewModel(
     private val appVersionName: String,
     private val whisperModelManager: WhisperModelManager,
     private val storageInspector: AppStorageInspector,
+    private val onnxModelManager: OnnxModelManager? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -98,6 +116,27 @@ class SettingsViewModel(
 
     init {
         whisperModelManager.refreshState()
+        onnxModelManager?.refreshStateAsync()
+        val activeOnnx = onnxModelManager
+        if (activeOnnx != null) {
+            viewModelScope.launch {
+                combine(
+                    activeOnnx.selectedVariant,
+                    activeOnnx.installedVariants,
+                    activeOnnx.state,
+                ) { variant, installed, oState ->
+                    Triple(variant, installed, oState)
+                }.collect { (variant, installed, oState) ->
+                    _uiState.update { current ->
+                        current.copy(
+                            selectedOnnxVariant = variant,
+                            installedOnnxVariants = installed,
+                            onnxState = oState,
+                        )
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             combine(
                 themePreferencesStore.themePreference,
@@ -163,6 +202,37 @@ class SettingsViewModel(
                     _uiState.update { it.copy(lastStatusMessage = "Could not delete model.") }
                 }
             }
+            is SettingsEvent.SelectOnnxVariant -> {
+                onnxModelManager?.selectVariant(event.variant)
+            }
+            SettingsEvent.DownloadOnnxModel -> viewModelScope.launch {
+                val manager = onnxModelManager ?: return@launch
+                if (manager.state.value is OnnxModelState.Downloading) return@launch
+                val variant = manager.selectedVariant.value
+                try {
+                    withContext(ioDispatcher) { manager.downloadModel(variant) }
+                    refreshStorageInternal()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (ignored: Exception) {
+                    _uiState.update { it.copy(lastStatusMessage = "Lyrics AI model download failed.") }
+                }
+            }
+            SettingsEvent.CancelOnnxDownload -> {
+                onnxModelManager?.cancelActiveDownload()
+            }
+            SettingsEvent.DeleteOnnxModel -> viewModelScope.launch {
+                val manager = onnxModelManager ?: return@launch
+                val variant = manager.selectedVariant.value
+                try {
+                    withContext(ioDispatcher) { manager.deleteModelAwait(variant) }
+                    refreshStorageInternal()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (ignored: Exception) {
+                    _uiState.update { it.copy(lastStatusMessage = "Could not delete Lyrics AI model.") }
+                }
+            }
             SettingsEvent.ClearExportCache -> viewModelScope.launch {
                 try {
                     val freed = withContext(ioDispatcher) { storageInspector.clearExportCache() }
@@ -200,6 +270,7 @@ class SettingsViewModel(
             appVersionName: String,
             whisperModelManager: WhisperModelManager,
             storageInspector: AppStorageInspector,
+            onnxModelManager: OnnxModelManager? = null,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -210,6 +281,7 @@ class SettingsViewModel(
                     appVersionName = appVersionName,
                     whisperModelManager = whisperModelManager,
                     storageInspector = storageInspector,
+                    onnxModelManager = onnxModelManager,
                     ioDispatcher = ioDispatcher,
                 ) as T
         }
@@ -225,6 +297,32 @@ fun SettingsScreen(
     onOpenQaLab: (() -> Unit)? = null,
 ) {
     val isDownloading = uiState.whisperState is WhisperModelState.Downloading
+    var confirmDeleteOnnx by remember { mutableStateOf(false) }
+
+    if (confirmDeleteOnnx) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteOnnx = false },
+            title = { Text("Delete Lyrics AI Model?") },
+            text = {
+                Text("Remove ${uiState.selectedOnnxVariant.displayName} from local storage? You can download it again anytime.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteOnnx = false
+                        onEvent(SettingsEvent.DeleteOnnxModel)
+                    },
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteOnnx = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -343,19 +441,109 @@ fun SettingsScreen(
                 }
             }
 
+            // 2b. Offline Lyrics AI Models (sherpa-onnx)
+            SettingsSectionCard(title = "Offline Lyrics AI Models (sherpa-onnx)") {
+                val isOnnxDownloading = uiState.onnxState is OnnxModelState.Downloading
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(items = OnnxModelVariant.entries, key = { it.id }) { variant ->
+                        val installed = variant in uiState.installedOnnxVariants
+                        FilterChip(
+                            selected = uiState.selectedOnnxVariant == variant,
+                            enabled = !isOnnxDownloading,
+                            onClick = { onEvent(SettingsEvent.SelectOnnxVariant(variant)) },
+                            label = {
+                                Text(if (installed) "${variant.shortLabel} ✓" else variant.shortLabel)
+                            },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "${uiState.selectedOnnxVariant.displayName} — ${uiState.selectedOnnxVariant.roleLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                when (val os = uiState.onnxState) {
+                    OnnxModelState.NotInstalled -> {
+                        Button(
+                            onClick = { onEvent(SettingsEvent.DownloadOnnxModel) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download ${uiState.selectedOnnxVariant.shortLabel}")
+                        }
+                    }
+                    is OnnxModelState.Downloading -> {
+                        Text(
+                            text = "${os.stageLabel}... ${os.percent}%",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { (os.percent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onEvent(SettingsEvent.CancelOnnxDownload) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text("Cancel Download")
+                        }
+                    }
+                    is OnnxModelState.Installed -> {
+                        val shaLabel = when {
+                            os.pinnedShaVerified -> " · SHA-256 verified"
+                            os.sha256Prefix.isNotEmpty() -> " · SHA-256 ${os.sha256Prefix}"
+                            else -> ""
+                        }
+                        Text(
+                            text = "Installed locally (${formatBytes(os.sizeBytes)})$shaLabel",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { confirmDeleteOnnx = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text("Delete Lyrics Model")
+                        }
+                    }
+                    is OnnxModelState.Error -> {
+                        Text(
+                            text = os.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { onEvent(SettingsEvent.DownloadOnnxModel) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text("Retry Download")
+                        }
+                    }
+                }
+            }
+
             // 3. Storage
             SettingsSectionCard(title = "Local Storage") {
                 Text(
                     text = "Projects & Media: ${formatBytes(uiState.storage.projectsAndMediaBytes)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 )
                 Text(
                     text = "Offline Models: ${formatBytes(uiState.storage.whisperModelsBytes)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 )
                 Text(
                     text = "Export Cache: ${formatBytes(uiState.storage.exportCacheBytes)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(

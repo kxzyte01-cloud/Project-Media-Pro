@@ -24,7 +24,13 @@ import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
 import com.projectmediapro.feature.captions.LrcCaptionCodec
+import com.projectmediapro.feature.captions.LyricsEngineConfig
+import com.projectmediapro.feature.captions.LyricsEngineStage
+import com.projectmediapro.feature.captions.LyricsIsolationAndAlignEngine
 import com.projectmediapro.feature.captions.LyricsPacingEngine
+import com.projectmediapro.feature.captions.LyricsPipelineMode
+import com.projectmediapro.feature.captions.OnnxModelManager
+import com.projectmediapro.feature.captions.SherpaModelPaths
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.SrtCaptionCodec
 import com.projectmediapro.feature.captions.TranscriptionEngine
@@ -50,6 +56,8 @@ class EditorCaptionsAndBeatsCoordinator(
     private val captionRepository: CaptionRepository,
     private val pcmAudioExtractor: PcmAudioExtractor,
     private val transcriptionEngine: TranscriptionEngine,
+    private val onnxModelManager: OnnxModelManager? = null,
+    private val lyricsEngine: LyricsIsolationAndAlignEngine? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val idProvider: () -> String = { UUID.randomUUID().toString() },
 ) {
@@ -67,7 +75,10 @@ class EditorCaptionsAndBeatsCoordinator(
         }
     }
 
-    suspend fun generateCaptions(providedScript: String?) {
+    suspend fun generateCaptions(
+        providedScript: String?,
+        mode: LyricsPipelineMode = LyricsPipelineMode.CAPTIONS_SPEECH,
+    ) {
         val runId = activeCaptionRunId.incrementAndGet()
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
@@ -92,34 +103,73 @@ class EditorCaptionsAndBeatsCoordinator(
         }
         try {
             val generated = withContext(ioDispatcher) {
-                val pcm = pcmAudioExtractor.extractMono16k(
-                    mediaFile = mediaFile,
-                    trimStartMs = TimelineSanitizer.effectiveTrimStartMs(audioSource),
-                    trimEndMs = TimelineSanitizer.effectiveTrimEndMs(audioSource),
-                )
-                currentCoroutineContext().ensureActive()
-                store.updateLoaded { state ->
-                    if (state.isTranscribingCaptions && activeCaptionRunId.get() == runId) {
-                        state.copy(captionProgressStage = CaptionProgressStage.TRANSCRIBING)
+                val activeLyricsEngine = lyricsEngine
+                val useLyricsPipeline = mode != LyricsPipelineMode.CAPTIONS_SPEECH && activeLyricsEngine != null
+                val rawDoc = if (useLyricsPipeline && activeLyricsEngine != null) {
+                    val effectiveMode = if (!providedScript.isNullOrBlank()) {
+                        LyricsPipelineMode.LYRICS_PASTED_SYNC
                     } else {
-                        state
+                        LyricsPipelineMode.LYRICS_AUTO
                     }
-                }
-                val rawDoc = transcriptionEngine.transcribe(
-                    projectId = loaded.project.id,
-                    pcm16k = pcm,
-                    existingStyle = loaded.captionDocument?.style ?: CaptionStyle(),
-                    providedScript = providedScript,
-                    onProgress = { pct ->
-                        store.updateLoaded { state ->
-                            if (state.isTranscribingCaptions && activeCaptionRunId.get() == runId) {
-                                state.copy(captionProgressPercent = pct.coerceIn(0, 100))
-                            } else {
-                                state
+                    val result = activeLyricsEngine.processFile(
+                        projectId = loaded.project.id,
+                        mediaFile = mediaFile,
+                        trimStartMs = TimelineSanitizer.effectiveTrimStartMs(audioSource),
+                        trimEndMs = TimelineSanitizer.effectiveTrimEndMs(audioSource),
+                        existingStyle = loaded.captionDocument?.style ?: CaptionStyle(),
+                        config = LyricsEngineConfig(
+                            mode = effectiveMode,
+                            pastedLyrics = providedScript,
+                        ),
+                        modelPaths = onnxModelManager?.resolveModelPaths() ?: SherpaModelPaths(),
+                        onProgress = { prog ->
+                            val stage = when (prog.stage) {
+                                LyricsEngineStage.EXTRACTING_AUDIO -> CaptionProgressStage.EXTRACTING_AUDIO
+                                else -> CaptionProgressStage.TRANSCRIBING
                             }
+                            store.updateLoaded { state ->
+                                if (state.isTranscribingCaptions && activeCaptionRunId.get() == runId) {
+                                    state.copy(
+                                        captionProgressStage = stage,
+                                        captionProgressPercent = prog.percent.coerceIn(0, 100),
+                                    )
+                                } else {
+                                    state
+                                }
+                            }
+                        },
+                    )
+                    result.document
+                } else {
+                    val pcm = pcmAudioExtractor.extractMono16k(
+                        mediaFile = mediaFile,
+                        trimStartMs = TimelineSanitizer.effectiveTrimStartMs(audioSource),
+                        trimEndMs = TimelineSanitizer.effectiveTrimEndMs(audioSource),
+                    )
+                    currentCoroutineContext().ensureActive()
+                    store.updateLoaded { state ->
+                        if (state.isTranscribingCaptions && activeCaptionRunId.get() == runId) {
+                            state.copy(captionProgressStage = CaptionProgressStage.TRANSCRIBING)
+                        } else {
+                            state
                         }
-                    },
-                )
+                    }
+                    transcriptionEngine.transcribe(
+                        projectId = loaded.project.id,
+                        pcm16k = pcm,
+                        existingStyle = loaded.captionDocument?.style ?: CaptionStyle(),
+                        providedScript = providedScript,
+                        onProgress = { pct ->
+                            store.updateLoaded { state ->
+                                if (state.isTranscribingCaptions && activeCaptionRunId.get() == runId) {
+                                    state.copy(captionProgressPercent = pct.coerceIn(0, 100))
+                                } else {
+                                    state
+                                }
+                            }
+                        },
+                    )
+                }
                 val shiftUs = audioSource.startTimeMs.coerceAtLeast(0L) * 1_000L
                 val speed = TimelineSanitizer.effectiveSpeed(audioSource).coerceAtLeast(0.1f)
                 val hasRamp = audioSource.speedRamp != SpeedRampPreset.NONE

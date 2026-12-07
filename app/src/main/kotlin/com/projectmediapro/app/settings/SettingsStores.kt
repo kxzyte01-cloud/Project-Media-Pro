@@ -90,8 +90,9 @@ class RawResourcePrivacyPolicyDataSource(
             "Project Media Pro is 100% offline-first.\n\n" +
                 "• Zero analytics, telemetry, ads, or cloud uploads.\n" +
                 "• All video editing, audio DSP, shaders, beat detection, and exports run locally on your device.\n" +
-                "• The only optional network request is downloading an open-source Whisper speech model " +
-                "for offline on-device captions (SHA-256 verified), which you can delete anytime in Settings."
+                "• The only optional network requests are user-initiated HTTPS downloads of open-source offline models " +
+                "in Settings (Open Whisper from huggingface.co and sherpa-onnx Lyrics AI models from github.com), " +
+                "which you can delete anytime."
     }
 }
 
@@ -108,10 +109,11 @@ class AppStorageInspector(
     private val projectsMediaDirs: List<File>,
     private val whisperModelsDir: File,
     private val exportCacheDir: File,
+    private val extraModelDirs: List<File> = emptyList(),
 ) {
     fun inspect(): StorageBreakdown = StorageBreakdown(
         projectsAndMediaBytes = projectsMediaDirs.sumOf { directoryBytes(it) },
-        whisperModelsBytes = directoryBytes(whisperModelsDir),
+        whisperModelsBytes = directoryBytes(whisperModelsDir) + extraModelDirs.sumOf { directoryBytes(it) },
         exportCacheBytes = directoryBytes(exportCacheDir),
     )
 

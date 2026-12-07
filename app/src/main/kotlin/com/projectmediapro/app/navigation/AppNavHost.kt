@@ -240,6 +240,8 @@ fun AppNavHost(
                     templateRepository = container.templateRepository,
                     customFontStorage = container.customFontStorage,
                     newVoiceoverRecorder = container::newVoiceoverRecorder,
+                    onnxModelManager = container.onnxModelManager,
+                    lyricsEngine = container.lyricsIsolationAndAlignEngine,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -271,6 +273,7 @@ fun AppNavHost(
                     appVersionName = container.appVersionName,
                     whisperModelManager = container.whisperModelManager,
                     storageInspector = container.storageInspector,
+                    onnxModelManager = container.onnxModelManager,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()

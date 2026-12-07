@@ -13,6 +13,14 @@
 }
 
 
+# commons-compress 1.26.2 optionally references unbundled codecs/OSGi; silence R8 missing-class errors.
+-dontwarn org.tukaani.xz.**
+-dontwarn org.brotli.dec.**
+-dontwarn com.github.luben.zstd.**
+-dontwarn org.objectweb.asm.**
+-dontwarn org.osgi.framework.**
+
+
 # Keep Kotlin serialization metadata & enum valueOf/values used across schema v1 JSON.
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
 -keepclassmembers enum com.projectmediapro.** {

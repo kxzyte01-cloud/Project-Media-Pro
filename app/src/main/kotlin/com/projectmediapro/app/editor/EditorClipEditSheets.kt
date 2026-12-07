@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ import com.projectmediapro.feature.captions.CaptionPresets
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
 import com.projectmediapro.feature.captions.CaptionWord
+import com.projectmediapro.feature.captions.LyricsPipelineMode
 import com.projectmediapro.feature.captions.LyricsPresetRegistry
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -564,7 +566,10 @@ internal fun CaptionsSheet(
 ) {
     val doc = loaded.captionDocument
     val activeStyle = doc?.style ?: CaptionStyle()
-    var scriptInput by remember { mutableStateOf("") }
+    var scriptInput by rememberSaveable { mutableStateOf("") }
+    var selectedModeName by rememberSaveable { mutableStateOf(LyricsPipelineMode.CAPTIONS_SPEECH.name) }
+    val selectedMode = LyricsPipelineMode.entries.firstOrNull { it.name == selectedModeName }
+        ?: LyricsPipelineMode.CAPTIONS_SPEECH
     val committedOffsetMs = ((doc?.globalOffsetUs ?: 0L) / 1_000L).toFloat()
     var localOffsetMs by remember(doc?.globalOffsetUs) { mutableFloatStateOf(committedOffsetMs) }
     var localFontScale by remember(activeStyle.fontSizeScale) { mutableFloatStateOf(activeStyle.fontSizeScale) }
@@ -591,32 +596,69 @@ internal fun CaptionsSheet(
     ) {
         SheetHeaderRow(title = "Offline Captions & Lyrics", onDismiss = onDismiss)
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            FilterChip(
+                selected = selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH,
+                onClick = { selectedModeName = LyricsPipelineMode.CAPTIONS_SPEECH.name },
+                label = { Text("Captions (Speech)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            )
+            FilterChip(
+                selected = selectedMode != LyricsPipelineMode.CAPTIONS_SPEECH,
+                onClick = { selectedModeName = LyricsPipelineMode.LYRICS_AUTO.name },
+                label = { Text("Lyrics (Music)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            )
+        }
+
         OutlinedTextField(
             value = scriptInput,
             onValueChange = { scriptInput = it },
-            label = { Text("Optional lyrics / script for alignment") },
+            label = {
+                Text(
+                    if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
+                        "Optional script for speech alignment"
+                    } else {
+                        "Paste song lyrics for word-locked sync (optional)"
+                    },
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
-            maxLines = 3,
+            maxLines = 4,
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = {
-                    onEvent(EditorEvent.GenerateCaptions(scriptInput.takeIf { it.isNotBlank() }))
+                    val script = scriptInput.takeIf { it.isNotBlank() }
+                    val effectiveMode = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
+                        LyricsPipelineMode.CAPTIONS_SPEECH
+                    } else if (script != null) {
+                        LyricsPipelineMode.LYRICS_PASTED_SYNC
+                    } else {
+                        LyricsPipelineMode.LYRICS_AUTO
+                    }
+                    onEvent(EditorEvent.GenerateCaptions(providedScript = script, mode = effectiveMode))
                 },
                 enabled = !loaded.isTranscribingCaptions,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 if (loaded.isTranscribingCaptions) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                 }
-                Text("Generate")
+                Text(
+                    if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
+                        "Generate Captions"
+                    } else {
+                        "Sync Lyrics"
+                    },
+                )
             }
             OutlinedButton(
                 onClick = onImportSrt,
                 enabled = !loaded.isTranscribingCaptions,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Text("Import LRC / SRT")
             }
@@ -629,7 +671,11 @@ internal fun CaptionsSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "For automatic speech-to-text, download an offline Whisper model in Settings. Or paste lyrics/script above for instant offline timing, or tap Import LRC / SRT to load a synced .lrc or .srt lyrics file.",
+                    text = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
+                        "Captions Mode uses offline Open Whisper (download in Settings). You can also paste a script above or tap Import LRC / SRT."
+                    } else {
+                        "Lyrics Mode uses offline sherpa-onnx models (download Omnilingual 1600+, English MFA, and Silero VAD in Settings -> Offline Lyrics AI Models), or paste lyrics above / import .lrc."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),
                     modifier = Modifier.padding(12.dp),

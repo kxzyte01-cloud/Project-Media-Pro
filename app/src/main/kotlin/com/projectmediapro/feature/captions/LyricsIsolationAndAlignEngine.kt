@@ -202,8 +202,7 @@ class LyricsIsolationAndAlignEngine(
         }
 
         val mfaDir = modelPaths.englishMfaDir
-        val preferEnglishMfa = mfaDir != null && mfaDir.isDirectory && isLikelyEnglish(normalized.cleanedText, config.languageHint)
-        if (preferEnglishMfa) {
+        if (mfaDir != null && mfaDir.isDirectory && isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
             onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 65, "Aligning English phonemes (MFA)"))
             coroutineContext.ensureActive()
             val mfaSpans = sherpaBackend.forceAlignEnglish(mono16k, normalized.cleanedText, mfaDir)

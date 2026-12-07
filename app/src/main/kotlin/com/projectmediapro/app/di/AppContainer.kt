@@ -44,6 +44,8 @@ import com.projectmediapro.feature.captions.MediaCodecPcmAudioExtractor
 import com.projectmediapro.feature.captions.OfflineHeuristicTranscriptionEngine
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.TranscriptionEngine
+import com.projectmediapro.feature.captions.LyricsIsolationAndAlignEngine
+import com.projectmediapro.feature.captions.OnnxModelManager
 import com.projectmediapro.feature.captions.WhisperModelManager
 import com.projectmediapro.feature.captions.WhisperTranscriptionEngine
 import java.io.File
@@ -183,6 +185,9 @@ class AppContainer(appContext: Context) {
     val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor()
     val modelsDirectory: File = File(context.filesDir, "whisper_models")
     val whisperModelManager: WhisperModelManager = WhisperModelManager(modelsDirectory = modelsDirectory)
+    val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
+    val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory)
+    val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine = LyricsIsolationAndAlignEngine()
     val transcriptionEngine: TranscriptionEngine = WhisperTranscriptionEngine(
         modelManager = whisperModelManager,
         fallbackEngine = OfflineHeuristicTranscriptionEngine(),
@@ -200,6 +205,7 @@ class AppContainer(appContext: Context) {
         ),
         whisperModelsDir = modelsDirectory,
         exportCacheDir = exportTempDirectory,
+        extraModelDirs = listOf(onnxModelsDirectory),
     )
 
 

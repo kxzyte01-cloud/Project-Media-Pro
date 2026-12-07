@@ -23,6 +23,8 @@ import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.PcmAudioExtractor
+import com.projectmediapro.feature.captions.LyricsIsolationAndAlignEngine
+import com.projectmediapro.feature.captions.OnnxModelManager
 import com.projectmediapro.feature.captions.TranscriptionEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -345,7 +347,7 @@ class EditorViewModel(
                 if (captionJob?.isActive != true) {
                     playback.pause()
                     captionJob = viewModelScope.launch {
-                        captionsAndBeatsCoordinator.generateCaptions(event.providedScript)
+                        captionsAndBeatsCoordinator.generateCaptions(event.providedScript, event.mode)
                     }
                 }
             }
@@ -479,6 +481,8 @@ class EditorViewModel(
             customFontStorage: CustomFontStorage? = null,
             registerCacheTrimmer: ((() -> Unit) -> Unit)? = null,
             newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
+            onnxModelManager: OnnxModelManager? = null,
+            lyricsEngine: LyricsIsolationAndAlignEngine? = null,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -511,6 +515,8 @@ class EditorViewModel(
                     captionRepository = captionRepository,
                     pcmAudioExtractor = pcmAudioExtractor,
                     transcriptionEngine = transcriptionEngine,
+                    onnxModelManager = onnxModelManager,
+                    lyricsEngine = lyricsEngine,
                     ioDispatcher = ioDispatcher,
                 )
                 val exportCoordinator = EditorExportCoordinator(

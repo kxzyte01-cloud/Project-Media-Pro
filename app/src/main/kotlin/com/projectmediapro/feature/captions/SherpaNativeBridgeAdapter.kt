@@ -1,6 +1,13 @@
 package com.projectmediapro.feature.captions
 
+import android.content.res.AssetManager
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import java.io.File
+import kotlin.coroutines.coroutineContext
+import kotlin.math.max
+import kotlin.math.min
 
 enum class SherpaAsrModelKind {
     OMNILINGUAL_CTC,
@@ -39,9 +46,12 @@ interface SherpaBackend {
 }
 
 /**
- * Compile-safe runtime bridge to sherpa-onnx-2.0.2.aar.
- * Validates native library & model presence safely while returning null until Chunk 1 CI's
- * sherpa-onnx-api-surface.txt confirms the exact compiled Kotlin signatures for direct wiring.
+ * Live native runtime bridge to sherpa-onnx-2.0.2.aar using the compiler-verified javap
+ * signatures from Chunk 1's sherpa-onnx-api-surface.txt:
+ * - Vad + SileroVadModelConfig + VadModelConfig
+ * - ForcedAligner + ForcedAlignerConfig + ForcedAlignmentResult (AlignmentTier / AlignmentInterval)
+ * - OfflineRecognizer + OfflineRecognizerConfig + OfflineModelConfig
+ *   (OfflineOmnilingualAsrCtcModelConfig, OfflineSenseVoiceModelConfig, OfflineZipformerCtcModelConfig)
  */
 class ReflectiveSherpaBackend : SherpaBackend {
 
@@ -49,7 +59,11 @@ class ReflectiveSherpaBackend : SherpaBackend {
         try {
             System.loadLibrary("sherpa-onnx-jni")
             true
-        } catch (_: Throwable) {
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w(TAG, "sherpa-onnx-jni unavailable: ${e.message}")
+            false
+        } catch (e: SecurityException) {
+            Log.w(TAG, "sherpa-onnx-jni blocked: ${e.message}")
             false
         }
     }
@@ -60,11 +74,8 @@ class ReflectiveSherpaBackend : SherpaBackend {
         stereo: StereoAudioBuffer,
         spleeterModelDir: File,
     ): StereoAudioBuffer? {
-        val vocalsModel = File(spleeterModelDir, "vocals.fp16.onnx")
-        val accompModel = File(spleeterModelDir, "accompaniment.fp16.onnx")
-        if (!vocalsModel.isFile || !accompModel.isFile || stereo.isEmpty || !nativeLoaded) return null
-        if (probeClass("com.k2fsa.sherpa.onnx.OfflineSourceSeparation") == null) return null
-        // Pending direct typed wiring once Chunk 1 CI emits sherpa-onnx-api-surface.txt.
+        // sherpa-onnx-2.0.2.aar does not expose OfflineSourceSeparation in Kotlin yet;
+        // return null cleanly so LyricsIsolationAndAlignEngine proceeds with original stereo mix.
         return null
     }
 
@@ -73,9 +84,61 @@ class ReflectiveSherpaBackend : SherpaBackend {
         sileroVadFile: File,
     ): List<VoicedSampleSegment>? {
         if (!sileroVadFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
-        if (probeClass("com.k2fsa.sherpa.onnx.Vad") == null) return null
-        // Pending direct typed wiring once Chunk 1 CI emits sherpa-onnx-api-surface.txt.
-        return null
+        coroutineContext.ensureActive()
+
+        var vadInstance: Any? = null
+        return try {
+            val sileroCls = loadClass("com.k2fsa.sherpa.onnx.SileroVadModelConfig") ?: return null
+            val vadCfgCls = loadClass("com.k2fsa.sherpa.onnx.VadModelConfig") ?: return null
+            val vadCls = loadClass("com.k2fsa.sherpa.onnx.Vad") ?: return null
+
+            val sileroCfg = sileroCls.getDeclaredConstructor().newInstance()
+            sileroCls.getMethod("setModel", String::class.java).invoke(sileroCfg, sileroVadFile.absolutePath)
+            sileroCls.getMethod("setThreshold", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.45f)
+            sileroCls.getMethod("setMinSilenceDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.30f)
+            sileroCls.getMethod("setMinSpeechDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.25f)
+            sileroCls.getMethod("setWindowSize", Int::class.javaPrimitiveType).invoke(sileroCfg, VAD_WINDOW_SIZE)
+
+            val vadCfg = vadCfgCls.getDeclaredConstructor().newInstance()
+            vadCfgCls.getMethod("setSileroVadModelConfig", sileroCls).invoke(vadCfg, sileroCfg)
+            vadCfgCls.getMethod("setSampleRate", Int::class.javaPrimitiveType).invoke(vadCfg, 16_000)
+            vadCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(vadCfg, 2)
+            vadCfgCls.getMethod("setProvider", String::class.java).invoke(vadCfg, "cpu")
+            vadCfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(vadCfg, false)
+
+            val vadCtor = vadCls.getConstructor(AssetManager::class.java, vadCfgCls)
+            vadInstance = vadCtor.newInstance(null, vadCfg)
+
+            val acceptMethod = vadCls.getMethod("acceptWaveform", FloatArray::class.java)
+            val flushMethod = vadCls.getMethod("flush")
+            val emptyMethod = vadCls.getMethod("empty")
+            val frontMethod = vadCls.getMethod("front")
+            val popMethod = vadCls.getMethod("pop")
+
+            val segments = mutableListOf<VoicedSampleSegment>()
+            var offset = 0
+            while (offset < mono16k.size) {
+                coroutineContext.ensureActive()
+                val end = min(mono16k.size, offset + VAD_WINDOW_SIZE)
+                val chunk = mono16k.copyOfRange(offset, end)
+                acceptMethod.invoke(vadInstance, chunk)
+                drainVadSegments(vadInstance, emptyMethod, frontMethod, popMethod, segments)
+                offset = end
+            }
+            flushMethod.invoke(vadInstance)
+            drainVadSegments(vadInstance, emptyMethod, frontMethod, popMethod, segments)
+            segments
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w(TAG, "Silero VAD native link failure: ${e.message}")
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "Silero VAD inference failed: ${e.javaClass.simpleName}")
+            null
+        } finally {
+            safeRelease(vadInstance)
+        }
     }
 
     override suspend fun forceAlignEnglish(
@@ -83,17 +146,63 @@ class ReflectiveSherpaBackend : SherpaBackend {
         cleanedText: String,
         mfaModelDir: File,
     ): List<TimedAcousticToken>? {
-        val metaFile = File(mfaModelDir, "meta.json")
         val lexiconFile = File(mfaModelDir, "lexicon.txt")
-        if (!metaFile.isFile || !lexiconFile.isFile || mono16k.isEmpty() || cleanedText.isBlank() || !nativeLoaded) {
+        if (!File(mfaModelDir, "meta.json").isFile || !lexiconFile.isFile || mono16k.isEmpty() || cleanedText.isBlank() || !nativeLoaded) {
             return null
         }
-        val alignClass = probeClass("com.k2fsa.sherpa.onnx.OfflineForcedAligner")
-            ?: probeClass("com.k2fsa.sherpa.onnx.ForcedAligner")
-            ?: probeClass("com.k2fsa.sherpa.onnx.ForcedAlignment")
-        if (alignClass == null) return null
-        // Pending direct typed wiring once Chunk 1 CI emits sherpa-onnx-api-surface.txt.
-        return null
+        coroutineContext.ensureActive()
+
+        var aligner: Any? = null
+        var stream: Any? = null
+        return try {
+            val cfgCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAlignerConfig") ?: return null
+            val alignerCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAligner") ?: return null
+
+            val cfg = cfgCls.getDeclaredConstructor().newInstance()
+            cfgCls.getMethod("setModelDir", String::class.java).invoke(cfg, mfaModelDir.absolutePath)
+            cfgCls.getMethod("setLexicon", String::class.java).invoke(cfg, lexiconFile.absolutePath)
+            cfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(cfg, false)
+
+            aligner = alignerCls.getConstructor(AssetManager::class.java, cfgCls).newInstance(null, cfg)
+            stream = alignerCls.getMethod("createStream").invoke(aligner) ?: return null
+            val streamCls = stream.javaClass
+            streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
+                .invoke(stream, mono16k, 16_000)
+
+            coroutineContext.ensureActive()
+            val result = alignerCls.getMethod("compute", streamCls, String::class.java)
+                .invoke(aligner, stream, cleanedText) ?: return null
+
+            val tiers = result.javaClass.getMethod("getTiers").invoke(result) as? List<*> ?: return null
+            val wordTier = tiers.firstOrNull { tier ->
+                val name = tier?.javaClass?.getMethod("getName")?.invoke(tier) as? String
+                name.equals("words", ignoreCase = true)
+            } ?: tiers.firstOrNull() ?: return null
+
+            val intervals = wordTier.javaClass.getMethod("getIntervals").invoke(wordTier) as? List<*> ?: return null
+            intervals.mapNotNull { interval ->
+                if (interval == null) return@mapNotNull null
+                val start = (interval.javaClass.getMethod("getStart").invoke(interval) as? Number)?.toDouble() ?: return@mapNotNull null
+                val end = (interval.javaClass.getMethod("getEnd").invoke(interval) as? Number)?.toDouble() ?: return@mapNotNull null
+                val text = (interval.javaClass.getMethod("getText").invoke(interval) as? String)?.trim().orEmpty()
+                if (text.isEmpty() || text == "<eps>" || text == "sil" || text == "spn") {
+                    null
+                } else {
+                    TimedAcousticToken(text = text, startSec = start, endSec = end)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w(TAG, "ForcedAligner native link failure: ${e.message}")
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "ForcedAligner inference failed: ${e.javaClass.simpleName}")
+            null
+        } finally {
+            safeRelease(stream)
+            safeRelease(aligner)
+        }
     }
 
     override suspend fun transcribeOffline(
@@ -102,15 +211,219 @@ class ReflectiveSherpaBackend : SherpaBackend {
         modelKind: SherpaAsrModelKind,
     ): List<TimedAcousticToken>? {
         val tokensFile = File(modelDir, "tokens.txt")
+        val modelFile = resolveOnnxModelFile(modelDir) ?: return null
         if (!tokensFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
-        if (probeClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") == null) return null
-        // Pending direct typed wiring once Chunk 1 CI emits sherpa-onnx-api-surface.txt.
-        return null
+        coroutineContext.ensureActive()
+
+        var recognizer: Any? = null
+        var stream: Any? = null
+        return try {
+            val modelCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineModelConfig") ?: return null
+            val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return null
+            val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return null
+
+            val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
+            modelCfgCls.getMethod("setTokens", String::class.java).invoke(modelCfg, tokensFile.absolutePath)
+            modelCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(modelCfg, 2)
+            modelCfgCls.getMethod("setProvider", String::class.java).invoke(modelCfg, "cpu")
+            modelCfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(modelCfg, false)
+
+            when (modelKind) {
+                SherpaAsrModelKind.OMNILINGUAL_CTC -> {
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig") ?: return null
+                    val sub = subCls.getDeclaredConstructor().newInstance()
+                    subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
+                    modelCfgCls.getMethod("setOmnilingual", subCls).invoke(modelCfg, sub)
+                }
+                SherpaAsrModelKind.SENSE_VOICE -> {
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig") ?: return null
+                    val sub = subCls.getDeclaredConstructor().newInstance()
+                    subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
+                    subCls.getMethod("setLanguage", String::class.java).invoke(sub, "auto")
+                    subCls.getMethod("setUseInverseTextNormalization", Boolean::class.javaPrimitiveType).invoke(sub, true)
+                    modelCfgCls.getMethod("setSenseVoice", subCls).invoke(modelCfg, sub)
+                }
+                SherpaAsrModelKind.ZIPFORMER_CTC -> {
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig") ?: return null
+                    val sub = subCls.getDeclaredConstructor().newInstance()
+                    subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
+                    val setter = modelCfgCls.methods.firstOrNull { m ->
+                        m.parameterCount == 1 && m.parameterTypes[0] == subCls
+                    } ?: return null
+                    setter.invoke(modelCfg, sub)
+                }
+            }
+
+            val recCfg = recCfgCls.getDeclaredConstructor().newInstance()
+            recCfgCls.getMethod("setModelConfig", modelCfgCls).invoke(recCfg, modelCfg)
+            recCfgCls.getMethod("setDecodingMethod", String::class.java).invoke(recCfg, "greedy_search")
+
+            recognizer = recCls.getConstructor(AssetManager::class.java, recCfgCls).newInstance(null, recCfg)
+            stream = recCls.getMethod("createStream").invoke(recognizer) ?: return null
+            val streamCls = stream.javaClass
+            streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
+                .invoke(stream, mono16k, 16_000)
+
+            coroutineContext.ensureActive()
+            recCls.getMethod("decode", streamCls).invoke(recognizer, stream)
+            val result = recCls.getMethod("getResult", streamCls).invoke(recognizer, stream) ?: return null
+
+            val tokens = result.javaClass.getMethod("getTokens").invoke(result) as? Array<*> ?: emptyArray<Any?>()
+            val timestamps = result.javaClass.getMethod("getTimestamps").invoke(result) as? FloatArray ?: FloatArray(0)
+            val durations = result.javaClass.getMethod("getDurations").invoke(result) as? FloatArray ?: FloatArray(0)
+            val fullText = (result.javaClass.getMethod("getText").invoke(result) as? String).orEmpty()
+
+            val tokenStrings = tokens.map { it?.toString().orEmpty() }
+            val merged = mergeCtcTokensToWords(
+                tokens = tokenStrings,
+                timestamps = timestamps,
+                durations = durations,
+                audioDurationSec = mono16k.size / 16_000.0,
+            )
+            if (merged.isNotEmpty()) {
+                merged
+            } else {
+                fallbackSplitFullText(fullText, mono16k.size / 16_000.0)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w(TAG, "OfflineRecognizer native link failure: ${e.message}")
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "OfflineRecognizer inference failed: ${e.javaClass.simpleName}")
+            null
+        } finally {
+            safeRelease(stream)
+            safeRelease(recognizer)
+        }
     }
 
-    private fun probeClass(fqcn: String): Class<*>? = try {
-        Class.forName(fqcn, false, ReflectiveSherpaBackend::class.java.classLoader)
-    } catch (_: Throwable) {
+    private fun drainVadSegments(
+        vadInstance: Any,
+        emptyMethod: java.lang.reflect.Method,
+        frontMethod: java.lang.reflect.Method,
+        popMethod: java.lang.reflect.Method,
+        out: MutableList<VoicedSampleSegment>,
+    ) {
+        while (emptyMethod.invoke(vadInstance) == false) {
+            val seg = frontMethod.invoke(vadInstance)
+            popMethod.invoke(vadInstance)
+            if (seg != null) {
+                val start = (seg.javaClass.getMethod("getStart").invoke(seg) as? Number)?.toInt() ?: 0
+                val samples = seg.javaClass.getMethod("getSamples").invoke(seg) as? FloatArray
+                val len = samples?.size ?: 0
+                if (len > 0) {
+                    out.add(VoicedSampleSegment(startSample = max(0, start), endSample = max(0, start) + len))
+                }
+            }
+        }
+    }
+
+    private fun resolveOnnxModelFile(dir: File): File? {
+        val int8 = File(dir, "model.int8.onnx")
+        if (int8.isFile) return int8
+        val fp32 = File(dir, "model.onnx")
+        if (fp32.isFile) return fp32
+        return dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) }
+    }
+
+    private fun loadClass(fqcn: String): Class<*>? = try {
+        Class.forName(fqcn, true, ReflectiveSherpaBackend::class.java.classLoader)
+    } catch (_: ClassNotFoundException) {
         null
+    } catch (_: LinkageError) {
+        null
+    }
+
+    private fun safeRelease(instance: Any?) {
+        if (instance == null) return
+        try {
+            instance.javaClass.getMethod("release").invoke(instance)
+        } catch (_: Exception) {
+            // Best-effort native release.
+        }
+    }
+
+    companion object {
+        private const val TAG = "SherpaNativeBridge"
+        private const val VAD_WINDOW_SIZE = 512
+
+        /**
+         * Merges SentencePiece (`▁` prefix) or space-delimited CTC subword tokens + frame
+         * timestamps into clean word-level [TimedAcousticToken]s.
+         */
+        fun mergeCtcTokensToWords(
+            tokens: List<String>,
+            timestamps: FloatArray,
+            durations: FloatArray = FloatArray(0),
+            audioDurationSec: Double,
+        ): List<TimedAcousticToken> {
+            if (tokens.isEmpty() || timestamps.isEmpty()) return emptyList()
+            val count = min(tokens.size, timestamps.size)
+            val words = mutableListOf<TimedAcousticToken>()
+            val currentText = StringBuilder()
+            var wordStartSec = 0.0
+            var wordEndSec = 0.0
+
+            fun flushWord() {
+                val text = currentText.toString().trim()
+                if (text.isNotEmpty()) {
+                    val safeStart = max(0.0, wordStartSec)
+                    val safeEnd = max(safeStart + 0.06, wordEndSec)
+                    words.add(TimedAcousticToken(text = text, startSec = safeStart, endSec = safeEnd))
+                }
+                currentText.setLength(0)
+            }
+
+            for (i in 0 until count) {
+                val raw = tokens[i]
+                if (raw.isEmpty() || (raw.startsWith("<") && raw.endsWith(">"))) continue
+                val tSec = timestamps[i].toDouble().takeIf { it.isFinite() } ?: continue
+                val durSec = if (i < durations.size && durations[i].isFinite() && durations[i] > 0f) {
+                    durations[i].toDouble()
+                } else if (i + 1 < count && timestamps[i + 1].isFinite() && timestamps[i + 1] > timestamps[i]) {
+                    (timestamps[i + 1] - timestamps[i]).toDouble().coerceAtMost(0.6)
+                } else {
+                    0.12
+                }
+
+                val hasLeadingBoundary = raw.startsWith("\u2581") || raw.startsWith(" ")
+                val hasTrailingBoundary = raw.endsWith("\u2581") || raw.endsWith(" ")
+                val cleanedPiece = raw.replace('\u2581', ' ').trim()
+                if (cleanedPiece.isEmpty()) {
+                    flushWord()
+                    continue
+                }
+                if (hasLeadingBoundary && currentText.isNotEmpty()) {
+                    flushWord()
+                }
+                if (currentText.isEmpty()) {
+                    wordStartSec = tSec
+                }
+                currentText.append(cleanedPiece)
+                val rawEnd = tSec + durSec
+                wordEndSec = if (audioDurationSec > 0.0) min(audioDurationSec, rawEnd) else rawEnd
+                if (hasTrailingBoundary) {
+                    flushWord()
+                }
+            }
+            flushWord()
+            return words
+        }
+
+        private fun fallbackSplitFullText(text: String, audioDurationSec: Double): List<TimedAcousticToken> {
+            val parts = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return emptyList()
+            val total = max(audioDurationSec, parts.size * 0.15)
+            val step = total / parts.size
+            return parts.mapIndexed { idx, w ->
+                TimedAcousticToken(
+                    text = w,
+                    startSec = idx * step,
+                    endSec = (idx + 1) * step,
+                )
+            }
+        }
     }
 }

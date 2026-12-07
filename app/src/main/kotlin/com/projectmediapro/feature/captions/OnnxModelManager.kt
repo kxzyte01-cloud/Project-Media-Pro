@@ -1,0 +1,503 @@
+package com.projectmediapro.feature.captions
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+
+enum class OnnxModelVariant(
+    val id: String,
+    val shortLabel: String,
+    val displayName: String,
+    val roleLabel: String,
+    val approxSizeMb: Double,
+    val downloadUrl: String,
+    val isTarBz2: Boolean,
+    val expectedArchiveBytes: Long,
+    val maxAllowedBytes: Long,
+    val requiredMarkerFile: String,
+    val expectedSha256: String? = null,
+) {
+    SILERO_VAD(
+        id = "silero-vad",
+        shortLabel = "Silero VAD · 2 MB",
+        displayName = "Silero VAD (Solo Masking)",
+        roleLabel = "Mutes guitar/piano solos without timestamp drift",
+        approxSizeMb = 2.0,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+        isTarBz2 = false,
+        expectedArchiveBytes = 2_000_000L,
+        maxAllowedBytes = 10_000_000L,
+        requiredMarkerFile = "silero_vad.onnx",
+    ),
+    ENGLISH_MFA(
+        id = "english-mfa-v3.1.0",
+        shortLabel = "English MFA · 47 MB",
+        displayName = "English MFA v3.1.0 (Forced Alignment)",
+        roleLabel = "Zero-hallucination ~10 ms English word sync",
+        approxSizeMb = 47.4,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2",
+        isTarBz2 = true,
+        expectedArchiveBytes = 49_700_000L,
+        maxAllowedBytes = 120_000_000L,
+        requiredMarkerFile = "meta.json",
+    ),
+    OMNILINGUAL_300M(
+        id = "omnilingual-300m-ctc-int8",
+        shortLabel = "Omnilingual 1600+ · 235 MB",
+        displayName = "Omnilingual ASR 300M CTC (1,600+ Languages)",
+        roleLabel = "Hindi, Bengali, Hinglish, Spanish, K-Pop, English",
+        approxSizeMb = 235.0,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12.tar.bz2",
+        isTarBz2 = true,
+        expectedArchiveBytes = 246_000_000L,
+        maxAllowedBytes = 550_000_000L,
+        requiredMarkerFile = "tokens.txt",
+    ),
+    ZIPFORMER_EN(
+        id = "zipformer-en-ctc-int8",
+        shortLabel = "Zipformer EN · 65 MB",
+        displayName = "Zipformer EN CTC Int8 (Lightweight)",
+        roleLabel = "Fast lightweight English auto-lyrics",
+        approxSizeMb = 65.0,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-en-2023-10-02.tar.bz2",
+        isTarBz2 = true,
+        expectedArchiveBytes = 68_000_000L,
+        maxAllowedBytes = 180_000_000L,
+        requiredMarkerFile = "tokens.txt",
+    ),
+}
+
+sealed interface OnnxModelState {
+    data object NotInstalled : OnnxModelState
+    data class Downloading(val percent: Int, val stageLabel: String = "Downloading") : OnnxModelState
+    data class Installed(
+        val sizeBytes: Long,
+        val sha256Prefix: String,
+        val pinnedShaVerified: Boolean = false,
+    ) : OnnxModelState
+    data class Error(val detail: String) : OnnxModelState
+}
+
+/**
+ * Hardened HTTPS-only on-demand model manager for sherpa-onnx Lyrics Mode models.
+ * - Enforces HTTPS-only redirects (max 5 hops, rejects HTTP downgrades).
+ * - Guards download/delete with a Mutex and cancels active Jobs before disconnecting sockets.
+ * - Enforces both compressed and uncompressed tar/bzip2 bomb caps + zip-slip protection.
+ * - Computes streaming SHA-256 (verifying against pinned [OnnxModelVariant.expectedSha256] when set)
+ *   and promotes directories with backup/rollback so an existing model is never lost on error.
+ */
+class OnnxModelManager(
+    private val modelsDirectory: File,
+    private val connectionFactory: (String) -> HttpURLConnection = { url ->
+        URL(url).openConnection() as HttpURLConnection
+    },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val operationMutex = Mutex()
+    private val activeConnection = AtomicReference<HttpURLConnection?>(null)
+    @Volatile
+    private var activeDownloadJob: Job? = null
+
+    private val _selectedVariant = MutableStateFlow(OnnxModelVariant.OMNILINGUAL_300M)
+    val selectedVariant: StateFlow<OnnxModelVariant> = _selectedVariant.asStateFlow()
+
+    private val _installedVariants = MutableStateFlow<Set<OnnxModelVariant>>(emptySet())
+    val installedVariants: StateFlow<Set<OnnxModelVariant>> = _installedVariants.asStateFlow()
+
+    private val _state = MutableStateFlow<OnnxModelState>(OnnxModelState.NotInstalled)
+    val state: StateFlow<OnnxModelState> = _state.asStateFlow()
+
+    fun selectVariant(variant: OnnxModelVariant) {
+        if (_state.value is OnnxModelState.Downloading) return
+        _selectedVariant.value = variant
+        refreshStateAsync()
+    }
+
+    fun refreshStateAsync() {
+        ioScope.launch {
+            refreshStateSync()
+        }
+    }
+
+    fun refreshState() {
+        refreshStateSync()
+    }
+
+    private fun refreshStateSync() {
+        val installed = OnnxModelVariant.entries.filter { isInstalled(it) }.toSet()
+        _installedVariants.value = installed
+        val current = _selectedVariant.value
+        if (_state.value !is OnnxModelState.Downloading) {
+            _state.value = if (current in installed) {
+                val dir = variantDir(current)
+                val bytes = computeDirSize(dir)
+                val sha = readRecordedSha256(dir)
+                val pinnedVerified = current.expectedSha256 != null &&
+                    sha.equals(current.expectedSha256, ignoreCase = true)
+                OnnxModelState.Installed(
+                    sizeBytes = bytes,
+                    sha256Prefix = sha.take(12),
+                    pinnedShaVerified = pinnedVerified,
+                )
+            } else {
+                OnnxModelState.NotInstalled
+            }
+        }
+    }
+
+    fun isInstalled(variant: OnnxModelVariant): Boolean {
+        val dir = variantDir(variant)
+        if (!dir.isDirectory) return false
+        return findMarkerFile(dir, variant.requiredMarkerFile) != null
+    }
+
+    fun resolveModelPaths(): SherpaModelPaths {
+        val vadFile = findMarkerFile(variantDir(OnnxModelVariant.SILERO_VAD), OnnxModelVariant.SILERO_VAD.requiredMarkerFile)
+        val mfaDir = findMarkerFile(variantDir(OnnxModelVariant.ENGLISH_MFA), OnnxModelVariant.ENGLISH_MFA.requiredMarkerFile)?.parentFile
+        val omniDir = findMarkerFile(variantDir(OnnxModelVariant.OMNILINGUAL_300M), OnnxModelVariant.OMNILINGUAL_300M.requiredMarkerFile)?.parentFile
+        val zipDir = findMarkerFile(variantDir(OnnxModelVariant.ZIPFORMER_EN), OnnxModelVariant.ZIPFORMER_EN.requiredMarkerFile)?.parentFile
+        return SherpaModelPaths(
+            spleeterDir = null,
+            sileroVadFile = vadFile,
+            englishMfaDir = mfaDir,
+            omnilingualDir = omniDir,
+            senseVoiceDir = null,
+            zipformerDir = zipDir,
+        )
+    }
+
+    fun cancelActiveDownload() {
+        val job = activeDownloadJob
+        activeDownloadJob = null
+        job?.cancel()
+        activeConnection.getAndSet(null)?.disconnect()
+        if (_state.value is OnnxModelState.Downloading) {
+            _state.value = OnnxModelState.NotInstalled
+            refreshStateAsync()
+        }
+    }
+
+    suspend fun deleteModelAwait(variant: OnnxModelVariant) = withContext(ioDispatcher) {
+        val job = activeDownloadJob
+        if (job != null && job.isActive) {
+            cancelActiveDownload()
+            job.join()
+        }
+        operationMutex.withLock {
+            variantDir(variant).deleteRecursively()
+            refreshStateSync()
+        }
+    }
+
+    suspend fun downloadModel(variant: OnnxModelVariant) = withContext(ioDispatcher) {
+        if (!variant.downloadUrl.startsWith("https://")) {
+            _state.value = OnnxModelState.Error("Blocked non-HTTPS model URL.")
+            return@withContext
+        }
+        operationMutex.withLock {
+            _selectedVariant.value = variant
+            activeDownloadJob = currentCoroutineContext()[Job]
+            modelsDirectory.mkdirs()
+            val stagingDir = File(modelsDirectory, "${variant.id}.staging.${UUID.randomUUID()}")
+            stagingDir.mkdirs()
+            var connection: HttpURLConnection? = null
+            try {
+                _state.value = OnnxModelState.Downloading(0, "Connecting")
+                connection = openHttpsFollowingRedirects(variant.downloadUrl)
+                val contentLength = connection.contentLengthLong
+                if (contentLength > variant.maxAllowedBytes) {
+                    throw IllegalStateException("Model exceeds maximum allowed size (${variant.maxAllowedBytes} bytes).")
+                }
+                val totalBytes = if (contentLength > 0L) contentLength else variant.expectedArchiveBytes
+                val digest = MessageDigest.getInstance("SHA-256")
+
+                if (variant.isTarBz2) {
+                    extractTarBz2Stream(
+                        rawStream = connection.inputStream,
+                        digest = digest,
+                        totalBytes = totalBytes,
+                        maxCompressedBytes = variant.maxAllowedBytes,
+                        maxExtractedBytes = variant.maxAllowedBytes * 3L,
+                        targetDir = stagingDir,
+                    )
+                } else {
+                    val outFile = File(stagingDir, variant.requiredMarkerFile)
+                    copyDirectFileStream(
+                        rawStream = connection.inputStream,
+                        digest = digest,
+                        totalBytes = totalBytes,
+                        maxAllowedBytes = variant.maxAllowedBytes,
+                        targetFile = outFile,
+                    )
+                }
+
+                if (findMarkerFile(stagingDir, variant.requiredMarkerFile) == null) {
+                    throw IllegalStateException("Downloaded archive missing expected ${variant.requiredMarkerFile}.")
+                }
+                val shaHex = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
+                val expectedSha = variant.expectedSha256
+                if (expectedSha != null && !shaHex.equals(expectedSha, ignoreCase = true)) {
+                    throw SecurityException("SHA-256 verification failed for ${variant.id}.")
+                }
+                File(stagingDir, SHA256_MARKER).writeText(shaHex)
+
+                val finalDir = variantDir(variant)
+                promoteWithRollback(stagingDir = stagingDir, finalDir = finalDir)
+                _state.value = OnnxModelState.Installed(
+                    sizeBytes = computeDirSize(finalDir),
+                    sha256Prefix = shaHex.take(12),
+                    pinnedShaVerified = expectedSha != null,
+                )
+                refreshStateSync()
+            } catch (cancelled: CancellationException) {
+                stagingDir.deleteRecursively()
+                _state.value = OnnxModelState.NotInstalled
+                refreshStateSync()
+                throw cancelled
+            } catch (e: Exception) {
+                stagingDir.deleteRecursively()
+                if (!currentCoroutineContext().isActive) {
+                    _state.value = OnnxModelState.NotInstalled
+                    refreshStateSync()
+                    throw CancellationException("Download cancelled")
+                }
+                _state.value = OnnxModelState.Error(e.message ?: "Model download failed.")
+            } finally {
+                activeDownloadJob = null
+                activeConnection.compareAndSet(connection, null)
+                connection?.disconnect()
+            }
+        }
+    }
+
+    private fun promoteWithRollback(stagingDir: File, finalDir: File) {
+        val backupDir = File(modelsDirectory, "${finalDir.name}.backup.${UUID.randomUUID()}")
+        val hadExisting = finalDir.exists()
+        if (hadExisting && !finalDir.renameTo(backupDir)) {
+            throw IllegalStateException("Could not back up existing model directory.")
+        }
+        val promoted = stagingDir.renameTo(finalDir) || try {
+            stagingDir.copyRecursively(finalDir, overwrite = true)
+            stagingDir.deleteRecursively()
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (promoted) {
+            if (backupDir.exists()) backupDir.deleteRecursively()
+        } else {
+            finalDir.deleteRecursively()
+            if (hadExisting && backupDir.exists()) {
+                backupDir.renameTo(finalDir)
+            }
+            throw IllegalStateException("Could not promote model directory.")
+        }
+    }
+
+    private suspend fun openHttpsFollowingRedirects(initialUrl: String): HttpURLConnection {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_REDIRECTS) {
+            currentCoroutineContext().ensureActive()
+            if (!currentUrl.startsWith("https://")) {
+                throw SecurityException("Rejected non-HTTPS redirect: $currentUrl")
+            }
+            val conn = connectionFactory(currentUrl)
+            activeConnection.set(conn)
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 30_000
+            conn.setRequestProperty("User-Agent", "ProjectMediaPro/1.0")
+            val code = try {
+                conn.responseCode
+            } catch (e: Exception) {
+                conn.disconnect()
+                throw e
+            }
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IllegalStateException("Redirect missing Location header.")
+                }
+                currentUrl = URL(URL(currentUrl), location).toString()
+                continue
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                throw IllegalStateException("Server returned HTTP $code.")
+            }
+            return conn
+        }
+        throw IllegalStateException("Too many redirects while fetching model.")
+    }
+
+    private suspend fun copyDirectFileStream(
+        rawStream: InputStream,
+        digest: MessageDigest,
+        totalBytes: Long,
+        maxAllowedBytes: Long,
+        targetFile: File,
+    ) {
+        val buf = ByteArray(16_384)
+        var downloaded = 0L
+        var lastPct = -1
+        DigestInputStream(rawStream, digest).use { input ->
+            FileOutputStream(targetFile).use { output ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buf)
+                    if (read < 0) break
+                    downloaded += read
+                    if (downloaded > maxAllowedBytes) {
+                        throw SecurityException("Download exceeded max allowed bytes.")
+                    }
+                    output.write(buf, 0, read)
+                    val pct = ((downloaded * 100L) / totalBytes.coerceAtLeast(1L)).toInt().coerceIn(0, 99)
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        _state.value = OnnxModelState.Downloading(pct, "Downloading")
+                    }
+                }
+                output.flush()
+            }
+        }
+    }
+
+    private suspend fun extractTarBz2Stream(
+        rawStream: InputStream,
+        digest: MessageDigest,
+        totalBytes: Long,
+        maxCompressedBytes: Long,
+        maxExtractedBytes: Long,
+        targetDir: File,
+    ) {
+        val canonicalTarget = targetDir.canonicalFile
+        var downloaded = 0L
+        var lastPct = -1
+        val countingStream = object : InputStream() {
+            override fun read(): Int {
+                val b = rawStream.read()
+                if (b >= 0) {
+                    downloaded++
+                    if (downloaded > maxCompressedBytes) {
+                        throw SecurityException("Archive exceeded max allowed compressed size.")
+                    }
+                }
+                return b
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = rawStream.read(b, off, len)
+                if (n > 0) {
+                    downloaded += n
+                    if (downloaded > maxCompressedBytes) {
+                        throw SecurityException("Archive exceeded max allowed compressed size.")
+                    }
+                    val pct = ((downloaded * 100L) / totalBytes.coerceAtLeast(1L)).toInt().coerceIn(0, 99)
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        _state.value = OnnxModelState.Downloading(pct, "Downloading & Extracting")
+                    }
+                }
+                return n
+            }
+
+            override fun close() = rawStream.close()
+        }
+
+        val copyBuf = ByteArray(16_384)
+        var totalExtracted = 0L
+        var entryCount = 0
+        DigestInputStream(countingStream, digest).use { digestIn ->
+            BZip2CompressorInputStream(BufferedInputStream(digestIn), true).use { bzIn ->
+                TarArchiveInputStream(bzIn).use { tarIn ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val entry = tarIn.nextEntry ?: break
+                        entryCount++
+                        if (entryCount > MAX_TAR_ENTRIES) {
+                            throw SecurityException("Archive exceeded max allowed entry count ($MAX_TAR_ENTRIES).")
+                        }
+                        val dest = File(canonicalTarget, entry.name).canonicalFile
+                        if (!dest.path.startsWith(canonicalTarget.path + File.separator) && dest != canonicalTarget) {
+                            throw SecurityException("Blocked unsafe archive path: ${entry.name}")
+                        }
+                        if (entry.isDirectory) {
+                            dest.mkdirs()
+                        } else if (entry.isFile) {
+                            dest.parentFile?.mkdirs()
+                            FileOutputStream(dest).use { out ->
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val n = tarIn.read(copyBuf)
+                                    if (n < 0) break
+                                    totalExtracted += n
+                                    if (totalExtracted > maxExtractedBytes) {
+                                        throw SecurityException("Archive exceeded max allowed extracted size.")
+                                    }
+                                    out.write(copyBuf, 0, n)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun variantDir(variant: OnnxModelVariant): File = File(modelsDirectory, variant.id)
+
+    private fun findMarkerFile(root: File, markerName: String): File? {
+        if (!root.isDirectory) return null
+        val direct = File(root, markerName)
+        if (direct.isFile) return direct
+        return root.listFiles()?.firstOrNull { child ->
+            child.isDirectory && File(child, markerName).isFile
+        }?.let { File(it, markerName) }
+    }
+
+    private fun computeDirSize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    private fun readRecordedSha256(dir: File): String = try {
+        File(dir, SHA256_MARKER).takeIf { it.isFile }?.readText()?.trim().orEmpty()
+    } catch (_: Exception) {
+        ""
+    }
+
+    private companion object {
+        const val MAX_REDIRECTS = 5
+        const val MAX_TAR_ENTRIES = 2_000
+        const val SHA256_MARKER = ".sha256"
+    }
+}

@@ -20,6 +20,7 @@ import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
+import com.projectmediapro.feature.captions.LyricsPipelineMode
 
 
 /**
@@ -173,7 +174,10 @@ sealed interface EditorEvent {
 
 
     // ---- Captions ----
-    data class GenerateCaptions(val providedScript: String? = null) : EditorEvent
+    data class GenerateCaptions(
+        val providedScript: String? = null,
+        val mode: LyricsPipelineMode = LyricsPipelineMode.CAPTIONS_SPEECH,
+    ) : EditorEvent
     data object CancelCaptions : EditorEvent
     data class SelectCaptionPreset(val presetId: String) : EditorEvent
     data class SelectCaptionTemplate(val templateId: CaptionTemplateId) : EditorEvent
