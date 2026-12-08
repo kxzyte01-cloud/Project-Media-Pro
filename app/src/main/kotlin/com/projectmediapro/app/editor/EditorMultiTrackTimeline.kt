@@ -138,9 +138,10 @@ fun EditorMultiTrackTimeline(
 
     val density = LocalDensity.current
     val totalSec = (totalDurationMs.toFloat() / 1_000f).coerceAtLeast(1f)
-    val maxSafeDpPerSecond = (240_000f / (density.density.coerceAtLeast(1f) * totalSec)).coerceAtLeast(2f)
-    val effectiveDpPerSecond = dpPerSecond.coerceAtMost(maxSafeDpPerSecond)
-    val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(0.001f)
+    val maxSafeDpPerSecond = (30_000f / (density.density.coerceAtLeast(1f) * totalSec)).coerceIn(0.25f, 160f)
+    val minDpPerSecond = minOf(16f, maxSafeDpPerSecond * 0.25f).coerceAtLeast(0.25f)
+    val effectiveDpPerSecond = dpPerSecond.coerceIn(minDpPerSecond, maxSafeDpPerSecond)
+    val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(1e-5f)
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
     val headerWidth = 48.dp
@@ -258,13 +259,15 @@ fun EditorMultiTrackTimeline(
             }
 
             IconButton(
-                onClick = { dpPerSecond = (dpPerSecond * 0.78f).coerceIn(16f, 160f) },
+                onClick = { dpPerSecond = (effectiveDpPerSecond * 0.78f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
+                enabled = effectiveDpPerSecond > minDpPerSecond + 0.05f,
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out timeline", modifier = Modifier.size(20.dp))
             }
             IconButton(
-                onClick = { dpPerSecond = (dpPerSecond * 1.28f).coerceIn(16f, 160f) },
+                onClick = { dpPerSecond = (effectiveDpPerSecond * 1.28f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
+                enabled = effectiveDpPerSecond < maxSafeDpPerSecond - 0.05f,
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in timeline", modifier = Modifier.size(20.dp))
@@ -683,12 +686,17 @@ private fun TimeRulerBar(
     beatMarkers: List<BeatMarker>,
     onBeatTap: (BeatMarker) -> Unit,
 ) {
-    val totalSeconds = ((totalDurationMs / 1_000L) + 2L).toInt().coerceAtLeast(5)
-    val tickStepSec = when {
+    val totalSeconds = (totalDurationMs / 1_000L).coerceIn(5L, 86_400L).toInt()
+    val baseStepSec = when {
         dpPerSecond >= 60f -> 1
         dpPerSecond >= 28f -> 2
-        else -> 5
+        dpPerSecond >= 12f -> 5
+        dpPerSecond >= 5f -> 15
+        else -> 30
     }
+    val minStepForCap = maxOf(baseStepSec, (totalSeconds / 120).coerceAtLeast(1))
+    val cleanSteps = intArrayOf(1, 2, 5, 10, 15, 30, 60, 120, 300, 600)
+    val tickStepSec = cleanSteps.firstOrNull { it >= minStepForCap } ?: 600
     Box(
         modifier = Modifier
             .width(widthDp)
@@ -697,7 +705,8 @@ private fun TimeRulerBar(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val pxPerSec = dpPerSecond.dp.toPx()
             val tickColor = Color(0xFF475569)
-            for (sec in 0..totalSeconds) {
+            val minorStepSec = if (pxPerSec < 8f) tickStepSec else (tickStepSec / 5).coerceAtLeast(1)
+            for (sec in 0..totalSeconds step minorStepSec) {
                 val x = sec * pxPerSec
                 val major = sec % tickStepSec == 0
                 drawLine(

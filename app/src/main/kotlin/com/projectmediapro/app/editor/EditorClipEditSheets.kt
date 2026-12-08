@@ -698,7 +698,7 @@ internal fun CaptionsSheet(
                     text = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
                         "Captions Mode uses offline Open Whisper (download in Settings). You can also paste a script above or tap Import LRC / SRT."
                     } else {
-                        "Lyrics Mode uses offline sherpa-onnx models. For English songs, download Zipformer EN (65 MB) in Settings -> Offline Lyrics AI Models or paste lyrics above (Omnilingual 1600+ has no language lock and can drift on loud instrumentals)."
+                        "Lyrics Mode uses offline sherpa-onnx models. For English songs, download Zipformer EN in Settings → Offline Lyrics AI Models or paste lyrics above (Omnilingual 1600+ has no language lock and can drift on loud instrumentals)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),

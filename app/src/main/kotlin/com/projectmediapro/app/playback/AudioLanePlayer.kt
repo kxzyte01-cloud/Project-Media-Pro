@@ -63,6 +63,7 @@ class AudioLanePlayer(
     var clock: LaneClock = LaneClock(emptyList())
         private set
     private var enabled = true
+    val isEnabled: Boolean get() = enabled
     private var lastAppliedSpeed = 1f
     private var lastSpeedChangeAtMs = 0L
     private var lastResyncAtMs = 0L
@@ -79,16 +80,26 @@ class AudioLanePlayer(
         lastSlotIndex = -1
         lastDspConfig = null
         lastAppliedSpeed = 1f
+        if (slots.isEmpty()) {
+            player.clearMediaItems()
+            return
+        }
         val builder = ConcatenatingMediaSource2.Builder()
+        var addedCount = 0
         for (slot in slots) {
+            val placeholderMs = slot.playerDurationMs.coerceIn(1L, Long.MAX_VALUE / 1_000L)
             when (slot) {
-                is LaneSlot.Silence -> builder.add(
-                    SilenceMediaSource(slot.playerDurationMs.coerceAtLeast(1L) * 1_000L),
-                )
+                is LaneSlot.Silence -> {
+                    builder.add(
+                        SilenceMediaSource(placeholderMs * 1_000L),
+                        placeholderMs,
+                    )
+                    addedCount++
+                }
                 is LaneSlot.ClipSlot -> {
                     val clip = slot.clip
                     val safeStart = clip.trimStartMs.coerceAtLeast(0L)
-                    val endMs = safeStart + slot.playerDurationMs
+                    val endMs = PlaybackSanitize.saturatingAdd(safeStart, placeholderMs)
                     val hasStartTrim = safeStart > 0L
                     val hasEndTrim = (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) ||
                         slot.playerDurationMs < clip.sourceSpanMs
@@ -98,9 +109,17 @@ class AudioLanePlayer(
                         if (hasEndTrim) clipBuilder.setEndPositionMs(endMs)
                         itemBuilder.setClippingConfiguration(clipBuilder.build())
                     }
-                    builder.add(mediaSourceFactory.createMediaSource(itemBuilder.build()))
+                    builder.add(
+                        mediaSourceFactory.createMediaSource(itemBuilder.build()),
+                        placeholderMs,
+                    )
+                    addedCount++
                 }
             }
+        }
+        if (addedCount == 0) {
+            player.clearMediaItems()
+            return
         }
         player.setMediaSource(builder.build())
         player.prepare()

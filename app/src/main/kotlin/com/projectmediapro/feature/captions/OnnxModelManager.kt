@@ -45,14 +45,14 @@ enum class OnnxModelVariant(
 ) {
     ZIPFORMER_EN(
         id = "zipformer-en-ctc-int8",
-        shortLabel = "Zipformer EN · 65 MB",
+        shortLabel = "Zipformer EN · 300 MB",
         displayName = "Zipformer EN CTC Int8 (English Songs)",
-        roleLabel = "Best for English auto-lyrics (English-only, no wrong-language drift)",
-        approxSizeMb = 65.0,
+        roleLabel = "Best for English auto-lyrics (English-only, ~70 MB kept on disk)",
+        approxSizeMb = 300.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-en-2023-10-02.tar.bz2",
         isTarBz2 = true,
-        expectedArchiveBytes = 68_000_000L,
-        maxAllowedBytes = 180_000_000L,
+        expectedArchiveBytes = 310_000_000L,
+        maxAllowedBytes = 650_000_000L,
         requiredMarkerFile = "tokens.txt",
     ),
     SILERO_VAD(
@@ -175,7 +175,11 @@ class OnnxModelManager(
     fun isInstalled(variant: OnnxModelVariant): Boolean {
         val dir = variantDir(variant)
         if (!dir.isDirectory) return false
-        return findMarkerFile(dir, variant.requiredMarkerFile) != null
+        val marker = findMarkerFile(dir, variant.requiredMarkerFile) ?: return false
+        if (variant == OnnxModelVariant.ZIPFORMER_EN || variant == OnnxModelVariant.OMNILINGUAL_300M) {
+            return hasNonEmptyOnnxModel(marker.parentFile)
+        }
+        return true
     }
 
     fun resolveModelPaths(): SherpaModelPaths {
@@ -197,7 +201,10 @@ class OnnxModelManager(
         val job = activeDownloadJob
         activeDownloadJob = null
         job?.cancel()
-        activeConnection.getAndSet(null)?.disconnect()
+        val conn = activeConnection.getAndSet(null)
+        if (conn != null) {
+            ioScope.launch { runCatching { conn.disconnect() } }
+        }
         if (_state.value is OnnxModelState.Downloading) {
             _state.value = OnnxModelState.NotInstalled
             refreshStateAsync()
@@ -212,6 +219,7 @@ class OnnxModelManager(
         }
         operationMutex.withLock {
             variantDir(variant).deleteRecursively()
+            cleanupOrphanedDirs(variant.id)
             refreshStateSync()
         }
     }
@@ -225,6 +233,7 @@ class OnnxModelManager(
             _selectedVariant.value = variant
             activeDownloadJob = currentCoroutineContext()[Job]
             modelsDirectory.mkdirs()
+            cleanupOrphanedDirs(variant.id)
             val stagingDir = File(modelsDirectory, "${variant.id}.staging.${UUID.randomUUID()}")
             stagingDir.mkdirs()
             var connection: HttpURLConnection? = null
@@ -238,6 +247,11 @@ class OnnxModelManager(
                 val totalBytes = if (contentLength > 0L) contentLength else variant.expectedArchiveBytes
                 val digest = MessageDigest.getInstance("SHA-256")
 
+                val excludedEntries = if (variant == OnnxModelVariant.ZIPFORMER_EN) {
+                    ZIPFORMER_UNUSED_FILES
+                } else {
+                    emptySet()
+                }
                 if (variant.isTarBz2) {
                     extractTarBz2Stream(
                         rawStream = connection.inputStream,
@@ -246,6 +260,7 @@ class OnnxModelManager(
                         maxCompressedBytes = variant.maxAllowedBytes,
                         maxExtractedBytes = variant.maxAllowedBytes * 3L,
                         targetDir = stagingDir,
+                        excludedEntryNames = excludedEntries,
                     )
                 } else {
                     val outFile = File(stagingDir, variant.requiredMarkerFile)
@@ -258,8 +273,12 @@ class OnnxModelManager(
                     )
                 }
 
-                if (findMarkerFile(stagingDir, variant.requiredMarkerFile) == null) {
-                    throw IllegalStateException("Downloaded archive missing expected ${variant.requiredMarkerFile}.")
+                val markerFile = findMarkerFile(stagingDir, variant.requiredMarkerFile)
+                    ?: throw IllegalStateException("Downloaded archive missing expected ${variant.requiredMarkerFile}.")
+                if ((variant == OnnxModelVariant.ZIPFORMER_EN || variant == OnnxModelVariant.OMNILINGUAL_300M) &&
+                    !hasNonEmptyOnnxModel(markerFile.parentFile)
+                ) {
+                    throw IllegalStateException("Downloaded archive missing expected ONNX model file.")
                 }
                 val shaHex = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
                 val expectedSha = variant.expectedSha256
@@ -288,7 +307,7 @@ class OnnxModelManager(
                     refreshStateSync()
                     throw CancellationException("Download cancelled")
                 }
-                _state.value = OnnxModelState.Error(e.message ?: "Model download failed.")
+                _state.value = OnnxModelState.Error(toUserSafeError(e))
             } finally {
                 activeDownloadJob = null
                 activeConnection.compareAndSet(connection, null)
@@ -397,6 +416,7 @@ class OnnxModelManager(
         maxCompressedBytes: Long,
         maxExtractedBytes: Long,
         targetDir: File,
+        excludedEntryNames: Set<String> = emptySet(),
     ) {
         val canonicalTarget = targetDir.canonicalFile
         var downloaded = 0L
@@ -452,8 +472,8 @@ class OnnxModelManager(
                         if (entry.isDirectory) {
                             dest.mkdirs()
                         } else if (entry.isFile) {
-                            dest.parentFile?.mkdirs()
-                            FileOutputStream(dest).use { out ->
+                            val skipToDiscard = dest.name in excludedEntryNames
+                            if (skipToDiscard) {
                                 while (true) {
                                     currentCoroutineContext().ensureActive()
                                     val n = tarIn.read(copyBuf)
@@ -462,10 +482,30 @@ class OnnxModelManager(
                                     if (totalExtracted > maxExtractedBytes) {
                                         throw SecurityException("Archive exceeded max allowed extracted size.")
                                     }
-                                    out.write(copyBuf, 0, n)
+                                }
+                            } else {
+                                dest.parentFile?.mkdirs()
+                                FileOutputStream(dest).use { out ->
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val n = tarIn.read(copyBuf)
+                                        if (n < 0) break
+                                        totalExtracted += n
+                                        if (totalExtracted > maxExtractedBytes) {
+                                            throw SecurityException("Archive exceeded max allowed extracted size.")
+                                        }
+                                        out.write(copyBuf, 0, n)
+                                    }
                                 }
                             }
                         }
+                    }
+                    // Drain trailing tar padding & bzip2/raw stream to EOF so SHA-256 covers the full archive.
+                    while (bzIn.read(copyBuf) >= 0) {
+                        currentCoroutineContext().ensureActive()
+                    }
+                    while (digestIn.read(copyBuf) >= 0) {
+                        currentCoroutineContext().ensureActive()
                     }
                 }
             }
@@ -473,6 +513,38 @@ class OnnxModelManager(
     }
 
     fun variantDir(variant: OnnxModelVariant): File = File(modelsDirectory, variant.id)
+
+    private fun hasNonEmptyOnnxModel(dir: File?): Boolean {
+        if (dir == null || !dir.isDirectory) return false
+        val int8 = File(dir, "model.int8.onnx")
+        if (int8.isFile && int8.length() > 0L) return true
+        return dir.listFiles()?.any { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) && it.length() > 0L } == true
+    }
+
+    private fun cleanupOrphanedDirs(variantIdPrefix: String) {
+        if (!modelsDirectory.isDirectory) return
+        val stagingPrefix = "$variantIdPrefix.staging."
+        val backupPrefix = "$variantIdPrefix.backup."
+        modelsDirectory.listFiles()?.forEach { child ->
+            if (child.isDirectory && (child.name.startsWith(stagingPrefix) || child.name.startsWith(backupPrefix))) {
+                child.deleteRecursively()
+            }
+        }
+    }
+
+    private fun toUserSafeError(e: Exception): String {
+        val msg = e.message.orEmpty()
+        return when {
+            msg.contains("ENOSPC", ignoreCase = true) || msg.contains("No space left", ignoreCase = true) ->
+                "Not enough free storage space to install model."
+            msg.startsWith("Model exceeds maximum allowed size") -> msg
+            msg.startsWith("Server returned HTTP") -> msg
+            msg.startsWith("Downloaded archive missing") -> msg
+            msg.startsWith("SHA-256 verification failed") -> msg
+            e is SecurityException -> "Model download blocked by security check."
+            else -> "Model download failed. Check connection and free storage."
+        }
+    }
 
     private fun findMarkerFile(root: File, markerName: String): File? {
         if (!root.isDirectory) return null
@@ -499,5 +571,6 @@ class OnnxModelManager(
         const val MAX_REDIRECTS = 5
         const val MAX_TAR_ENTRIES = 2_000
         const val SHA256_MARKER = ".sha256"
+        val ZIPFORMER_UNUSED_FILES = setOf("model.onnx", "HL.fst", "words.txt")
     }
 }

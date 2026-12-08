@@ -6,7 +6,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.junit.Assert.assertFalse
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -55,6 +60,7 @@ class OnnxModelManagerTest {
 
             val omniNested = File(manager.variantDir(OnnxModelVariant.OMNILINGUAL_300M), "sherpa-onnx-omnilingual").apply { mkdirs() }
             File(omniNested, "tokens.txt").writeText("a 1\n")
+            File(omniNested, "model.int8.onnx").writeText("onnx")
 
             manager.refreshState()
             val paths = manager.resolveModelPaths()
@@ -134,6 +140,109 @@ class OnnxModelManagerTest {
                 variant.downloadUrl.startsWith("https://github.com/k2-fsa/sherpa-onnx/releases/download/"),
             )
             assertTrue(variant.maxAllowedBytes > variant.expectedArchiveBytes)
+        }
+    }
+
+    private class FakePayloadConnection(
+        url: URL,
+        private val payload: ByteArray,
+        private val declaredLength: Long = payload.size.toLong(),
+    ) : HttpURLConnection(url) {
+        override fun connect() = Unit
+        override fun disconnect() = Unit
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = 200
+        override fun getContentLengthLong(): Long = declaredLength
+        override fun getInputStream(): InputStream = ByteArrayInputStream(payload)
+    }
+
+    private fun buildTarBz2(entries: Map<String, ByteArray>): ByteArray {
+        val out = ByteArrayOutputStream()
+        BZip2CompressorOutputStream(out).use { bzOut ->
+            TarArchiveOutputStream(bzOut).use { tarOut ->
+                for ((name, bytes) in entries) {
+                    val entry = TarArchiveEntry(name)
+                    entry.size = bytes.size.toLong()
+                    tarOut.putArchiveEntry(entry)
+                    tarOut.write(bytes)
+                    tarOut.closeArchiveEntry()
+                }
+                tarOut.finish()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun downloadModel_zipformerSkipsUnusedLargeFilesAndInstallsInt8Only() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_zip_skip_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val archive = buildTarBz2(
+                mapOf(
+                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/tokens.txt" to "a 1\n".toByteArray(),
+                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/model.int8.onnx" to "int8-weights".toByteArray(),
+                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/model.onnx" to "fp32-unused".toByteArray(),
+                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/HL.fst" to "fst-unused".toByteArray(),
+                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/words.txt" to "words-unused".toByteArray(),
+                ),
+            )
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+            )
+            manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
+            assertTrue("Expected Installed state, got ${manager.state.value}", manager.state.value is OnnxModelState.Installed)
+            val zipDir = manager.resolveModelPaths().zipformerDir
+            assertNotNull(zipDir)
+            assertTrue(File(zipDir, "tokens.txt").isFile)
+            assertTrue(File(zipDir, "model.int8.onnx").isFile)
+            assertFalse("Unused FP32 model.onnx must be skipped", File(zipDir, "model.onnx").exists())
+            assertFalse("Unused HL.fst must be skipped", File(zipDir, "HL.fst").exists())
+            assertFalse("Unused words.txt must be skipped", File(zipDir, "words.txt").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadModel_zipformerRejectsArchiveMissingOnnxModelFile() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_zip_missing_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val archive = buildTarBz2(
+                mapOf(
+                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/tokens.txt" to "a 1\n".toByteArray(),
+                ),
+            )
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+            )
+            manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
+            assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
+            assertFalse(manager.isInstalled(OnnxModelVariant.ZIPFORMER_EN))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadModel_rejectsDeclaredContentLengthAboveMaxAllowedBytes() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_zip_cap_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr ->
+                    FakePayloadConnection(
+                        url = URL(urlStr),
+                        payload = ByteArray(0),
+                        declaredLength = OnnxModelVariant.ZIPFORMER_EN.maxAllowedBytes + 1L,
+                    )
+                },
+            )
+            manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
+            assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
+        } finally {
+            root.deleteRecursively()
         }
     }
 }

@@ -528,7 +528,7 @@ class StudioPlaybackEngine(
         master.playWhenReady = playing
         if (playing && master.playbackState == Player.STATE_IDLE) master.prepare()
         for (lane in lanes.values) {
-            if (lane.player !== master) lane.player.playWhenReady = playing
+            if (lane.isEnabled && lane.player !== master) lane.player.playWhenReady = playing
         }
         _isPlaying.value = playing && master.playWhenReady
     }
