@@ -97,6 +97,7 @@ object EditorPlaybackMapper {
                         playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
                         speedRamp = clip.speedRamp,
                         audio = toAudioDspConfig(clip, durMs),
+                        sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip),
                     ),
                 )
             }
@@ -381,6 +382,7 @@ class EditorPlaybackCoordinator {
                 playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
                 speedRamp = clip.speedRamp,
                 audio = EditorPlaybackMapper.toAudioDspConfig(clip, durMs),
+                sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip),
             ),
         )
     }

@@ -87,16 +87,18 @@ class AudioLanePlayer(
                 )
                 is LaneSlot.ClipSlot -> {
                     val clip = slot.clip
-                    val item = MediaItem.Builder()
-                        .setUri(Uri.fromFile(File(clip.path)))
-                        .setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder()
-                                .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
-                                .setEndPositionMs(clip.trimStartMs.coerceAtLeast(0L) + slot.playerDurationMs)
-                                .build(),
-                        )
-                        .build()
-                    builder.add(mediaSourceFactory.createMediaSource(item))
+                    val safeStart = clip.trimStartMs.coerceAtLeast(0L)
+                    val endMs = safeStart + slot.playerDurationMs
+                    val hasStartTrim = safeStart > 0L
+                    val hasEndTrim = (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) ||
+                        slot.playerDurationMs < clip.sourceSpanMs
+                    val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
+                    if (hasStartTrim || hasEndTrim) {
+                        val clipBuilder = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(safeStart)
+                        if (hasEndTrim) clipBuilder.setEndPositionMs(endMs)
+                        itemBuilder.setClippingConfiguration(clipBuilder.build())
+                    }
+                    builder.add(mediaSourceFactory.createMediaSource(itemBuilder.build()))
                 }
             }
         }

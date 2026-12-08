@@ -347,7 +347,7 @@ class EditorViewModel(
                 if (captionJob?.isActive != true) {
                     playback.pause()
                     captionJob = viewModelScope.launch {
-                        captionsAndBeatsCoordinator.generateCaptions(event.providedScript, event.mode)
+                        captionsAndBeatsCoordinator.generateCaptions(event.providedScript, event.mode, event.languageHint)
                     }
                 }
             }

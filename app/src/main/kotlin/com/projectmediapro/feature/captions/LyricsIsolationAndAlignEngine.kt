@@ -192,6 +192,9 @@ class LyricsIsolationAndAlignEngine(
             null
         }
         val usedSileroVad = sileroSegments != null
+        if (!usedVocalSeparation && config.mode != LyricsPipelineMode.CAPTIONS_SPEECH) {
+            SoloMaskingAndAlignmentMath.preprocessVocalsForAsrInPlace(mono16k)
+        }
         val voicedSegments = sileroSegments
             ?: SoloMaskingAndAlignmentMath.detectVoicedSegmentsFallback(mono16k)
 
@@ -264,11 +267,16 @@ class LyricsIsolationAndAlignEngine(
             }
         }
 
-        val (asrDir, asrKind) = selectBestAsrModel(modelPaths)
+        val effectivePastedLang = if (isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
+            config.languageHint
+        } else {
+            "auto"
+        }
+        val (asrDir, asrKind) = selectBestAsrModel(modelPaths, effectivePastedLang)
         if (asrDir != null && asrKind != null) {
             onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Extracting multilingual acoustic anchors"))
             coroutineContext.ensureActive()
-            val acousticTokens = sherpaBackend.transcribeOffline(
+            val rawAcoustic = sherpaBackend.transcribeOffline(
                 mono16k = mono16k,
                 modelDir = asrDir,
                 modelKind = asrKind,
@@ -278,6 +286,14 @@ class LyricsIsolationAndAlignEngine(
                     onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Analyzing vocal chunks"))
                 },
             )
+            val acousticTokens = if (rawAcoustic != null &&
+                asrKind == SherpaAsrModelKind.OMNILINGUAL_CTC &&
+                isEnglishHint(effectivePastedLang)
+            ) {
+                SoloMaskingAndAlignmentMath.filterEnglishHallucinations(rawAcoustic)
+            } else {
+                rawAcoustic
+            }
             if (!acousticTokens.isNullOrEmpty()) {
                 onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 85, "Locking pasted lyrics to vocal timing"))
                 coroutineContext.ensureActive()
@@ -306,14 +322,14 @@ class LyricsIsolationAndAlignEngine(
         modelPaths: SherpaModelPaths,
         onProgress: ((LyricsEngineProgress) -> Unit)?,
     ): Pair<List<CaptionWord>, String> {
-        val (asrDir, asrKind) = selectBestAsrModel(modelPaths)
+        val (asrDir, asrKind) = selectBestAsrModel(modelPaths, config.languageHint)
         if (asrDir == null || asrKind == null) {
             return emptyList<CaptionWord>() to "no_asr_model_installed"
         }
 
         onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Transcribing vocal chunks"))
         coroutineContext.ensureActive()
-        val rawTokens = sherpaBackend.transcribeOffline(
+        val decodedTokens = sherpaBackend.transcribeOffline(
             mono16k = mono16k,
             modelDir = asrDir,
             modelKind = asrKind,
@@ -323,8 +339,19 @@ class LyricsIsolationAndAlignEngine(
                 onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Transcribing vocal chunks ($pct%)"))
             },
         ).orEmpty()
+        val filteredEnglish = asrKind == SherpaAsrModelKind.OMNILINGUAL_CTC && isEnglishHint(config.languageHint)
+        val rawTokens = if (filteredEnglish) {
+            SoloMaskingAndAlignmentMath.filterEnglishHallucinations(decodedTokens)
+        } else {
+            decodedTokens
+        }
         if (rawTokens.isEmpty()) {
-            return emptyList<CaptionWord>() to "asr_empty_${asrKind.name.lowercase(Locale.ROOT)}"
+            val method = if (filteredEnglish && decodedTokens.isNotEmpty()) {
+                ALIGNMENT_NON_ENGLISH_DRIFT
+            } else {
+                "asr_empty_${asrKind.name.lowercase(Locale.ROOT)}"
+            }
+            return emptyList<CaptionWord>() to method
         }
 
         val mfaDir = modelPaths.englishMfaDir
@@ -359,20 +386,31 @@ class LyricsIsolationAndAlignEngine(
         return FloatArray(cappedLen) { i -> (pcmShort[i] / 32768f).coerceIn(-1f, 1f) }
     }
 
-    private fun selectBestAsrModel(paths: SherpaModelPaths): Pair<File?, SherpaAsrModelKind?> {
-        val omni = paths.omnilingualDir
-        if (omni != null && omni.isDirectory) return omni to SherpaAsrModelKind.OMNILINGUAL_CTC
-        val sense = paths.senseVoiceDir
-        if (sense != null && sense.isDirectory) return sense to SherpaAsrModelKind.SENSE_VOICE
+    private fun selectBestAsrModel(
+        paths: SherpaModelPaths,
+        languageHint: String = "auto",
+    ): Pair<File?, SherpaAsrModelKind?> {
         val zip = paths.zipformerDir
+        val omni = paths.omnilingualDir
+        val sense = paths.senseVoiceDir
+        if (isEnglishHint(languageHint)) {
+            if (zip != null && zip.isDirectory) return zip to SherpaAsrModelKind.ZIPFORMER_CTC
+            if (omni != null && omni.isDirectory) return omni to SherpaAsrModelKind.OMNILINGUAL_CTC
+            if (sense != null && sense.isDirectory) return sense to SherpaAsrModelKind.SENSE_VOICE
+            return null to null
+        }
+        if (omni != null && omni.isDirectory) return omni to SherpaAsrModelKind.OMNILINGUAL_CTC
+        if (sense != null && sense.isDirectory) return sense to SherpaAsrModelKind.SENSE_VOICE
         if (zip != null && zip.isDirectory) return zip to SherpaAsrModelKind.ZIPFORMER_CTC
         return null to null
     }
 
-    private fun isLikelyEnglish(cleanedText: String, languageHint: String): Boolean {
+    private fun isEnglishHint(languageHint: String): Boolean {
         val hint = languageHint.trim().lowercase(Locale.ROOT)
-        if (hint == "en" || hint.startsWith("en-") || hint.startsWith("en_")) return true
-        if (hint.isNotEmpty() && hint != "auto") return false
+        return hint == "en" || hint.startsWith("en-") || hint.startsWith("en_")
+    }
+
+    private fun isLikelyEnglish(cleanedText: String, languageHint: String): Boolean {
         var letters = 0
         var asciiLetters = 0
         for (ch in cleanedText) {
@@ -381,12 +419,19 @@ class LyricsIsolationAndAlignEngine(
                 if (ch in 'A'..'Z' || ch in 'a'..'z') asciiLetters++
             }
         }
-        return letters > 0 && asciiLetters * 10 >= letters * 9
+        if (letters > 0) {
+            if (asciiLetters * 10 < letters * 8) return false
+            val hint = languageHint.trim().lowercase(Locale.ROOT)
+            if (hint.isNotEmpty() && hint != "auto" && !isEnglishHint(hint)) return false
+            return true
+        }
+        return isEnglishHint(languageHint)
     }
 
-    private companion object {
+    companion object {
+        const val ALIGNMENT_NON_ENGLISH_DRIFT = "asr_filtered_non_english_omnilingual_ctc"
         // Cap 16 kHz mono lyrics buffer at 8 minutes (~30.7 MB float32) to protect 4 GB RAM devices.
-        const val MAX_LYRICS_MONO_MS = 8L * 60L * 1000L
-        const val MAX_LYRICS_MONO_SAMPLES = 16_000 * 60 * 8
+        private const val MAX_LYRICS_MONO_MS = 8L * 60L * 1000L
+        private const val MAX_LYRICS_MONO_SAMPLES = 16_000 * 60 * 8
     }
 }

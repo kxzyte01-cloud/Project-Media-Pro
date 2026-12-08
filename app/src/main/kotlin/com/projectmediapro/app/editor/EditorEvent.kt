@@ -177,6 +177,7 @@ sealed interface EditorEvent {
     data class GenerateCaptions(
         val providedScript: String? = null,
         val mode: LyricsPipelineMode = LyricsPipelineMode.CAPTIONS_SPEECH,
+        val languageHint: String = "auto",
     ) : EditorEvent
     data object CancelCaptions : EditorEvent
     data class SelectCaptionPreset(val presetId: String) : EditorEvent

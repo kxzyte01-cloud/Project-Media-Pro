@@ -109,6 +109,7 @@ data class PlaybackAudioClip(
     val playbackSpeed: Float,
     val speedRamp: SpeedRampPreset,
     val audio: AudioDspConfig,
+    val sourceDurationMs: Long = 0L,
 ) {
     val sourceSpanMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(0L)

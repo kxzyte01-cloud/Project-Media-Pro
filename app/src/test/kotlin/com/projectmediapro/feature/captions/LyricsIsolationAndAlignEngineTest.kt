@@ -216,6 +216,125 @@ class LyricsIsolationAndAlignEngineTest {
         }
     }
 
+    @Test
+    fun engine_lyricsAuto_englishHintPrefersZipformerOverOmnilingual() = runBlocking {
+        val fakeRoot = createTempDirCompat("sherpa_lang_pref")
+        val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
+        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
+        try {
+            var usedKind: SherpaAsrModelKind? = null
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, mono16k.size))
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ): List<TimedAcousticToken> {
+                    usedKind = modelKind
+                    return listOf(TimedAcousticToken("hello", 0.2, 0.8), TimedAcousticToken("world", 0.9, 1.4))
+                }
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 2) { 0.2f }, FloatArray(44_100 * 2) { 0.2f }, 44_100)
+            val result = engine.processStereoBuffer(
+                projectId = "p-en",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                modelPaths = SherpaModelPaths(omnilingualDir = omniDir, zipformerDir = zipDir),
+            )
+            assertEquals(SherpaAsrModelKind.ZIPFORMER_CTC, usedKind)
+            assertEquals(listOf("hello", "world"), result.document.rawWords.map { it.text })
+        } finally {
+            fakeRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun filterEnglishHallucinations_stripsCjkAndMixedTokensButKeepsEnglishContractionsAndNumbers() {
+        val mixed = listOf(
+            TimedAcousticToken("我爱你", 0.1, 0.5),
+            TimedAcousticToken("don't", 0.6, 1.0),
+            TimedAcousticToken("2025年", 1.0, 1.2),
+            TimedAcousticToken("a我", 1.2, 1.4),
+            TimedAcousticToken("100", 1.4, 1.6),
+            TimedAcousticToken("midnight", 1.7, 2.2),
+        )
+        val filtered = SoloMaskingAndAlignmentMath.filterEnglishHallucinations(mixed)
+        assertEquals(listOf("don't", "100", "midnight"), filtered.map { it.text })
+    }
+
+    @Test
+    fun engine_pastedHindiLyricsWithEnglishDefaultHint_routesToOmnilingualInsteadOfEnglishMfa() = runBlocking {
+        val fakeRoot = createTempDirCompat("sherpa_pasted_hindi")
+        val mfaDir = File(fakeRoot, "mfa").apply { mkdirs() }
+        val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
+        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
+        try {
+            var mfaCalled = false
+            var usedKind: SherpaAsrModelKind? = null
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, mono16k.size))
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File): List<TimedAcousticToken>? {
+                    mfaCalled = true
+                    return null
+                }
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ): List<TimedAcousticToken> {
+                    usedKind = modelKind
+                    return listOf(TimedAcousticToken("तुम्हारी", 0.3, 0.9), TimedAcousticToken("यादें", 1.0, 1.5))
+                }
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 2) { 0.2f }, FloatArray(44_100 * 2) { 0.2f }, 44_100)
+            val result = engine.processStereoBuffer(
+                projectId = "p-hi",
+                stereo = stereo,
+                config = LyricsEngineConfig(
+                    mode = LyricsPipelineMode.LYRICS_PASTED_SYNC,
+                    pastedLyrics = "तुम्हारी यादें",
+                    languageHint = "en",
+                ),
+                modelPaths = SherpaModelPaths(englishMfaDir = mfaDir, omnilingualDir = omniDir, zipformerDir = zipDir),
+            )
+            assertTrue("English MFA must not run on Devanagari lyrics", !mfaCalled)
+            assertEquals(SherpaAsrModelKind.OMNILINGUAL_CTC, usedKind)
+            assertEquals(listOf("तुम्हारी", "यादें"), result.document.rawWords.map { it.text })
+        } finally {
+            fakeRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun preprocessVocalsForAsr_handlesEmptyNanAndZeroMaskedSolosWithoutClipping() {
+        assertEquals(0, SoloMaskingAndAlignmentMath.preprocessVocalsForAsr(FloatArray(0), 16_000).size)
+        val input = FloatArray(16_000) { i ->
+            when {
+                i == 10 -> Float.NaN
+                i == 11 -> Float.POSITIVE_INFINITY
+                i < 8_000 -> 0f // 50% zero-masked solo
+                else -> kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * i / 16_000.0).toFloat() * 0.12f
+            }
+        }
+        val out = SoloMaskingAndAlignmentMath.preprocessVocalsForAsr(input, 16_000)
+        assertEquals(input.size, out.size)
+        assertTrue(out.all { it.isFinite() && it in -1f..1f })
+        assertTrue("Active vocal peak must not hard-clip to 1.0", out.maxOf { kotlin.math.abs(it) } < 0.95f)
+    }
+
     private fun createTempDirCompat(prefix: String): File =
         File(System.getProperty("java.io.tmpdir"), "${prefix}_${System.nanoTime()}").apply { mkdirs() }
 }

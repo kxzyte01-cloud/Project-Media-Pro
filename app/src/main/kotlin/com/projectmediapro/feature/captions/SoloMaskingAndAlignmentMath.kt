@@ -415,6 +415,84 @@ object SoloMaskingAndAlignmentMath {
         return out
     }
 
+    /**
+     * In-place vocal-band pre-emphasis for unseparated song audio before CTC ASR (zero duplicate
+     * buffer allocation on 4 GB RAM devices): 1st-order high-pass (~180 Hz) removes kick/sub-bass,
+     * 1st-order low-pass (~4.5 kHz) removes hi-hat/cymbal bleed, and active-sample RMS normalization
+     * (ignoring zero-masked solo regions) prevents clipping while keeping vocals in speech range.
+     */
+    fun preprocessVocalsForAsrInPlace(
+        mono16k: FloatArray,
+        sampleRateHz: Int = 16_000,
+    ) {
+        if (mono16k.isEmpty() || sampleRateHz <= 0) return
+        val dt = 1.0 / sampleRateHz.toDouble()
+        val rcHp = 1.0 / (2.0 * PI * 180.0)
+        val alphaHp = (rcHp / (rcHp + dt)).toFloat()
+        val rcLp = 1.0 / (2.0 * PI * 4_500.0)
+        val alphaLp = (dt / (rcLp + dt)).toFloat()
+
+        var prevIn = 0f
+        var prevHp = 0f
+        var prevLp = 0f
+        var activeSumSq = 0.0
+        var activeCount = 0
+        for (i in mono16k.indices) {
+            val raw = mono16k[i].let { if (it.isFinite()) it else 0f }
+            val hp = alphaHp * (prevHp + raw - prevIn)
+            prevIn = raw
+            prevHp = hp
+            val lp = prevLp + alphaLp * (hp - prevLp)
+            prevLp = lp
+            mono16k[i] = lp
+            if (abs(lp) > 0.001f) {
+                activeSumSq += (lp * lp).toDouble()
+                activeCount++
+            }
+        }
+        if (activeCount > 0) {
+            val rms = sqrt(activeSumSq / activeCount.toDouble()).toFloat()
+            if (rms > 0.003f) {
+                val gain = (0.12f / rms).coerceIn(0.4f, 3.0f)
+                for (i in mono16k.indices) {
+                    mono16k[i] = (mono16k[i] * gain).coerceIn(-1f, 1f)
+                }
+            }
+        }
+    }
+
+    /** Copy-returning convenience overload for pure callers and unit tests. */
+    fun preprocessVocalsForAsr(
+        mono16k: FloatArray,
+        sampleRateHz: Int = 16_000,
+    ): FloatArray {
+        val copy = mono16k.copyOf()
+        preprocessVocalsForAsrInPlace(copy, sampleRateHz)
+        return copy
+    }
+
+    /**
+     * Strips non-Latin / CJK hallucination tokens emitted by unconstrained multilingual CTC
+     * models (such as Omnilingual 300M CTC) when decoding English songs with backing music.
+     * Keeps ASCII English words, contractions ("don't"), and pure numbers ("100"), while
+     * rejecting mixed digit+CJK ("2025年") or mixed Latin+CJK ("a我") hallucinations.
+     */
+    fun filterEnglishHallucinations(tokens: List<TimedAcousticToken>): List<TimedAcousticToken> =
+        tokens.filter { token ->
+            var asciiLetters = 0
+            var digits = 0
+            var totalLetters = 0
+            for (ch in token.text) {
+                if (ch.isLetter()) {
+                    totalLetters++
+                    if (ch in 'A'..'Z' || ch in 'a'..'z') asciiLetters++
+                } else if (ch.isDigit()) {
+                    digits++
+                }
+            }
+            (asciiLetters > 0 || digits > 0) && (totalLetters == 0 || asciiLetters * 10 >= totalLetters * 8)
+        }
+
     private fun normalizeComparable(word: String): String =
         Normalizer.normalize(word, Normalizer.Form.NFC)
             .lowercase(Locale.ROOT)

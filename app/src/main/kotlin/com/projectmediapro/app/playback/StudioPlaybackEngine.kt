@@ -127,6 +127,9 @@ class StudioPlaybackEngine(
     private val retryCounts = HashMap<String, Int>()
     private var released = false
     private var tickScheduled = false
+    private var transportPlaying = false
+    private var pendingSeekTargetMs: Long? = null
+    private var pendingSeekDeadlineMs: Long = 0L
     private var lifecycleObserver: LifecycleEventObserver? = null
     private var observedLifecycle: Lifecycle? = null
 
@@ -145,12 +148,29 @@ class StudioPlaybackEngine(
 
 
             override fun onIsPlayingChanged(playing: Boolean) {
-                _isPlaying.value = playing
+                val master = masterPlayer()
+                val bufferingWithIntent = transportPlaying &&
+                    master != null &&
+                    master.playWhenReady &&
+                    master.playbackState == Player.STATE_BUFFERING
+                _isPlaying.value = playing || bufferingWithIntent
                 scheduleTick()
             }
 
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && pendingSeekTargetMs != null) {
+                    val master = masterPlayer()
+                    if (master === videoPlayer) {
+                        val mapped = clock.playerToTimeline(
+                            videoPlayer.currentMediaItemIndex,
+                            videoPlayer.currentPosition.coerceAtLeast(0L),
+                        )
+                        if (abs(mapped - (pendingSeekTargetMs ?: mapped)) <= SEEK_SETTLE_TOLERANCE_MS) {
+                            pendingSeekTargetMs = null
+                        }
+                    }
+                }
                 scheduleTick()
             }
 
@@ -331,7 +351,12 @@ class StudioPlaybackEngine(
         stopAudition()
         focus.request()
         val master = masterPlayer()
-        if (master != null && master.playbackState == Player.STATE_ENDED) {
+        val masterEndMs = masterEndTimelineMs(master)
+        val atEnd = master != null && (
+            master.playbackState == Player.STATE_ENDED ||
+                (masterEndMs > 0L && _playheadMs.value >= (masterEndMs - END_REWIND_THRESHOLD_MS).coerceAtLeast(0L))
+            )
+        if (atEnd) {
             seekInternal(0L, isScrubbing = false)
         }
         setTransport(true)
@@ -387,15 +412,18 @@ class StudioPlaybackEngine(
         focus.request()
         auditionProcessor.update(clip.audio.copy(clipDurationMs = clip.timelineDurationMs))
         auditionProcessor.updatePositionMs(0L)
-        val item = MediaItem.Builder()
-            .setUri(Uri.fromFile(File(clip.path)))
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
-                    .setEndPositionMs(clip.trimEndMs)
-                    .build(),
-            )
-            .build()
+        val safeStart = clip.trimStartMs.coerceAtLeast(0L)
+        val hasStartTrim = safeStart > 0L
+        val hasEndTrim = clip.sourceDurationMs > 0L &&
+            clip.trimEndMs > safeStart &&
+            clip.trimEndMs < clip.sourceDurationMs
+        val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
+        if (hasStartTrim || hasEndTrim) {
+            val clipBuilder = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(safeStart)
+            if (hasEndTrim) clipBuilder.setEndPositionMs(clip.trimEndMs)
+            itemBuilder.setClippingConfiguration(clipBuilder.build())
+        }
+        val item = itemBuilder.build()
         auditionPlayer.setMediaItem(item)
         auditionPlayer.setPlaybackSpeed(PlaybackSanitize.speed(clip.playbackSpeed))
         auditionPlayer.prepare()
@@ -456,21 +484,46 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun masterTimelineMs(): Long {
-        val master = masterPlayer() ?: return _playheadMs.value
+    private fun masterEndTimelineMs(master: ExoPlayer?): Long {
+        if (master == null) return timeline.totalDurationMs.coerceAtLeast(0L)
         return if (master === videoPlayer) {
-            clock.playerToTimeline(
-                videoPlayer.currentMediaItemIndex,
-                videoPlayer.currentPosition.coerceAtLeast(0L),
-            )
+            clock.totalTimelineMs.coerceAtLeast(0L)
         } else {
-            val lane = lanes.values.firstOrNull { it.player === master }
-            lane?.currentTimelineMs() ?: _playheadMs.value
+            timeline.totalDurationMs.coerceAtLeast(0L)
         }
     }
 
 
+    private fun masterTimelineMs(): Long {
+        val master = masterPlayer() ?: return _playheadMs.value
+        val state = master.playbackState
+        if (state == Player.STATE_IDLE || state == Player.STATE_BUFFERING) {
+            return pendingSeekTargetMs ?: _playheadMs.value
+        }
+        val mapped = if (master === videoPlayer) {
+            val rawPos = videoPlayer.currentPosition
+            if (rawPos == C.TIME_UNSET || rawPos < 0L) {
+                return pendingSeekTargetMs ?: _playheadMs.value
+            }
+            clock.playerToTimeline(videoPlayer.currentMediaItemIndex, rawPos)
+        } else {
+            val lane = lanes.values.firstOrNull { it.player === master }
+            lane?.currentTimelineMs() ?: _playheadMs.value
+        }
+        val pending = pendingSeekTargetMs
+        if (pending != null) {
+            if (abs(mapped - pending) <= SEEK_SETTLE_TOLERANCE_MS || nowMs() >= pendingSeekDeadlineMs) {
+                pendingSeekTargetMs = null
+            } else {
+                return pending
+            }
+        }
+        return mapped
+    }
+
+
     private fun setTransport(playing: Boolean) {
+        transportPlaying = playing
         val master = masterPlayer() ?: return
         master.playWhenReady = playing
         if (playing && master.playbackState == Player.STATE_IDLE) master.prepare()
@@ -484,6 +537,8 @@ class StudioPlaybackEngine(
     private fun seekInternal(timelineMs: Long, isScrubbing: Boolean) {
         val clamped = timelineMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
         if (isScrubbing) setTransport(false)
+        pendingSeekTargetMs = clamped
+        pendingSeekDeadlineMs = nowMs() + SEEK_SETTLE_TIMEOUT_MS
         videoPlayer.setSeekParameters(
             if (isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT,
         )
@@ -508,14 +563,21 @@ class StudioPlaybackEngine(
                     .setImageDurationMs(segment.stillDurationMs.coerceAtLeast(1L))
                     .build()
             } else {
-                MediaItem.Builder().setUri(uri)
-                    .setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(segment.trimStartMs.coerceAtLeast(0L))
-                            .setEndPositionMs(segment.trimEndMs)
-                            .build(),
-                    )
-                    .build()
+                val safeStart = segment.trimStartMs.coerceAtLeast(0L)
+                val hasStartTrim = safeStart > 0L
+                val hasEndTrim = segment.sourceDurationMs > 0L &&
+                    segment.trimEndMs > safeStart &&
+                    segment.trimEndMs < segment.sourceDurationMs
+                val builder = MediaItem.Builder().setUri(uri)
+                if (hasStartTrim || hasEndTrim) {
+                    val clipBuilder = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(safeStart)
+                    if (hasEndTrim) {
+                        clipBuilder.setEndPositionMs(segment.trimEndMs)
+                    }
+                    builder.setClippingConfiguration(clipBuilder.build())
+                }
+                builder.build()
             }
             items.add(item)
         }
@@ -570,13 +632,21 @@ class StudioPlaybackEngine(
     private fun tick() {
         if (released) return
         val playing = _isPlaying.value
-        val t = if (playing) masterTimelineMs() else _playheadMs.value
         val master = masterPlayer()
-        if (master != null && master.playbackState == Player.STATE_ENDED && master.playWhenReady) {
+        if (pendingSeekTargetMs != null && nowMs() >= pendingSeekDeadlineMs) {
+            pendingSeekTargetMs = null
+        }
+        if (pendingSeekTargetMs == null &&
+            master != null &&
+            master.playbackState == Player.STATE_ENDED &&
+            master.playWhenReady
+        ) {
             setTransport(false)
-            _playheadMs.value = timeline.totalDurationMs
+            val endMs = masterEndTimelineMs(master).coerceAtMost(timeline.totalDurationMs.coerceAtLeast(0L))
+            _playheadMs.value = endMs
             return
         }
+        val t = if (playing) masterTimelineMs() else _playheadMs.value
         _playheadMs.value = t
         val monitor = if (_masterMuted.value) 0f else focusDuckGain
         if (videoPlayer.volume != monitor) videoPlayer.volume = monitor
@@ -625,7 +695,7 @@ class StudioPlaybackEngine(
         val now = nowMs()
         if (videoPlayer.playbackParameters.speed != targetSpeed &&
             (segmentChanged ||
-                (abs(targetSpeed - lastVideoSpeed) > 0.02f &&
+                ((lastVideoSpeed.isNaN() || abs(targetSpeed - lastVideoSpeed) > 0.02f) &&
                     now - lastSpeedChangeAtMs >= AudioLanePlayer.SPEED_CHANGE_MIN_INTERVAL_MS))
         ) {
             videoPlayer.setPlaybackSpeed(targetSpeed)
@@ -722,5 +792,8 @@ class StudioPlaybackEngine(
 
     private companion object {
         const val TICK_INTERVAL_MS: Long = 16L
+        const val SEEK_SETTLE_TIMEOUT_MS: Long = 400L
+        const val SEEK_SETTLE_TOLERANCE_MS: Long = 250L
+        const val END_REWIND_THRESHOLD_MS: Long = 50L
     }
 }

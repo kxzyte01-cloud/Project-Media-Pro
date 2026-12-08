@@ -570,6 +570,7 @@ internal fun CaptionsSheet(
     var selectedModeName by rememberSaveable { mutableStateOf(LyricsPipelineMode.CAPTIONS_SPEECH.name) }
     val selectedMode = LyricsPipelineMode.entries.firstOrNull { it.name == selectedModeName }
         ?: LyricsPipelineMode.CAPTIONS_SPEECH
+    var selectedLanguageHint by rememberSaveable { mutableStateOf("en") }
     val committedOffsetMs = ((doc?.globalOffsetUs ?: 0L) / 1_000L).toFloat()
     var localOffsetMs by remember(doc?.globalOffsetUs) { mutableFloatStateOf(committedOffsetMs) }
     var localFontScale by remember(activeStyle.fontSizeScale) { mutableFloatStateOf(activeStyle.fontSizeScale) }
@@ -611,6 +612,23 @@ internal fun CaptionsSheet(
             )
         }
 
+        if (selectedMode != LyricsPipelineMode.CAPTIONS_SPEECH) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = selectedLanguageHint == "en",
+                    onClick = { selectedLanguageHint = "en" },
+                    label = { Text("English", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                )
+                FilterChip(
+                    selected = selectedLanguageHint == "auto",
+                    onClick = { selectedLanguageHint = "auto" },
+                    label = { Text("Auto (1600+)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                )
+            }
+        }
+
         OutlinedTextField(
             value = scriptInput,
             onValueChange = { scriptInput = it },
@@ -638,7 +656,13 @@ internal fun CaptionsSheet(
                     } else {
                         LyricsPipelineMode.LYRICS_AUTO
                     }
-                    onEvent(EditorEvent.GenerateCaptions(providedScript = script, mode = effectiveMode))
+                    onEvent(
+                        EditorEvent.GenerateCaptions(
+                            providedScript = script,
+                            mode = effectiveMode,
+                            languageHint = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) "auto" else selectedLanguageHint,
+                        ),
+                    )
                 },
                 enabled = !loaded.isTranscribingCaptions,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -664,7 +688,7 @@ internal fun CaptionsSheet(
             }
         }
 
-        if (doc == null || doc.lines.isEmpty()) {
+        if (doc == null || doc.lines.isEmpty() || (selectedMode != LyricsPipelineMode.CAPTIONS_SPEECH && selectedLanguageHint == "en")) {
             Surface(
                 color = Color(0xFF151C2C),
                 shape = RoundedCornerShape(10.dp),
@@ -674,7 +698,7 @@ internal fun CaptionsSheet(
                     text = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
                         "Captions Mode uses offline Open Whisper (download in Settings). You can also paste a script above or tap Import LRC / SRT."
                     } else {
-                        "Lyrics Mode uses offline sherpa-onnx models (download Omnilingual 1600+, English MFA, and Silero VAD in Settings -> Offline Lyrics AI Models), or paste lyrics above / import .lrc."
+                        "Lyrics Mode uses offline sherpa-onnx models. For English songs, download Zipformer EN (65 MB) in Settings -> Offline Lyrics AI Models or paste lyrics above (Omnilingual 1600+ has no language lock and can drift on loud instrumentals)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),

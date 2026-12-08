@@ -43,6 +43,18 @@ enum class OnnxModelVariant(
     val requiredMarkerFile: String,
     val expectedSha256: String? = null,
 ) {
+    ZIPFORMER_EN(
+        id = "zipformer-en-ctc-int8",
+        shortLabel = "Zipformer EN · 65 MB",
+        displayName = "Zipformer EN CTC Int8 (English Songs)",
+        roleLabel = "Best for English auto-lyrics (English-only, no wrong-language drift)",
+        approxSizeMb = 65.0,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-en-2023-10-02.tar.bz2",
+        isTarBz2 = true,
+        expectedArchiveBytes = 68_000_000L,
+        maxAllowedBytes = 180_000_000L,
+        requiredMarkerFile = "tokens.txt",
+    ),
     SILERO_VAD(
         id = "silero-vad",
         shortLabel = "Silero VAD · 2 MB",
@@ -71,24 +83,12 @@ enum class OnnxModelVariant(
         id = "omnilingual-300m-ctc-int8",
         shortLabel = "Omnilingual 1600+ · 235 MB",
         displayName = "Omnilingual ASR 300M CTC (1,600+ Languages)",
-        roleLabel = "Hindi, Bengali, Hinglish, Spanish, K-Pop, English",
+        roleLabel = "1,600+ languages (Hindi, Bengali, K-Pop; use Zipformer EN or Paste Lyrics for English songs)",
         approxSizeMb = 235.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12.tar.bz2",
         isTarBz2 = true,
         expectedArchiveBytes = 246_000_000L,
         maxAllowedBytes = 550_000_000L,
-        requiredMarkerFile = "tokens.txt",
-    ),
-    ZIPFORMER_EN(
-        id = "zipformer-en-ctc-int8",
-        shortLabel = "Zipformer EN · 65 MB",
-        displayName = "Zipformer EN CTC Int8 (Lightweight)",
-        roleLabel = "Fast lightweight English auto-lyrics",
-        approxSizeMb = 65.0,
-        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-en-2023-10-02.tar.bz2",
-        isTarBz2 = true,
-        expectedArchiveBytes = 68_000_000L,
-        maxAllowedBytes = 180_000_000L,
         requiredMarkerFile = "tokens.txt",
     ),
 }
@@ -125,7 +125,7 @@ class OnnxModelManager(
     @Volatile
     private var activeDownloadJob: Job? = null
 
-    private val _selectedVariant = MutableStateFlow(OnnxModelVariant.OMNILINGUAL_300M)
+    private val _selectedVariant = MutableStateFlow(OnnxModelVariant.ZIPFORMER_EN)
     val selectedVariant: StateFlow<OnnxModelVariant> = _selectedVariant.asStateFlow()
 
     private val _installedVariants = MutableStateFlow<Set<OnnxModelVariant>>(emptySet())

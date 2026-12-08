@@ -78,6 +78,7 @@ class EditorCaptionsAndBeatsCoordinator(
     suspend fun generateCaptions(
         providedScript: String?,
         mode: LyricsPipelineMode = LyricsPipelineMode.CAPTIONS_SPEECH,
+        languageHint: String = "auto",
     ) {
         val runId = activeCaptionRunId.incrementAndGet()
         val loaded = store.loadedOrNull ?: return
@@ -102,6 +103,7 @@ class EditorCaptionsAndBeatsCoordinator(
             )
         }
         try {
+            var alignmentMethod = ""
             val generated = withContext(ioDispatcher) {
                 val activeLyricsEngine = lyricsEngine
                 val useLyricsPipeline = mode != LyricsPipelineMode.CAPTIONS_SPEECH && activeLyricsEngine != null
@@ -120,6 +122,7 @@ class EditorCaptionsAndBeatsCoordinator(
                         config = LyricsEngineConfig(
                             mode = effectiveMode,
                             pastedLyrics = providedScript,
+                            languageHint = languageHint,
                         ),
                         modelPaths = onnxModelManager?.resolveModelPaths() ?: SherpaModelPaths(),
                         onProgress = { prog ->
@@ -139,6 +142,7 @@ class EditorCaptionsAndBeatsCoordinator(
                             }
                         },
                     )
+                    alignmentMethod = result.alignmentMethod
                     result.document
                 } else {
                     val pcm = pcmAudioExtractor.extractMono16k(
@@ -212,12 +216,17 @@ class EditorCaptionsAndBeatsCoordinator(
             currentCoroutineContext().ensureActive()
             if (activeCaptionRunId.get() != runId) return
             if (generated.lines.isEmpty()) {
+                val emptyError = if (alignmentMethod == LyricsIsolationAndAlignEngine.ALIGNMENT_NON_ENGLISH_DRIFT) {
+                    EditorError.CAPTIONS_NON_ENGLISH_DRIFT
+                } else {
+                    EditorError.CAPTIONS_FAILED
+                }
                 store.updateLoaded {
                     it.copy(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
-                captionProgressPercent = 0,
-                        error = EditorError.CAPTIONS_FAILED,
+                        captionProgressPercent = 0,
+                        error = emptyError,
                     )
                 }
                 return
