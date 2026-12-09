@@ -35,15 +35,29 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
 
+      - name: Prepare CI log directory
+        shell: bash
+        run: mkdir -p build-reports/ci-logs
+
       - name: Guard against forbidden secret files
+        id: secrets_guard
         shell: bash
         run: |
           set -euo pipefail
-          FOUND=$(find . -type f \( -name "*.jks" -o -name "*.keystore" -o -name "*.p12" -o -name "*.pfx" -o -name "*.pem" -o -name "google-services.json" -o -name "local.properties" \) -print -quit)
-          if [ -n "$FOUND" ]; then
-            echo "Error: Forbidden secret or keystore file found in repository: $FOUND"
-            exit 1
-          fi
+          {
+            FOUND=$(find . -type f \( -name "*.jks" -o -name "*.keystore" -o -name "*.p12" -o -name "*.pfx" -o -name "*.pem" -o -name "google-services.json" -o -name "local.properties" \) -print -quit)
+            if [ -n "$FOUND" ]; then
+              echo "Error: Forbidden secret or keystore file found in repository: $FOUND"
+              exit 1
+            fi
+          } 2>&1 | tee build-reports/ci-logs/secrets_guard.log
+
+      - name: Repo-wide runtime network-client audit
+        id: network_audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check_network_clients.py --self-test 2>&1 | tee build-reports/ci-logs/network_audit.log
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -57,166 +71,203 @@ jobs:
           gradle-version: "8.11.1"
           cache-provider: basic
 
-      - name: Fetch pinned whisper.cpp sources for offline Open Whisper
+      - name: Fetch pinned native dependencies (whisper.cpp + sherpa-onnx AAR)
+        id: native_deps
         shell: bash
         run: |
           set -euo pipefail
-          rm -rf app/src/main/cpp/whisper.cpp
-          git clone --depth 1 --branch v1.7.5 https://github.com/ggml-org/whisper.cpp.git app/src/main/cpp/whisper.cpp
-
-      - name: Fetch pinned sherpa-onnx Android AAR (v2.0.2, Apache-2.0, ORT 1.28.2)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p app/libs
-          AAR_PATH="app/libs/sherpa-onnx-2.0.2.aar"
-          AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.2/sherpa-onnx-2.0.2.aar"
-          curl -fSL --retry 3 --retry-delay 5 -o "$AAR_PATH" "$AAR_URL"
-          AAR_BYTES=$(stat -c%s "$AAR_PATH")
-          AAR_SHA256=$(sha256sum "$AAR_PATH" | awk '{print $1}')
-          echo "Fetched $AAR_PATH ($AAR_BYTES bytes, sha256=$AAR_SHA256)"
-          if [ "$AAR_BYTES" -lt 10000000 ]; then
-            echo "Error: sherpa-onnx AAR unexpectedly small ($AAR_BYTES bytes)"
-            exit 1
-          fi
+          bash scripts/fetch_native_deps.sh 2>&1 | tee build-reports/ci-logs/native_deps.log
 
       - name: Inspect sherpa-onnx AAR 16 KB ELF alignment and Kotlin/JNI API surface
+        id: inspect_aar
         shell: bash
         run: |
           set -euo pipefail
-          AAR_PATH="app/libs/sherpa-onnx-2.0.2.aar"
-          REPORT_DIR="build-reports"
-          REPORT_FILE="$REPORT_DIR/sherpa-onnx-api-surface.txt"
-          TMP_DIR=$(mktemp -d)
-          trap 'rm -rf "$TMP_DIR"' EXIT
-          mkdir -p "$REPORT_DIR"
+          {
+            AAR_PATH="app/libs/sherpa-onnx-2.0.2.aar"
+            REPORT_DIR="build-reports"
+            REPORT_FILE="$REPORT_DIR/sherpa-onnx-api-surface.txt"
+            TMP_DIR=$(mktemp -d)
+            trap 'rm -rf "$TMP_DIR"' EXIT
+            mkdir -p "$REPORT_DIR"
 
-          unzip -q "$AAR_PATH" -d "$TMP_DIR"
+            unzip -q "$AAR_PATH" -d "$TMP_DIR"
 
-          echo "=== sherpa-onnx-2.0.2.aar arm64-v8a .so 16 KB (0x4000) ELF alignment ===" | tee "$REPORT_FILE"
-          SO_COUNT=0
-          while IFS= read -r so_file; do
-            SO_COUNT=$((SO_COUNT + 1))
-            so_name=$(basename "$so_file")
-            so_size_mb=$(awk -v b="$(stat -c%s "$so_file")" 'BEGIN { printf "%.2f", b / 1048576 }')
-            aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
-            if [ -z "$aligns" ]; then
-              echo "Error: No LOAD segments found in $so_name" | tee -a "$REPORT_FILE"
-              exit 1
-            fi
-            for align in $aligns; do
-              align_dec=$((align))
-              if [ "$align_dec" -lt 16384 ]; then
-                echo "FAIL: $so_name has LOAD segment alignment $align ($align_dec bytes < 16384)" | tee -a "$REPORT_FILE"
-                exit 1
-              fi
-            done
-            echo "PASS: $so_name (${so_size_mb} MB) LOAD aligns: $(echo "$aligns" | tr '\n' ' ')" | tee -a "$REPORT_FILE"
-          done < <(find "$TMP_DIR/jni/arm64-v8a" -maxdepth 1 -type f -name "*.so" | sort)
-
-          if [ "$SO_COUNT" -eq 0 ]; then
-            echo "Error: No arm64-v8a .so files found in $AAR_PATH" | tee -a "$REPORT_FILE"
-            exit 1
-          fi
-
-          echo "" >> "$REPORT_FILE"
-          echo "=== com.k2fsa.sherpa.onnx classes in classes.jar ===" >> "$REPORT_FILE"
-          jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' | sort >> "$REPORT_FILE"
-
-          echo "" >> "$REPORT_FILE"
-          echo "=== Public Kotlin/JNI signatures (SourceSeparation, Vad, ForcedAlign, OfflineRecognizer) ===" >> "$REPORT_FILE"
-          TARGET_CLASSES=$(jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' | grep -E '(OfflineSourceSeparation|Vad|Align|Forced|OfflineRecognizer)' | grep -v '\$' | sed 's/\.class$//' | tr '/' '.' | sort -u || true)
-          if [ -n "$TARGET_CLASSES" ]; then
-            echo "Discovered target classes:" | tee -a "$REPORT_FILE"
-            echo "$TARGET_CLASSES" | tee -a "$REPORT_FILE"
-            echo "" >> "$REPORT_FILE"
-            while IFS= read -r cls; do
-              [ -z "$cls" ] && continue
-              javap -cp "$TMP_DIR/classes.jar" -public "$cls" >> "$REPORT_FILE" 2>&1 || true
-              echo "" >> "$REPORT_FILE"
-            done <<< "$TARGET_CLASSES"
-          else
-            echo "Warning: No matching target classes found in classes.jar" | tee -a "$REPORT_FILE"
-          fi
-
-      - name: Run lint, all module unit tests, and build APKs
-        run: |
-          gradle \
-            :app:lintDebug \
-            :core:model:lintDebug \
-            :core:designsystem:lintDebug \
-            :core:model:testDebugUnitTest \
-            :core:designsystem:testDebugUnitTest \
-            :app:testDebugUnitTest \
-            :app:assembleDebug \
-            :app:assembleRelease
-
-      - name: Verify 16 KB (0x4000) ELF page alignment in built APKs
-        shell: bash
-        run: |
-          set -euo pipefail
-          TMP_ROOT=$(mktemp -d)
-          trap 'rm -rf "$TMP_ROOT"' EXIT
-          APK_IDX=0
-          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
-            test -f "$apk"
-            APK_IDX=$((APK_IDX + 1))
-            TMP_APK="$TMP_ROOT/apk_$APK_IDX"
-            mkdir -p "$TMP_APK"
-            unzip -q "$apk" "lib/arm64-v8a/*.so" -d "$TMP_APK" || true
-            echo "=== APK 16 KB ELF Gate: $apk ==="
+            echo "=== sherpa-onnx-2.0.2.aar arm64-v8a .so 16 KB (0x4000) ELF alignment ===" | tee "$REPORT_FILE"
             SO_COUNT=0
-            FOUND_SHERPA_JNI=0
-            TOTAL_BYTES=0
             while IFS= read -r so_file; do
               SO_COUNT=$((SO_COUNT + 1))
               so_name=$(basename "$so_file")
-              if [ "$so_name" = "libsherpa-onnx-jni.so" ]; then
-                FOUND_SHERPA_JNI=1
-              fi
-              so_bytes=$(stat -c%s "$so_file")
-              TOTAL_BYTES=$((TOTAL_BYTES + so_bytes))
-              so_mb=$(awk -v b="$so_bytes" 'BEGIN { printf "%.2f", b / 1048576 }')
+              so_size_mb=$(awk -v b="$(stat -c\%s "$so_file")" 'BEGIN { printf "%.2f", b / 1048576 }')
               aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
               if [ -z "$aligns" ]; then
-                echo "Error: No LOAD segments in $apk::$so_name"
+                echo "Error: No LOAD segments found in $so_name" \vert{} tee -a "$REPORT_FILE"
                 exit 1
               fi
               for align in $aligns; do
                 align_dec=$((align))
                 if [ "$align_dec" -lt 16384 ]; then
-                  echo "FAIL: $apk::$so_name has LOAD alignment $align ($align_dec < 16384)"
+                  echo "FAIL: $so_name has LOAD segment alignment $align ($align_dec bytes < 16384)" | tee -a "$REPORT_FILE"
                   exit 1
                 fi
               done
-              echo "  PASS: $so_name (${so_mb} MB) aligns=$(echo "$aligns" | tr '\n' ' ')"
-            done < <(find "$TMP_APK/lib/arm64-v8a" -type f -name "*.so" 2>/dev/null | sort)
-            TOTAL_MB=$(awk -v b="$TOTAL_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')
-            echo "  Total arm64-v8a native .so size in $apk: ${TOTAL_MB} MB ($SO_COUNT libraries)"
-            if [ "$SO_COUNT" -eq 0 ]; then
-              echo "Error: No arm64-v8a native .so libraries packaged in $apk"
-              exit 1
-            fi
-            if [ "$FOUND_SHERPA_JNI" -eq 0 ]; then
-              echo "Error: libsherpa-onnx-jni.so was not packaged in $apk"
-              exit 1
-            fi
-          done
+              echo "PASS: $so_name (${so_size_mb} MB) LOAD aligns:$(echo "$aligns" \vert{} tr '\n' ' ')" \vert{} tee -a "$REPORT_FILE"
+            done < <(find "$TMP_DIR/jni/arm64-v8a" -maxdepth 1 -type f -name "*.so" | sort)
 
-      - name: Verify offline permission policy in APKs
+            if [ "$SO_COUNT" -eq 0 ]; then
+              echo "Error: No arm64-v8a .so files found in $AAR_PATH" \vert{} tee -a "$REPORT_FILE"
+              exit 1
+            fi
+
+            echo "" >> "$REPORT_FILE"
+            echo "=== com.k2fsa.sherpa.onnx classes in classes.jar ===" >> "$REPORT_FILE"
+            jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' \vert{} sort >> "$REPORT_FILE"
+
+            echo "" >> "$REPORT_FILE"
+            echo "=== Public Kotlin/JNI signatures (SourceSeparation, Vad, ForcedAlign, OfflineRecognizer) ===" >> "$REPORT_FILE"
+            TARGET_CLASSES=$(jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' \vert{} grep -E '(OfflineSourceSeparation\vert{}Vad\vert{}Align\vert{}Forced\vert{}OfflineRecognizer)' \vert{} grep -v '\$' \vert{} sed 's/\.class$//' | tr '/' '.' | sort -u || true)
+            if [ -n "$TARGET_CLASSES" ]; then
+              echo "Discovered target classes:" | tee -a "$REPORT_FILE"
+              echo "$TARGET_CLASSES" \vert{} tee -a "$REPORT_FILE"
+              echo "" >> "$REPORT_FILE"
+              while IFS= read -r cls; do
+                [ -z "$cls" ] && continue
+                javap -cp "$TMP_DIR/classes.jar" -public "$cls" >> "$REPORT_FILE" 2>&1 || true
+                echo "" >> "$REPORT_FILE"
+              done <<< "$TARGET_CLASSES"
+            else
+              echo "Warning: No matching target classes found in classes.jar" | tee -a "$REPORT_FILE"
+            fi
+          } 2>&1 | tee build-reports/ci-logs/inspect_aar.log
+
+      - name: Lint :core:model
+        id: lint_model
         shell: bash
         run: |
           set -euo pipefail
-          aapt2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
-          test -x "$aapt2"
-          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
-            test -f "$apk"
-            UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "android\.permission\.INTERNET|android\.permission\.RECORD_AUDIO|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" || true)
-            if [ -n "$UNEXPECTED" ]; then
-              echo "Unexpected permission in $apk: $UNEXPECTED"
-              exit 1
-            fi
-          done
+          gradle :core:model:lintDebug --console=plain 2>&1 | tee build-reports/ci-logs/lint_model.log
+
+      - name: Lint :core:designsystem
+        id: lint_designsystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :core:designsystem:lintDebug --console=plain 2>&1 | tee build-reports/ci-logs/lint_designsystem.log
+
+      - name: Lint :app
+        id: lint_app
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:lintDebug --console=plain 2>&1 | tee build-reports/ci-logs/lint_app.log
+
+      - name: Unit tests :core:model
+        id: test_model
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :core:model:testDebugUnitTest --console=plain 2>&1 | tee build-reports/ci-logs/test_model.log
+
+      - name: Unit tests :core:designsystem
+        id: test_designsystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :core:designsystem:testDebugUnitTest --console=plain 2>&1 | tee build-reports/ci-logs/test_designsystem.log
+
+      - name: Unit tests :app
+        id: test_app
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:testDebugUnitTest --console=plain 2>&1 | tee build-reports/ci-logs/test_app.log
+
+      - name: Assemble Debug APK
+        id: assemble_debug
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:assembleDebug --console=plain 2>&1 | tee build-reports/ci-logs/assemble_debug.log
+
+      - name: Assemble Release APK
+        id: assemble_release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease --console=plain 2>&1 | tee build-reports/ci-logs/assemble_release.log
+
+      - name: Verify 16 KB (0x4000) ELF page alignment in built APKs
+        id: apk_elf_gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            TMP_ROOT=$(mktemp -d)
+            trap 'rm -rf "$TMP_ROOT"' EXIT
+            APK_IDX=0
+            for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+              test -f "$apk"
+              APK_IDX=$((APK_IDX + 1))
+              TMP_APK="$TMP_ROOT/apk_$APK_IDX"
+              mkdir -p "$TMP_APK"
+              unzip -q "$apk" "lib/arm64-v8a/*.so" -d "$TMP_APK" || true
+              echo "=== APK 16 KB ELF Gate: $apk ==="
+              SO_COUNT=0
+              FOUND_SHERPA_JNI=0
+              TOTAL_BYTES=0
+              while IFS= read -r so_file; do
+                SO_COUNT=$((SO_COUNT + 1))
+                so_name=$(basename "$so_file")
+                if [ "$so_name" = "libsherpa-onnx-jni.so" ]; then
+                  FOUND_SHERPA_JNI=1
+                fi
+                so_bytes=$(stat -c\%s "$so_file")
+                TOTAL_BYTES=$((TOTAL_BYTES + so_bytes))
+                so_mb=$(awk -v b="$so_bytes" 'BEGIN { printf "%.2f", b / 1048576 }')
+                aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
+                if [ -z "$aligns" ]; then
+                  echo "Error: No LOAD segments in $apk::$so_name"
+                  exit 1
+                fi
+                for align in $aligns; do
+                  align_dec=$((align))
+                  if [ "$align_dec" -lt 16384 ]; then
+                    echo "FAIL: $apk::$so_name has LOAD alignment $align ($align_dec < 16384)"
+                    exit 1
+                  fi
+                done
+                echo "  PASS: $so_name (${so_mb} MB) aligns=$(echo "$aligns" | tr '\n' ' ')"
+              done < <(find "$TMP_APK/lib/arm64-v8a" -type f -name "*.so" 2>/dev/null | sort)
+              TOTAL_MB=$(awk -v b="$TOTAL_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')
+              echo "  Total arm64-v8a native .so size in $apk: ${TOTAL_MB} MB ($SO_COUNT libraries)"
+              if [ "$SO_COUNT" -eq 0 ]; then
+                echo "Error: No arm64-v8a native .so libraries packaged in $apk"
+                exit 1
+              fi
+              if [ "$FOUND_SHERPA_JNI" -eq 0 ]; then
+                echo "Error: libsherpa-onnx-jni.so was not packaged in $apk"
+                exit 1
+              fi
+            done
+          } 2>&1 | tee build-reports/ci-logs/apk_elf_gate.log
+
+      - name: Verify offline permission policy in APKs
+        id: apk_perm_gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            aapt2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
+            test -x "$aapt2"
+            for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+              test -f "$apk"
+              UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "android\.permission\.INTERNET|android\.permission\.RECORD_AUDIO|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" || true)
+              if [ -n "$UNEXPECTED" ]; then
+                echo "Unexpected permission in $apk:$UNEXPECTED"
+                exit 1
+              fi
+            done
+          } 2>&1 | tee build-reports/ci-logs/apk_perm_gate.log
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
@@ -234,3 +285,87 @@ jobs:
           path: build-reports/sherpa-onnx-api-surface.txt
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Write copy-paste CI summary
+        if: ${{ always() }}
+        shell: bash
+        env:
+          OUT_SECRETS: ${{ steps.secrets_guard.outcome }}
+          OUT_NET: ${{ steps.network_audit.outcome }}
+          OUT_DEPS: ${{ steps.native_deps.outcome }}
+          OUT_AAR: ${{ steps.inspect_aar.outcome }}
+          OUT_LINT_MODEL: ${{ steps.lint_model.outcome }}
+          OUT_LINT_DS: ${{ steps.lint_designsystem.outcome }}
+          OUT_LINT_APP: ${{ steps.lint_app.outcome }}
+          OUT_TEST_MODEL: ${{ steps.test_model.outcome }}
+          OUT_TEST_DS: ${{ steps.test_designsystem.outcome }}
+          OUT_TEST_APP: ${{ steps.test_app.outcome }}
+          OUT_DBG: ${{ steps.assemble_debug.outcome }}
+          OUT_REL: ${{ steps.assemble_release.outcome }}
+          OUT_ELF: ${{ steps.apk_elf_gate.outcome }}
+          OUT_PERM: ${{ steps.apk_perm_gate.outcome }}
+        run: |
+          python3 - << 'PYEOF'
+          import os, re
+          from pathlib import Path
+
+          steps = [
+              ("Secrets guard", "OUT_SECRETS", "secrets_guard.log"),
+              ("Network-client audit", "OUT_NET", "network_audit.log"),
+              ("Native deps (whisper + sherpa)", "OUT_DEPS", "native_deps.log"),
+              ("Inspect sherpa AAR", "OUT_AAR", "inspect_aar.log"),
+              ("Lint :core:model", "OUT_LINT_MODEL", "lint_model.log"),
+              ("Lint :core:designsystem", "OUT_LINT_DS", "lint_designsystem.log"),
+              ("Lint :app", "OUT_LINT_APP", "lint_app.log"),
+              ("Tests :core:model", "OUT_TEST_MODEL", "test_model.log"),
+              ("Tests :core:designsystem", "OUT_TEST_DS", "test_designsystem.log"),
+              ("Tests :app", "OUT_TEST_APP", "test_app.log"),
+              ("Assemble Debug APK", "OUT_DBG", "assemble_debug.log"),
+              ("Assemble Release APK", "OUT_REL", "assemble_release.log"),
+              ("APK 16 KB ELF gate", "OUT_ELF", "apk_elf_gate.log"),
+              ("APK permission gate", "OUT_PERM", "apk_perm_gate.log"),
+          ]
+
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          log_dir = Path("build-reports/ci-logs")
+          lines = ["## CI Gate Summary", "", "| Step | Result |", "| :--- | :--- |"]
+          failed = []
+          for label, env_key, log_name in steps:
+              outcome = os.environ.get(env_key, "skipped") or "skipped"
+              icon = {"success": "PASS", "failure": "FAIL", "cancelled": "CANCELLED"}.get(outcome, "SKIPPED")
+              lines.append(f"| {label} | **{icon}** |")
+              if outcome == "failure":
+                  failed.append((label, log_dir / log_name))
+
+          if failed:
+              err_re = re.compile(
+                  r"(^e: |^w: |FAILURE:|FAILED|Execution failed|Error:|FAIL:|Exception|AssertionError|What went wrong:|\* What went wrong|Lint found|Unexpected permission)",
+                  re.IGNORECASE,
+              )
+              for label, log_file in failed:
+                  lines.append("")
+                  lines.append(f"### Failure Details (Copy-Paste): {label}")
+                  if log_file.is_file():
+                      raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                      highlights = []
+                      for idx, ln in enumerate(raw_lines):
+                          if err_re.search(ln):
+                              start = max(0, idx - 1)
+                              end = min(len(raw_lines), idx + 4)
+                              for j in range(start, end):
+                                  if not highlights or highlights[-1] != raw_lines[j]:
+                                      highlights.append(raw_lines[j])
+                      excerpt = highlights[-80:] if highlights else raw_lines[-80:]
+                      lines.append("```text")
+                      lines.extend(excerpt)
+                      lines.append("```")
+                  else:
+                      lines.append("_No log file captured for this step._")
+          else:
+              lines.append("")
+              lines.append("All CI gates passed.")
+
+          with summary_path.open("a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PYEOF
+          
