@@ -32,7 +32,12 @@ jobs:
         shell: bash
         run: |
           python3 - << 'PYEOF'
-          import glob, os, posixpath, zipfile
+          import glob, os, posixpath, stat, zipfile
+
+          MAX_FILES = 500
+          MAX_ENTRY_BYTES = 50 * 1024 * 1024
+          MAX_TOTAL_BYTES = 150 * 1024 * 1024
+          CHUNK_SIZE = 65536
 
           zips = sorted(set(glob.glob("*.zip") + glob.glob("patches/*.zip")))
           if not zips:
@@ -40,12 +45,19 @@ jobs:
               raise SystemExit(0)
 
           extracted_files = []
+          total_written = 0
           for zp in zips:
               print(f"Processing {zp} ...")
+              seen_paths = set()
               with zipfile.ZipFile(zp, "r") as zf:
                   for info in zf.infolist():
                       if info.is_dir():
                           continue
+                      if info.flag_bits & 0x1:
+                          raise SystemExit(f"Rejected encrypted ZIP entry in {zp}: {info.filename}")
+                      mode = (info.external_attr >> 16) & 0o170000
+                      if mode in (stat.S_IFLNK, stat.S_IFCHR, stat.S_IFBLK, stat.S_IFIFO, stat.S_IFSOCK):
+                          raise SystemExit(f"Rejected symlink/special entry in {zp}: {info.filename}")
                       raw_name = info.filename.replace("\\", "/")
                       norm = posixpath.normpath(raw_name).lstrip("/")
                       if (
@@ -62,17 +74,33 @@ jobs:
                       if norm.startswith(".git/") or norm.startswith(".github/workflows/"):
                           print(f"Skipping protected path (must be updated manually): {norm}")
                           continue
+                      if norm in seen_paths:
+                          raise SystemExit(f"Rejected duplicate normalized path in {zp}: {norm}")
+                      seen_paths.add(norm)
+                      if len(extracted_files) + 1 > MAX_FILES:
+                          raise SystemExit(f"ZIP unpack exceeded MAX_FILES ({MAX_FILES}) at {zp}:{norm}")
                       parent = os.path.dirname(norm)
                       if parent:
                           os.makedirs(parent, exist_ok=True)
+                      entry_written = 0
                       with zf.open(info, "r") as src, open(norm, "wb") as dst:
-                          dst.write(src.read())
+                          while True:
+                              chunk = src.read(CHUNK_SIZE)
+                              if not chunk:
+                                  break
+                              entry_written += len(chunk)
+                              total_written += len(chunk)
+                              if entry_written > MAX_ENTRY_BYTES:
+                                  raise SystemExit(f"Entry exceeded {MAX_ENTRY_BYTES} bytes: {zp}:{norm}")
+                              if total_written > MAX_TOTAL_BYTES:
+                                  raise SystemExit(f"Total unpacked size exceeded {MAX_TOTAL_BYTES} bytes at {zp}:{norm}")
+                              dst.write(chunk)
                       extracted_files.append(norm)
                       print(f"  -> {norm}")
               os.remove(zp)
               print(f"Removed processed archive: {zp}")
 
-          print(f"Total files unpacked: {len(extracted_files)}")
+          print(f"Total files unpacked: {len(extracted_files)} ({total_written} bytes)")
           PYEOF
 
       - name: Commit and push unpacked files
@@ -103,3 +131,4 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.unpack.outputs.commit_sha }}
+      
