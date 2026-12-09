@@ -532,7 +532,7 @@ private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.EXPORT_SAVE_FAILED -> "Could not save exported video to gallery."
     EditorError.EXPORT_NOTHING -> "Add at least one video or image clip before exporting."
     EditorError.CAPTIONS_FAILED -> "No captions generated. Download a model in Settings or paste lyrics to align."
-    EditorError.CAPTIONS_NON_ENGLISH_DRIFT -> "Omnilingual drifted to non-English on this song. Download Zipformer EN in Settings or paste the lyrics to sync."
+    EditorError.CAPTIONS_NON_ENGLISH_DRIFT -> "Omnilingual drifted to non-English on this song. Download Parakeet EN in Settings or paste the lyrics to sync."
     EditorError.CAPTIONS_TRUNCATED -> "Captions were truncated due to clip length."
     EditorError.CAPTIONS_PLACEHOLDER_FALLBACK -> "Used offline timing fallback for captions."
     EditorError.FREEZE_FRAME_FAILED -> "Could not extract freeze frame."

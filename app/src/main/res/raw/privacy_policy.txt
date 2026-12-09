@@ -6,3 +6,4 @@ Project Media Pro is built offline-first so your videos, audio, captions, and pr
 2. Optional Network Access: Video editing, playback, captions, and export run 100% offline on your device. The Android INTERNET permission is used exclusively when you explicitly tap Download in Settings to fetch optional open-source offline AI models over HTTPS (Open Whisper from huggingface.co and sherpa-onnx Lyrics AI models from github.com; cleartext HTTP is disabled). No background network requests are ever made.
 3. Media and Projects: All video, audio, image files, captions, and project templates remain strictly in your device storage under your control.
 4. Backups: Automatic Android cloud backup is disabled (allowBackup="false").
+5. Open-Source Model Attribution: Optional on-device English Lyrics model uses NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0, NVIDIA Corporation) exported via sherpa-onnx (Apache-2.0).

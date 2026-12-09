@@ -15,6 +15,7 @@ enum class SherpaAsrModelKind {
     OMNILINGUAL_CTC,
     SENSE_VOICE,
     ZIPFORMER_CTC,
+    PARAKEET_TDT_EN,
 }
 
 /**
@@ -55,12 +56,12 @@ interface SherpaBackend {
  * - Vad + SileroVadModelConfig + VadModelConfig
  * - ForcedAligner + ForcedAlignerConfig + ForcedAlignmentResult
  * - OfflineRecognizer + OfflineRecognizerConfig + OfflineModelConfig
- *   (Omnilingual 300M CTC, SenseVoice, Zipformer CTC)
+ *   (NVIDIA Parakeet TDT 0.6B v2, Omnilingual 300M CTC, SenseVoice, Zipformer CTC)
  *
  * Hardened for 4 GB RAM devices (realme C53):
  * - Slices ASR input into <= 12-second voiced windows so Wav2Vec2/Omnilingual O(T^2) attention
  *   memory stays bounded instead of OOM-crashing on multi-minute tracks.
- * - Uses 1 ORT intra-op thread for 300M Omnilingual models to minimize native arena scratchpad.
+ * - Uses 1 ORT intra-op thread for 300M Omnilingual and 0.6B Parakeet TDT models to minimize native arena scratchpad.
  * - Releases every OfflineStream per chunk and guards against OutOfMemoryError cleanly.
  */
 class ReflectiveSherpaBackend : SherpaBackend {
@@ -241,8 +242,27 @@ class ReflectiveSherpaBackend : SherpaBackend {
         onChunkProgress: ((Int) -> Unit)?,
     ): List<TimedAcousticToken>? {
         val tokensFile = File(modelDir, "tokens.txt")
-        val modelFile = resolveOnnxModelFile(modelDir) ?: return null
         if (!tokensFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
+        val singleModelFile = if (modelKind != SherpaAsrModelKind.PARAKEET_TDT_EN) {
+            resolveOnnxModelFile(modelDir) ?: return null
+        } else {
+            null
+        }
+        val parakeetEncoder = if (modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) {
+            resolveNamedOnnxFile(modelDir, "encoder.int8.onnx", "encoder.onnx") ?: return null
+        } else {
+            null
+        }
+        val parakeetDecoder = if (modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) {
+            resolveNamedOnnxFile(modelDir, "decoder.int8.onnx", "decoder.onnx") ?: return null
+        } else {
+            null
+        }
+        val parakeetJoiner = if (modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) {
+            resolveNamedOnnxFile(modelDir, "joiner.int8.onnx", "joiner.onnx") ?: return null
+        } else {
+            null
+        }
         coroutineContext.ensureActive()
 
         val windows = buildDecodeWindows(mono16k.size, voicedSegments)
@@ -255,7 +275,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return null
             val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return null
 
-            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC) 1 else 2
+            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC || modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) 1 else 2
             val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
             modelCfgCls.getMethod("setTokens", String::class.java).invoke(modelCfg, tokensFile.absolutePath)
             modelCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(modelCfg, threads)
@@ -264,12 +284,14 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
             when (modelKind) {
                 SherpaAsrModelKind.OMNILINGUAL_CTC -> {
+                    val modelFile = singleModelFile ?: return null
                     val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig") ?: return null
                     val sub = subCls.getDeclaredConstructor().newInstance()
                     subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
                     modelCfgCls.getMethod("setOmnilingual", subCls).invoke(modelCfg, sub)
                 }
                 SherpaAsrModelKind.SENSE_VOICE -> {
+                    val modelFile = singleModelFile ?: return null
                     val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig") ?: return null
                     val sub = subCls.getDeclaredConstructor().newInstance()
                     subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
@@ -278,6 +300,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
                     modelCfgCls.getMethod("setSenseVoice", subCls).invoke(modelCfg, sub)
                 }
                 SherpaAsrModelKind.ZIPFORMER_CTC -> {
+                    val modelFile = singleModelFile ?: return null
                     val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig") ?: return null
                     val sub = subCls.getDeclaredConstructor().newInstance()
                     subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
@@ -285,6 +308,18 @@ class ReflectiveSherpaBackend : SherpaBackend {
                         m.parameterCount == 1 && m.parameterTypes[0] == subCls
                     } ?: return null
                     setter.invoke(modelCfg, sub)
+                }
+                SherpaAsrModelKind.PARAKEET_TDT_EN -> {
+                    val encoderFile = parakeetEncoder ?: return null
+                    val decoderFile = parakeetDecoder ?: return null
+                    val joinerFile = parakeetJoiner ?: return null
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig") ?: return null
+                    val sub = subCls.getDeclaredConstructor().newInstance()
+                    subCls.getMethod("setEncoder", String::class.java).invoke(sub, encoderFile.absolutePath)
+                    subCls.getMethod("setDecoder", String::class.java).invoke(sub, decoderFile.absolutePath)
+                    subCls.getMethod("setJoiner", String::class.java).invoke(sub, joinerFile.absolutePath)
+                    modelCfgCls.getMethod("setTransducer", subCls).invoke(modelCfg, sub)
+                    modelCfgCls.getMethod("setModelType", String::class.java).invoke(modelCfg, "nemo_transducer")
                 }
             }
 
@@ -392,6 +427,13 @@ class ReflectiveSherpaBackend : SherpaBackend {
         val fp32 = File(dir, "model.onnx")
         if (fp32.isFile) return fp32
         return dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) }
+    }
+
+    private fun resolveNamedOnnxFile(dir: File, primary: String, fallback: String): File? {
+        val p = File(dir, primary)
+        if (p.isFile && p.length() > 0L) return p
+        val f = File(dir, fallback)
+        return if (f.isFile && f.length() > 0L) f else null
     }
 
     private fun loadClass(fqcn: String): Class<*>? = try {

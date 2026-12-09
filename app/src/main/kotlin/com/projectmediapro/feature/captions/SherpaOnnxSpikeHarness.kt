@@ -67,6 +67,14 @@ object SherpaModelCatalog {
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
     )
 
+    val PARAKEET_TDT_0_6B_V2_EN_INT8 = SherpaModelSpec(
+        id = "parakeet-tdt-0.6b-v2-en-int8",
+        displayName = "NVIDIA Parakeet TDT 0.6B v2 Int8 (CC-BY-4.0)",
+        role = "Highest-Accuracy English Lyrics & Speech",
+        approxSizeMb = 460.0,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+    )
+
     val ZIPFORMER_EN_CTC_INT8 = SherpaModelSpec(
         id = "zipformer-en-ctc-int8",
         displayName = "Zipformer EN CTC Int8",
@@ -79,6 +87,7 @@ object SherpaModelCatalog {
         SPLEETER_2STEMS_FP16,
         SILERO_VAD,
         ENGLISH_MFA_V3_1_0,
+        PARAKEET_TDT_0_6B_V2_EN_INT8,
         OMNILINGUAL_300M_CTC_INT8,
         SENSE_VOICE_INT8,
         ZIPFORMER_EN_CTC_INT8,

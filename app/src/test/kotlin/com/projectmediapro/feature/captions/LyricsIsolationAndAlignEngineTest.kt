@@ -256,6 +256,91 @@ class LyricsIsolationAndAlignEngineTest {
     }
 
     @Test
+    fun engine_lyricsAuto_englishHintPrefersParakeetOverZipformerAndOmnilingual() = runBlocking {
+        val fakeRoot = createTempDirCompat("sherpa_parakeet_pref")
+        val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
+        val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
+        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
+        try {
+            var usedKind: SherpaAsrModelKind? = null
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, mono16k.size))
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ): List<TimedAcousticToken> {
+                    usedKind = modelKind
+                    return listOf(TimedAcousticToken("Midnight", 0.2, 0.8), TimedAcousticToken("echoes", 0.9, 1.4))
+                }
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 2) { 0.2f }, FloatArray(44_100 * 2) { 0.2f }, 44_100)
+            val result = engine.processStereoBuffer(
+                projectId = "p-parakeet",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                modelPaths = SherpaModelPaths(omnilingualDir = omniDir, zipformerDir = zipDir, parakeetEnDir = parakeetDir),
+            )
+            assertEquals(SherpaAsrModelKind.PARAKEET_TDT_EN, usedKind)
+            assertEquals("asr_parakeet_tdt_en", result.alignmentMethod)
+            assertEquals(listOf("Midnight", "echoes"), result.document.rawWords.map { it.text })
+        } finally {
+            fakeRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun engine_lyricsAuto_fallsBackToZipformerWhenParakeetReturnsNullOnOom() = runBlocking {
+        val fakeRoot = createTempDirCompat("sherpa_parakeet_fallback")
+        val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
+        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
+        try {
+            val attempted = mutableListOf<SherpaAsrModelKind>()
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, mono16k.size))
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ): List<TimedAcousticToken>? {
+                    attempted.add(modelKind)
+                    return if (modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) {
+                        null
+                    } else {
+                        listOf(TimedAcousticToken("backup", 0.2, 0.7), TimedAcousticToken("lyrics", 0.8, 1.3))
+                    }
+                }
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 2) { 0.2f }, FloatArray(44_100 * 2) { 0.2f }, 44_100)
+            val result = engine.processStereoBuffer(
+                projectId = "p-fallback",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                modelPaths = SherpaModelPaths(zipformerDir = zipDir, parakeetEnDir = parakeetDir),
+            )
+            assertEquals(listOf(SherpaAsrModelKind.PARAKEET_TDT_EN, SherpaAsrModelKind.ZIPFORMER_CTC), attempted)
+            assertEquals("asr_zipformer_ctc", result.alignmentMethod)
+            assertEquals(listOf("backup", "lyrics"), result.document.rawWords.map { it.text })
+        } finally {
+            fakeRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun filterEnglishHallucinations_stripsCjkAndMixedTokensButKeepsEnglishContractionsAndNumbers() {
         val mixed = listOf(
             TimedAcousticToken("我爱你", 0.1, 0.5),
@@ -273,6 +358,7 @@ class LyricsIsolationAndAlignEngineTest {
     fun engine_pastedHindiLyricsWithEnglishDefaultHint_routesToOmnilingualInsteadOfEnglishMfa() = runBlocking {
         val fakeRoot = createTempDirCompat("sherpa_pasted_hindi")
         val mfaDir = File(fakeRoot, "mfa").apply { mkdirs() }
+        val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
         val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
         val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
         try {
@@ -308,7 +394,7 @@ class LyricsIsolationAndAlignEngineTest {
                     pastedLyrics = "तुम्हारी यादें",
                     languageHint = "en",
                 ),
-                modelPaths = SherpaModelPaths(englishMfaDir = mfaDir, omnilingualDir = omniDir, zipformerDir = zipDir),
+                modelPaths = SherpaModelPaths(englishMfaDir = mfaDir, omnilingualDir = omniDir, zipformerDir = zipDir, parakeetEnDir = parakeetDir),
             )
             assertTrue("English MFA must not run on Devanagari lyrics", !mfaCalled)
             assertEquals(SherpaAsrModelKind.OMNILINGUAL_CTC, usedKind)

@@ -245,4 +245,57 @@ class OnnxModelManagerTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun downloadModel_parakeetInstallsWhenAllThreeTransducerFilesPresent() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_parakeet_ok_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val archive = buildTarBz2(
+                mapOf(
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/tokens.txt" to "\u2581hello 1\n".toByteArray(),
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx" to "enc".toByteArray(),
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/decoder.int8.onnx" to "dec".toByteArray(),
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/joiner.int8.onnx" to "joi".toByteArray(),
+                ),
+            )
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+            )
+            manager.downloadModel(OnnxModelVariant.PARAKEET_TDT_V2_EN)
+            assertTrue("Expected Installed state, got ${manager.state.value}", manager.state.value is OnnxModelState.Installed)
+            assertTrue(manager.isInstalled(OnnxModelVariant.PARAKEET_TDT_V2_EN))
+            val parakeetDir = manager.resolveModelPaths().parakeetEnDir
+            assertNotNull(parakeetDir)
+            assertTrue(File(parakeetDir, "encoder.int8.onnx").isFile)
+            assertTrue(File(parakeetDir, "decoder.int8.onnx").isFile)
+            assertTrue(File(parakeetDir, "joiner.int8.onnx").isFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadModel_parakeetRejectsArchiveMissingJoinerFile() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_parakeet_missing_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val archive = buildTarBz2(
+                mapOf(
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/tokens.txt" to "\u2581hello 1\n".toByteArray(),
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx" to "enc".toByteArray(),
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/decoder.int8.onnx" to "dec".toByteArray(),
+                ),
+            )
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+            )
+            manager.downloadModel(OnnxModelVariant.PARAKEET_TDT_V2_EN)
+            assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
+            assertFalse(manager.isInstalled(OnnxModelVariant.PARAKEET_TDT_V2_EN))
+            assertNull(manager.resolveModelPaths().parakeetEnDir)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

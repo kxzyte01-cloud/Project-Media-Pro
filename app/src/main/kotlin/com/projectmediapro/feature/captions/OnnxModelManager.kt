@@ -43,11 +43,23 @@ enum class OnnxModelVariant(
     val requiredMarkerFile: String,
     val expectedSha256: String? = null,
 ) {
+    PARAKEET_TDT_V2_EN(
+        id = "parakeet-tdt-0.6b-v2-en-int8",
+        shortLabel = "Parakeet EN · 460 MB",
+        displayName = "NVIDIA Parakeet TDT 0.6B v2 Int8 (Best English)",
+        roleLabel = "Highest-accuracy English lyrics & speech with punctuation & word sync (~650 MB on disk, CC-BY-4.0 by NVIDIA)",
+        approxSizeMb = 460.0,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+        isTarBz2 = true,
+        expectedArchiveBytes = 483_000_000L,
+        maxAllowedBytes = 700_000_000L,
+        requiredMarkerFile = "tokens.txt",
+    ),
     ZIPFORMER_EN(
         id = "zipformer-en-ctc-int8",
         shortLabel = "Zipformer EN · 300 MB",
-        displayName = "Zipformer EN CTC Int8 (English Songs)",
-        roleLabel = "Best for English auto-lyrics (English-only, ~70 MB kept on disk)",
+        displayName = "Zipformer EN CTC Int8 (Lightweight English)",
+        roleLabel = "Lightweight English fallback (English-only, ~70 MB kept on disk)",
         approxSizeMb = 300.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-en-2023-10-02.tar.bz2",
         isTarBz2 = true,
@@ -83,7 +95,7 @@ enum class OnnxModelVariant(
         id = "omnilingual-300m-ctc-int8",
         shortLabel = "Omnilingual 1600+ · 235 MB",
         displayName = "Omnilingual ASR 300M CTC (1,600+ Languages)",
-        roleLabel = "1,600+ languages (Hindi, Bengali, K-Pop; use Zipformer EN or Paste Lyrics for English songs)",
+        roleLabel = "1,600+ languages (Hindi, Bengali, K-Pop; use Parakeet EN or Paste Lyrics for English songs)",
         approxSizeMb = 235.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12.tar.bz2",
         isTarBz2 = true,
@@ -125,7 +137,7 @@ class OnnxModelManager(
     @Volatile
     private var activeDownloadJob: Job? = null
 
-    private val _selectedVariant = MutableStateFlow(OnnxModelVariant.ZIPFORMER_EN)
+    private val _selectedVariant = MutableStateFlow(OnnxModelVariant.PARAKEET_TDT_V2_EN)
     val selectedVariant: StateFlow<OnnxModelVariant> = _selectedVariant.asStateFlow()
 
     private val _installedVariants = MutableStateFlow<Set<OnnxModelVariant>>(emptySet())
@@ -176,17 +188,23 @@ class OnnxModelManager(
         val dir = variantDir(variant)
         if (!dir.isDirectory) return false
         val marker = findMarkerFile(dir, variant.requiredMarkerFile) ?: return false
-        if (variant == OnnxModelVariant.ZIPFORMER_EN || variant == OnnxModelVariant.OMNILINGUAL_300M) {
-            return hasNonEmptyOnnxModel(marker.parentFile)
+        return when (variant) {
+            OnnxModelVariant.PARAKEET_TDT_V2_EN -> hasParakeetTransducerFiles(marker.parentFile)
+            OnnxModelVariant.ZIPFORMER_EN,
+            OnnxModelVariant.OMNILINGUAL_300M -> hasNonEmptyOnnxModel(marker.parentFile)
+            else -> true
         }
-        return true
     }
 
     fun resolveModelPaths(): SherpaModelPaths {
         val vadFile = findMarkerFile(variantDir(OnnxModelVariant.SILERO_VAD), OnnxModelVariant.SILERO_VAD.requiredMarkerFile)
         val mfaDir = findMarkerFile(variantDir(OnnxModelVariant.ENGLISH_MFA), OnnxModelVariant.ENGLISH_MFA.requiredMarkerFile)?.parentFile
         val omniDir = findMarkerFile(variantDir(OnnxModelVariant.OMNILINGUAL_300M), OnnxModelVariant.OMNILINGUAL_300M.requiredMarkerFile)?.parentFile
+            ?.takeIf { hasNonEmptyOnnxModel(it) }
         val zipDir = findMarkerFile(variantDir(OnnxModelVariant.ZIPFORMER_EN), OnnxModelVariant.ZIPFORMER_EN.requiredMarkerFile)?.parentFile
+            ?.takeIf { hasNonEmptyOnnxModel(it) }
+        val parakeetDir = findMarkerFile(variantDir(OnnxModelVariant.PARAKEET_TDT_V2_EN), OnnxModelVariant.PARAKEET_TDT_V2_EN.requiredMarkerFile)?.parentFile
+            ?.takeIf { hasParakeetTransducerFiles(it) }
         return SherpaModelPaths(
             spleeterDir = null,
             sileroVadFile = vadFile,
@@ -194,6 +212,7 @@ class OnnxModelManager(
             omnilingualDir = omniDir,
             senseVoiceDir = null,
             zipformerDir = zipDir,
+            parakeetEnDir = parakeetDir,
         )
     }
 
@@ -275,6 +294,11 @@ class OnnxModelManager(
 
                 val markerFile = findMarkerFile(stagingDir, variant.requiredMarkerFile)
                     ?: throw IllegalStateException("Downloaded archive missing expected ${variant.requiredMarkerFile}.")
+                if (variant == OnnxModelVariant.PARAKEET_TDT_V2_EN &&
+                    !hasParakeetTransducerFiles(markerFile.parentFile)
+                ) {
+                    throw IllegalStateException("Downloaded archive missing Parakeet encoder, decoder, or joiner ONNX files.")
+                }
                 if ((variant == OnnxModelVariant.ZIPFORMER_EN || variant == OnnxModelVariant.OMNILINGUAL_300M) &&
                     !hasNonEmptyOnnxModel(markerFile.parentFile)
                 ) {
@@ -519,6 +543,21 @@ class OnnxModelManager(
         val int8 = File(dir, "model.int8.onnx")
         if (int8.isFile && int8.length() > 0L) return true
         return dir.listFiles()?.any { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) && it.length() > 0L } == true
+    }
+
+    private fun hasParakeetTransducerFiles(dir: File?): Boolean {
+        if (dir == null || !dir.isDirectory) return false
+        val hasEncoder = hasNonEmptyNamedFile(dir, "encoder.int8.onnx", "encoder.onnx")
+        val hasDecoder = hasNonEmptyNamedFile(dir, "decoder.int8.onnx", "decoder.onnx")
+        val hasJoiner = hasNonEmptyNamedFile(dir, "joiner.int8.onnx", "joiner.onnx")
+        return hasEncoder && hasDecoder && hasJoiner
+    }
+
+    private fun hasNonEmptyNamedFile(dir: File, primary: String, fallback: String): Boolean {
+        val p = File(dir, primary)
+        if (p.isFile && p.length() > 0L) return true
+        val f = File(dir, fallback)
+        return f.isFile && f.length() > 0L
     }
 
     private fun cleanupOrphanedDirs(variantIdPrefix: String) {

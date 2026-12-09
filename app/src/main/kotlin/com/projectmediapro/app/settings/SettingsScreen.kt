@@ -85,7 +85,7 @@ data class SettingsUiState(
     val selectedWhisperVariant: WhisperModelVariant = WhisperModelVariant.TINY,
     val installedVariants: Set<WhisperModelVariant> = emptySet(),
     val whisperState: WhisperModelState = WhisperModelState.NotInstalled,
-    val selectedOnnxVariant: OnnxModelVariant = OnnxModelVariant.ZIPFORMER_EN,
+    val selectedOnnxVariant: OnnxModelVariant = OnnxModelVariant.PARAKEET_TDT_V2_EN,
     val installedOnnxVariants: Set<OnnxModelVariant> = emptySet(),
     val onnxState: OnnxModelState = OnnxModelState.NotInstalled,
     val storage: StorageBreakdown = StorageBreakdown(),

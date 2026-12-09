@@ -44,6 +44,7 @@ data class SherpaModelPaths(
     val omnilingualDir: File? = null,
     val senseVoiceDir: File? = null,
     val zipformerDir: File? = null,
+    val parakeetEnDir: File? = null,
 )
 
 data class LyricsEngineResult(
@@ -60,8 +61,9 @@ data class LyricsEngineResult(
  *   separation is not active, avoiding unnecessary ~105 MB stereo allocations on 4 GB devices.
  * - Runs Silero-VAD (or energy fallback) with in-place zero-muting to preserve exact timestamps
  *   across instrumental solos.
- * - Decodes via <= 12s voiced windows in Omnilingual 300M CTC (1,600+ languages), SenseVoice,
- *   or Zipformer CTC, with optional English MFA forced alignment and monotonic progress updates.
+ * - Decodes via <= 12s voiced windows in NVIDIA Parakeet TDT 0.6B v2 (English), Zipformer CTC,
+ *   Omnilingual 300M CTC (1,600+ languages), or SenseVoice, with automatic fallback to lighter
+ *   installed models on OOM/init failure and optional English MFA forced alignment.
  */
 class LyricsIsolationAndAlignEngine(
     private val stereoExtractor: StereoPcmAudioExtractor = MediaCodecStereoPcmAudioExtractor(),
@@ -272,8 +274,8 @@ class LyricsIsolationAndAlignEngine(
         } else {
             "auto"
         }
-        val (asrDir, asrKind) = selectBestAsrModel(modelPaths, effectivePastedLang)
-        if (asrDir != null && asrKind != null) {
+        val candidates = selectAsrModelCandidates(modelPaths, effectivePastedLang)
+        for ((asrDir, asrKind) in candidates) {
             onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Extracting multilingual acoustic anchors"))
             coroutineContext.ensureActive()
             val rawAcoustic = sherpaBackend.transcribeOffline(
@@ -285,16 +287,15 @@ class LyricsIsolationAndAlignEngine(
                     val scaled = 60 + ((pct.coerceIn(0, 100) * 20) / 100)
                     onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Analyzing vocal chunks"))
                 },
-            )
-            val acousticTokens = if (rawAcoustic != null &&
-                asrKind == SherpaAsrModelKind.OMNILINGUAL_CTC &&
+            ) ?: continue
+            val acousticTokens = if (asrKind == SherpaAsrModelKind.OMNILINGUAL_CTC &&
                 isEnglishHint(effectivePastedLang)
             ) {
                 SoloMaskingAndAlignmentMath.filterEnglishHallucinations(rawAcoustic)
             } else {
                 rawAcoustic
             }
-            if (!acousticTokens.isNullOrEmpty()) {
+            if (acousticTokens.isNotEmpty()) {
                 onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 85, "Locking pasted lyrics to vocal timing"))
                 coroutineContext.ensureActive()
                 val aligned = SoloMaskingAndAlignmentMath.alignPastedLyricsToTimedTokens(
@@ -304,6 +305,7 @@ class LyricsIsolationAndAlignEngine(
                 )
                 return aligned to "pasted_ctc_anchor_${asrKind.name.lowercase(Locale.ROOT)}"
             }
+            break
         }
 
         onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 85, "Distributing lyrics across vocal regions"))
@@ -322,23 +324,34 @@ class LyricsIsolationAndAlignEngine(
         modelPaths: SherpaModelPaths,
         onProgress: ((LyricsEngineProgress) -> Unit)?,
     ): Pair<List<CaptionWord>, String> {
-        val (asrDir, asrKind) = selectBestAsrModel(modelPaths, config.languageHint)
-        if (asrDir == null || asrKind == null) {
+        val candidates = selectAsrModelCandidates(modelPaths, config.languageHint)
+        if (candidates.isEmpty()) {
             return emptyList<CaptionWord>() to "no_asr_model_installed"
         }
 
-        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Transcribing vocal chunks"))
-        coroutineContext.ensureActive()
-        val decodedTokens = sherpaBackend.transcribeOffline(
-            mono16k = mono16k,
-            modelDir = asrDir,
-            modelKind = asrKind,
-            voicedSegments = voicedSegments,
-            onChunkProgress = { pct ->
-                val scaled = 60 + ((pct.coerceIn(0, 100) * 28) / 100)
-                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Transcribing vocal chunks ($pct%)"))
-            },
-        ).orEmpty()
+        var usedKind: SherpaAsrModelKind = candidates.first().second
+        var decodedResult: List<TimedAcousticToken>? = null
+        for ((asrDir, candidateKind) in candidates) {
+            usedKind = candidateKind
+            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Transcribing vocal chunks"))
+            coroutineContext.ensureActive()
+            val attempt = sherpaBackend.transcribeOffline(
+                mono16k = mono16k,
+                modelDir = asrDir,
+                modelKind = candidateKind,
+                voicedSegments = voicedSegments,
+                onChunkProgress = { pct ->
+                    val scaled = 60 + ((pct.coerceIn(0, 100) * 28) / 100)
+                    onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Transcribing vocal chunks ($pct%)"))
+                },
+            )
+            if (attempt != null) {
+                decodedResult = attempt
+                break
+            }
+        }
+        val asrKind = usedKind
+        val decodedTokens = decodedResult.orEmpty()
         val filteredEnglish = asrKind == SherpaAsrModelKind.OMNILINGUAL_CTC && isEnglishHint(config.languageHint)
         val rawTokens = if (filteredEnglish) {
             SoloMaskingAndAlignmentMath.filterEnglishHallucinations(decodedTokens)
@@ -386,23 +399,28 @@ class LyricsIsolationAndAlignEngine(
         return FloatArray(cappedLen) { i -> (pcmShort[i] / 32768f).coerceIn(-1f, 1f) }
     }
 
-    private fun selectBestAsrModel(
+    private fun selectAsrModelCandidates(
         paths: SherpaModelPaths,
         languageHint: String = "auto",
-    ): Pair<File?, SherpaAsrModelKind?> {
-        val zip = paths.zipformerDir
-        val omni = paths.omnilingualDir
-        val sense = paths.senseVoiceDir
-        if (isEnglishHint(languageHint)) {
-            if (zip != null && zip.isDirectory) return zip to SherpaAsrModelKind.ZIPFORMER_CTC
-            if (omni != null && omni.isDirectory) return omni to SherpaAsrModelKind.OMNILINGUAL_CTC
-            if (sense != null && sense.isDirectory) return sense to SherpaAsrModelKind.SENSE_VOICE
-            return null to null
+    ): List<Pair<File, SherpaAsrModelKind>> {
+        val ordered = if (isEnglishHint(languageHint)) {
+            listOf(
+                paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
+                paths.zipformerDir to SherpaAsrModelKind.ZIPFORMER_CTC,
+                paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
+                paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
+            )
+        } else {
+            listOf(
+                paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
+                paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
+                paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
+                paths.zipformerDir to SherpaAsrModelKind.ZIPFORMER_CTC,
+            )
         }
-        if (omni != null && omni.isDirectory) return omni to SherpaAsrModelKind.OMNILINGUAL_CTC
-        if (sense != null && sense.isDirectory) return sense to SherpaAsrModelKind.SENSE_VOICE
-        if (zip != null && zip.isDirectory) return zip to SherpaAsrModelKind.ZIPFORMER_CTC
-        return null to null
+        return ordered.mapNotNull { (dir, kind) ->
+            if (dir != null && dir.isDirectory) dir to kind else null
+        }
     }
 
     private fun isEnglishHint(languageHint: String): Boolean {

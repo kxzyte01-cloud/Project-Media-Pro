@@ -60,8 +60,8 @@ class SherpaOnnxSpikeHarnessTest {
     }
 
     @Test
-    fun sherpaModelCatalog_containsAllSixPinnedModelsWithHttpsUrls() {
-        assertEquals(6, SherpaModelCatalog.all.size)
+    fun sherpaModelCatalog_containsAllSevenPinnedModelsWithHttpsUrls() {
+        assertEquals(7, SherpaModelCatalog.all.size)
         for (model in SherpaModelCatalog.all) {
             assertTrue(
                 "Model ${model.id} must use pinned k2-fsa/sherpa-onnx HTTPS release URL",

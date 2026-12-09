@@ -550,7 +550,7 @@ object QaLabSuiteRunner {
             val detail = "caps=OK | sherpa-jni=${if (sherpaLoaded) "OK" else "MISSING"} | ONNX=[$onnxSummary] | Whisper=[$whisperSummary]"
             when {
                 !sherpaLoaded -> QaProbeStatus.FAIL to detail
-                onnxInstalled.isEmpty() && whisperInstalled.isEmpty() -> QaProbeStatus.WARN to "$detail (download Zipformer EN in Settings)"
+                onnxInstalled.isEmpty() && whisperInstalled.isEmpty() -> QaProbeStatus.WARN to "$detail (download Parakeet EN in Settings)"
                 else -> QaProbeStatus.PASS to detail
             }
         }
