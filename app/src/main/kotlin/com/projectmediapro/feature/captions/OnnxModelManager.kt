@@ -1,5 +1,6 @@
 package com.projectmediapro.feature.captions
 
+import com.projectmediapro.app.data.AtomicFileStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +42,7 @@ enum class OnnxModelVariant(
     val expectedArchiveBytes: Long,
     val maxAllowedBytes: Long,
     val requiredMarkerFile: String,
-    val expectedSha256: String? = null,
+    val expectedSha256: String,
 ) {
     PARAKEET_TDT_V2_EN(
         id = "parakeet-tdt-0.6b-v2-en-int8",
@@ -51,57 +52,62 @@ enum class OnnxModelVariant(
         approxSizeMb = 460.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
         isTarBz2 = true,
-        expectedArchiveBytes = 483_000_000L,
+        expectedArchiveBytes = 482_440_461L,
         maxAllowedBytes = 700_000_000L,
         requiredMarkerFile = "tokens.txt",
+        expectedSha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
     ),
     ZIPFORMER_EN(
         id = "zipformer-en-ctc-int8",
-        shortLabel = "Zipformer EN · 300 MB",
+        shortLabel = "Zipformer EN · 365 MB",
         displayName = "Zipformer EN CTC Int8 (Lightweight English)",
         roleLabel = "Lightweight English fallback (English-only, ~70 MB kept on disk)",
-        approxSizeMb = 300.0,
+        approxSizeMb = 365.4,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-en-2023-10-02.tar.bz2",
         isTarBz2 = true,
-        expectedArchiveBytes = 310_000_000L,
+        expectedArchiveBytes = 383_165_059L,
         maxAllowedBytes = 650_000_000L,
         requiredMarkerFile = "tokens.txt",
+        expectedSha256 = "8e695f9e6609f82d826742f71bbb6c4693950abdb5f06f6938a1dbaa0dcdb60e",
     ),
     SILERO_VAD(
         id = "silero-vad",
-        shortLabel = "Silero VAD · 2 MB",
+        shortLabel = "Silero VAD · 1 MB",
         displayName = "Silero VAD (Solo Masking)",
         roleLabel = "Mutes guitar/piano solos without timestamp drift",
-        approxSizeMb = 2.0,
+        approxSizeMb = 0.6,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
         isTarBz2 = false,
-        expectedArchiveBytes = 2_000_000L,
+        expectedArchiveBytes = 643_854L,
         maxAllowedBytes = 10_000_000L,
         requiredMarkerFile = "silero_vad.onnx",
+        expectedSha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
     ),
     ENGLISH_MFA(
         id = "english-mfa-v3.1.0",
-        shortLabel = "English MFA · 47 MB",
+        shortLabel = "English MFA · 45 MB",
         displayName = "English MFA v3.1.0 (Forced Alignment)",
         roleLabel = "Zero-hallucination ~10 ms English word sync",
-        approxSizeMb = 47.4,
+        approxSizeMb = 45.4,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2",
         isTarBz2 = true,
-        expectedArchiveBytes = 49_700_000L,
+        expectedArchiveBytes = 47_559_669L,
         maxAllowedBytes = 120_000_000L,
         requiredMarkerFile = "meta.json",
+        expectedSha256 = "945eb4c4a7e620c10ec26d85976b8c9a4221c5d739e01260893acecc0fa81f1f",
     ),
     OMNILINGUAL_300M(
         id = "omnilingual-300m-ctc-int8",
-        shortLabel = "Omnilingual 1600+ · 235 MB",
+        shortLabel = "Omnilingual 1600+ · 279 MB",
         displayName = "Omnilingual ASR 300M CTC (1,600+ Languages)",
         roleLabel = "1,600+ languages (Hindi, Bengali, K-Pop; use Parakeet EN or Paste Lyrics for English songs)",
-        approxSizeMb = 235.0,
+        approxSizeMb = 279.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12.tar.bz2",
         isTarBz2 = true,
-        expectedArchiveBytes = 246_000_000L,
+        expectedArchiveBytes = 292_571_207L,
         maxAllowedBytes = 550_000_000L,
         requiredMarkerFile = "tokens.txt",
+        expectedSha256 = "cdcd0559c7c73efed54209a926e321afc914d046c5fdbf3665f00dc78180e5ed",
     ),
 }
 
@@ -130,6 +136,7 @@ class OnnxModelManager(
         URL(url).openConnection() as HttpURLConnection
     },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val expectedSha256Provider: (OnnxModelVariant) -> String? = { it.expectedSha256 },
 ) {
     private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val operationMutex = Mutex()
@@ -171,8 +178,10 @@ class OnnxModelManager(
                 val dir = variantDir(current)
                 val bytes = computeDirSize(dir)
                 val sha = readRecordedSha256(dir)
-                val pinnedVerified = current.expectedSha256 != null &&
-                    sha.equals(current.expectedSha256, ignoreCase = true)
+                val expectedSha = expectedSha256Provider(current)?.trim()
+                val pinnedVerified = expectedSha != null &&
+                    SHA256_REGEX.matches(expectedSha) &&
+                    sha.equals(expectedSha, ignoreCase = true)
                 OnnxModelState.Installed(
                     sizeBytes = bytes,
                     sha256Prefix = sha.take(12),
@@ -244,11 +253,16 @@ class OnnxModelManager(
     }
 
     suspend fun downloadModel(variant: OnnxModelVariant) = withContext(ioDispatcher) {
-        if (!variant.downloadUrl.startsWith("https://")) {
-            _state.value = OnnxModelState.Error("Blocked non-HTTPS model URL.")
-            return@withContext
-        }
         operationMutex.withLock {
+            if (!variant.downloadUrl.startsWith("https://")) {
+                _state.value = OnnxModelState.Error("Blocked non-HTTPS model URL.")
+                return@withLock
+            }
+            val expectedSha = expectedSha256Provider(variant)?.trim()
+            if (expectedSha == null || !SHA256_REGEX.matches(expectedSha)) {
+                _state.value = OnnxModelState.Error("Missing or invalid pinned SHA-256 for ${variant.id}.")
+                return@withLock
+            }
             _selectedVariant.value = variant
             activeDownloadJob = currentCoroutineContext()[Job]
             modelsDirectory.mkdirs()
@@ -305,18 +319,23 @@ class OnnxModelManager(
                     throw IllegalStateException("Downloaded archive missing expected ONNX model file.")
                 }
                 val shaHex = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
-                val expectedSha = variant.expectedSha256
-                if (expectedSha != null && !shaHex.equals(expectedSha, ignoreCase = true)) {
+                if (!shaHex.equals(expectedSha, ignoreCase = true)) {
                     throw SecurityException("SHA-256 verification failed for ${variant.id}.")
                 }
-                File(stagingDir, SHA256_MARKER).writeText(shaHex)
+                AtomicFileStore.writeUtf8Atomically(
+                    directory = stagingDir,
+                    targetFile = File(stagingDir, SHA256_MARKER),
+                    tempPrefix = "sha256",
+                    content = shaHex,
+                    failureMessage = "Failed to write verified SHA-256 marker for ${variant.id}",
+                )
 
                 val finalDir = variantDir(variant)
                 promoteWithRollback(stagingDir = stagingDir, finalDir = finalDir)
                 _state.value = OnnxModelState.Installed(
                     sizeBytes = computeDirSize(finalDir),
                     sha256Prefix = shaHex.take(12),
-                    pinnedShaVerified = expectedSha != null,
+                    pinnedShaVerified = true,
                 )
                 refreshStateSync()
             } catch (cancelled: CancellationException) {
@@ -429,6 +448,7 @@ class OnnxModelManager(
                     }
                 }
                 output.flush()
+                output.fd.sync()
             }
         }
     }
@@ -520,6 +540,8 @@ class OnnxModelManager(
                                         }
                                         out.write(copyBuf, 0, n)
                                     }
+                                    out.flush()
+                                    out.fd.sync()
                                 }
                             }
                         }
@@ -610,6 +632,7 @@ class OnnxModelManager(
         const val MAX_REDIRECTS = 5
         const val MAX_TAR_ENTRIES = 2_000
         const val SHA256_MARKER = ".sha256"
+        val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
         val ZIPFORMER_UNUSED_FILES = setOf("model.onnx", "HL.fst", "words.txt")
     }
 }

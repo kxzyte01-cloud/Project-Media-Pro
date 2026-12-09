@@ -189,12 +189,29 @@ class FileProjectRepository(
                 if (target.exists() && !target.delete()) throw IOException("Could not delete project file: ${target.name}")
                 AtomicFileStore.deleteQuietly(draftFile(id))
             }
+            var mediaFailure: Exception? = null
             try {
-                mediaStorage?.deleteProjectMedia(id)
+                mediaStorage?.deleteProjectMediaOrThrow(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                mediaFailure = failure
+            }
+            var callbackFailure: Exception? = null
+            try {
                 onProjectDeleted?.invoke(id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (ignored: Exception) {
+            } catch (failure: Exception) {
+                callbackFailure = failure
+            }
+            if (mediaFailure != null) {
+                val combined = IOException("Project removed, but media cleanup failed for $id", mediaFailure)
+                if (callbackFailure != null) combined.addSuppressed(callbackFailure)
+                throw combined
+            }
+            if (callbackFailure != null) {
+                throw IOException("Project removed, but caption cleanup failed for $id", callbackFailure)
             }
         }
     }

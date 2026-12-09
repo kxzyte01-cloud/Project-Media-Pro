@@ -292,4 +292,136 @@ class PortableProjectBackupCodecTest {
         }
         return buffer.toByteArray()
     }
+
+    @Test
+    fun import_rejectsBackupWithMissingReferencedClipMedia() = runTest {
+        val f = fixture()
+        val project = f.repo.createProject("Missing Media")
+        val withClip = project.copy(
+            tracks = listOf(
+                Track(
+                    id = "tv",
+                    type = TrackType.VIDEO,
+                    clips = listOf(Clip(id = "c1", mediaUri = "${project.id}/missing.mp4", startTimeMs = 0L, durationMs = 1_000L)),
+                ),
+            ),
+        )
+        val projectBytes = com.projectmediapro.core.model.ProjectSerializer.serialize(withClip).toByteArray(Charsets.UTF_8)
+        val manifest = com.projectmediapro.core.model.ProjectBackupManifest(
+            projectId = withClip.id,
+            projectTitle = withClip.title,
+            entries = listOf(
+                com.projectmediapro.core.model.ProjectBackupEntry(
+                    path = com.projectmediapro.core.model.ProjectBackupManifest.PROJECT_JSON_ENTRY,
+                    sha256 = BackupArchiveIo.sha256Hex(projectBytes),
+                    sizeBytes = projectBytes.size.toLong(),
+                ),
+            ),
+            createdAt = 1_000L,
+            totalBytes = projectBytes.size.toLong(),
+        )
+        val manifestBytes = kotlinx.serialization.json.Json.encodeToString(
+            com.projectmediapro.core.model.ProjectBackupManifest.serializer(),
+            manifest,
+        ).toByteArray(Charsets.UTF_8)
+        val zipBytes = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(ZipEntry("project.json"))
+                zip.write(projectBytes)
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("manifest.json"))
+                zip.write(manifestBytes)
+                zip.closeEntry()
+            }
+        }.toByteArray()
+
+        val before = f.repo.listProjects().size
+        val result = runCatching { codec(f).importBackup(ByteArrayInputStream(zipBytes)) }
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message?.contains("missing referenced media") == true)
+        assertEquals(before, f.repo.listProjects().size)
+    }
+
+    @Test
+    fun import_rejectsManifestTotalBytesMismatch() = runTest {
+        val f = fixture()
+        val project = f.repo.createProject("Bad Total")
+        val projectBytes = com.projectmediapro.core.model.ProjectSerializer.serialize(project).toByteArray(Charsets.UTF_8)
+        val manifest = com.projectmediapro.core.model.ProjectBackupManifest(
+            projectId = project.id,
+            projectTitle = project.title,
+            entries = listOf(
+                com.projectmediapro.core.model.ProjectBackupEntry(
+                    path = com.projectmediapro.core.model.ProjectBackupManifest.PROJECT_JSON_ENTRY,
+                    sha256 = BackupArchiveIo.sha256Hex(projectBytes),
+                    sizeBytes = projectBytes.size.toLong(),
+                ),
+            ),
+            createdAt = 1_000L,
+            totalBytes = projectBytes.size.toLong() + 999L,
+        )
+        val manifestBytes = kotlinx.serialization.json.Json.encodeToString(
+            com.projectmediapro.core.model.ProjectBackupManifest.serializer(),
+            manifest,
+        ).toByteArray(Charsets.UTF_8)
+        val zipBytes = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(ZipEntry("project.json"))
+                zip.write(projectBytes)
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("manifest.json"))
+                zip.write(manifestBytes)
+                zip.closeEntry()
+            }
+        }.toByteArray()
+
+        val result = runCatching { codec(f).importBackup(ByteArrayInputStream(zipBytes)) }
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message?.contains("totalBytes mismatch") == true)
+    }
+
+    @Test
+    fun import_rollsBackRestoredFontWhenCaptionSaveFails() = runTest {
+        val f = fixture()
+        val project = f.repo.createProject("Font Rollback")
+        stageMedia(f, project.id, "clip.mp4", "video-payload")
+        val fontFile = File(f.fonts, "brand.ttf").apply { writeText("font-payload") }
+        f.repo.saveProject(
+            project.copy(
+                tracks = listOf(
+                    Track(
+                        id = "tv",
+                        type = TrackType.VIDEO,
+                        clips = listOf(Clip(id = "c1", mediaUri = "${project.id}/clip.mp4", startTimeMs = 0L, durationMs = 2_000L)),
+                    ),
+                ),
+            ),
+        )
+        val escapedFontPath = fontFile.absolutePath.replace("\\", "\\\\")
+        captions[project.id] = "{\"projectId\":\"${project.id}\",\"style\":{\"customFontPath\":\"$escapedFontPath\"}}"
+
+        val exportedBytes = ByteArrayOutputStream().also { codec(f).exportBackup(project.id, it) }.toByteArray()
+
+        val failingBridge = object : ProjectCaptionBridge {
+            override suspend fun loadCaptionJson(projectId: String): String? = captions[projectId]
+            override suspend fun saveCaptionJson(projectId: String, json: String) {
+                throw IOException("disk full on caption save")
+            }
+            override suspend fun deleteCaptions(projectId: String) { captions.remove(projectId) }
+            override suspend fun copyCaptions(sourceProjectId: String, targetProjectId: String) = Unit
+        }
+        val failingCodec = PortableProjectBackupCodec(
+            projectRepository = f.repo,
+            mediaStorage = f.media,
+            fontsDirectory = f.fonts,
+            captionBridge = failingBridge,
+            idProvider = { "fail${counter++}" },
+            clock = { 2_000L },
+        )
+
+        val result = runCatching { failingCodec.importBackup(ByteArrayInputStream(exportedBytes)) }
+        assertTrue(result.isFailure)
+        val restoredFonts = f.fonts.listFiles()?.filter { it.name.startsWith("restored_") }.orEmpty()
+        assertTrue("Restored font must be deleted on rollback, found: $restoredFonts", restoredFonts.isEmpty())
+    }
 }

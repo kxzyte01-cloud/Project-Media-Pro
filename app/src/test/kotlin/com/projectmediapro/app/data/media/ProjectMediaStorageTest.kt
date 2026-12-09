@@ -49,8 +49,9 @@ class ProjectMediaStorageTest {
         storage.copyProjectMedia("src", "dst")
         assertEquals("video-bytes", requireNotNull(storage.resolve("dst/a.mp4")).readText())
         assertEquals(11L, storage.mediaBytesUsed("dst"))
-        storage.deleteProjectMedia("dst")
+        assertTrue(storage.deleteProjectMedia("dst"))
         assertFalse(requireNotNull(storage.resolve("dst/a.mp4")).exists())
+        assertFalse(storage.deleteProjectMedia("../escape"))
         assertTrue(requireNotNull(storage.resolve("src/a.mp4")).isFile)
     }
 
@@ -65,12 +66,12 @@ class ProjectMediaStorageTest {
     @Test
     fun deleteClipFile_isSafeForMissingAndUnsafePaths() {
         val storage = storage()
-        storage.deleteClipFile("missing/file.mp4")
-        storage.deleteClipFile("../escape")
+        assertTrue(storage.deleteClipFile("missing/file.mp4"))
+        assertFalse(storage.deleteClipFile("../escape"))
         val file = requireNotNull(storage.resolve("p/c.mp4"))
         file.parentFile?.mkdirs()
         file.writeText("x")
-        storage.deleteClipFile("p/c.mp4")
+        assertTrue(storage.deleteClipFile("p/c.mp4"))
         assertFalse(file.exists())
     }
 

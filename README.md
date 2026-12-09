@@ -79,9 +79,12 @@ RULE 04 :: FREE FOREVER            -> Copyleft under GPL-3.0. Paywall it and you
 
 ### Build Locally
 
+Native offline ML (`whisper.cpp v1.7.5` + `sherpa-onnx v2.0.2`, `arm64-v8a` only) is fetched via the pinned bootstrap script before building. Running `./gradlew assembleDebug` without running the bootstrap script first builds a reduced stub APK without native Whisper or `sherpa-onnx`.
+
 ```bash
-git clone https://github.com/kxzyte01-cloud/Project-Media-Pro.git
+git clone -b kxzyte01-cloud-mode-rebuilt https://github.com/kxzyte01-cloud/Project-Media-Pro.git
 cd Project-Media-Pro
+bash scripts/fetch_native_deps.sh
 ./gradlew assembleDebug
 ```
 

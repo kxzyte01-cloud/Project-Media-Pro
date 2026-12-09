@@ -16,6 +16,8 @@ import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
 
 class OnnxModelManagerTest {
 
@@ -132,12 +134,20 @@ class OnnxModelManagerTest {
         }
     }
 
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(Locale.US, it) }
+
     @Test
-    fun allVariants_useHttpsPinnedGitHubReleaseUrls() {
+    fun allVariants_useHttpsPinnedGitHubReleaseUrlsAndValidSha256() {
+        val hex64 = Regex("^[0-9a-f]{64}$")
         for (variant in OnnxModelVariant.entries) {
             assertTrue(
                 "${variant.id} must use HTTPS k2-fsa release URL",
                 variant.downloadUrl.startsWith("https://github.com/k2-fsa/sherpa-onnx/releases/download/"),
+            )
+            assertTrue(
+                "${variant.id} must pin a 64-hex lowercase SHA-256",
+                hex64.matches(variant.expectedSha256),
             )
             assertTrue(variant.maxAllowedBytes > variant.expectedArchiveBytes)
         }
@@ -189,9 +199,12 @@ class OnnxModelManagerTest {
             val manager = OnnxModelManager(
                 modelsDirectory = root,
                 connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+                expectedSha256Provider = { sha256Hex(archive) },
             )
             manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
-            assertTrue("Expected Installed state, got ${manager.state.value}", manager.state.value is OnnxModelState.Installed)
+            val state = manager.state.value
+            assertTrue("Expected Installed state, got $state", state is OnnxModelState.Installed)
+            assertTrue((state as OnnxModelState.Installed).pinnedShaVerified)
             val zipDir = manager.resolveModelPaths().zipformerDir
             assertNotNull(zipDir)
             assertTrue(File(zipDir, "tokens.txt").isFile)
@@ -216,6 +229,7 @@ class OnnxModelManagerTest {
             val manager = OnnxModelManager(
                 modelsDirectory = root,
                 connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+                expectedSha256Provider = { sha256Hex(archive) },
             )
             manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
             assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
@@ -261,9 +275,12 @@ class OnnxModelManagerTest {
             val manager = OnnxModelManager(
                 modelsDirectory = root,
                 connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+                expectedSha256Provider = { sha256Hex(archive) },
             )
             manager.downloadModel(OnnxModelVariant.PARAKEET_TDT_V2_EN)
-            assertTrue("Expected Installed state, got ${manager.state.value}", manager.state.value is OnnxModelState.Installed)
+            val state = manager.state.value
+            assertTrue("Expected Installed state, got $state", state is OnnxModelState.Installed)
+            assertTrue((state as OnnxModelState.Installed).pinnedShaVerified)
             assertTrue(manager.isInstalled(OnnxModelVariant.PARAKEET_TDT_V2_EN))
             val parakeetDir = manager.resolveModelPaths().parakeetEnDir
             assertNotNull(parakeetDir)
@@ -289,11 +306,57 @@ class OnnxModelManagerTest {
             val manager = OnnxModelManager(
                 modelsDirectory = root,
                 connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+                expectedSha256Provider = { sha256Hex(archive) },
             )
             manager.downloadModel(OnnxModelVariant.PARAKEET_TDT_V2_EN)
             assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
             assertFalse(manager.isInstalled(OnnxModelVariant.PARAKEET_TDT_V2_EN))
             assertNull(manager.resolveModelPaths().parakeetEnDir)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadModel_rejectsMissingExpectedSha256BeforeConnecting() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_no_sha_${System.nanoTime()}").apply { mkdirs() }
+        var connected = false
+        try {
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr ->
+                    connected = true
+                    FakePayloadConnection(URL(urlStr), "vad".toByteArray())
+                },
+                expectedSha256Provider = { null },
+            )
+            manager.downloadModel(OnnxModelVariant.SILERO_VAD)
+            assertFalse("Must not open network connection when pinned SHA-256 is missing", connected)
+            assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadModel_rejectsSha256MismatchAndPreservesExistingModel() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_bad_sha_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val existingDir = File(root, OnnxModelVariant.SILERO_VAD.id).apply { mkdirs() }
+            val existingModel = File(existingDir, "silero_vad.onnx").apply { writeText("known-good") }
+
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), "tampered-payload".toByteArray()) },
+                expectedSha256Provider = { "a".repeat(64) },
+            )
+            manager.downloadModel(OnnxModelVariant.SILERO_VAD)
+            val state = manager.state.value
+            assertTrue("Expected Error state, got $state", state is OnnxModelState.Error)
+            assertTrue((state as OnnxModelState.Error).detail.contains("SHA-256"))
+            assertEquals("known-good", existingModel.readText())
+            val stagingLeftovers = root.listFiles()?.filter { it.name.contains(".staging.") }.orEmpty()
+            assertTrue("Staging dir must be cleaned up", stagingLeftovers.isEmpty())
         } finally {
             root.deleteRecursively()
         }

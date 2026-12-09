@@ -169,6 +169,8 @@ class TemplatesViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (ignored: Exception) {
+                refreshJob?.cancel()
+                refreshInternal()
                 _uiState.update { it.copy(errorMessage = "Could not delete template.") }
             }
         }

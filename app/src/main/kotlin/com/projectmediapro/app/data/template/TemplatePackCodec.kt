@@ -13,6 +13,7 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
 
 
 /**
@@ -164,10 +165,14 @@ object TemplatePackCodec {
                 createdAt = now,
                 updatedAt = now,
             )
-        } catch (error: Throwable) {
+        } catch (cancelled: CancellationException) {
             mediaStorage.deleteProjectMedia(newTemplateId)
-            if (error is Error) throw error
-            if (error is IOException) throw error
+            throw cancelled
+        } catch (io: IOException) {
+            mediaStorage.deleteProjectMedia(newTemplateId)
+            throw io
+        } catch (error: Exception) {
+            mediaStorage.deleteProjectMedia(newTemplateId)
             throw IOException("Invalid or corrupted template pack", error)
         }
     }

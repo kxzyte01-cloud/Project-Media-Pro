@@ -192,6 +192,17 @@ class FileProjectRepositoryTest {
 
 
     @Test
+    fun delete_surfacesCaptionCleanupFailureInsteadOfSwallowing() = runTest {
+        val media = ProjectMediaStorage(temp.newFolder("media"))
+        val repo = repo(media, onDeleted = { throw IOException("caption delete failed") })
+        val created = repo.createProject("P")
+        val result = runCatching { repo.deleteProject(created.id) }
+        assertTrue("Expected IOException when cleanup callback fails", result.isFailure)
+        assertTrue(result.exceptionOrNull() is IOException)
+    }
+
+
+    @Test
     fun invalidIds_areRejected() = runTest {
         val repo = repo()
         assertNull(repo.getProject("../evil"))

@@ -205,6 +205,7 @@ class HomeViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (ignored: Exception) {
+                refreshInternal()
                 _uiState.update { it.copy(errorMessage = "Could not delete project.") }
             }
         }

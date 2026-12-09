@@ -62,17 +62,25 @@ class ProjectMediaStorage(
         return master
     }
 
-    fun deleteClipFile(relativePath: String) {
-        val file = resolve(relativePath) ?: return
-        try {
-            if (file.isFile) file.delete()
+    /**
+     * Deletes a clip media file and any associated proxy. Returns `true` when the master media file
+     * does not exist or was deleted cleanly, `false` if deletion was rejected or failed.
+     * Proxy deletion is best-effort cache cleanup.
+     */
+    fun deleteClipFile(relativePath: String): Boolean {
+        val file = resolve(relativePath) ?: return false
+        val masterDeleted = try {
+            !file.exists() || file.delete()
         } catch (ignored: SecurityException) {
+            false
         }
         val proxy = proxyFileFor(relativePath)
         try {
             if (proxy != null && proxy.isFile) proxy.delete()
         } catch (ignored: SecurityException) {
+            // Best-effort proxy cache cleanup.
         }
+        return masterDeleted
     }
 
     fun listMediaFiles(projectId: String): List<File> {
@@ -108,12 +116,38 @@ class ProjectMediaStorage(
         }
     }
 
-    fun deleteProjectMedia(projectId: String) {
-        if (!ID_REGEX.matches(projectId)) return
-        val dir = resolve(projectId) ?: return
-        try {
-            if (dir.exists()) dir.deleteRecursively()
+    /**
+     * Deletes all media belonging to [projectId]. Returns `true` if the folder did not exist
+     * or was removed completely, `false` if the ID is invalid or deletion failed.
+     */
+    fun deleteProjectMedia(projectId: String): Boolean {
+        if (!ID_REGEX.matches(projectId)) return false
+        val dir = resolve(projectId) ?: return false
+        return try {
+            if (!dir.exists()) true else dir.deleteRecursively() && !dir.exists()
         } catch (ignored: SecurityException) {
+            false
+        }
+    }
+
+    /**
+     * Strict deletion for user-owned project/template media: throws [IOException] if the directory
+     * cannot be removed so callers never silently report success on a storage leak.
+     */
+    fun deleteProjectMediaOrThrow(projectId: String) {
+        if (!ID_REGEX.matches(projectId)) {
+            throw IOException("Invalid project media id: $projectId")
+        }
+        val dir = resolve(projectId)
+            ?: throw IOException("Could not resolve project media directory for $projectId")
+        if (!dir.exists()) return
+        val deleted = try {
+            dir.deleteRecursively() && !dir.exists()
+        } catch (denied: SecurityException) {
+            throw IOException("Permission denied while deleting media for $projectId", denied)
+        }
+        if (!deleted) {
+            throw IOException("Could not completely delete project media directory for $projectId")
         }
     }
 

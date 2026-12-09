@@ -113,11 +113,13 @@ class FileTemplateRepository(
                 }
             }
             try {
-                mediaStorage?.deleteProjectMedia(id)
+                mediaStorage?.deleteProjectMediaOrThrow(id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (ignored: Exception) {
-                // Best-effort cleanup.
+            } catch (failure: IOException) {
+                throw failure
+            } catch (failure: Exception) {
+                throw IOException("Template removed, but media cleanup failed for $id", failure)
             }
         }
     }

@@ -162,12 +162,14 @@ class PortableProjectBackupCodec(
         val staging = File(mediaStorage.rootDirectory(), ".restore_${idProvider()}")
         AtomicFileStore.ensureDirectory(staging, "restore staging")
         var newProjectId: String? = null
+        var restoredFontTarget: File? = null
         try {
             var manifest: ProjectBackupManifest? = null
             var projectJson: String? = null
             var captionJson: String? = null
             var totalBytes = 0L
             var entryCount = 0
+            val seenArchiveEntries = mutableSetOf<String>()
             val stagedFiles = mutableMapOf<String, File>()
 
 
@@ -186,6 +188,9 @@ class PortableProjectBackupCodec(
                     if (entry.isDirectory) {
                         zip.closeEntry()
                         continue
+                    }
+                    if (!seenArchiveEntries.add(name)) {
+                        throw IOException("Backup archive contains duplicate entry: $name")
                     }
                     val remaining = BackupArchiveIo.MAX_BACKUP_BYTES - totalBytes
                     when {
@@ -209,7 +214,7 @@ class PortableProjectBackupCodec(
                         }
                         name.startsWith(ProjectBackupManifest.MEDIA_PREFIX) ||
                             name.startsWith(ProjectBackupManifest.FONT_PREFIX) -> {
-                            val target = File(staging, name.replace('/', '_'))
+                            val target = File(staging, "entry_${UUID.randomUUID()}.bin")
                             val written = BackupArchiveIo.writeFileBounded(zip, target, remaining)
                             totalBytes += written
                             stagedFiles[name] = target
@@ -226,36 +231,83 @@ class PortableProjectBackupCodec(
                 throw IOException("Unsupported backup manifest version: ${resolvedManifest.manifestVersion}")
             }
             val rawProject = projectJson ?: throw IOException("Backup is missing project.json")
+            val rawProjectBytes = rawProject.toByteArray(Charsets.UTF_8)
             val source = ProjectSerializer.deserialize(rawProject)
 
 
-            val manifestPaths = resolvedManifest.entries.mapTo(mutableSetOf()) { it.path }
+            val manifestPaths = mutableSetOf<String>()
+            for (expected in resolvedManifest.entries) {
+                if (!manifestPaths.add(expected.path)) {
+                    throw IOException("Backup manifest contains duplicate entry path: ${expected.path}")
+                }
+            }
             for (stagedPath in stagedFiles.keys) {
                 if (stagedPath !in manifestPaths) {
                     throw IOException("Backup contains undeclared entry not listed in manifest: $stagedPath")
                 }
             }
+            if (ProjectBackupManifest.PROJECT_JSON_ENTRY !in manifestPaths) {
+                throw IOException("Backup manifest is missing project.json entry")
+            }
+            if (captionJson != null && ProjectBackupManifest.CAPTION_JSON_ENTRY !in manifestPaths) {
+                throw IOException("Backup contains undeclared captions.json not listed in manifest")
+            }
+            var verifiedTotalBytes = 0L
             for (expected in resolvedManifest.entries) {
                 ensureActive()
                 if (expected.path == ProjectBackupManifest.PROJECT_JSON_ENTRY) {
-                    if (BackupArchiveIo.sha256Hex(rawProject.toByteArray(Charsets.UTF_8)) != expected.sha256) {
+                    if (rawProjectBytes.size.toLong() != expected.sizeBytes) {
+                        throw IOException("Size mismatch for project.json")
+                    }
+                    if (BackupArchiveIo.sha256Hex(rawProjectBytes) != expected.sha256) {
                         throw IOException("Checksum mismatch for project.json")
                     }
+                    verifiedTotalBytes += rawProjectBytes.size.toLong()
                     continue
                 }
                 if (expected.path == ProjectBackupManifest.CAPTION_JSON_ENTRY) {
                     val actual = captionJson ?: throw IOException("Backup is missing captions.json")
-                    if (BackupArchiveIo.sha256Hex(actual.toByteArray(Charsets.UTF_8)) != expected.sha256) {
+                    val actualBytes = actual.toByteArray(Charsets.UTF_8)
+                    if (actualBytes.size.toLong() != expected.sizeBytes) {
+                        throw IOException("Size mismatch for captions.json")
+                    }
+                    if (BackupArchiveIo.sha256Hex(actualBytes) != expected.sha256) {
                         throw IOException("Checksum mismatch for captions.json")
                     }
+                    verifiedTotalBytes += actualBytes.size.toLong()
                     continue
                 }
                 val staged = stagedFiles[expected.path] ?: throw IOException("Backup is missing ${expected.path}")
-                if (staged.length() != expected.sizeBytes) {
+                val actualLength = staged.length()
+                if (actualLength != expected.sizeBytes) {
                     throw IOException("Size mismatch for ${expected.path}")
                 }
                 if (BackupArchiveIo.sha256Hex(staged) != expected.sha256) {
                     throw IOException("Checksum mismatch for ${expected.path}")
+                }
+                verifiedTotalBytes += actualLength
+            }
+            if (resolvedManifest.totalBytes != verifiedTotalBytes) {
+                throw IOException(
+                    "Backup manifest totalBytes mismatch: expected ${resolvedManifest.totalBytes}, verified $verifiedTotalBytes",
+                )
+            }
+
+
+            val bundledMediaRelatives = stagedFiles.keys
+                .filter { it.startsWith(ProjectBackupManifest.MEDIA_PREFIX) }
+                .mapTo(mutableSetOf()) { it.removePrefix(ProjectBackupManifest.MEDIA_PREFIX) }
+            val referencedMediaUris = source.tracks.asSequence()
+                .flatMap { it.clips.asSequence() }
+                .map { it.mediaUri }
+                .filter { it.isNotBlank() }
+                .toSet()
+            for (uri in referencedMediaUris) {
+                if (mediaStorage.resolve(uri) == null) {
+                    throw IOException("Backup project references unsafe media path: $uri")
+                }
+                if (uri !in bundledMediaRelatives) {
+                    throw IOException("Backup is missing referenced media file: $uri")
                 }
             }
 
@@ -263,29 +315,36 @@ class PortableProjectBackupCodec(
             val created = projectRepository.createProject(source.title)
             newProjectId = created.id
             val remappedMedia = mutableMapOf<String, String>()
+            val usedTargetRelatives = mutableSetOf<String>()
             for ((entryName, staged) in stagedFiles) {
                 if (!entryName.startsWith(ProjectBackupManifest.MEDIA_PREFIX)) continue
                 ensureActive()
                 val relative = entryName.removePrefix(ProjectBackupManifest.MEDIA_PREFIX)
                 val fileName = relative.substringAfterLast('/')
                 val extension = fileName.substringAfterLast('.', ProjectMediaStorage.DEFAULT_EXTENSION)
-                val targetRelative = mediaStorage.clipRelativePath(
-                    created.id,
-                    fileName.substringBeforeLast('.').ifBlank { idProvider() },
-                    extension,
-                )
-                val target = mediaStorage.resolve(targetRelative)
+                val rawStem = fileName.substringBeforeLast('.')
+                val safeStem = if (CLIP_ID_REGEX.matches(rawStem)) rawStem else idProvider()
+                var candidate = mediaStorage.clipRelativePath(created.id, safeStem, extension)
+                while (!usedTargetRelatives.add(candidate)) {
+                    candidate = mediaStorage.clipRelativePath(created.id, idProvider(), extension)
+                }
+                val target = mediaStorage.resolve(candidate)
                     ?: throw IOException("Could not resolve restore destination for $fileName")
                 AtomicFileStore.atomicMove(staged, target)
-                remappedMedia[relative] = targetRelative
+                remappedMedia[relative] = candidate
             }
 
 
             val remappedTracks = source.tracks.map { track ->
                 track.copy(
                     clips = track.clips.map { clip ->
-                        val mapped = remappedMedia[clip.mediaUri]
-                        if (mapped != null) clip.copy(mediaUri = mapped) else clip
+                        if (clip.mediaUri.isBlank()) {
+                            clip
+                        } else {
+                            val mapped = remappedMedia[clip.mediaUri]
+                                ?: throw IOException("Backup is missing referenced media file: ${clip.mediaUri}")
+                            clip.copy(mediaUri = mapped)
+                        }
                     },
                 )
             }
@@ -297,10 +356,12 @@ class PortableProjectBackupCodec(
             if (fontEntry != null && captionsForFont != null) {
                 val staged = stagedFiles.getValue(fontEntry)
                 AtomicFileStore.ensureDirectory(fontsDirectory, "fonts")
-                val rawExt = staged.name.substringAfterLast('.', DEFAULT_FONT_EXTENSION).lowercase()
+                val fontFileName = fontEntry.substringAfterLast('/')
+                val rawExt = fontFileName.substringAfterLast('.', DEFAULT_FONT_EXTENSION).lowercase()
                 val safeExt = if (FONT_EXT_REGEX.matches(rawExt)) rawExt else DEFAULT_FONT_EXTENSION
                 val fontTarget = File(fontsDirectory, "restored_${idProvider()}.$safeExt")
                 AtomicFileStore.atomicMove(staged, fontTarget)
+                restoredFontTarget = fontTarget
                 restoredCaptions = CaptionFontRemapper.withFontPath(captionsForFont, fontTarget.absolutePath)
             }
 
@@ -317,13 +378,13 @@ class PortableProjectBackupCodec(
             restoredCaptions?.let { captionBridge.saveCaptionJson(created.id, it) }
             BackupImportResult(created.id, created.title, remappedMedia.size)
         } catch (cancelled: CancellationException) {
-            rollbackRestore(newProjectId)
+            rollbackRestore(newProjectId, restoredFontTarget)
             throw cancelled
         } catch (failure: IOException) {
-            rollbackRestore(newProjectId)
+            rollbackRestore(newProjectId, restoredFontTarget)
             throw failure
         } catch (failure: Exception) {
-            rollbackRestore(newProjectId)
+            rollbackRestore(newProjectId, restoredFontTarget)
             throw IOException("Invalid or corrupted project backup", failure)
         } finally {
             withContext(NonCancellable) { staging.deleteRecursively() }
@@ -331,9 +392,10 @@ class PortableProjectBackupCodec(
     }
 
 
-    private suspend fun rollbackRestore(newProjectId: String?) {
-        if (newProjectId == null) return
+    private suspend fun rollbackRestore(newProjectId: String?, restoredFontTarget: File?) {
         withContext(NonCancellable) {
+            AtomicFileStore.deleteQuietly(restoredFontTarget)
+            if (newProjectId == null) return@withContext
             try {
                 projectRepository.deleteProject(newProjectId)
             } catch (ignored: Exception) {
@@ -375,5 +437,6 @@ class PortableProjectBackupCodec(
     private companion object {
         const val DEFAULT_FONT_EXTENSION = "ttf"
         val FONT_EXT_REGEX = Regex("^[a-z0-9]{1,5}$")
+        val CLIP_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
     }
 }

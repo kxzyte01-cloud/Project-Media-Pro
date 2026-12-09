@@ -2,7 +2,7 @@
 
 
 ## 1. Branch lock
-All work happens on `kxzyte01-pr-mode-7`. Never commit to or modify `main`. Do not push
+All active rebuild work happens on `kxzyte01-cloud-mode-rebuilt`. Never commit to or modify `main`. Do not push
 unless explicitly instructed. No code ZIPs are passed between agents; every change lands
 through the branch and is verified by CI.
 
@@ -12,16 +12,18 @@ Project Media Pro is a **100% offline-first** editor. All editing, playback, eff
 captions, transcription, and export run entirely on-device.
 
 
-**The sole permitted runtime network path** is the optional, user-initiated **HTTPS**
-download of an offline Open Whisper model in Settings, implemented only in:
+**The sole permitted runtime network paths** are optional, user-initiated **HTTPS**
+downloads of offline transcription/alignment models (Open Whisper and `sherpa-onnx`) in
+Settings, implemented only in:
 - `feature/captions/WhisperModelDownloader.kt`
 - `feature/captions/WhisperModelManager.kt`
 - `feature/captions/WhisperModelVariant.kt`
+- `feature/captions/OnnxModelManager.kt`
 
 
 There is **no analytics, no telemetry, no crash reporting, no ads, and no background
 networking** of any kind. Adding any other runtime network client is a build-breaking
-policy violation — CI runs a repo-wide network-client audit on every push.
+policy violation — CI runs `scripts/check_network_clients.py` on every push.
 
 
 `android.permission.RECORD_AUDIO` is strictly for user-initiated voiceover recording.
@@ -31,9 +33,10 @@ The only permissions allowed in the built APK are `INTERNET`, `RECORD_AUDIO`, an
 
 
 ## 3. Model download integrity
-Every download specification — built-in or user-supplied — MUST pin a SHA-256. A
-mismatched, truncated, or non-GGML file is deleted, never installed. Redirects are
-HTTPS-only, capped at exactly 5 hops, and the live socket must be disconnectable mid-hop.
+Every download specification — built-in Whisper, user-supplied Whisper, or built-in
+`sherpa-onnx` — MUST pin a verified 64-hex SHA-256. A mismatched, truncated, or
+structurally invalid file/archive is deleted, never installed. Redirects are HTTPS-only,
+capped at exactly 5 hops, and the live socket must be disconnectable mid-hop.
 
 
 ## 4. Native deletion / transcription safety

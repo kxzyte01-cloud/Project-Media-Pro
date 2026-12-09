@@ -16,6 +16,7 @@ import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -196,5 +197,27 @@ class TemplatePackCodecTest {
             TemplatePackCodec.exportTemplatePack(template, storage, ByteArrayOutputStream())
         }
         assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun import_rethrowsCancellationExceptionAfterCleanup() {
+        val storage = storage()
+        val pack = ByteArrayOutputStream()
+        ZipOutputStream(pack).use { zip ->
+            zip.putNextEntry(ZipEntry("template.json"))
+            zip.write(TemplateSerializer.serialize(Template(id = "t", name = "T")).toByteArray())
+            zip.closeEntry()
+        }
+        var calls = 0
+        var caught: Throwable? = null
+        try {
+            TemplatePackCodec.importTemplatePack(ByteArrayInputStream(pack.toByteArray()), storage) {
+                if (calls++ == 0) "tpl_cancel" else throw CancellationException("cancelled by caller")
+            }
+        } catch (t: Throwable) {
+            caught = t
+        }
+        assertTrue("Expected CancellationException, got $caught", caught is CancellationException)
+        assertTrue(storage.listMediaFiles("tpl_cancel").isEmpty())
     }
 }
