@@ -3,6 +3,7 @@ package com.projectmediapro.app
 
 import android.app.Application
 import com.projectmediapro.app.di.AppContainer
+import com.projectmediapro.app.qa.QaCrashBlackBox
 
 
 /**
@@ -18,6 +19,9 @@ class MediaProApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            QaCrashBlackBox.install(applicationContext, BuildConfig.VERSION_NAME)
+        }
         container = AppContainer(applicationContext)
     }
 }

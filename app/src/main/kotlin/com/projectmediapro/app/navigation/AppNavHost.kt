@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +25,7 @@ import com.projectmediapro.app.home.HomeScreen
 import com.projectmediapro.app.home.HomeViewModel
 import com.projectmediapro.app.qa.QaLabDemoProjectBuilder
 import com.projectmediapro.app.qa.QaLabScreen
+import com.projectmediapro.app.qa.QaLabSuiteRunner
 import com.projectmediapro.app.settings.SettingsScreen
 import com.projectmediapro.app.settings.SettingsViewModel
 import com.projectmediapro.app.template.TemplateBuilderScreen
@@ -298,6 +300,7 @@ fun AppNavHost(
 
         if (BuildConfig.DEBUG) {
             composable(route = AppRoutes.QA_LAB) {
+                val context = LocalContext.current
                 QaLabScreen(
                     appVersionName = container.appVersionName,
                     onCreateDemoProject = { templateId, transparentBg, fontScale ->
@@ -308,6 +311,27 @@ fun AppNavHost(
                             templateId = templateId,
                             transparentBackground = transparentBg,
                             fontScale = fontScale,
+                        )
+                    },
+                    onRunAllProbes = { onProgress ->
+                        QaLabSuiteRunner.runAllProbes(
+                            context = context,
+                            container = container,
+                            onProbeProgress = onProgress,
+                        )
+                    },
+                    onRunExportSmokeTest = {
+                        QaLabSuiteRunner.runExportSmokeTest(
+                            context = context,
+                            container = container,
+                        )
+                    },
+                    onCreateStressProject = { preset ->
+                        QaLabDemoProjectBuilder.buildStressProject(
+                            projectRepository = container.projectRepository,
+                            captionRepository = container.captionRepository,
+                            mediaStorage = container.mediaStorage,
+                            preset = preset,
                         )
                     },
                     onOpenEditor = { projectId ->
