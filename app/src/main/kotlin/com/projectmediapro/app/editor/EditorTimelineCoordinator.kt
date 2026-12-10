@@ -183,7 +183,7 @@ class EditorTimelineCoordinator(
     suspend fun removeClip(clipId: String): EditorEditOutcome {
         val location = store.loadedOrNull?.project?.findClipLocation(clipId)
             ?: return EditorEditOutcome.NO_CHANGE
-        return store.transition(resetHistoryOnSave = true) { project ->
+        return store.transition(undoable = true) { project ->
             val updated = when (location.trackType) {
                 TrackType.VIDEO -> VideoTrackEngine.removeClip(project, clipId)
                 TrackType.AUDIO -> AudioTrackEngine.removeClip(project, clipId)

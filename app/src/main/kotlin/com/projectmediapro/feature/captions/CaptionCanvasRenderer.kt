@@ -169,6 +169,12 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customRgbMonitor: RgbMonitorEditorialTemplate? = null
     private var customMatteWindow: MatteWindowTemplate? = null
     private var customCrimsonDome: CrimsonDomeRainTemplate? = null
+    private var customThermalReceipt: ThermalReceiptTemplate? = null
+    private var customSplitFlapBoard: SplitFlapBoardTemplate? = null
+    private var customRisographOverprint: RisographOverprintTemplate? = null
+    private var customDraftingBlueprint: DraftingBlueprintTemplate? = null
+    private var customCassetteJCard: CassetteJCardTemplate? = null
+    private var customTransitLedStrip: TransitLedStripTemplate? = null
     private var cachedPreparedLineRef: CaptionLine? = null
     private var cachedPreparedLine: CaptionLine? = null
 
@@ -253,6 +259,12 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customRgbMonitor?.release(); customRgbMonitor = null
             customMatteWindow?.release(); customMatteWindow = null
             customCrimsonDome?.release(); customCrimsonDome = null
+            customThermalReceipt?.release(); customThermalReceipt = null
+            customSplitFlapBoard?.release(); customSplitFlapBoard = null
+            customRisographOverprint?.release(); customRisographOverprint = null
+            customDraftingBlueprint?.release(); customDraftingBlueprint = null
+            customCassetteJCard?.release(); customCassetteJCard = null
+            customTransitLedStrip?.release(); customTransitLedStrip = null
             cachedLayoutPrimary = null
             cachedLayoutSecondary = null
             cachedPreparedLineRef = null
@@ -1260,7 +1272,13 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.MISTY_WORD_STACK,
         CaptionTemplateId.RGB_MONITOR,
         CaptionTemplateId.MATTE_WINDOW,
-        CaptionTemplateId.CRIMSON_DOME_RAIN -> true
+        CaptionTemplateId.CRIMSON_DOME_RAIN,
+        CaptionTemplateId.THERMAL_RECEIPT,
+        CaptionTemplateId.SPLIT_FLAP_BOARD,
+        CaptionTemplateId.RISOGRAPH_OVERPRINT,
+        CaptionTemplateId.DRAFTING_BLUEPRINT,
+        CaptionTemplateId.CASSETTE_JCARD,
+        CaptionTemplateId.TRANSIT_LED_STRIP -> true
         else -> false
     }
 
@@ -1331,6 +1349,30 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.CRIMSON_DOME_RAIN -> {
             val t = customCrimsonDome ?: CrimsonDomeRainTemplate().also { customCrimsonDome = it }
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, rainEnabledValue, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.THERMAL_RECEIPT -> {
+            val t = customThermalReceipt ?: ThermalReceiptTemplate().also { customThermalReceipt = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.SPLIT_FLAP_BOARD -> {
+            val t = customSplitFlapBoard ?: SplitFlapBoardTemplate().also { customSplitFlapBoard = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.RISOGRAPH_OVERPRINT -> {
+            val t = customRisographOverprint ?: RisographOverprintTemplate().also { customRisographOverprint = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.DRAFTING_BLUEPRINT -> {
+            val t = customDraftingBlueprint ?: DraftingBlueprintTemplate().also { customDraftingBlueprint = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.CASSETTE_JCARD -> {
+            val t = customCassetteJCard ?: CassetteJCardTemplate().also { customCassetteJCard = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.TRANSIT_LED_STRIP -> {
+            val t = customTransitLedStrip ?: TransitLedStripTemplate().also { customTransitLedStrip = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
         }
         else -> false
     }

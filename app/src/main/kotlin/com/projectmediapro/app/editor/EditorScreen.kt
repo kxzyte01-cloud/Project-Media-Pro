@@ -128,11 +128,12 @@ fun EditorScreen(
         }
     }
 
-    val activeEngine = playback?.attachedEngine ?: engine
-    val playheadFlow = activeEngine.playheadMs
-    val isPlayingFlow = activeEngine.isPlaying
-    val masterMutedFlow = activeEngine.masterMuted
-    val diagnosticFlow = activeEngine.diagnostic
+    // Always collect flows from the engine instance owned and attached by this composition
+    // so config changes or back-stack re-entry never bind to a previously released engine.
+    val playheadFlow = engine.playheadMs
+    val isPlayingFlow = engine.isPlaying
+    val masterMutedFlow = engine.masterMuted
+    val diagnosticFlow = engine.diagnostic
 
     // SAF media pickers
     val pickVideoLauncher = rememberLauncherForActivityResult(
@@ -317,10 +318,10 @@ fun EditorScreen(
                                 loaded = uiState,
                                 playheadProvider = { playheadFlow.value },
                                 onEvent = dispatchEvent,
-                                onPickVideo = { pickVideoLauncher.launch(arrayOf("video/*", "image/*")) },
+                                onPickVideo = { pickVideoLauncher.launch(arrayOf("video/*")) },
                                 onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
                                 onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
-                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
+                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*")) },
                             )
                         }
                     }
@@ -520,7 +521,7 @@ private fun EditorFallbackMessage(
 
 private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.IMPORT_FAILED -> "Could not import media file."
-    EditorError.IMPORT_NOT_A_VIDEO -> "Selected file is not a valid video or image."
+    EditorError.IMPORT_NOT_A_VIDEO -> "Selected file is not a valid video."
     EditorError.IMPORT_NOT_AUDIO -> "Selected file is not a valid audio clip."
     EditorError.IMPORT_NOT_IMAGE -> "Selected file is not a supported overlay."
     EditorError.IMPORT_NO_SPACE -> "Not enough free storage to import media."

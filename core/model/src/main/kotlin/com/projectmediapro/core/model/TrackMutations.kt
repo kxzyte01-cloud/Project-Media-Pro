@@ -52,7 +52,7 @@ internal object TrackMutations {
             val track = project.tracks[existingIndex]
             return updateTrack(project, existingIndex, track.clips + clip)
         }
-        val newTrack = Track(id = newTrackId, type = trackType, clips = listOf(clip), audioLane = audioLane)
+        val newTrack = Track(id = newTrackId, type = trackType, clips = normalizeForTrack(trackType, listOf(clip)), audioLane = audioLane)
         val updatedTracks = project.tracks + newTrack
         return project.copy(tracks = updatedTracks, durationMs = TimelineSanitizer.latestClipEndMs(updatedTracks))
     }

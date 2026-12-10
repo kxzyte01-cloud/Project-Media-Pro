@@ -6,6 +6,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.max
@@ -64,6 +67,18 @@ interface SherpaBackend {
  * - Uses 1 ORT intra-op thread for 300M Omnilingual and 0.6B Parakeet TDT models to minimize native arena scratchpad.
  * - Releases every OfflineStream per chunk and guards against OutOfMemoryError cleanly.
  */
+/**
+ * Coordinates sherpa-onnx native model file access between active inference (shared read lock)
+ * and model deletion / directory promotion in [OnnxModelManager] (exclusive write lock).
+ */
+object SherpaNativeLock {
+    private val rwLock = ReentrantReadWriteLock()
+
+    inline fun <T> withInferenceLock(block: () -> T): T = rwLock.read(block)
+
+    inline fun <T> withModelMutationLock(block: () -> T): T = rwLock.write(block)
+}
+
 class ReflectiveSherpaBackend : SherpaBackend {
 
     private val nativeLoaded: Boolean by lazy {
@@ -97,7 +112,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
         coroutineContext.ensureActive()
 
         var vadInstance: Any? = null
-        return try {
+        return SherpaNativeLock.withInferenceLock { try {
             val sileroCls = loadClass("com.k2fsa.sherpa.onnx.SileroVadModelConfig") ?: return null
             val vadCfgCls = loadClass("com.k2fsa.sherpa.onnx.VadModelConfig") ?: return null
             val vadCls = loadClass("com.k2fsa.sherpa.onnx.Vad") ?: return null
@@ -154,7 +169,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             null
         } finally {
             safeRelease(vadInstance)
-        }
+        } }
     }
 
     override suspend fun forceAlignEnglish(
@@ -176,7 +191,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
         var aligner: Any? = null
         var stream: Any? = null
-        return try {
+        return SherpaNativeLock.withInferenceLock { try {
             val cfgCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAlignerConfig") ?: return null
             val alignerCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAligner") ?: return null
 
@@ -231,7 +246,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
         } finally {
             safeRelease(stream)
             safeRelease(aligner)
-        }
+        } }
     }
 
     override suspend fun transcribeOffline(
@@ -270,7 +285,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
         if (windows.isEmpty()) return emptyList()
 
         var recognizer: Any? = null
-        return try {
+        return SherpaNativeLock.withInferenceLock { try {
             val modelCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineModelConfig") ?: return null
             val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return null
             val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return null
@@ -397,7 +412,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             null
         } finally {
             safeRelease(recognizer)
-        }
+        } }
     }
 
     private fun drainVadSegments(

@@ -37,7 +37,13 @@ enum class CaptionTemplateId {
     MISTY_WORD_STACK,
     RGB_MONITOR,
     MATTE_WINDOW,
-    CRIMSON_DOME_RAIN
+    CRIMSON_DOME_RAIN,
+    THERMAL_RECEIPT,
+    SPLIT_FLAP_BOARD,
+    RISOGRAPH_OVERPRINT,
+    DRAFTING_BLUEPRINT,
+    CASSETTE_JCARD,
+    TRANSIT_LED_STRIP
 }
 
 @Serializable
@@ -219,6 +225,30 @@ object CaptionPresets {
         CaptionTemplateId.CRIMSON_DOME_RAIN -> CaptionStyle(
             templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFFFFL,
             accentColorArgb = 0xFFFF1E1EL, yFraction = 0.50f, uppercase = true
+        )
+        CaptionTemplateId.THERMAL_RECEIPT -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF4EFE6L,
+            accentColorArgb = 0xFFD92D20L, yFraction = 0.50f, uppercase = true
+        )
+        CaptionTemplateId.SPLIT_FLAP_BOARD -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFDE68AL,
+            accentColorArgb = 0xFFF59E0BL, yFraction = 0.52f, uppercase = true
+        )
+        CaptionTemplateId.RISOGRAPH_OVERPRINT -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.05f, primaryColorArgb = 0xFFFFFBF2L,
+            accentColorArgb = 0xFFFF3D8BL, yFraction = 0.52f, uppercase = true
+        )
+        CaptionTemplateId.DRAFTING_BLUEPRINT -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF0F7FFL,
+            accentColorArgb = 0xFFFBBF24L, yFraction = 0.52f, uppercase = true
+        )
+        CaptionTemplateId.CASSETTE_JCARD -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFEFECE4L,
+            accentColorArgb = 0xFFD9381EL, yFraction = 0.72f, uppercase = true
+        )
+        CaptionTemplateId.TRANSIT_LED_STRIP -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF8FAFCL,
+            accentColorArgb = 0xFF10B981L, yFraction = 0.74f
         )
     }
 }

@@ -262,7 +262,7 @@ object NewsOverlayLayout {
         val alpha = minOf(MotionCurves.easeOutCubic(enterT), MotionCurves.easeOutCubic(exitT))
         val normalizedProgress = (elapsedMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
         val highlightProgress = when (item.templateId) {
-            NewsTemplateId.EDITORIAL_QUOTE_CARD -> {
+            NewsTemplateId.EDITORIAL_QUOTE_CARD, NewsTemplateId.ARTICLE_PUSH_IN_25D -> {
                 val staggerMs = item.motion.lineStaggerMs.coerceIn(0L, 1_000L).toFloat()
                 val sweepDurMs = (EDITORIAL_SWEEP_MS / speed).coerceAtLeast(250f)
                 val totalMs = EDITORIAL_FIRST_LINE_DELAY_MS + (EDITORIAL_MAX_LINES - 1) * staggerMs + sweepDurMs
@@ -280,6 +280,7 @@ object NewsOverlayLayout {
             NewsTemplateId.DATA_TICKER_DESK,
             NewsTemplateId.BREAKING_SHORTS_9_16,
             NewsTemplateId.STINGER_WIPE,
+            NewsTemplateId.ARTICLE_PUSH_IN_25D,
             NewsTemplateId.TIMELINE_SCRUBBER -> true
             NewsTemplateId.LIVE_BUG_CLOCK -> item.content.showLiveDot || item.content.clockMode != NewsClockMode.OFF
             NewsTemplateId.STAT_PROOF_CARD -> elapsedMs < 700L
@@ -303,7 +304,10 @@ object NewsOverlayLayout {
             NewsCorner.BOTTOM_LEFT, NewsCorner.BOTTOM_RIGHT -> OccupiedBand(0.84f, 0.96f)
             else -> OccupiedBand(0.04f, 0.14f)
         }
-        NewsTemplateId.OTS_TOPIC_CARD -> OccupiedBand(0.08f, 0.42f)
+        NewsTemplateId.OTS_TOPIC_CARD -> when (item.motion.corner) {
+            NewsCorner.BOTTOM_LEFT, NewsCorner.BOTTOM_RIGHT -> OccupiedBand(0.58f, 0.91f)
+            else -> OccupiedBand(0.08f, 0.42f)
+        }
         NewsTemplateId.STINGER_WIPE -> OccupiedBand(0.0f, 1.0f)
         NewsTemplateId.CALLOUT_ANNOTATOR -> OccupiedBand(0.0f, 0.0f)
         NewsTemplateId.SOURCE_ARCHIVE_HUD -> OccupiedBand(0.04f, 0.12f)

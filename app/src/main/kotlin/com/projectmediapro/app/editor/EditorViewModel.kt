@@ -395,6 +395,7 @@ class EditorViewModel(
                 )
             }
             is EditorEvent.StartExport -> {
+                if (exportCoordinator.isExporting) return
                 playback.pause()
                 val job = viewModelScope.launch {
                     exportCoordinator.startExport(

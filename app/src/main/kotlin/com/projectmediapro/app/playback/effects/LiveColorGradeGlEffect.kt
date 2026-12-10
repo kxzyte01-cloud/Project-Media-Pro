@@ -21,7 +21,9 @@ import kotlin.math.sin
  * pipeline rebuilds, zero freezes, 60 FPS WYSIWYG identical to the export grade pass.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-class LiveColorGradeGlEffect : GlEffect {
+class LiveColorGradeGlEffect(
+    private val beatFxProvider: ((presentationTimeUs: Long) -> BeatFxSnapshot)? = null,
+) : GlEffect {
 
 
     @Volatile
@@ -70,7 +72,7 @@ class LiveColorGradeGlEffect : GlEffect {
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
             val p = params
-            val fx = beat
+            val fx = beatFxProvider?.invoke(presentationTimeUs)?.sanitized() ?: beat
             val angleRad = Math.toRadians(p.motionBlurAngleDegrees.toDouble())
             val blurScale = p.motionBlurIntensity * 0.012f
             glProgram.use()

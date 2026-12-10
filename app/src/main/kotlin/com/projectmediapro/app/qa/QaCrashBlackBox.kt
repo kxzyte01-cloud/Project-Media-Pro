@@ -79,7 +79,10 @@ object QaCrashBlackBox {
     ) {
         val sw = StringWriter()
         throwable.printStackTrace(PrintWriter(sw))
-        val stackLines = sw.toString().lineSequence().take(MAX_STACK_LINES).joinToString("\n")
+        val stackLines = sanitizeForShare(
+            sw.toString().lineSequence().take(MAX_STACK_LINES).joinToString("\n"),
+        )
+        val safeMessage = sanitizeForShare(throwable.message.orEmpty())
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
         val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
         val trail = recentBreadcrumbsSnapshot()
@@ -89,11 +92,17 @@ object QaCrashBlackBox {
             appendLine("App: $appVersionName | Device: ${Build.MANUFACTURER} ${Build.MODEL} | API ${Build.VERSION.SDK_INT} | MaxHeap: ${maxHeapMb}MB")
             appendLine("Thread: ${thread.name}")
             appendLine("Breadcrumbs: $trail")
-            appendLine("Exception: ${throwable.javaClass.name}: ${throwable.message.orEmpty()}")
+            appendLine("Exception: ${throwable.javaClass.name}: $safeMessage")
             appendLine("--- Stack Trace (top $MAX_STACK_LINES lines) ---")
             append(stackLines)
         }
         val outFile = File(context.filesDir, CRASH_FILE_NAME)
         outFile.writeText(payload, Charsets.UTF_8)
     }
+
+    private fun sanitizeForShare(raw: String): String = raw
+        .replace(Regex("content://\\S+"), "<content-uri>")
+        .replace(Regex("file://\\S+"), "<file-uri>")
+        .replace(Regex("/storage/\\S+"), "<storage-path>")
+        .replace(Regex("/data/\\S+"), "<app-data-path>")
 }

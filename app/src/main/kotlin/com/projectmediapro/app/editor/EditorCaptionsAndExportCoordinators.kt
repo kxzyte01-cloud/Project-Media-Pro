@@ -668,6 +668,9 @@ class EditorExportCoordinator(
         }
     }
 
+    val isExporting: Boolean
+        get() = exportJob?.isActive == true
+
     fun trackExportJob(job: Job) {
         exportJob = job
     }

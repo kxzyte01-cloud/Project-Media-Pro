@@ -316,6 +316,8 @@ class StudioPlaybackEngine(
                 player.setEnabled(true)
                 player.submit(AudioLaneScheduler.build(lane.clips, next.totalDurationMs))
                 lanesChanged = true
+            } else {
+                player.updateAudioConfigs(lane.clips)
             }
         }
         lastSegmentIndex = -1
@@ -410,8 +412,11 @@ class StudioPlaybackEngine(
         if (!clip.isPlayable) return false
         pause()
         focus.request()
+        val auditionSpeed = PlaybackSanitize.speed(clip.playbackSpeed)
         auditionProcessor.update(clip.audio.copy(clipDurationMs = clip.timelineDurationMs))
+        auditionProcessor.updateSpeed(auditionSpeed)
         auditionProcessor.updatePositionMs(0L)
+        auditionPlayer.volume = if (_masterMuted.value) 0f else focusDuckGain
         val safeStart = clip.trimStartMs.coerceAtLeast(0L)
         val hasStartTrim = safeStart > 0L
         val hasEndTrim = clip.sourceDurationMs > 0L &&
@@ -650,6 +655,7 @@ class StudioPlaybackEngine(
         _playheadMs.value = t
         val monitor = if (_masterMuted.value) 0f else focusDuckGain
         if (videoPlayer.volume != monitor) videoPlayer.volume = monitor
+        if (auditionPlayer.volume != monitor) auditionPlayer.volume = monitor
         applyVideoAt(t)
         for (lane in lanes.values) {
             lane.sync(t, playing, duckGainFor(lane, t), monitor)
@@ -723,7 +729,11 @@ class StudioPlaybackEngine(
 
 
     private fun syncPips(timelineMs: Long, playing: Boolean, monitor: Float) {
-        if (timeline.pips.isEmpty()) return
+        if (timeline.pips.isEmpty()) {
+            pipPool.markActive(emptySet())
+            pipPool.releaseIdle()
+            return
+        }
         activePipIdsScratch.clear()
         for (pip in timeline.pips) {
             if (pip.isVisibleAt(timelineMs)) activePipIdsScratch.add(pip.clipId)

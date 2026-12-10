@@ -1105,6 +1105,12 @@ private fun isArtDirectedCaptionTemplate(id: CaptionTemplateId): Boolean = when 
     CaptionTemplateId.MISTY_WORD_STACK,
     CaptionTemplateId.RGB_MONITOR,
     CaptionTemplateId.MATTE_WINDOW,
-    CaptionTemplateId.CRIMSON_DOME_RAIN -> true
+    CaptionTemplateId.CRIMSON_DOME_RAIN,
+    CaptionTemplateId.THERMAL_RECEIPT,
+    CaptionTemplateId.SPLIT_FLAP_BOARD,
+    CaptionTemplateId.RISOGRAPH_OVERPRINT,
+    CaptionTemplateId.DRAFTING_BLUEPRINT,
+    CaptionTemplateId.CASSETTE_JCARD,
+    CaptionTemplateId.TRANSIT_LED_STRIP -> true
     else -> false
 }

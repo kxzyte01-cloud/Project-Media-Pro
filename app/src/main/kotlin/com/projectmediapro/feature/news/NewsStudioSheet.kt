@@ -9,10 +9,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,7 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
-import com.projectmediapro.core.model.NewsAnimState
+import com.projectmediapro.core.model.NewsOverlayLayout
 import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsCalloutMode
 import com.projectmediapro.core.model.NewsClockMode
@@ -70,6 +74,7 @@ import com.projectmediapro.core.model.NewsTemplateId
 import com.projectmediapro.core.model.NewsThemeVariant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -91,9 +96,9 @@ private enum class NewsCategoryFilter(val label: String) {
 /**
  * Rebuilt Broadcast News Studio modal sheet:
  * - Pinned live animated broadcast preview stage (leaf-isolated 15 Hz ticker so text fields & sliders
- *   never recompose on animation frames).
+ *   never recompose on animation frames, replaying entrance & highlight sweeps on template switch).
  * - 3 clean studio tabs: Templates (15 categorized cards), Edit & Style (brand presets, motion,
- *   clock/callout controls, timing), and Active Layers (tap-to-seek, edit, duplicate, delete).
+ *   contextual controls, timing), and Active Layers (tap-to-seek, edit, duplicate, delete).
  * - Preserves all unexposed [NewsContentConfig] / [NewsMotionConfig] fields on edit.
  */
 @Composable
@@ -112,12 +117,16 @@ fun NewsStudioSheet(
     var editingBase by remember { mutableStateOf<NewsOverlayItem?>(null) }
 
     var templateId by remember { mutableStateOf(NewsTemplateId.BREAKING_DESK_16_9) }
-    var headline by remember { mutableStateOf("BREAKING: LIVE STUDIO UPDATE") }
-    var subline by remember { mutableStateOf("On-the-ground coverage from Studio Desk") }
-    var badgeLabel by remember { mutableStateOf("BREAKING") }
-    var tickerText by remember { mutableStateOf("LIVE COVERAGE  •  VERIFIED REPORT  •  STAY TUNED") }
+    var headline by remember { mutableStateOf(defaultHeadlineFor(NewsTemplateId.BREAKING_DESK_16_9)) }
+    var subline by remember { mutableStateOf(defaultSublineFor(NewsTemplateId.BREAKING_DESK_16_9)) }
+    var badgeLabel by remember { mutableStateOf(defaultBadgeFor(NewsTemplateId.BREAKING_DESK_16_9)) }
+    var tickerText by remember { mutableStateOf("WIRE DISPATCH  ///  VERIFIED FIELD REPORT  ///  LIVE SIGNAL") }
     var locationLabel by remember { mutableStateOf("STUDIO DESK") }
     var yearTag by remember { mutableStateOf("2026") }
+    var archiveScanlines by remember { mutableStateOf(true) }
+    var dualBoxLeftLabel by remember { mutableStateOf("ANCHOR") }
+    var dualBoxRightLabel by remember { mutableStateOf("LIVE FEED") }
+    var sidebarHeadline by remember { mutableStateOf("Regional dispatch updates and live field telemetry.") }
     var theme by remember { mutableStateOf(NewsOverlayItem.defaultThemeFor(NewsTemplateId.BREAKING_DESK_16_9)) }
     var styleConfig by remember { mutableStateOf(NewsStyleConfig()) }
     var motionStyle by remember { mutableStateOf(NewsMotionStyle.SLIDE) }
@@ -129,10 +138,19 @@ fun NewsStudioSheet(
     var durationMs by remember { mutableLongStateOf(NewsOverlayItem.defaultDurationMsFor(NewsTemplateId.BREAKING_DESK_16_9)) }
     var previewPortrait by remember { mutableStateOf(false) }
 
-    fun buildDraftItem(overrideStartMs: Long? = null): NewsOverlayItem {
+    fun buildDraftItem(overrideStartMs: Long? = null, snapshotClock: Boolean = false): NewsOverlayItem {
         val base = editingBase
         val baseContent = base?.content ?: NewsContentConfig()
         val baseMotion = base?.motion ?: NewsMotionConfig()
+        val minDur = if (templateId == NewsTemplateId.STINGER_WIPE) NewsOverlayItem.STINGER_MIN_DURATION_MS else NewsOverlayItem.MIN_DURATION_MS
+        val maxDur = if (templateId == NewsTemplateId.STINGER_WIPE) NewsOverlayItem.STINGER_MAX_DURATION_MS else NewsOverlayItem.MAX_DURATION_MS
+        val snappedMinutes = if (snapshotClock && clockMode == NewsClockMode.SYSTEM_TIME && baseContent.systemClockStartMinutes < 0) {
+            val cal = Calendar.getInstance()
+            cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        } else {
+            baseContent.systemClockStartMinutes
+        }
+        val effectiveTickerItems = if (base != null && tickerText != base.tickerText) emptyList() else baseContent.tickerItems
         return NewsOverlayItem(
             id = base?.id ?: UUID.randomUUID().toString(),
             templateId = templateId,
@@ -142,13 +160,19 @@ fun NewsStudioSheet(
             tickerText = tickerText,
             theme = theme,
             startTimeMs = (overrideStartMs ?: startMs).coerceAtLeast(0L),
-            durationMs = durationMs.coerceIn(NewsOverlayItem.MIN_DURATION_MS, NewsOverlayItem.MAX_DURATION_MS),
+            durationMs = durationMs.coerceIn(minDur, maxDur),
             content = baseContent.copy(
                 locationLabel = locationLabel,
                 yearTag = yearTag,
                 calloutMode = calloutMode,
                 clockMode = clockMode,
+                systemClockStartMinutes = snappedMinutes,
+                tickerItems = effectiveTickerItems,
                 showLiveDot = showLiveDot,
+                archiveScanlines = archiveScanlines,
+                dualBoxLeftLabel = dualBoxLeftLabel,
+                dualBoxRightLabel = dualBoxRightLabel,
+                sidebarHeadline = sidebarHeadline,
             ),
             style = styleConfig,
             motion = baseMotion.copy(
@@ -167,6 +191,10 @@ fun NewsStudioSheet(
         tickerText = item.tickerText
         locationLabel = item.content.locationLabel
         yearTag = item.content.yearTag
+        archiveScanlines = item.content.archiveScanlines
+        dualBoxLeftLabel = item.content.dualBoxLeftLabel
+        dualBoxRightLabel = item.content.dualBoxRightLabel
+        sidebarHeadline = item.content.sidebarHeadline
         theme = item.theme
         styleConfig = item.style
         motionStyle = item.motion.inOutStyle
@@ -181,13 +209,15 @@ fun NewsStudioSheet(
 
     fun selectTemplate(next: NewsTemplateId) {
         templateId = next
-        theme = NewsOverlayItem.defaultThemeFor(next)
-        styleConfig = styleConfig.copy(useCustomColors = false)
-        durationMs = NewsOverlayItem.defaultDurationMsFor(next)
         if (editingBase == null) {
+            theme = NewsOverlayItem.defaultThemeFor(next)
+            styleConfig = styleConfig.copy(useCustomColors = false)
+            durationMs = NewsOverlayItem.defaultDurationMsFor(next)
             headline = defaultHeadlineFor(next)
             subline = defaultSublineFor(next)
             badgeLabel = defaultBadgeFor(next)
+        } else if (next == NewsTemplateId.STINGER_WIPE) {
+            durationMs = durationMs.coerceIn(NewsOverlayItem.STINGER_MIN_DURATION_MS, NewsOverlayItem.STINGER_MAX_DURATION_MS)
         }
     }
 
@@ -196,6 +226,8 @@ fun NewsStudioSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 16.dp)
             .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -370,13 +402,46 @@ fun NewsStudioSheet(
                             maxLines = 2,
                         )
                     }
-                    if (templateId == NewsTemplateId.SOURCE_ARCHIVE_HUD || templateId == NewsTemplateId.TIMELINE_SCRUBBER) {
+                    if (templateId == NewsTemplateId.SOURCE_ARCHIVE_HUD ||
+                        templateId == NewsTemplateId.TIMELINE_SCRUBBER ||
+                        templateId == NewsTemplateId.ARTICLE_PUSH_IN_25D
+                    ) {
                         OutlinedTextField(
                             value = yearTag,
                             onValueChange = { yearTag = it },
                             label = { Text("Year / Date Tag") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
+                        )
+                    }
+                    if (templateId == NewsTemplateId.DUAL_BOX_SPLIT) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = dualBoxLeftLabel,
+                                onValueChange = { dualBoxLeftLabel = it },
+                                label = { Text("Left Feed") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = dualBoxRightLabel,
+                                onValueChange = { dualBoxRightLabel = it },
+                                label = { Text("Right Feed") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
+                        }
+                    }
+                    if (templateId == NewsTemplateId.L_BAR_STUDIO_FRAME) {
+                        OutlinedTextField(
+                            value = sidebarHeadline,
+                            onValueChange = { sidebarHeadline = it },
+                            label = { Text("Sidebar Brief") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 2,
                         )
                     }
 
@@ -431,16 +496,44 @@ fun NewsStudioSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Pulsing LIVE Dot", style = MaterialTheme.typography.bodyMedium)
+                            Text("Pulsing Tally Lamp", style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = showLiveDot, onCheckedChange = { showLiveDot = it })
                         }
                     }
+                    if (templateId == NewsTemplateId.SOURCE_ARCHIVE_HUD) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Telecine Scanlines", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = archiveScanlines, onCheckedChange = { archiveScanlines = it })
+                        }
+                    }
 
+                    if (templateId == NewsTemplateId.EDITORIAL_QUOTE_CARD ||
+                        templateId == NewsTemplateId.ARTICLE_PUSH_IN_25D ||
+                        templateId == NewsTemplateId.CALLOUT_ANNOTATOR
+                    ) {
+                        NewsSliderRow(
+                            label = "Deckle / Hand Roughness",
+                            valueText = "${(styleConfig.roughEdgeIntensity * 100f).roundToInt()}%",
+                            value = styleConfig.roughEdgeIntensity,
+                            range = 0f..1f,
+                            onValueChange = { styleConfig = styleConfig.copy(roughEdgeIntensity = it) },
+                        )
+                    }
+
+                    val durationRange = if (templateId == NewsTemplateId.STINGER_WIPE) {
+                        NewsOverlayItem.STINGER_MIN_DURATION_MS.toFloat()..NewsOverlayItem.STINGER_MAX_DURATION_MS.toFloat()
+                    } else {
+                        NewsOverlayItem.MIN_DURATION_MS.toFloat()..maxOf(20_000f, durationMs.toFloat())
+                    }
                     NewsSliderRow(
                         label = "Duration",
                         valueText = String.format(Locale.US, "%.1fs", durationMs / 1_000.0),
                         value = durationMs.toFloat(),
-                        range = 1_000f..20_000f,
+                        range = durationRange,
                         onValueChange = { durationMs = it.toLong() },
                     )
                     NewsSliderRow(
@@ -583,9 +676,9 @@ fun NewsStudioSheet(
                 onClick = {
                     val livePlayheadMs = playheadFlow.value.coerceAtLeast(0L)
                     if (editingBase != null) {
-                        onUpdateOverlay(buildDraftItem())
+                        onUpdateOverlay(buildDraftItem(snapshotClock = true))
                     } else {
-                        onAddOverlay(buildDraftItem(overrideStartMs = livePlayheadMs))
+                        onAddOverlay(buildDraftItem(overrideStartMs = livePlayheadMs, snapshotClock = true))
                     }
                     editingBase = null
                     activeTab = NewsStudioTab.LAYERS
@@ -601,7 +694,7 @@ fun NewsStudioSheet(
 }
 
 /**
- * Leaf-isolated 15 Hz live broadcast preview stage so ticker/LIVE dot animation
+ * Leaf-isolated 15 Hz live broadcast preview stage so ticker/tally/sweep animation
  * never recomposes the parent sheet's text fields, sliders, or template cards.
  */
 @Composable
@@ -612,43 +705,43 @@ private fun NewsLivePreviewStage(
 ) {
     val previewRenderer = remember { NewsCanvasRenderer() }
     var previewTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(draftItem.templateId) {
+        previewTick = 0
         while (true) {
             delay(66L)
             previewTick = (previewTick + 1) % 600
         }
     }
-    val previewAnim = remember(previewTick) {
-        val elapsed = 0.8f + (previewTick * 0.066f)
-        val norm = ((previewTick % 90) / 90f).coerceIn(0f, 1f)
-        NewsAnimState(
-            visible = true,
-            alpha = 1f,
-            slideProgress = 1f,
-            highlightProgress = 1f,
-            elapsedSec = elapsed,
-            normalizedProgress = norm,
-            isStaticHold = false,
+    val previewDurationMs = draftItem.durationMs.coerceIn(600L, 4_500L)
+    val previewAnim = remember(previewTick, draftItem.templateId, draftItem.motion, previewDurationMs) {
+        val loopMs = (previewTick * 66L) % previewDurationMs
+        NewsOverlayLayout.evaluateAnimation(
+            item = draftItem.copy(startTimeMs = 0L, durationMs = previewDurationMs),
+            timeMs = loopMs,
         )
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (previewPortrait) 168.dp else 128.dp)
+            .height(if (previewPortrait) 168.dp else 132.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF090D16)),
+                    listOf(Color(0xFF0B111E), Color(0xFF172235), Color(0xFF070B12)),
                 ),
             )
             .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth(if (previewPortrait) 0.42f else 1f)
-                .fillMaxSize(),
+            modifier = if (previewPortrait) {
+                Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(9f / 16f)
+            } else {
+                Modifier.fillMaxSize()
+            },
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 previewRenderer.drawSingle(
@@ -698,6 +791,7 @@ private fun NewsTemplateCard(
     }
     Column(
         modifier = modifier
+            .defaultMinSize(minHeight = 56.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) Color(0xFF1E293B) else Color(0xFF111827))
             .border(
@@ -790,62 +884,70 @@ private fun matchesCategory(id: NewsTemplateId, cat: NewsCategoryFilter): Boolea
 }
 
 private fun formatNewsTemplateName(id: NewsTemplateId): String = when (id) {
-    NewsTemplateId.BREAKING_DESK_16_9 -> "Breaking Desk"
-    NewsTemplateId.BREAKING_SHORTS_9_16 -> "Shorts Breaking"
-    NewsTemplateId.EDITORIAL_QUOTE_CARD -> "Editorial Quote"
-    NewsTemplateId.SPEAKER_LOWER_THIRD -> "Speaker Lower 3rd"
-    NewsTemplateId.STAT_PROOF_CARD -> "Stat Proof Card"
-    NewsTemplateId.DATA_TICKER_DESK -> "Live Data Ticker"
-    NewsTemplateId.LIVE_BUG_CLOCK -> "LIVE Bug + Clock"
-    NewsTemplateId.OTS_TOPIC_CARD -> "OTS Topic Card"
-    NewsTemplateId.STINGER_WIPE -> "Stinger Wipe"
-    NewsTemplateId.CALLOUT_ANNOTATOR -> "Callout Marker"
-    NewsTemplateId.SOURCE_ARCHIVE_HUD -> "Archive HUD"
-    NewsTemplateId.DUAL_BOX_SPLIT -> "Dual Box Split"
-    NewsTemplateId.ARTICLE_PUSH_IN_25D -> "2.5D Article Card"
-    NewsTemplateId.TIMELINE_SCRUBBER -> "Timeline Scrubber"
-    NewsTemplateId.L_BAR_STUDIO_FRAME -> "L-Bar Studio"
+    NewsTemplateId.BREAKING_DESK_16_9 -> "Split-Flap Wire Desk"
+    NewsTemplateId.BREAKING_SHORTS_9_16 -> "Torn-Tape Flash"
+    NewsTemplateId.EDITORIAL_QUOTE_CARD -> "Broadsheet Cutout"
+    NewsTemplateId.SPEAKER_LOWER_THIRD -> "Keyline Nameplate"
+    NewsTemplateId.STAT_PROOF_CARD -> "Telemetry Readout"
+    NewsTemplateId.DATA_TICKER_DESK -> "LED Exchange Ribbon"
+    NewsTemplateId.LIVE_BUG_CLOCK -> "Tally Lamp + SMPTE"
+    NewsTemplateId.OTS_TOPIC_CARD -> "Studio Monitor OTS"
+    NewsTemplateId.STINGER_WIPE -> "Shutter-Blade Wipe"
+    NewsTemplateId.CALLOUT_ANNOTATOR -> "Forensic Marker"
+    NewsTemplateId.SOURCE_ARCHIVE_HUD -> "Microfilm Slate"
+    NewsTemplateId.DUAL_BOX_SPLIT -> "Satellite Dual-Feed"
+    NewsTemplateId.ARTICLE_PUSH_IN_25D -> "2.5D Press Clipping"
+    NewsTemplateId.TIMELINE_SCRUBBER -> "Vernier Chronology"
+    NewsTemplateId.L_BAR_STUDIO_FRAME -> "Control-Room L-Bar"
 }
 
 private fun templateSubtitle(id: NewsTemplateId): String = when (id) {
-    NewsTemplateId.BREAKING_DESK_16_9 -> "Lower-third + ticker"
-    NewsTemplateId.BREAKING_SHORTS_9_16 -> "Vertical top impact"
-    NewsTemplateId.EDITORIAL_QUOTE_CARD -> "Paper + highlight sweep"
-    NewsTemplateId.SPEAKER_LOWER_THIRD -> "Anchor / guest nameplate"
-    NewsTemplateId.STAT_PROOF_CARD -> "Bold animated metric"
-    NewsTemplateId.DATA_TICKER_DESK -> "Scrolling market strip"
-    NewsTemplateId.LIVE_BUG_CLOCK -> "Corner badge + clock"
-    NewsTemplateId.OTS_TOPIC_CARD -> "Over-shoulder box"
-    NewsTemplateId.STINGER_WIPE -> "Full-screen transition"
-    NewsTemplateId.CALLOUT_ANNOTATOR -> "Circle / underline / redact"
-    NewsTemplateId.SOURCE_ARCHIVE_HUD -> "Year + citation HUD"
-    NewsTemplateId.DUAL_BOX_SPLIT -> "2-feed split frame"
-    NewsTemplateId.ARTICLE_PUSH_IN_25D -> "Zooming press cutout"
-    NewsTemplateId.TIMELINE_SCRUBBER -> "Chronology progress bar"
-    NewsTemplateId.L_BAR_STUDIO_FRAME -> "Side panel + banner"
+    NewsTemplateId.BREAKING_DESK_16_9 -> "Chamfered rail + wire crawl"
+    NewsTemplateId.BREAKING_SHORTS_9_16 -> "Hazard tape + ink strips"
+    NewsTemplateId.EDITORIAL_QUOTE_CARD -> "Deckle paper + marker sweep"
+    NewsTemplateId.SPEAKER_LOWER_THIRD -> "Stepped Swiss index spine"
+    NewsTemplateId.STAT_PROOF_CARD -> "Brackets + 18-bar LED meter"
+    NewsTemplateId.DATA_TICKER_DESK -> "Dot-matrix + UP/DOWN chips"
+    NewsTemplateId.LIVE_BUG_CLOCK -> "Camera tally + HH:MM:SS"
+    NewsTemplateId.OTS_TOPIC_CARD -> "3D bezel + multi-line brief"
+    NewsTemplateId.STINGER_WIPE -> "3-blade kinetic aperture"
+    NewsTemplateId.CALLOUT_ANNOTATOR -> "Grease-pencil + FOIA redact"
+    NewsTemplateId.SOURCE_ARCHIVE_HUD -> "Viewfinder + year stamp"
+    NewsTemplateId.DUAL_BOX_SPLIT -> "Twin apertures + signal link"
+    NewsTemplateId.ARTICLE_PUSH_IN_25D -> "Tilted newspaper push-in"
+    NewsTemplateId.TIMELINE_SCRUBBER -> "Calibrated ticks + vernier"
+    NewsTemplateId.L_BAR_STUDIO_FRAME -> "Telemetry column + crawl"
 }
 
 private fun defaultHeadlineFor(id: NewsTemplateId): String = when (id) {
     NewsTemplateId.STAT_PROOF_CARD -> "94.2%"
-    NewsTemplateId.SPEAKER_LOWER_THIRD -> "Alex Rivera"
+    NewsTemplateId.SPEAKER_LOWER_THIRD -> "ALEX RIVERA"
     NewsTemplateId.STINGER_WIPE -> "BREAKING"
-    NewsTemplateId.EDITORIAL_QUOTE_CARD, NewsTemplateId.ARTICLE_PUSH_IN_25D -> "A turning point in modern journalism."
-    NewsTemplateId.SOURCE_ARCHIVE_HUD -> "PUBLIC ARCHIVE REEL"
-    NewsTemplateId.TIMELINE_SCRUBBER -> "Key Milestone Reached"
-    else -> "BREAKING: LIVE STUDIO UPDATE"
+    NewsTemplateId.EDITORIAL_QUOTE_CARD -> "The evidence pointed to a system nobody was watching."
+    NewsTemplateId.ARTICLE_PUSH_IN_25D -> "Internal memos reveal coordinated shift across three regional hubs."
+    NewsTemplateId.SOURCE_ARCHIVE_HUD -> "PUBLIC ARCHIVE REEL 04"
+    NewsTemplateId.TIMELINE_SCRUBBER -> "Emergency Directive Signed"
+    NewsTemplateId.CALLOUT_ANNOTATOR -> "EXHIBIT A"
+    NewsTemplateId.DUAL_BOX_SPLIT -> "SATELLITE LINK ACTIVE"
+    else -> "BREAKING: LIVE WIRE DISPATCH"
 }
 
 private fun defaultSublineFor(id: NewsTemplateId): String = when (id) {
-    NewsTemplateId.STAT_PROOF_CARD -> "Verified audience growth"
-    NewsTemplateId.SPEAKER_LOWER_THIRD -> "Senior Correspondent"
-    NewsTemplateId.EDITORIAL_QUOTE_CARD, NewsTemplateId.ARTICLE_PUSH_IN_25D -> "Special Report Desk"
+    NewsTemplateId.STAT_PROOF_CARD -> "Verified signal accuracy across 14 districts"
+    NewsTemplateId.SPEAKER_LOWER_THIRD -> "Senior Investigative Correspondent"
+    NewsTemplateId.EDITORIAL_QUOTE_CARD -> "Special Investigative Desk"
+    NewsTemplateId.ARTICLE_PUSH_IN_25D -> "THE DAILY DISPATCH"
+    NewsTemplateId.STINGER_WIPE -> "SPECIAL REPORT"
     else -> "On-the-ground coverage from Studio Desk"
 }
 
 private fun defaultBadgeFor(id: NewsTemplateId): String = when (id) {
     NewsTemplateId.DATA_TICKER_DESK -> "MARKETS"
-    NewsTemplateId.LIVE_BUG_CLOCK -> "LIVE"
-    NewsTemplateId.OTS_TOPIC_CARD -> "TOPIC"
-    NewsTemplateId.L_BAR_STUDIO_FRAME -> "STUDIO"
+    NewsTemplateId.LIVE_BUG_CLOCK -> "ON AIR"
+    NewsTemplateId.OTS_TOPIC_CARD -> "TOPIC BRIEF"
+    NewsTemplateId.L_BAR_STUDIO_FRAME -> "STUDIO 01"
+    NewsTemplateId.CALLOUT_ANNOTATOR -> "REDACTED"
+    NewsTemplateId.EDITORIAL_QUOTE_CARD -> "SPECIAL DISPATCH"
+    NewsTemplateId.STAT_PROOF_CARD -> "TELEMETRY"
     else -> "BREAKING"
 }

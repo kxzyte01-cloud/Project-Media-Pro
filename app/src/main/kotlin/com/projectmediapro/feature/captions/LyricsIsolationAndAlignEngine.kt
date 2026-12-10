@@ -193,11 +193,11 @@ class LyricsIsolationAndAlignEngine(
         } else {
             null
         }
-        val usedSileroVad = sileroSegments != null
+        val usedSileroVad = !sileroSegments.isNullOrEmpty()
         if (!usedVocalSeparation && config.mode != LyricsPipelineMode.CAPTIONS_SPEECH) {
             SoloMaskingAndAlignmentMath.preprocessVocalsForAsrInPlace(mono16k)
         }
-        val voicedSegments = sileroSegments
+        val voicedSegments = sileroSegments?.takeIf { it.isNotEmpty() }
             ?: SoloMaskingAndAlignmentMath.detectVoicedSegmentsFallback(mono16k)
 
         val maskResult = SoloMaskingAndAlignmentMath.applyVoicedRegionsInPlace(
@@ -305,7 +305,6 @@ class LyricsIsolationAndAlignEngine(
                 )
                 return aligned to "pasted_ctc_anchor_${asrKind.name.lowercase(Locale.ROOT)}"
             }
-            break
         }
 
         onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 85, "Distributing lyrics across vocal regions"))
@@ -330,7 +329,8 @@ class LyricsIsolationAndAlignEngine(
         }
 
         var usedKind: SherpaAsrModelKind = candidates.first().second
-        var decodedResult: List<TimedAcousticToken>? = null
+        var rawTokens: List<TimedAcousticToken> = emptyList()
+        var sawNonEnglishDrift = false
         for ((asrDir, candidateKind) in candidates) {
             usedKind = candidateKind
             onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, 60, "Transcribing vocal chunks"))
@@ -344,22 +344,24 @@ class LyricsIsolationAndAlignEngine(
                     val scaled = 60 + ((pct.coerceIn(0, 100) * 28) / 100)
                     onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Transcribing vocal chunks ($pct%)"))
                 },
-            )
-            if (attempt != null) {
-                decodedResult = attempt
+            ) ?: continue
+            if (attempt.isEmpty()) continue
+            val filteredEnglish = candidateKind == SherpaAsrModelKind.OMNILINGUAL_CTC && isEnglishHint(config.languageHint)
+            val filtered = if (filteredEnglish) {
+                SoloMaskingAndAlignmentMath.filterEnglishHallucinations(attempt)
+            } else {
+                attempt
+            }
+            if (filtered.isNotEmpty()) {
+                rawTokens = filtered
                 break
+            } else if (filteredEnglish) {
+                sawNonEnglishDrift = true
             }
         }
         val asrKind = usedKind
-        val decodedTokens = decodedResult.orEmpty()
-        val filteredEnglish = asrKind == SherpaAsrModelKind.OMNILINGUAL_CTC && isEnglishHint(config.languageHint)
-        val rawTokens = if (filteredEnglish) {
-            SoloMaskingAndAlignmentMath.filterEnglishHallucinations(decodedTokens)
-        } else {
-            decodedTokens
-        }
         if (rawTokens.isEmpty()) {
-            val method = if (filteredEnglish && decodedTokens.isNotEmpty()) {
+            val method = if (sawNonEnglishDrift) {
                 ALIGNMENT_NON_ENGLISH_DRIFT
             } else {
                 "asr_empty_${asrKind.name.lowercase(Locale.ROOT)}"

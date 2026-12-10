@@ -21,9 +21,9 @@ class CaptionsEngineTest {
     // ---- Template registry ----
 
     @Test
-    fun registryHasAllThirtyOneTemplatesInEnumOrder() {
+    fun registryHasAllThirtySevenTemplatesInEnumOrder() {
         val ids = KineticLyricTemplates.all.map { it.id }
-        assertEquals(31, ids.size)
+        assertEquals(37, ids.size)
         assertEquals(CaptionTemplateId.values().toList(), ids)
     }
 
@@ -40,10 +40,10 @@ class CaptionsEngineTest {
     }
 
     @Test
-    fun templatesAHoldOneToTenAndBHoldElevenToThirtyOne() {
+    fun templatesAHoldOneToTenAndBHoldElevenToThirtySeven() {
         val allIds = CaptionTemplateId.values().toList()
         assertEquals(allIds.subList(0, 10), KineticLyricTemplatesA.templates.map { it.id })
-        assertEquals(allIds.subList(10, 31), KineticLyricTemplatesB.templates.map { it.id })
+        assertEquals(allIds.subList(10, 37), KineticLyricTemplatesB.templates.map { it.id })
     }
 
     @Test
@@ -343,5 +343,24 @@ class CaptionsEngineTest {
         assertEquals(initialRev + 1L, renderer.revision.value)
         val exportCopy = renderer.snapshotForExport()
         assertEquals(0L, exportCopy.revision.value)
+    }
+
+    @Test
+    fun originalAntiAlgorithmLyricTemplatesHavePresetsAndSpecs() {
+        val added = listOf(
+            CaptionTemplateId.THERMAL_RECEIPT,
+            CaptionTemplateId.SPLIT_FLAP_BOARD,
+            CaptionTemplateId.RISOGRAPH_OVERPRINT,
+            CaptionTemplateId.DRAFTING_BLUEPRINT,
+            CaptionTemplateId.CASSETTE_JCARD,
+            CaptionTemplateId.TRANSIT_LED_STRIP,
+        )
+        for (id in added) {
+            val preset = requireNotNull(CaptionPresets.styleForId(id.name))
+            assertEquals(id, preset.templateId)
+            val spec = KineticLyricTemplates.specFor(id)
+            assertEquals(id, spec.id)
+            assertTrue(spec.displayName.isNotBlank())
+        }
     }
 }

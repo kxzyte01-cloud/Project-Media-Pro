@@ -246,8 +246,10 @@ class OnnxModelManager(
             job.join()
         }
         operationMutex.withLock {
-            variantDir(variant).deleteRecursively()
-            cleanupOrphanedDirs(variant.id)
+            SherpaNativeLock.withModelMutationLock {
+                variantDir(variant).deleteRecursively()
+                cleanupOrphanedDirs(variant.id)
+            }
             refreshStateSync()
         }
     }
@@ -331,7 +333,9 @@ class OnnxModelManager(
                 )
 
                 val finalDir = variantDir(variant)
-                promoteWithRollback(stagingDir = stagingDir, finalDir = finalDir)
+                SherpaNativeLock.withModelMutationLock {
+                    promoteWithRollback(stagingDir = stagingDir, finalDir = finalDir)
+                }
                 _state.value = OnnxModelState.Installed(
                     sizeBytes = computeDirSize(finalDir),
                     sha256Prefix = shaHex.take(12),
@@ -339,12 +343,10 @@ class OnnxModelManager(
                 )
                 refreshStateSync()
             } catch (cancelled: CancellationException) {
-                stagingDir.deleteRecursively()
                 _state.value = OnnxModelState.NotInstalled
                 refreshStateSync()
                 throw cancelled
             } catch (e: Exception) {
-                stagingDir.deleteRecursively()
                 if (!currentCoroutineContext().isActive) {
                     _state.value = OnnxModelState.NotInstalled
                     refreshStateSync()
@@ -352,6 +354,7 @@ class OnnxModelManager(
                 }
                 _state.value = OnnxModelState.Error(toUserSafeError(e))
             } finally {
+                if (stagingDir.exists()) runCatching { stagingDir.deleteRecursively() }
                 activeDownloadJob = null
                 activeConnection.compareAndSet(connection, null)
                 connection?.disconnect()

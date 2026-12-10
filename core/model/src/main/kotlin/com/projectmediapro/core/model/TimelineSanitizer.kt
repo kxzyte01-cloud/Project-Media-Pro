@@ -82,7 +82,12 @@ object TimelineSanitizer {
 
     fun effectiveSourceSpanMs(clip: Clip): Long =
         if (clip.trimStartMs >= 0L && clip.trimEndMs > clip.trimStartMs) {
-            clip.trimEndMs - clip.trimStartMs
+            val clampedEnd = if (clip.sourceDurationMs > 0L) {
+                clip.trimEndMs.coerceAtMost(clip.sourceDurationMs)
+            } else {
+                clip.trimEndMs
+            }
+            (clampedEnd - clip.trimStartMs).coerceAtLeast(0L)
         } else {
             clip.durationMs.coerceAtLeast(0L)
         }
@@ -91,7 +96,7 @@ object TimelineSanitizer {
         if (sourceSpanMs <= 0L) return 0L
         val safeSpeed = sanitizeSpeed(speed)
         if (safeSpeed == Clip.DEFAULT_PLAYBACK_SPEED) return sourceSpanMs
-        return (sourceSpanMs / safeSpeed).roundToLong().coerceAtLeast(1L)
+        return (sourceSpanMs.toDouble() / safeSpeed.toDouble()).roundToLong().coerceAtLeast(1L)
     }
 
     fun effectiveDurationMs(clip: Clip): Long {
@@ -107,7 +112,7 @@ object TimelineSanitizer {
     }
 
     fun resolvedTrimBounds(clip: Clip): Pair<Long, Long> =
-        if (isClipTrimmed(clip)) clip.trimStartMs to clip.trimEndMs else 0L to 0L
+        if (isClipTrimmed(clip)) effectiveTrimStartMs(clip) to effectiveTrimEndMs(clip) else 0L to 0L
 
     fun canTrimClip(clip: Clip): Boolean =
         !clip.isStillImage && effectiveSourceDurationMs(clip) >= MIN_CLIP_DURATION_MS

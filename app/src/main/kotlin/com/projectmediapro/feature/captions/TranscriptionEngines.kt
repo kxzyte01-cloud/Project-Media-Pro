@@ -10,7 +10,9 @@ import kotlin.math.min
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 private const val ENGINE_SAMPLE_RATE_HZ = 16_000
@@ -225,6 +227,7 @@ class WhisperTranscriptionEngine(
         val result = withContext(Dispatchers.Default) {
             transcribeOrNull(projectId, pcm16k, existingStyle, providedScript, onProgress)
         }
+        currentCoroutineContext().ensureActive()
         return result ?: fallbackEngine.transcribe(projectId, pcm16k, existingStyle, providedScript, onProgress)
     }
 
@@ -337,14 +340,15 @@ class WhisperTranscriptionEngine(
         onProgress: ((Int) -> Unit)?,
     ): List<TimedSegment> {
         val samples = VocalPreFilter.prepareForWhisper(compactPcm)
-        val raw = withContext(Dispatchers.IO) {
+        val raw = runInterruptible(Dispatchers.IO) {
             WhisperNativeBridge.transcribePcm16k(
                 modelPath = modelPath,
                 samplesFloat = samples,
                 onProgress = onProgress,
             )
-        } ?: return emptyList()
-        return raw.map { TimedSegment(it.text, it.startMs, it.endMs) }
+        }
+        currentCoroutineContext().ensureActive()
+        return raw?.map { TimedSegment(it.text, it.startMs, it.endMs) }.orEmpty()
     }
 
     private fun cleanSegmentText(raw: String): String {

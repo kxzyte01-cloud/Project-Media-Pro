@@ -126,6 +126,24 @@ class AudioLanePlayer(
     }
 
 
+    /** Refresh non-structural audio DSP configs (volume, mute, fades, EQ, duck) without tearing down MediaSource. */
+    fun updateAudioConfigs(clips: List<PlaybackAudioClip>) {
+        if (clock.slots.isEmpty() || clips.isEmpty()) return
+        val byId = clips.associateBy { it.clipId }
+        val updatedSlots = clock.slots.map { slot ->
+            when (slot) {
+                is LaneSlot.Silence -> slot
+                is LaneSlot.ClipSlot -> {
+                    val fresh = byId[slot.clip.clipId]
+                    if (fresh != null) slot.copy(clip = fresh) else slot
+                }
+            }
+        }
+        clock = LaneClock(updatedSlots)
+        lastDspConfig = null
+    }
+
+
     fun currentTimelineMs(): Long = clock.playerToTimeline(player.currentPosition.coerceAtLeast(0L))
 
 

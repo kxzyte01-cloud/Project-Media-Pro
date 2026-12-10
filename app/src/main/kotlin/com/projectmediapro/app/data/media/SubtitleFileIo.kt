@@ -31,10 +31,10 @@ object SubtitleFileIo {
         uri: Uri,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): String = withContext(ioDispatcher) {
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open subtitle stream")
         val buffer = ByteArrayOutputStream()
         try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("Unable to open subtitle stream")
             input.use { stream ->
                 val chunk = ByteArray(BUFFER_BYTES)
                 var total = 0
@@ -71,9 +71,9 @@ object SubtitleFileIo {
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) {
         withContext(ioDispatcher) {
-            val output = context.contentResolver.openOutputStream(uri, "wt")
-                ?: throw IOException("Unable to open output stream for subtitle export")
             try {
+                val output = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: throw IOException("Unable to open output stream for subtitle export")
                 output.use { stream ->
                     stream.write(content.toByteArray(Charsets.UTF_8))
                     stream.flush()

@@ -75,8 +75,11 @@ class VoiceoverRecorder(
     private var pollJob: Job? = null
     private var outputFile: File? = null
     private var relativePath: String? = null
+    @Volatile
     private var startedAtMs: Long = 0L
+    @Volatile
     private var pausedAccumulatedMs: Long = 0L
+    @Volatile
     private var pausedAtMs: Long = 0L
     private var smoothedLevel: Float = 0f
 
@@ -171,17 +174,20 @@ class VoiceoverRecorder(
             val rec = recorder ?: return@withLock Result.failure(IllegalStateException("Not recording"))
             val relative = relativePath ?: return@withLock Result.failure(IllegalStateException("Missing path"))
             val file = outputFile ?: return@withLock Result.failure(IllegalStateException("Missing file"))
-            pollJob?.cancelAndJoin()
-            pollJob = null
-            if (_isPaused.value) runCatching { rec.resume() }
-            val stopped = runCatching { rec.stop() }
-            runCatching { rec.reset() }
-            runCatching { rec.release() }
-            recorder = null
-            outputFile = null
-            relativePath = null
-            _isPaused.value = false
-            _state.value = State.Idle
+            val stopped = withContext(NonCancellable) {
+                pollJob?.cancelAndJoin()
+                pollJob = null
+                if (_isPaused.value) runCatching { rec.resume() }
+                val res = runCatching { rec.stop() }
+                runCatching { rec.reset() }
+                runCatching { rec.release() }
+                recorder = null
+                outputFile = null
+                relativePath = null
+                _isPaused.value = false
+                _state.value = State.Idle
+                res
+            }
             if (stopped.isFailure) {
                 file.delete()
                 val cause = stopped.exceptionOrNull()
@@ -202,16 +208,12 @@ class VoiceoverRecorder(
 
     fun cancel() {
         pollJob?.cancel()
-        _state.value = State.Idle
-        _isPaused.value = false
         scope.launch(NonCancellable) { teardownActiveRecorderLocked() }
     }
 
 
     fun release() {
         pollJob?.cancel()
-        _state.value = State.Idle
-        _isPaused.value = false
         CoroutineScope(Dispatchers.IO + NonCancellable).launch {
             teardownActiveRecorderLocked()
             scope.cancel()

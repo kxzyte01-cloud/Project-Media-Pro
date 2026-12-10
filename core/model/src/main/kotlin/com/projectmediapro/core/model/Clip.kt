@@ -45,7 +45,7 @@ data class Clip(
             (audioEnhance != null && !audioEnhance.isIdentity)
     val hasCustomOverlayStyle: Boolean get() = overlayStyle != null && !overlayStyle.sanitized().isIdentity
     val hasActiveChromaKey: Boolean get() = chromaKey.enabled
-    val effectiveVolume: Float get() = if (muted) 0f else volume.coerceIn(0f, 1f)
+    val effectiveVolume: Float get() = if (muted) 0f else TimelineSanitizer.sanitizeVolume(volume)
 
     companion object {
         const val MIN_PLAYBACK_SPEED: Float = 0.1f

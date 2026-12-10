@@ -370,7 +370,7 @@ class NewsCanvasRenderer {
         val attribution = item.subline.ifBlank { item.badgeLabel.ifBlank { "SOURCE REPORT" } }
         bodyPaint.textSize = unit * 0.036f * fontScale
         bodyPaint.color = withAlpha(pal.primary, anim.alpha)
-        canvas.drawText("— ${fitEllipsis(attribution, bodyPaint, maxW)}", left + innerPad, top + cardH * 0.78f, bodyPaint)
+        canvas.drawText(fitEllipsis("— $attribution", bodyPaint, maxW), left + innerPad, top + cardH * 0.78f, bodyPaint)
     }
 
     private fun drawSpeakerLowerThird(

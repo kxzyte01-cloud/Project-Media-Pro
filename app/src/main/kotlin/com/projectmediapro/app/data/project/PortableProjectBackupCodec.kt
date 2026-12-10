@@ -363,6 +363,8 @@ class PortableProjectBackupCodec(
                 AtomicFileStore.atomicMove(staged, fontTarget)
                 restoredFontTarget = fontTarget
                 restoredCaptions = CaptionFontRemapper.withFontPath(captionsForFont, fontTarget.absolutePath)
+            } else if (captionsForFont != null) {
+                restoredCaptions = CaptionFontRemapper.withFontPath(captionsForFont, null)
             }
 
 

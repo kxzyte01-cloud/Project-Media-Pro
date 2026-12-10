@@ -34,8 +34,11 @@ import com.projectmediapro.app.editor.EditorPlaybackMapper
 import com.projectmediapro.app.editor.resolveActivePlaybackSpeed
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
+import BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
+import com.projectmediapro.core.model.AudioDuckingEnvelope
+import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.SpeedRampEvaluator
@@ -138,11 +141,43 @@ class Media3VideoExporter(
         silentGapFile: File,
         captionDocument: CaptionDocument?,
     ): Pair<Composition, ExportOverlayCompositor?> {
+        val speechWindows = captionDocument?.lines
+            ?.filter { it.endTimeUs > it.startTimeUs }
+            ?.map { line ->
+                SpeechWindowMs(
+                    startMs = (line.startTimeUs / 1_000L).coerceAtLeast(0L),
+                    endMs = (line.endTimeUs / 1_000L).coerceAtLeast(0L),
+                )
+            }
+            .orEmpty()
+        val duckGainAtTimelineMs: ((Long) -> Float)? = if (speechWindows.isNotEmpty()) {
+            { timelineMs -> AudioDuckingEnvelope.gainAt(timelineMs, speechWindows).toFloat().coerceIn(0f, 1f) }
+        } else {
+            null
+        }
+        val hasBeatFx = project.soundReactiveEnabled && project.beatMarkers.isNotEmpty()
+
         val videoItems = mutableListOf<EditedMediaItem>()
+        val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
+        var videoCursorMs = 0L
         for (clip in project.videoClips()) {
             val file = mediaStorage.resolve(clip.mediaUri) ?: continue
             if (!file.exists() || file.length() <= 0L) continue
-            videoItems.add(buildVideoEditedItem(project, clip, file, spec))
+            val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip)
+            if (clipDurMs <= 0L) continue
+            videoItems.add(
+                buildVideoEditedItem(
+                    project = project,
+                    clip = clip,
+                    file = file,
+                    spec = spec,
+                    clipTimelineStartMs = videoCursorMs,
+                    hasBeatFx = hasBeatFx,
+                    duckGainAtTimelineMs = duckGainAtTimelineMs,
+                ),
+            )
+            exportVideoIntervals.add(Triple(videoCursorMs, videoCursorMs + clipDurMs, clip))
+            videoCursorMs += clipDurMs
         }
         if (videoItems.isEmpty()) {
             throw VideoExportException(
@@ -179,7 +214,7 @@ class Media3VideoExporter(
                     }
                     val spillItems = mutableListOf<EditedMediaItem>()
                     appendSilentGapItems(spillItems, silentGapFile, startMs)
-                    spillItems.add(buildAudioEditedItem(clip, file))
+                    spillItems.add(buildAudioEditedItem(clip, file, startMs, duckGainAtTimelineMs))
                     sequences.add(EditedMediaItemSequence(spillItems))
                 } else {
                     val gapMs = startMs - cursorMs
@@ -190,7 +225,7 @@ class Media3VideoExporter(
                         }
                         appendSilentGapItems(laneItems, silentGapFile, gapMs)
                     }
-                    laneItems.add(buildAudioEditedItem(clip, file))
+                    laneItems.add(buildAudioEditedItem(clip, file, startMs, duckGainAtTimelineMs))
                     cursorMs = startMs + durMs
                 }
             }
@@ -212,13 +247,13 @@ class Media3VideoExporter(
                 }
                 appendSilentGapItems(pipAudioItems, silentGapFile, startMs)
             }
-            pipAudioItems.add(buildAudioEditedItem(pipClip, file))
+            pipAudioItems.add(buildAudioEditedItem(pipClip, file, startMs, duckGainAtTimelineMs))
             sequences.add(EditedMediaItemSequence(pipAudioItems))
         }
 
         val compositionBuilder = Composition.Builder(sequences)
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
-        val hasGlVideoEffects = project.videoClips().any { clip ->
+        val hasGlVideoEffects = hasBeatFx || project.videoClips().any { clip ->
             clip.visualEffects?.rainGlass?.enabled == true ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
         }
@@ -239,20 +274,16 @@ class Media3VideoExporter(
                     updateDocument(captionDocument)
                 }.also { exportRendererRef = it }
                 val exportRainRenderer = if (hasOverLyricsRain) CaptionRainGlassRenderer() else null
-                val exportVideoClips = project.videoClips()
                 CaptionFrameSource { canvas, w, h, posMs ->
                     val glow = EditorPlaybackMapper.evaluateBeatFx(project, posMs).reactiveGlow
                     val drewText = exportRenderer.drawFrame(canvas, w, h, posMs, glow)
                     var drewFront = false
                     if (exportRainRenderer != null && captionDocument.style.templateId != CaptionTemplateId.CRIMSON_DOME_RAIN) {
-                        val activeClip = exportVideoClips.firstOrNull { c ->
-                            val start = c.startTimeMs.coerceAtLeast(0L)
-                            val end = start + TimelineSanitizer.effectiveDurationMs(c)
+                        val activeClip = exportVideoIntervals.firstOrNull { (start, end, _) ->
                             posMs >= start && posMs < end
-                        } ?: exportVideoClips.lastOrNull()?.takeIf { last ->
-                            val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
+                        }?.third ?: exportVideoIntervals.lastOrNull()?.takeIf { (_, end, _) ->
                             posMs == end
-                        }
+                        }?.third
                         drewFront = exportRainRenderer.drawForActiveCaption(
                             canvas, w, h, posMs, captionDocument, activeClip?.visualEffects?.rainGlass, RainGlassLayer.OVER_LYRICS,
                         )
@@ -284,6 +315,9 @@ class Media3VideoExporter(
         clip: Clip,
         file: File,
         spec: ExportSpec,
+        clipTimelineStartMs: Long,
+        hasBeatFx: Boolean,
+        duckGainAtTimelineMs: ((Long) -> Float)?,
     ): EditedMediaItem {
         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
         val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
@@ -349,8 +383,16 @@ class Media3VideoExporter(
         }
 
         val gradeParams = EditorPlaybackMapper.toColorGradeParams(clip.visualEffects)
-        if (!gradeParams.isIdentity) {
-            videoEffects.add(LiveColorGradeGlEffect().apply { update(gradeParams) })
+        if (!gradeParams.isIdentity || hasBeatFx) {
+            val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
+                { ptsUs ->
+                    val timelineMs = clipTimelineStartMs + (ptsUs / 1_000L).coerceAtLeast(0L)
+                    EditorPlaybackMapper.evaluateBeatFx(project, timelineMs)
+                }
+            } else {
+                null
+            }
+            videoEffects.add(LiveColorGradeGlEffect(beatFxProvider = beatProvider).apply { update(gradeParams) })
         }
 
         val rainParams = EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass)
@@ -378,7 +420,10 @@ class Media3VideoExporter(
         }
 
         if (!clip.isStillImage && !clip.muted) {
-            val dsp = LiveAudioEnhanceProcessor().apply {
+            val dsp = LiveAudioEnhanceProcessor(
+                clipTimelineStartMs = clipTimelineStartMs,
+                duckGainAtTimelineMs = duckGainAtTimelineMs,
+            ).apply {
                 update(EditorPlaybackMapper.toAudioDspConfig(clip, durMs))
             }
             audioProcessors.add(dsp)
@@ -389,7 +434,7 @@ class Media3VideoExporter(
             .setRemoveAudio(clip.isStillImage || clip.muted)
 
         if (clip.isStillImage) {
-            builder.setDurationUs(durMs * 1_000L)
+            builder.setDurationUs(durMs.coerceAtLeast(1L) * 1_000L)
             builder.setFrameRate(spec.frameRate)
         }
         return builder.build()
@@ -398,6 +443,8 @@ class Media3VideoExporter(
     private fun buildAudioEditedItem(
         clip: Clip,
         file: File,
+        clipTimelineStartMs: Long,
+        duckGainAtTimelineMs: ((Long) -> Float)?,
     ): EditedMediaItem {
         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
         val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
@@ -425,7 +472,10 @@ class Media3VideoExporter(
             val speedPair = Effects.createExperimentalSpeedChangingEffect(provider)
             audioProcessors.add(speedPair.first)
         }
-        val dsp = LiveAudioEnhanceProcessor().apply {
+        val dsp = LiveAudioEnhanceProcessor(
+            clipTimelineStartMs = clipTimelineStartMs,
+            duckGainAtTimelineMs = duckGainAtTimelineMs,
+        ).apply {
             update(EditorPlaybackMapper.toAudioDspConfig(clip, durMs))
         }
         audioProcessors.add(dsp)

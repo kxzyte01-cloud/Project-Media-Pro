@@ -25,7 +25,10 @@ import kotlin.math.roundToInt
  * (volume, boost, fades, duck) refresh in place with zero pipeline teardown.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
+class LiveAudioEnhanceProcessor(
+    private val clipTimelineStartMs: Long = 0L,
+    private val duckGainAtTimelineMs: ((Long) -> Float)? = null,
+) : BaseAudioProcessor() {
 
 
     @Volatile
@@ -37,12 +40,17 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
 
 
     @Volatile
+    private var anchorVersion: Long = 0L
+
+
+    @Volatile
     private var playbackSpeed: Float = 1f
 
 
     private var chain: AudioDspChain? = null
     private var framesProcessed: Long = 0L
     private var lastSyncedAnchorMs: Long = Long.MIN_VALUE
+    private var lastSyncedAnchorVersion: Long = 0L
 
 
     fun update(config: AudioDspConfig) {
@@ -52,6 +60,7 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
 
     fun updatePositionMs(clipPositionMs: Long) {
         anchorClipPositionMs = clipPositionMs.coerceAtLeast(0L)
+        anchorVersion++
     }
 
 
@@ -70,6 +79,7 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
         chain = null
         framesProcessed = 0L
         lastSyncedAnchorMs = Long.MIN_VALUE
+        lastSyncedAnchorVersion = 0L
         return inputAudioFormat
     }
 
@@ -78,18 +88,43 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
         inputBuffer.order(ByteOrder.nativeOrder())
-        val config = targetConfig
+        val baseConfig = targetConfig
+        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val rate = inputAudioFormat.sampleRate.coerceAtLeast(1)
+        val bytesPerFrame = channels * 2
+        val frameCount = remaining / bytesPerFrame
+        val speed = playbackSpeed.toDouble().coerceIn(0.1, 8.0)
+        val currentVersion = anchorVersion
+        if (currentVersion != lastSyncedAnchorVersion) {
+            val anchorMs = anchorClipPositionMs
+            val estimatedMs = ((framesProcessed * 1_000.0) / (rate.toDouble() * speed)).toLong()
+            val anchorJumped = lastSyncedAnchorMs == Long.MIN_VALUE ||
+                anchorMs < lastSyncedAnchorMs - SEEK_BACKWARD_TOLERANCE_MS ||
+                abs(anchorMs - estimatedMs) > SEEK_RESYNC_THRESHOLD_MS
+            if (anchorJumped) {
+                framesProcessed = ((anchorMs.toDouble() * rate.toDouble() * speed) / 1_000.0).toLong().coerceAtLeast(0L)
+                lastSyncedAnchorMs = anchorMs
+            } else if (anchorMs > lastSyncedAnchorMs) {
+                lastSyncedAnchorMs = anchorMs
+            }
+            lastSyncedAnchorVersion = currentVersion
+        }
+        val framesPerTimelineMs = (rate.toDouble() * speed) / 1_000.0
+        val config = if (duckGainAtTimelineMs != null && baseConfig.autoDuckEnabled) {
+            val bufStartMs = (framesProcessed.toDouble() / framesPerTimelineMs).toLong()
+            val duck = duckGainAtTimelineMs.invoke(clipTimelineStartMs + bufStartMs).coerceIn(0f, 1f)
+            baseConfig.copy(duckTargetGain = duck)
+        } else {
+            baseConfig
+        }
         if (config.isPassthrough) {
             chain = null
+            if (frameCount > 0) framesProcessed += frameCount
             val out = replaceOutputBuffer(remaining)
             out.put(inputBuffer)
             out.flip()
             return
         }
-        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
-        val rate = inputAudioFormat.sampleRate.coerceAtLeast(1)
-        val bytesPerFrame = channels * 2
-        val frameCount = remaining / bytesPerFrame
         if (frameCount <= 0) {
             inputBuffer.position(inputBuffer.limit())
             return
@@ -100,20 +135,7 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
         } else {
             AudioDspChain(rate, channels, config).also { chain = it }
         }
-        val speed = playbackSpeed.toDouble().coerceIn(0.1, 8.0)
-        val anchorMs = anchorClipPositionMs
-        val estimatedMs = ((framesProcessed * 1_000.0) / (rate.toDouble() * speed)).toLong()
-        val anchorJumped = lastSyncedAnchorMs == Long.MIN_VALUE ||
-            anchorMs < lastSyncedAnchorMs - SEEK_BACKWARD_TOLERANCE_MS ||
-            abs(anchorMs - estimatedMs) > SEEK_RESYNC_THRESHOLD_MS
-        if (anchorJumped) {
-            framesProcessed = ((anchorMs.toDouble() * rate.toDouble() * speed) / 1_000.0).toLong().coerceAtLeast(0L)
-            lastSyncedAnchorMs = anchorMs
-        } else if (anchorMs > lastSyncedAnchorMs) {
-            lastSyncedAnchorMs = anchorMs
-        }
         val out = replaceOutputBuffer(frameCount * bytesPerFrame).order(ByteOrder.nativeOrder())
-        val framesPerTimelineMs = (rate.toDouble() * speed) / 1_000.0
         for (f in 0 until frameCount) {
             val timeMs = (framesProcessed.toDouble() / framesPerTimelineMs).toLong()
             activeChain.processFrame(inputBuffer, out, timeMs)
@@ -128,6 +150,7 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
         chain?.reset()
         framesProcessed = 0L
         lastSyncedAnchorMs = Long.MIN_VALUE
+        lastSyncedAnchorVersion = 0L
     }
 
 
@@ -135,6 +158,7 @@ class LiveAudioEnhanceProcessor : BaseAudioProcessor() {
         chain = null
         framesProcessed = 0L
         lastSyncedAnchorMs = Long.MIN_VALUE
+        lastSyncedAnchorVersion = 0L
     }
 
 

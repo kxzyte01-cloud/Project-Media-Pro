@@ -24,7 +24,13 @@ internal object KineticLyricTemplatesB {
         mistyWordStack(),
         rgbMonitor(),
         matteWindow(),
-        crimsonDomeRain()
+        crimsonDomeRain(),
+        thermalReceipt(),
+        splitFlapBoard(),
+        risographOverprint(),
+        draftingBlueprint(),
+        cassetteJCard(),
+        transitLedStrip()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -515,9 +521,110 @@ internal object KineticLyricTemplatesB {
         heroScale = 1.42f,
         fxMask = KineticFx.maskOf(KineticFx.HOLLOW, KineticFx.HEADLIGHT)
     )
+
+    private fun thermalReceipt() = KineticTemplateSpec(
+        id = CaptionTemplateId.THERMAL_RECEIPT,
+        displayName = "Thermal Receipt",
+        font = KineticFont.MONO,
+        sizeFraction = 0.056f,
+        letterSpacingEm = 0.04f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFF4EFE6L,
+        signatureAccentArgb = 0xFFD92D20L,
+        entranceMs = 166f,
+        exitMs = 136f,
+        activePop = 1.15f,
+        upcomingAlpha = 0.46f,
+        pastAlpha = 0.88f,
+        fxMask = KineticFx.maskOf(KineticFx.TYPEWRITER, KineticFx.JITTER)
+    )
+
+    private fun splitFlapBoard() = KineticTemplateSpec(
+        id = CaptionTemplateId.SPLIT_FLAP_BOARD,
+        displayName = "Split Flap Board",
+        font = KineticFont.CONDENSED_BOLD,
+        sizeFraction = 0.068f,
+        letterSpacingEm = 0.05f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFFDE68AL,
+        signatureAccentArgb = 0xFFF59E0BL,
+        entranceMs = 178f,
+        exitMs = 142f,
+        activePop = 1.14f,
+        upcomingAlpha = 0.48f,
+        pastAlpha = 0.87f,
+        fxMask = KineticFx.maskOf(KineticFx.SWEEP, KineticFx.JITTER)
+    )
+
+    private fun risographOverprint() = KineticTemplateSpec(
+        id = CaptionTemplateId.RISOGRAPH_OVERPRINT,
+        displayName = "Risograph Overprint",
+        font = KineticFont.SANS_BLACK,
+        sizeFraction = 0.082f,
+        letterSpacingEm = -0.02f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFFFFBF2L,
+        signatureAccentArgb = 0xFFFF3D8BL,
+        entranceMs = 172f,
+        exitMs = 140f,
+        activePop = 1.16f,
+        upcomingAlpha = 0.50f,
+        pastAlpha = 0.90f,
+        fxMask = KineticFx.maskOf(KineticFx.RGB_SPLIT, KineticFx.HEADLIGHT)
+    )
+
+    private fun draftingBlueprint() = KineticTemplateSpec(
+        id = CaptionTemplateId.DRAFTING_BLUEPRINT,
+        displayName = "Drafting Blueprint",
+        font = KineticFont.CONDENSED_BOLD,
+        sizeFraction = 0.064f,
+        letterSpacingEm = 0.06f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFF0F7FFL,
+        signatureAccentArgb = 0xFFFBBF24L,
+        entranceMs = 188f,
+        exitMs = 148f,
+        activePop = 1.13f,
+        upcomingAlpha = 0.49f,
+        pastAlpha = 0.89f,
+        fxMask = KineticFx.maskOf(KineticFx.HOLLOW, KineticFx.TYPEWRITER)
+    )
+
+    private fun cassetteJCard() = KineticTemplateSpec(
+        id = CaptionTemplateId.CASSETTE_JCARD,
+        displayName = "Cassette J-Card",
+        font = KineticFont.CONDENSED_BOLD,
+        sizeFraction = 0.062f,
+        letterSpacingEm = 0.01f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFEFECE4L,
+        signatureAccentArgb = 0xFFD9381EL,
+        entranceMs = 182f,
+        exitMs = 144f,
+        activePop = 1.14f,
+        upcomingAlpha = 0.47f,
+        pastAlpha = 0.86f,
+        fxMask = KineticFx.maskOf(KineticFx.SWEEP, KineticFx.GLASS)
+    )
+
+    private fun transitLedStrip() = KineticTemplateSpec(
+        id = CaptionTemplateId.TRANSIT_LED_STRIP,
+        displayName = "Transit Signal",
+        font = KineticFont.SANS_BOLD,
+        sizeFraction = 0.063f,
+        letterSpacingEm = 0.02f,
+        signaturePrimaryArgb = 0xFFF8FAFCL,
+        signatureAccentArgb = 0xFF10B981L,
+        entranceMs = 164f,
+        exitMs = 135f,
+        activePop = 1.15f,
+        upcomingAlpha = 0.52f,
+        pastAlpha = 0.91f,
+        fxMask = KineticFx.maskOf(KineticFx.GLASS, KineticFx.HEADLIGHT)
+    )
 }
 
-/** Registry of all 31 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 37 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL
