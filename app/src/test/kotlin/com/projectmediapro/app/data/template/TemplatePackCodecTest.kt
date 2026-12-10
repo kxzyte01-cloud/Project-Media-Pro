@@ -203,9 +203,19 @@ class TemplatePackCodecTest {
     fun import_rethrowsCancellationExceptionAfterCleanup() {
         val storage = storage()
         val pack = ByteArrayOutputStream()
+        val template = Template(
+            id = "t",
+            name = "T",
+            slots = listOf(
+                Slot(id = "s1", label = "Main", requiredType = TrackType.VIDEO),
+            ),
+        )
         ZipOutputStream(pack).use { zip ->
             zip.putNextEntry(ZipEntry("template.json"))
-            zip.write(TemplateSerializer.serialize(Template(id = "t", name = "T")).toByteArray())
+            zip.write(TemplateSerializer.serialize(template).toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("media/a.png"))
+            zip.write("staged-bytes".toByteArray())
             zip.closeEntry()
         }
         var calls = 0
