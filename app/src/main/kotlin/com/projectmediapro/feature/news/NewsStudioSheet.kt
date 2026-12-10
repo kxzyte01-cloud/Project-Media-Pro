@@ -524,10 +524,11 @@ fun NewsStudioSheet(
                         )
                     }
 
+                    val maxDurationBound = remember(editingBase?.id) { maxOf(20_000f, durationMs.toFloat()) }
                     val durationRange = if (templateId == NewsTemplateId.STINGER_WIPE) {
                         NewsOverlayItem.STINGER_MIN_DURATION_MS.toFloat()..NewsOverlayItem.STINGER_MAX_DURATION_MS.toFloat()
                     } else {
-                        NewsOverlayItem.MIN_DURATION_MS.toFloat()..maxOf(20_000f, durationMs.toFloat())
+                        NewsOverlayItem.MIN_DURATION_MS.toFloat()..maxDurationBound
                     }
                     NewsSliderRow(
                         label = "Duration",
@@ -757,7 +758,11 @@ private fun NewsLivePreviewStage(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .clickable(onClick = onTogglePortrait)
+                .clickable(
+                    onClickLabel = "Toggle preview aspect ratio",
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClick = onTogglePortrait,
+                )
                 .padding(6.dp),
             contentAlignment = Alignment.TopEnd,
         ) {

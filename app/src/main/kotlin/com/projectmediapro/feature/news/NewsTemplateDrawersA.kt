@@ -836,12 +836,13 @@ internal fun NewsCanvasRenderer.drawBroadcastTallyLampClock(
 
     if (item.content.showLiveDot) {
         val pulse = 0.45f + 0.55f * abs(sin(anim.elapsedSec * 4.0f))
+        val dotInk = contrastInkFor(pal.primary)
         val dotX = left + unit * 0.036f
         val dotY = top + pillH * 0.50f
-        strokePaint.color = withAlpha(Color.WHITE, anim.alpha * 0.55f * pulse)
+        strokePaint.color = withAlpha(dotInk, anim.alpha * 0.55f * pulse)
         strokePaint.strokeWidth = max(1.2f, unit * 0.003f)
         canvas.drawCircle(dotX, dotY, unit * 0.017f, strokePaint)
-        fillPaint.color = withAlpha(Color.WHITE, anim.alpha * (0.65f + 0.35f * pulse))
+        fillPaint.color = withAlpha(dotInk, anim.alpha * (0.65f + 0.35f * pulse))
         canvas.drawCircle(dotX, dotY, unit * 0.009f, fillPaint)
     }
 

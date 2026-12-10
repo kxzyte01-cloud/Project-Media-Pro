@@ -360,19 +360,29 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
         tilePaint.color = alphaOf(0xFFF59E0B.toInt(), (0.65f + 0.35f * beat) * fade)
         canvas.drawCircle(ledCx, ledCy, 3.2f * u, tilePaint)
 
+        val availHeaderW = (boardW - 36f * u).coerceAtLeast(24f)
+        val prevHdr = prevHeaders[activeIdx]
+        val nextHdr = nextHeaders[activeIdx]
         labelPaint.textSize = 9f * u
+        val prevW = labelPaint.measureText(prevHdr)
+        val nextW = if (nextHdr.isNotEmpty()) labelPaint.measureText(nextHdr) else 0f
+        if (prevW > availHeaderW * 0.55f) {
+            TextFit.fit(labelPaint, prevHdr, availHeaderW * 0.55f, 9f * u)
+        }
         labelPaint.textAlign = Paint.Align.LEFT
         labelPaint.color = alphaOf(0xFF94A3B8.toInt(), 0.85f * fade)
-        canvas.drawText(prevHeaders[activeIdx], ledCx + 8f * u, ledCy + 3.2f * u, labelPaint)
+        canvas.drawText(prevHdr, ledCx + 8f * u, ledCy + 3.2f * u, labelPaint)
 
-        val nextHdr = nextHeaders[activeIdx]
-        if (nextHdr.isNotEmpty()) {
+        if (nextHdr.isNotEmpty() && prevW + nextW + 16f * u <= availHeaderW) {
+            labelPaint.textSize = 9f * u
             labelPaint.textAlign = Paint.Align.RIGHT
             labelPaint.color = alphaOf(0xFFFDE68A.toInt(), 0.72f * fade)
             canvas.drawText(nextHdr, boardLeft + boardW - 14f * u, ledCy + 3.2f * u, labelPaint)
         }
 
-        // Individual split-flap character tiles
+        // Individual split-flap character tiles (Unicode code-point safe)
+        val wordCodePoints = codePointStrings(wordText)
+        val prevCodePoints = codePointStrings(prevText)
         val tilesStartX = boardLeft + (boardW - totalTilesW) * 0.5f
         val tilesTop = boardTop + 26f * u
         val midY = tilesTop + tileH * 0.5f
@@ -381,11 +391,11 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
 
         for (i in 0 until charCount) {
             val ch = when {
-                i == 15 && wordText.length > 16 -> "…"
-                i < wordText.length -> wordText.substring(i, i + 1)
+                i == 15 && wordCodePoints.size > 16 -> "…"
+                i < wordCodePoints.size -> wordCodePoints[i]
                 else -> " "
             }
-            val prevCh = if (i < prevText.length) prevText.substring(i, i + 1) else " "
+            val prevCh = if (i < prevCodePoints.size) prevCodePoints[i] else " "
             val tx = tilesStartX + i * (tileW + gap)
 
             // Stagger each flap slightly from left to right
@@ -513,6 +523,8 @@ class RisographOverprintTemplate : BaseLyricTemplate() {
 
     private fun rebuildHalftoneTile() {
         halftonePaint.shader = null
+        halftoneBitmap?.let { if (!it.isRecycled) it.recycle() }
+        halftoneBitmap = null
         val stepPx = max(6, (8.5f * u).toInt())
         val tileSize = stepPx * 2
         val bmp = Bitmap.createBitmap(tileSize, tileSize, Bitmap.Config.ARGB_8888)
@@ -632,7 +644,7 @@ class RisographOverprintTemplate : BaseLyricTemplate() {
         // Surrounding italic serif context line above
         val ctxLine = contextLines[activeIdx]
         if (ctxLine.isNotEmpty()) {
-            contextPaint.textSize = 14f * u
+            TextFit.fit(contextPaint, ctxLine, vw * 0.88f, 14f * u)
             contextPaint.color = alphaOf(0xFFFFFBF2.toInt(), 0.76f * fade)
             canvas.drawText(ctxLine, cx, bandTop - 12f * u, contextPaint)
         }
@@ -1205,4 +1217,17 @@ class TransitLedStripTemplate : BaseLyricTemplate() {
     override fun release() {
         resetBaseState()
     }
+}
+
+private fun codePointStrings(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val out = ArrayList<String>(text.length)
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        val count = Character.charCount(cp)
+        out.add(text.substring(i, i + count))
+        i += count
+    }
+    return out
 }

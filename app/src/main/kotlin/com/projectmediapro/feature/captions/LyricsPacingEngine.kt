@@ -111,7 +111,7 @@ object LyricsPacingEngine {
 
     fun buildLines(words: List<CaptionWord>, style: CaptionStyle): List<CaptionLine> {
         val base = LyricsPresetRegistry.resolvePreset(style)
-        val scale = style.fontSizeScale.coerceIn(0.6f, 2.0f)
+        val scale = if (style.fontSizeScale.isFinite()) style.fontSizeScale.coerceIn(0.6f, 2.0f) else 1f
         val scaledMaxWords = (base.maxWordsPerLine / scale).roundToInt().coerceIn(1, 12)
         return buildLines(words, base.copy(maxWordsPerLine = scaledMaxWords))
     }

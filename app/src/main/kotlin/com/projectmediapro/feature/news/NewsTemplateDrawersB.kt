@@ -3,6 +3,7 @@ package com.projectmediapro.feature.news
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import com.projectmediapro.core.model.NewsAnimState
 import com.projectmediapro.core.model.NewsCalloutMode
 import com.projectmediapro.core.model.NewsOverlayItem
@@ -300,8 +301,9 @@ internal fun NewsCanvasRenderer.drawMicrofilmArchiveHud(
     val sourceStr = item.headline.ifBlank { "PUBLIC ARCHIVE REEL" }.uppercase(Locale.US)
 
     monoPaint.textSize = unit * 0.032f * fontScale
-    val yearW = monoPaint.measureText(yearStr) + unit * 0.044f
     val maxSlateW = (w - slateX * 2f).coerceAtLeast(80f)
+    val safeYear = fitEllipsis(yearStr, monoPaint, (maxSlateW * 0.34f).coerceAtLeast(32f))
+    val yearW = monoPaint.measureText(safeYear) + unit * 0.044f
     val safeSource = fitEllipsis(sourceStr, monoPaint, (maxSlateW - yearW - unit * 0.06f).coerceAtLeast(30f))
     val sourceW = monoPaint.measureText(safeSource) + unit * 0.052f
 
@@ -309,7 +311,7 @@ internal fun NewsCanvasRenderer.drawMicrofilmArchiveHud(
     fillPaint.color = withAlpha(pal.accent, opacity)
     canvas.drawRect(slateX, slateY, slateX + yearW, slateY + slateH, fillPaint)
     monoPaint.color = withAlpha(contrastInkFor(pal.accent), anim.alpha)
-    canvas.drawText(yearStr, slateX + unit * 0.022f, slateY + slateH * 0.68f, monoPaint)
+    canvas.drawText(safeYear, slateX + unit * 0.022f, slateY + slateH * 0.68f, monoPaint)
 
     // Source strip next to year
     fillPaint.color = withAlpha(pal.secondary, opacity * 0.90f)
@@ -509,7 +511,7 @@ internal fun NewsCanvasRenderer.drawPerspectivePressClipping(
     serifPaint.letterSpacing = 0f
 
     monoPaint.textSize = unit * 0.022f * fontScale
-    val dateStr = item.content.yearTag.ifBlank { "2026" }
+    val dateStr = fitEllipsis(item.content.yearTag.ifBlank { "2026" }, monoPaint, (maxW * 0.28f).coerceAtLeast(24f))
     monoPaint.color = withAlpha(pal.primary, anim.alpha)
     canvas.drawText(dateStr, left + pageW - innerPad - monoPaint.measureText(dateStr), mastTop + unit * 0.024f, monoPaint)
 
@@ -617,13 +619,14 @@ internal fun NewsCanvasRenderer.drawVernierChronologyRail(
     val yearTag = item.content.yearTag.ifBlank { "2026" }
 
     monoPaint.textSize = unit * 0.030f * fontScale
-    val yw = monoPaint.measureText(yearTag) + unit * 0.036f
+    val safeYearTag = fitEllipsis(yearTag, monoPaint, (trackW * 0.34f).coerceAtLeast(32f))
+    val yw = monoPaint.measureText(safeYearTag) + unit * 0.036f
     val yh = unit * 0.046f
     val yTop = top + unit * 0.016f
     fillPaint.color = withAlpha(pal.primary, anim.alpha)
     canvas.drawRect(x0, yTop, x0 + yw, yTop + yh, fillPaint)
     monoPaint.color = withAlpha(contrastInkFor(pal.primary), anim.alpha)
-    canvas.drawText(yearTag, x0 + unit * 0.018f, yTop + yh * 0.72f, monoPaint)
+    canvas.drawText(safeYearTag, x0 + unit * 0.018f, yTop + yh * 0.72f, monoPaint)
 
     textPaint.textSize = unit * 0.034f * fontScale
     textPaint.color = withAlpha(pal.text, anim.alpha)

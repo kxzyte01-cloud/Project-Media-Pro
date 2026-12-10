@@ -254,7 +254,7 @@ object NewsOverlayLayout {
         }
         val elapsedMs = (timeMs - start).coerceAtLeast(0L)
         val remainingMs = (end - timeMs).coerceAtLeast(0L)
-        val speed = item.motion.animationSpeed.coerceIn(0.4f, 2.5f)
+        val speed = if (item.motion.animationSpeed.isFinite()) item.motion.animationSpeed.coerceIn(0.4f, 2.5f) else 1f
         val baseEnterExit = (ENTER_EXIT_MS / speed).toLong().coerceAtLeast(120L)
         val enterExit = minOf(baseEnterExit, duration / 3L).coerceAtLeast(1L)
         val enterT = if (item.motion.inOutStyle == NewsMotionStyle.NONE) 1f else (elapsedMs.toFloat() / enterExit.toFloat()).coerceIn(0f, 1f)
@@ -265,7 +265,7 @@ object NewsOverlayLayout {
             NewsTemplateId.EDITORIAL_QUOTE_CARD, NewsTemplateId.ARTICLE_PUSH_IN_25D -> {
                 val staggerMs = item.motion.lineStaggerMs.coerceIn(0L, 1_000L).toFloat()
                 val sweepDurMs = (EDITORIAL_SWEEP_MS / speed).coerceAtLeast(250f)
-                val totalMs = EDITORIAL_FIRST_LINE_DELAY_MS + (EDITORIAL_MAX_LINES - 1) * staggerMs + sweepDurMs
+                val totalMs = (EDITORIAL_MAX_LINES - 1) * staggerMs + sweepDurMs
                 MotionCurves.easeOutCubic(((elapsedMs.toFloat() - EDITORIAL_FIRST_LINE_DELAY_MS) / totalMs).coerceIn(0f, 1f))
             }
             NewsTemplateId.CALLOUT_ANNOTATOR -> {
@@ -281,7 +281,10 @@ object NewsOverlayLayout {
             NewsTemplateId.BREAKING_SHORTS_9_16,
             NewsTemplateId.STINGER_WIPE,
             NewsTemplateId.ARTICLE_PUSH_IN_25D,
-            NewsTemplateId.TIMELINE_SCRUBBER -> true
+            NewsTemplateId.TIMELINE_SCRUBBER,
+            NewsTemplateId.SOURCE_ARCHIVE_HUD,
+            NewsTemplateId.DUAL_BOX_SPLIT,
+            NewsTemplateId.L_BAR_STUDIO_FRAME -> true
             NewsTemplateId.LIVE_BUG_CLOCK -> item.content.showLiveDot || item.content.clockMode != NewsClockMode.OFF
             NewsTemplateId.STAT_PROOF_CARD -> elapsedMs < 700L
             else -> false
