@@ -60,6 +60,7 @@ import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -420,24 +421,27 @@ internal fun VoiceoverSheet(
         isRecording = false
         if (recorder != null) {
             isTransitioning = true
-            scope.launch {
-                val result = withContext(NonCancellable) {
-                    try {
-                        recorder.stop().getOrNull()
-                    } finally {
-                        runCatching { recorder.release() }
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    withContext(NonCancellable) {
+                        val result = try {
+                            recorder.stop().getOrNull()
+                        } finally {
+                            runCatching { recorder.release() }
+                        }
+                        if (result != null && result.durationMs > 0L) {
+                            onEvent(
+                                EditorEvent.InsertVoiceover(
+                                    relativePath = result.relativePath,
+                                    durationMs = result.durationMs,
+                                    startTimeMs = recordStartTimelineMs,
+                                ),
+                            )
+                        }
                     }
+                } finally {
+                    isTransitioning = false
                 }
-                if (result != null && result.durationMs > 0L) {
-                    onEvent(
-                        EditorEvent.InsertVoiceover(
-                            relativePath = result.relativePath,
-                            durationMs = result.durationMs,
-                            startTimeMs = recordStartTimelineMs,
-                        ),
-                    )
-                }
-                isTransitioning = false
                 if (dismissAfterStop) onDismiss()
             }
         } else if (dismissAfterStop) {
@@ -484,6 +488,7 @@ internal fun VoiceoverSheet(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         SheetHeaderRow(title = "Voiceover Recorder", onDismiss = {
+            if (isTransitioning) return@SheetHeaderRow
             if (isRecording) stopAndInsert(dismissAfterStop = true) else onDismiss()
         })
 

@@ -82,7 +82,6 @@ class EditorCaptionsAndBeatsCoordinator(
         mode: LyricsPipelineMode = LyricsPipelineMode.CAPTIONS_SPEECH,
         languageHint: String = "auto",
     ) {
-        val runId = activeCaptionRunId.incrementAndGet()
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
         val audioSource = loaded.project.audioClips().firstOrNull()
@@ -95,15 +94,24 @@ class EditorCaptionsAndBeatsCoordinator(
             store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
             return
         }
-        store.updateLoaded {
-            it.copy(
-                activeDialog = null,
-                isTranscribingCaptions = true,
-                captionProgressStage = CaptionProgressStage.EXTRACTING_AUDIO,
-                captionProgressPercent = 0,
-                error = null,
-            )
+        var claimed = false
+        store.updateLoaded { current ->
+            if (current.isBusy) {
+                claimed = false
+                current
+            } else {
+                claimed = true
+                current.copy(
+                    activeDialog = null,
+                    isTranscribingCaptions = true,
+                    captionProgressStage = CaptionProgressStage.EXTRACTING_AUDIO,
+                    captionProgressPercent = 0,
+                    error = null,
+                )
+            }
         }
+        if (!claimed) return
+        val runId = activeCaptionRunId.incrementAndGet()
         try {
             var alignmentMethod = ""
             val generated = withContext(ioDispatcher) {

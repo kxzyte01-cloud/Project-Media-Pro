@@ -85,6 +85,8 @@ internal fun remapCaptionDocumentForTimelineChange(
             lines = LyricsPacingEngine.buildLines(emptyList(), document.style),
         )
     }
+    val oldClipsById = oldClips.associateBy { it.id }
+    val newClipIds = newClips.mapTo(HashSet(newClips.size)) { it.id }
     val remappedWords = buildList(document.rawWords.size) {
         for (word in document.rawWords) {
             val midMs = ((word.startUs + word.endUs) / 2L) / 1_000L
@@ -110,9 +112,27 @@ internal fun remapCaptionDocumentForTimelineChange(
             )
             val srcMidMs = (srcStartMs + srcEndMs) / 2L
             val targetClip = newClips.firstOrNull { candidate ->
-                candidate.mediaUri == oldClip.mediaUri &&
+                candidate.id == oldClip.id &&
                     srcMidMs >= TimelineSanitizer.effectiveTrimStartMs(candidate) &&
                     srcMidMs <= TimelineSanitizer.effectiveTrimEndMs(candidate)
+            } ?: newClips.firstOrNull { candidate ->
+                candidate.id !in oldClipsById &&
+                    candidate.mediaUri == oldClip.mediaUri &&
+                    srcMidMs >= TimelineSanitizer.effectiveTrimStartMs(candidate) &&
+                    srcMidMs <= TimelineSanitizer.effectiveTrimEndMs(candidate)
+            } ?: if (oldClip.id !in newClipIds) {
+                newClips.firstOrNull { candidate ->
+                    val prior = oldClipsById[candidate.id]
+                    val alreadyCovered = prior != null &&
+                        srcMidMs >= TimelineSanitizer.effectiveTrimStartMs(prior) &&
+                        srcMidMs <= TimelineSanitizer.effectiveTrimEndMs(prior)
+                    !alreadyCovered &&
+                        candidate.mediaUri == oldClip.mediaUri &&
+                        srcMidMs >= TimelineSanitizer.effectiveTrimStartMs(candidate) &&
+                        srcMidMs <= TimelineSanitizer.effectiveTrimEndMs(candidate)
+                }
+            } else {
+                null
             } ?: continue
             val newTrimStartMs = TimelineSanitizer.effectiveTrimStartMs(targetClip)
             val newTrimEndMs = TimelineSanitizer.effectiveTrimEndMs(targetClip)
