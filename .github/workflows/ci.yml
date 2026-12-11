@@ -270,7 +270,7 @@ jobs:
           } 2>&1 | tee build-reports/ci-logs/apk_perm_gate.log
 
       - name: Upload installable debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: project-media-pro-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -279,7 +279,7 @@ jobs:
 
       - name: Upload sherpa-onnx API surface & 16 KB ELF report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sherpa-onnx-api-surface
           path: build-reports/sherpa-onnx-api-surface.txt
