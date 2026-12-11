@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,8 +71,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.projectmediapro.app.playback.PlaybackDiagnostic
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.app.playback.effects.ColorGradeParams
+import com.projectmediapro.app.playback.effects.StudioLook
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
+import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
@@ -603,11 +608,27 @@ private fun MainStillImageLayer(
     }
     if (activeClip?.isStillImage != true) return
     val imagePath = clipFilePaths[activeClip.id] ?: engine.stillImagePathFor(activeClip.id)
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath) {
+    val activeCrop = remember(activeClip.crop) {
+        activeClip.crop?.sanitized()?.takeUnless { it.isIdentity }
+    }
+    val gradeParams = remember(activeClip.visualEffects) {
+        EditorPlaybackMapper.toColorGradeParams(activeClip.visualEffects)
+    }
+    val colorFilter = remember(gradeParams) {
+        buildStillColorFilter(gradeParams)
+    }
+    val hasGlOnlyFx = remember(gradeParams, activeClip.visualEffects) {
+        gradeParams.look != StudioLook.NONE ||
+            gradeParams.motionBlurIntensity > 0f ||
+            activeClip.visualEffects?.rainGlass?.enabled == true
+    }
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath, key2 = activeCrop) {
         value = if (imagePath.isNullOrBlank()) {
             null
         } else {
-            withContext(Dispatchers.IO) { decodeSampledBitmap(imagePath, maxDimPx = 1440) }
+            withContext(Dispatchers.IO) {
+                decodeSampledBitmap(imagePath, maxDimPx = 1440, crop = activeCrop)
+            }
         }
     }
     Box(
@@ -620,6 +641,7 @@ private fun MainStillImageLayer(
                 bitmap = img,
                 contentDescription = "Photo clip preview",
                 contentScale = ContentScale.Fit,
+                colorFilter = colorFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -629,7 +651,47 @@ private fun MainStillImageLayer(
                     },
             )
         }
+        if (hasGlOnlyFx) {
+            Surface(
+                color = Color(0xCC0F172A),
+                contentColor = Color(0xFFBAE6FD),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+            ) {
+                Text(
+                    text = "GL FX on export",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
     }
+}
+
+private fun buildStillColorFilter(params: ColorGradeParams): ColorFilter? {
+    if (params.brightness == 0f && params.contrast == 0f && params.saturation == 0f && params.warmth == 0f) {
+        return null
+    }
+    val satMatrix = ColorMatrix().apply {
+        setToSaturation((1f + params.saturation).coerceIn(0f, 2f))
+    }
+    val contrastScale = (1f + params.contrast).coerceIn(0.2f, 2.2f)
+    val brightnessOffset = params.brightness * 128f
+    val translate = (1f - contrastScale) * 128f + brightnessOffset
+    val redScale = (1f + params.warmth * 0.25f).coerceIn(0.6f, 1.4f)
+    val blueScale = (1f - params.warmth * 0.25f).coerceIn(0.6f, 1.4f)
+    val toneMatrix = ColorMatrix(
+        floatArrayOf(
+            contrastScale * redScale, 0f, 0f, 0f, translate,
+            0f, contrastScale, 0f, 0f, translate,
+            0f, 0f, contrastScale * blueScale, 0f, translate,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
+    toneMatrix.timesAssign(satMatrix)
+    return ColorFilter.colorMatrix(toneMatrix)
 }
 
 @Composable
@@ -656,7 +718,11 @@ private fun StaticOverlayImage(
     }
 }
 
-private fun decodeSampledBitmap(path: String, maxDimPx: Int): ImageBitmap? {
+private fun decodeSampledBitmap(
+    path: String,
+    maxDimPx: Int,
+    crop: ClipCrop? = null,
+): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -667,7 +733,26 @@ private fun decodeSampledBitmap(path: String, maxDimPx: Int): ImageBitmap? {
     val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     val raw = BitmapFactory.decodeFile(path, opts) ?: return null
     val oriented = applyExifOrientation(path, raw)
-    return oriented.asImageBitmap()
+    val finalBitmap = if (crop != null) applyNormalizedCrop(oriented, crop) else oriented
+    return finalBitmap.asImageBitmap()
+}
+
+private fun applyNormalizedCrop(bitmap: Bitmap, crop: ClipCrop): Bitmap {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 1 || h <= 1) return bitmap
+    val left = (crop.left.coerceIn(0f, 0.95f) * w).roundToInt().coerceIn(0, w - 1)
+    val top = (crop.top.coerceIn(0f, 0.95f) * h).roundToInt().coerceIn(0, h - 1)
+    val right = (crop.right.coerceIn(crop.left + 0.05f, 1f) * w).roundToInt().coerceIn(left + 1, w)
+    val bottom = (crop.bottom.coerceIn(crop.top + 0.05f, 1f) * h).roundToInt().coerceIn(top + 1, h)
+    val cropW = (right - left).coerceAtLeast(1)
+    val cropH = (bottom - top).coerceAtLeast(1)
+    if (left == 0 && top == 0 && cropW == w && cropH == h) return bitmap
+    return runCatching {
+        val cropped = Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+        if (cropped !== bitmap) bitmap.recycle()
+        cropped
+    }.getOrDefault(bitmap)
 }
 
 private fun applyExifOrientation(path: String, bitmap: Bitmap): Bitmap {

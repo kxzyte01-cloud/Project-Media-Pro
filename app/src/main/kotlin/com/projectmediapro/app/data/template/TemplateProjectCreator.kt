@@ -7,6 +7,7 @@ import com.projectmediapro.app.data.media.VideoImportException
 import com.projectmediapro.app.data.media.VideoImportException.Reason
 import com.projectmediapro.app.data.media.VideoImporter
 import com.projectmediapro.app.data.media.copyStreamAtomically
+import com.projectmediapro.app.data.media.imageMimeFromExtension
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.core.model.ResolvedTemplateMedia
 import com.projectmediapro.core.model.Template
@@ -61,10 +62,13 @@ class TemplateProjectCreator(
                 } else if (filledUri != null) {
                     val copiedPath = copyLockedTemplateFile(created.id, slot.requiredType, filledUri)
                     if (copiedPath != null) {
+                        val isFilledStill = slot.requiredType == TrackType.VIDEO &&
+                            imageMimeFromExtension(copiedPath.substringAfterLast('.', "")) != null
                         resolvedMedia[slot.id] = ResolvedTemplateMedia(
                             relativePath = copiedPath,
                             durationMs = slot.durationMs,
-                            isVideo = slot.isVideo,
+                            isVideo = if (isFilledStill) false else slot.isVideo,
+                            isStillImage = isFilledStill,
                         )
                     }
                 }

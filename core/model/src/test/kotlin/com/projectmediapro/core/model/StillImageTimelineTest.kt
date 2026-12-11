@@ -143,4 +143,54 @@ class StillImageTimelineTest {
         assertEquals(9_000L, clips[0].durationMs)
         assertEquals(0f, clips[0].volume, 0.0001f)
     }
+
+    @Test
+    fun templateApplier_preservesStillAndVideoKindsAcrossPreFilledSequentialSlots() {
+        val base = Project(id = "p-tpl-2", title = "Mixed Template")
+        val photoSlot = Slot(
+            id = "slot-photo",
+            label = "Intro Photo",
+            role = SlotRole.INTRO,
+            requiredType = TrackType.VIDEO,
+            durationMs = 4_000L,
+            isVideo = false,
+        )
+        val videoSlot = Slot(
+            id = "slot-video",
+            label = "Main Clip",
+            role = SlotRole.MAIN_VIDEO,
+            requiredType = TrackType.VIDEO,
+            durationMs = 6_000L,
+            isVideo = true,
+        )
+        val template = Template(id = "t-2", name = "Mixed", slots = listOf(photoSlot, videoSlot))
+        var seq = 0
+        val built = TemplateApplier.buildProjectFromTemplate(
+            baseProject = base,
+            template = template,
+            resolvedMediaBySlotId = mapOf(
+                "slot-photo" to ResolvedTemplateMedia(
+                    relativePath = "media/intro.png",
+                    durationMs = 4_000L,
+                    isVideo = false,
+                    isStillImage = true,
+                ),
+                "slot-video" to ResolvedTemplateMedia(
+                    relativePath = "media/main.mp4",
+                    durationMs = 10_000L,
+                    isVideo = true,
+                    isStillImage = false,
+                ),
+            ),
+            idProvider = { "id-${++seq}" },
+        )
+        val clips = built.videoClips()
+        assertEquals(2, clips.size)
+        assertTrue(clips[0].isStillImage)
+        assertFalse(clips[0].isVideo)
+        assertEquals(4_000L, clips[0].durationMs)
+        assertFalse(clips[1].isStillImage)
+        assertEquals(4_000L, clips[1].startTimeMs)
+        assertEquals(6_000L, clips[1].durationMs)
+    }
 }
