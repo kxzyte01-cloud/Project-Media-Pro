@@ -12,6 +12,7 @@ import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.SpectralAudioEngine
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
@@ -38,13 +39,14 @@ import com.projectmediapro.feature.captions.WhisperNativeBridge
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.sqrt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -422,12 +424,15 @@ class EditorCaptionsAndBeatsCoordinator(
         }
         store.updateLoaded { it.copy(isDetectingBeats = true, error = null) }
         try {
-            val markers = withContext(ioDispatcher) {
-                val pcm = pcmAudioExtractor.extractMono16k(
+            val pcm = withContext(ioDispatcher) {
+                pcmAudioExtractor.extractMono16k(
                     mediaFile = mediaFile,
                     trimStartMs = TimelineSanitizer.effectiveTrimStartMs(sourceClip),
                     trimEndMs = TimelineSanitizer.effectiveTrimEndMs(sourceClip),
                 )
+            }
+            currentCoroutineContext().ensureActive()
+            val markers = withContext(Dispatchers.Default) {
                 detectOnsetMarkers(
                     samples = pcm,
                     sampleRateHz = 16_000,
@@ -435,8 +440,10 @@ class EditorCaptionsAndBeatsCoordinator(
                     speed = TimelineSanitizer.effectiveSpeed(sourceClip).toDouble(),
                     sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(sourceClip).coerceAtLeast(1L),
                     speedRamp = sourceClip.speedRamp,
+                    isCancelled = { !isActive },
                 )
             }
+            currentCoroutineContext().ensureActive()
             store.updateLoaded { it.copy(isDetectingBeats = false) }
             if (markers.isEmpty()) {
                 store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
@@ -474,7 +481,10 @@ class EditorCaptionsAndBeatsCoordinator(
         }
     }
 
-    /** Lightweight offline energy-flux onset detector (zero network/external libs). */
+    /**
+     * Offline spectral-flux + Ellis DP beat tracker powered by [SpectralAudioEngine]
+     * (librosa-inspired, zero network/native libs).
+     */
     private fun detectOnsetMarkers(
         samples: ShortArray,
         sampleRateHz: Int,
@@ -482,42 +492,46 @@ class EditorCaptionsAndBeatsCoordinator(
         speed: Double = 1.0,
         sourceSpanMs: Long = 1L,
         speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
+        isCancelled: () -> Boolean = { false },
     ): List<BeatMarker> {
         if (samples.isEmpty() || sampleRateHz <= 0) return emptyList()
-        val hopSamples = (sampleRateHz * 20) / 1_000
-        if (hopSamples <= 0) return emptyList()
-        val frameCount = samples.size / hopSamples
-        if (frameCount < 4) return emptyList()
-        val energies = DoubleArray(frameCount)
-        for (f in 0 until frameCount) {
-            val start = f * hopSamples
-            var sumSq = 0.0
-            for (i in start until start + hopSamples) {
-                val v = samples[i].toDouble() / 32768.0
-                sumSq += v * v
-            }
-            energies[f] = sqrt(sumSq / hopSamples.toDouble())
-        }
-        val markers = mutableListOf<BeatMarker>()
+        val safeSpeed = speed.coerceAtLeast(0.1)
+        val sourceMinSpacingMs = (MIN_BEAT_SPACING_MS * safeSpeed)
+            .roundToLong()
+            .coerceIn(120L, MIN_BEAT_SPACING_MS)
+        val tracked = SpectralAudioEngine.trackBeats(
+            samples = samples,
+            sampleRateHz = sampleRateHz,
+            minSpacingMs = sourceMinSpacingMs,
+            isCancelled = isCancelled,
+        )
+        if (tracked.beatTimesMs.isEmpty()) return emptyList()
+        val markers = ArrayList<BeatMarker>(tracked.beatTimesMs.size)
         var lastBeatMs = -MIN_BEAT_SPACING_MS
-        for (f in 2 until frameCount - 1) {
-            val localAvg = (energies[f - 2] + energies[f - 1] + energies[f] + energies[f + 1]) * 0.25
-            val peak = energies[f]
-            if (peak > 0.06 && peak > localAvg * 1.45 && peak >= energies[f - 1] && peak >= energies[f + 1]) {
-                val timeMs = if (speedRamp != SpeedRampPreset.NONE) {
-                    baseOffsetMs + SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
-                        sourceOffsetMs = (f.toLong() * 20L).coerceIn(0L, sourceSpanMs),
-                        sourceSpanMs = sourceSpanMs,
-                        baseSpeed = speed.toFloat().coerceAtLeast(0.1f),
-                        preset = speedRamp,
-                    )
-                } else {
-                    baseOffsetMs + ((f.toDouble() * 20.0) / speed.coerceAtLeast(0.1)).toLong()
-                }
-                if (timeMs - lastBeatMs >= MIN_BEAT_SPACING_MS) {
-                    markers.add(BeatMarker(id = idProvider(), timeMs = timeMs, effect = BeatEffectKind.NONE))
-                    lastBeatMs = timeMs
-                }
+        for (i in tracked.beatTimesMs.indices) {
+            val sourceMs = tracked.beatTimesMs[i]
+            val timeMs = if (speedRamp != SpeedRampPreset.NONE) {
+                baseOffsetMs + SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                    sourceOffsetMs = sourceMs.coerceIn(0L, sourceSpanMs),
+                    sourceSpanMs = sourceSpanMs,
+                    baseSpeed = safeSpeed.toFloat(),
+                    preset = speedRamp,
+                )
+            } else {
+                baseOffsetMs + (sourceMs.toDouble() / safeSpeed).toLong()
+            }
+            if (timeMs - lastBeatMs >= MIN_BEAT_SPACING_MS) {
+                val strength = tracked.beatStrengths.getOrElse(i) { BeatMarker.DEFAULT_INTENSITY }
+                    .coerceIn(0.1f, 1.0f)
+                markers.add(
+                    BeatMarker(
+                        id = idProvider(),
+                        timeMs = timeMs,
+                        effect = BeatEffectKind.NONE,
+                        strength = strength,
+                    ),
+                )
+                lastBeatMs = timeMs
             }
         }
         return markers
