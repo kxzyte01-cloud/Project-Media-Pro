@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,17 +93,19 @@ fun EditorScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val engine = remember(context) { StudioPlaybackEngine(context.applicationContext) }
+    DisposableEffect(engine) {
+        onDispose {
+            playback?.detachEngine(engine)
+            engine.release()
+        }
+    }
     DisposableEffect(engine, lifecycleOwner) {
         if (attachPlaybackEngine != null) {
             attachPlaybackEngine(engine, lifecycleOwner.lifecycle)
         } else {
             engine.attachLifecycle(lifecycleOwner.lifecycle)
         }
-        onDispose {
-            if (attachPlaybackEngine == null) {
-                engine.release()
-            }
-        }
+        onDispose { }
     }
 
     // Key local fallback sync ONLY on structural media/project inputs (never selection/dialog/export).
@@ -471,6 +474,7 @@ private fun EditorTopAppBar(
 private fun TimelineResizeHandle(
     onDragDeltaPx: (Float) -> Unit,
 ) {
+    val currentOnDragDeltaPx by rememberUpdatedState(onDragDeltaPx)
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
@@ -479,7 +483,7 @@ private fun TimelineResizeHandle(
             .pointerInput(Unit) {
                 detectVerticalDragGestures { change, dragAmount ->
                     change.consume()
-                    onDragDeltaPx(dragAmount)
+                    currentOnDragDeltaPx(dragAmount)
                 }
             },
     ) {

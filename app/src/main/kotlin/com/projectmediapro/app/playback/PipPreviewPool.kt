@@ -99,10 +99,17 @@ class PipPreviewPool(
 
 
     fun markActive(ids: Set<String>) {
-        activeTickIds = ids
-        val stale = entries.keys.filter { it !in ids }
+        val snapshot = ids.toSet()
+        activeTickIds = snapshot
+        val stale = entries.keys.filter { it !in snapshot }
         for (id in stale) {
             val entry = entries[id] ?: continue
+            entry.player.playWhenReady = false
+        }
+    }
+
+    fun pauseAll() {
+        for (entry in entries.values) {
             entry.player.playWhenReady = false
         }
     }

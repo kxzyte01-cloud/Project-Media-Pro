@@ -125,7 +125,9 @@ class StudioPlaybackEngine(
     private var resumeAfterTransientLoss = false
     private var diagnosticCounter = 0L
     private val retryCounts = HashMap<String, Int>()
+    @Volatile
     private var released = false
+    val isReleased: Boolean get() = released
     private var tickScheduled = false
     private var transportPlaying = false
     private var pendingSeekTargetMs: Long? = null
@@ -351,7 +353,7 @@ class StudioPlaybackEngine(
         checkReleased()
         if (!timeline.hasAnyPlayableContent) return
         stopAudition()
-        focus.request()
+        if (!focus.request()) return
         val master = masterPlayer()
         val masterEndMs = masterEndTimelineMs(master)
         val atEnd = master != null && (
@@ -367,7 +369,9 @@ class StudioPlaybackEngine(
 
 
     fun pause() {
+        stopAudition()
         setTransport(false)
+        if (!resumeAfterTransientLoss) focus.abandon()
         scheduleTick()
     }
 
@@ -411,7 +415,7 @@ class StudioPlaybackEngine(
         checkReleased()
         if (!clip.isPlayable) return false
         pause()
-        focus.request()
+        if (!focus.request()) return false
         val auditionSpeed = PlaybackSanitize.speed(clip.playbackSpeed)
         auditionProcessor.update(clip.audio.copy(clipDurationMs = clip.timelineDurationMs))
         auditionProcessor.updateSpeed(auditionSpeed)
@@ -529,6 +533,7 @@ class StudioPlaybackEngine(
 
     private fun setTransport(playing: Boolean) {
         transportPlaying = playing
+        if (!playing) pipPool.pauseAll()
         val master = masterPlayer() ?: return
         master.playWhenReady = playing
         if (playing && master.playbackState == Player.STATE_IDLE) master.prepare()

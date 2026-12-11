@@ -88,6 +88,7 @@ data class AudioDspConfig(
             eqPreset == DspEqPreset.NONE &&
             !noiseGateEnabled &&
             activeSweep == null &&
+            !autoDuckEnabled &&
             duckTargetGain >= 0.999f
 
 
@@ -139,7 +140,7 @@ class AudioDspChain(
     private var gateEnv: Float = 0f
     private var gateGain: Float = 1f
     private var gateHoldSamples: Int = 0
-    private var duckGain: Float = initialConfig.duckTargetGain.coerceIn(0f, 1f)
+    private var duckGain: Float = if (initialConfig.autoDuckEnabled) 1f else initialConfig.duckTargetGain.coerceIn(0f, 1f)
 
 
     private val gateAttackCoeff = coeff(0.005f)

@@ -50,8 +50,21 @@ object ExportResolutionPlanner {
             CanvasAspect.RATIO_1_1 -> shortEdge to shortEdge
             CanvasAspect.RATIO_4_5 -> shortEdge to (shortEdge * 5 / 4)
         }
-        val width = alignEven(rawW.coerceIn(320, 3840))
-        val height = alignEven(rawH.coerceIn(320, 3840))
+        val maxDim = maxOf(rawW, rawH)
+        val minDim = minOf(rawW, rawH)
+        val (scaledW, scaledH) = when {
+            maxDim > 3840 -> {
+                val scale = 3840.0 / maxDim.toDouble()
+                (rawW * scale).roundToInt() to (rawH * scale).roundToInt()
+            }
+            minDim in 1..319 -> {
+                val scale = 320.0 / minDim.toDouble()
+                (rawW * scale).roundToInt() to (rawH * scale).roundToInt()
+            }
+            else -> rawW to rawH
+        }
+        val width = alignEven(scaledW.coerceIn(320, 3840))
+        val height = alignEven(scaledH.coerceIn(320, 3840))
 
         val enforceFps = project.exportFrameRate != ExportFrameRate.AUTO
         val fps = when (project.exportFrameRate) {

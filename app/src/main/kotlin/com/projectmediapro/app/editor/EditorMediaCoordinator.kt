@@ -341,11 +341,16 @@ class EditorMediaCoordinator(
         val absoluteSourceUs = (TimelineSanitizer.effectiveTrimStartMs(targetClip) + sourceOffsetMs) * 1_000L
         val tempPng = File(tempDirectory, "snapshot_${idProvider()}.png")
         try {
-            freezeFrameExtractor.extractFrame(videoFile, absoluteSourceUs, tempPng)
-            if (destinationUri != null) {
-                frameSnapshotSaver.savePngToUri(tempPng, destinationUri)
+            val sourcePng = if (targetClip.isStillImage) {
+                videoFile
             } else {
-                frameSnapshotSaver.savePngToGallery(tempPng, loaded.project.title)
+                freezeFrameExtractor.extractFrame(videoFile, absoluteSourceUs, tempPng)
+                tempPng
+            }
+            if (destinationUri != null) {
+                frameSnapshotSaver.savePngToUri(sourcePng, destinationUri)
+            } else {
+                frameSnapshotSaver.savePngToGallery(sourcePng, loaded.project.title)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -401,14 +406,14 @@ class EditorMediaCoordinator(
         }
     }
 
-    fun updateSilenceThreshold(thresholdDb: Float) {
+    suspend fun updateSilenceThreshold(thresholdDb: Float) {
         store.updateLoaded { loaded ->
             loaded.copy(silenceScan = loaded.silenceScan?.copy(thresholdDb = thresholdDb))
         }
         recomputeSilenceSegments()
     }
 
-    fun updateMinSilenceMs(minSilenceMs: Long) {
+    suspend fun updateMinSilenceMs(minSilenceMs: Long) {
         store.updateLoaded { loaded ->
             loaded.copy(silenceScan = loaded.silenceScan?.copy(minSilenceMs = minSilenceMs))
         }
@@ -456,30 +461,39 @@ class EditorMediaCoordinator(
         return outcome
     }
 
-    private fun recomputeSilenceSegments() {
+    private suspend fun recomputeSilenceSegments() {
         val loaded = store.loadedOrNull ?: return
         val scan = loaded.silenceScan ?: return
         val samples = cachedSilenceSamples?.takeIf { cachedSilenceClipId == scan.clipId } ?: return
-        val rawSegments = SilenceDetector.detectSilences(
-            samples = samples,
-            sampleRateHz = 16_000,
-            config = SilenceDetectionConfig(
-                thresholdDb = scan.thresholdDb,
-                minSilenceMs = scan.minSilenceMs,
-            ),
-        )
         val targetClip = loaded.project.videoClips().firstOrNull { it.id == scan.clipId }
         val captionDoc = loaded.captionDocument
-        val segments = if (targetClip != null && captionDoc != null) {
-            SilenceDetector.protectSpeechIntervals(
-                silences = rawSegments,
-                protectedRangesMs = protectedSourceRangesForClip(targetClip, captionDoc),
+        val segments = withContext(ioDispatcher) {
+            val rawSegments = SilenceDetector.detectSilences(
+                samples = samples,
+                sampleRateHz = 16_000,
+                config = SilenceDetectionConfig(
+                    thresholdDb = scan.thresholdDb,
+                    minSilenceMs = scan.minSilenceMs,
+                ),
             )
-        } else {
-            rawSegments
+            if (targetClip != null && captionDoc != null) {
+                SilenceDetector.protectSpeechIntervals(
+                    silences = rawSegments,
+                    protectedRangesMs = protectedSourceRangesForClip(targetClip, captionDoc),
+                )
+            } else {
+                rawSegments
+            }
         }
         store.updateLoaded { current ->
-            current.copy(silenceScan = current.silenceScan?.copy(segments = segments, isScanning = false))
+            val latestScan = current.silenceScan ?: return@updateLoaded current
+            if (latestScan.clipId != scan.clipId ||
+                latestScan.thresholdDb != scan.thresholdDb ||
+                latestScan.minSilenceMs != scan.minSilenceMs
+            ) {
+                return@updateLoaded current
+            }
+            current.copy(silenceScan = latestScan.copy(segments = segments, isScanning = false))
         }
     }
 

@@ -10,6 +10,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
@@ -340,12 +341,21 @@ class WhisperTranscriptionEngine(
         onProgress: ((Int) -> Unit)?,
     ): List<TimedSegment> {
         val samples = VocalPreFilter.prepareForWhisper(compactPcm)
-        val raw = runInterruptible(Dispatchers.IO) {
-            WhisperNativeBridge.transcribePcm16k(
-                modelPath = modelPath,
-                samplesFloat = samples,
-                onProgress = onProgress,
-            )
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                WhisperNativeBridge.requestAbort()
+            }
+        }
+        val raw = try {
+            runInterruptible(Dispatchers.IO) {
+                WhisperNativeBridge.transcribePcm16k(
+                    modelPath = modelPath,
+                    samplesFloat = samples,
+                    onProgress = onProgress,
+                )
+            }
+        } finally {
+            cancelHandle?.dispose()
         }
         currentCoroutineContext().ensureActive()
         return raw?.map { TimedSegment(it.text, it.startMs, it.endMs) }.orEmpty()

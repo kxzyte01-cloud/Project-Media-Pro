@@ -34,7 +34,7 @@ echo "Verified whisper.cpp commit: ${ACTUAL_WHISPER_COMMIT}"
 
 echo "=== Fetching pinned sherpa-onnx Android AAR (v${SHERPA_VERSION}) ==="
 mkdir -p app/libs
-curl -fSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 5 -o "${SHERPA_TMP}" "${SHERPA_URL}"
+curl -fSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 --retry-delay 5 -o "${SHERPA_TMP}" "${SHERPA_URL}"
 AAR_BYTES="$(stat -c%s "${SHERPA_TMP}" 2>/dev/null || stat -f%z "${SHERPA_TMP}")"
 if command -v sha256sum >/dev/null 2>&1; then
   ACTUAL_SHA256="$(sha256sum "${SHERPA_TMP}" | awk '{print $1}')"

@@ -64,6 +64,7 @@ class EditorViewModel(
 
     val uiState: StateFlow<EditorUiState> = store.uiState
     private var captionJob: Job? = null
+    private var silenceRecomputeJob: Job? = null
     val effects: Flow<EditorEffect> = effectChannel.receiveAsFlow()
     private val serialEvents = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -103,8 +104,11 @@ class EditorViewModel(
     }
 
     fun attachPlaybackEngine(engine: StudioPlaybackEngine, lifecycle: Lifecycle? = null) {
+        val alreadySynced = playback.attachedEngine === engine
         playback.attachEngine(engine, lifecycle)
-        store.loadedOrNull?.let { playback.syncFromState(it) }
+        if (!alreadySynced) {
+            store.loadedOrNull?.let { playback.syncFromState(it) }
+        }
     }
 
     fun setCaptionFrameSource(source: CaptionFrameSource?) {
@@ -336,8 +340,18 @@ class EditorViewModel(
             }
 
             // ---- Silence cut ----
-            is EditorEvent.UpdateSilenceThreshold -> mediaCoordinator.updateSilenceThreshold(event.thresholdDb)
-            is EditorEvent.UpdateMinSilenceMs -> mediaCoordinator.updateMinSilenceMs(event.minSilenceMs)
+            is EditorEvent.UpdateSilenceThreshold -> {
+                silenceRecomputeJob?.cancel()
+                silenceRecomputeJob = viewModelScope.launch {
+                    mediaCoordinator.updateSilenceThreshold(event.thresholdDb)
+                }
+            }
+            is EditorEvent.UpdateMinSilenceMs -> {
+                silenceRecomputeJob?.cancel()
+                silenceRecomputeJob = viewModelScope.launch {
+                    mediaCoordinator.updateMinSilenceMs(event.minSilenceMs)
+                }
+            }
             is EditorEvent.ToggleSilenceSegment -> mediaCoordinator.toggleSilenceSegment(event.segmentId)
             EditorEvent.CancelSilenceScan -> mediaCoordinator.cancelSilenceScan()
             EditorEvent.ApplySilenceCut -> launchSerial { mediaCoordinator.applySilenceCut() }

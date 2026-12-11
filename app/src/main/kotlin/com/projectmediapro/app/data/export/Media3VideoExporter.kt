@@ -38,6 +38,7 @@ import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.core.model.AudioDuckingEnvelope
+import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
@@ -55,6 +56,7 @@ import com.projectmediapro.feature.captions.CaptionTemplateId
 import com.projectmediapro.feature.captions.CaptionRainGlassRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -110,11 +112,16 @@ class Media3VideoExporter(
                     primaryCompositor?.releaseHostResources()
                 }
             } catch (cancelled: CancellationException) {
+                withContext(NonCancellable + Dispatchers.Main) { /* drain main-looper transformer.cancel() */ }
+                runCatching { if (outputFile.exists()) outputFile.delete() }
                 throw cancelled
             } catch (primaryErr: VideoExportException) {
                 val canFallbackToH264 = spec.primaryVideoMimeType != spec.fallbackVideoMimeType &&
                     primaryErr.reason != VideoExportException.Reason.NO_SPACE
-                if (!canFallbackToH264) throw primaryErr
+                if (!canFallbackToH264) {
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                    throw primaryErr
+                }
                 runCatching { if (outputFile.exists()) outputFile.delete() }
                 val (fallbackComposition, fallbackCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument)
                 try {
@@ -125,6 +132,13 @@ class Media3VideoExporter(
                         videoMimeType = spec.fallbackVideoMimeType,
                         onProgress = onProgress,
                     )
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.Main) { /* drain main-looper transformer.cancel() */ }
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                    throw cancelled
+                } catch (fallbackErr: Exception) {
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                    throw fallbackErr
                 } finally {
                     fallbackCompositor?.releaseHostResources()
                 }
@@ -141,13 +155,13 @@ class Media3VideoExporter(
         silentGapFile: File,
         captionDocument: CaptionDocument?,
     ): Pair<Composition, ExportOverlayCompositor?> {
+        val captionOffsetUs = captionDocument?.globalOffsetUs ?: 0L
         val speechWindows = captionDocument?.lines
             ?.filter { it.endTimeUs > it.startTimeUs }
-            ?.map { line ->
-                SpeechWindowMs(
-                    startMs = (line.startTimeUs / 1_000L).coerceAtLeast(0L),
-                    endMs = (line.endTimeUs / 1_000L).coerceAtLeast(0L),
-                )
+            ?.mapNotNull { line ->
+                val startMs = ((line.startTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                val endMs = ((line.endTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                if (endMs > startMs) SpeechWindowMs(startMs = startMs, endMs = endMs) else null
             }
             .orEmpty()
         val duckGainAtTimelineMs: ((Long) -> Float)? = if (speechWindows.isNotEmpty()) {
@@ -155,7 +169,8 @@ class Media3VideoExporter(
         } else {
             null
         }
-        val hasBeatFx = project.soundReactiveEnabled && project.beatMarkers.isNotEmpty()
+        val hasBeatFx = project.beatMarkers.isNotEmpty() &&
+            (project.soundReactiveEnabled || project.beatMarkers.any { it.effect != BeatEffectKind.NONE })
 
         val videoItems = mutableListOf<EditedMediaItem>()
         val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
@@ -205,6 +220,7 @@ class Media3VideoExporter(
                 if (!file.exists() || file.length() <= 0L) continue
                 val startMs = clip.startTimeMs.coerceAtLeast(0L)
                 val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+                if (durMs <= 0L) continue
 
                 if (startMs < cursorMs) {
                     // Overlap on same track: spill into its own positioned sequence
@@ -238,6 +254,7 @@ class Media3VideoExporter(
         for (pipClip in project.overlayClips().filter { it.isVideo && !it.muted }) {
             val file = mediaStorage.resolve(pipClip.mediaUri) ?: continue
             if (!file.exists() || file.length() <= 0L || !hasAudioTrack(file)) continue
+            if (TimelineSanitizer.effectiveDurationMs(pipClip) <= 0L) continue
             val startMs = pipClip.startTimeMs.coerceAtLeast(0L)
             val pipAudioItems = mutableListOf<EditedMediaItem>()
             if (startMs > 0L) {
@@ -493,7 +510,6 @@ class Media3VideoExporter(
 
     private fun rampSpeedProvider(preset: SpeedRampPreset, sourceDurationUs: Long): SpeedProvider =
         object : SpeedProvider {
-            private val stepUs = 50_000L
             override fun getSpeed(timeUs: Long): Float = SpeedRampEvaluator.speedAt(
                 preset = preset,
                 sourceTimeUs = timeUs.coerceIn(0L, sourceDurationUs),
@@ -501,8 +517,8 @@ class Media3VideoExporter(
             ).coerceIn(0.25f, 4.0f)
 
             override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {
-                val next = ((timeUs / stepUs) + 1L) * stepUs
-                return if (next >= sourceDurationUs) C.TIME_UNSET else next
+                val next = SpeedRampEvaluator.nextChangeTimeUs(preset, timeUs, sourceDurationUs)
+                return if (next < 0L) C.TIME_UNSET else next
             }
         }
 

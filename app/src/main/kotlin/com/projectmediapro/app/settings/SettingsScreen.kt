@@ -178,6 +178,7 @@ class SettingsViewModel(
                 whisperModelManager.selectVariant(event.variant)
             }
             SettingsEvent.DownloadWhisperModel -> viewModelScope.launch {
+                if (whisperModelManager.state.value is WhisperModelState.Downloading) return@launch
                 val variant = whisperModelManager.selectedVariant.value
                 try {
                     withContext(ioDispatcher) { whisperModelManager.downloadModel(variant) }

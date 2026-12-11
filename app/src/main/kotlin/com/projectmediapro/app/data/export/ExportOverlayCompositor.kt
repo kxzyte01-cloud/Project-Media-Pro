@@ -24,6 +24,8 @@ import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.TextAlignment
 import com.projectmediapro.core.model.TextFontFamily
+import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
@@ -257,10 +259,20 @@ class ExportOverlayCompositor(
 
     private fun resolvePipFrame(clip: Clip, localTimelineMs: Long): Bitmap? {
         val retriever = pipRetrievers[clip.id] ?: return null
-        val speed = TimelineSanitizer.effectiveSpeed(clip).toDouble()
+        val speed = TimelineSanitizer.effectiveSpeed(clip)
         val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
         val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
-        val sourceMs = (trimStart + (localTimelineMs * speed).toLong())
+        val sourceOffsetMs = if (clip.speedRamp != SpeedRampPreset.NONE) {
+            SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+                timelineOffsetMs = localTimelineMs,
+                sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip).coerceAtLeast(1L),
+                baseSpeed = speed,
+                preset = clip.speedRamp,
+            )
+        } else {
+            (localTimelineMs * speed.toDouble()).toLong()
+        }
+        val sourceMs = (trimStart + sourceOffsetMs)
             .coerceIn(trimStart, trimEnd.coerceAtLeast(trimStart))
         val bucket = sourceMs / PIP_QUANTIZE_MS
 

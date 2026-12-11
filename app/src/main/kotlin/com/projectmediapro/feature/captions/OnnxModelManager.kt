@@ -226,16 +226,10 @@ class OnnxModelManager(
     }
 
     fun cancelActiveDownload() {
-        val job = activeDownloadJob
-        activeDownloadJob = null
-        job?.cancel()
+        activeDownloadJob?.cancel()
         val conn = activeConnection.getAndSet(null)
         if (conn != null) {
             ioScope.launch { runCatching { conn.disconnect() } }
-        }
-        if (_state.value is OnnxModelState.Downloading) {
-            _state.value = OnnxModelState.NotInstalled
-            refreshStateAsync()
         }
     }
 
@@ -256,7 +250,7 @@ class OnnxModelManager(
 
     suspend fun downloadModel(variant: OnnxModelVariant) = withContext(ioDispatcher) {
         operationMutex.withLock {
-            if (!variant.downloadUrl.startsWith("https://")) {
+            if (!variant.downloadUrl.startsWith("https://", ignoreCase = true)) {
                 _state.value = OnnxModelState.Error("Blocked non-HTTPS model URL.")
                 return@withLock
             }
@@ -356,7 +350,7 @@ class OnnxModelManager(
             } finally {
                 if (stagingDir.exists()) runCatching { stagingDir.deleteRecursively() }
                 activeDownloadJob = null
-                activeConnection.compareAndSet(connection, null)
+                activeConnection.set(null)
                 connection?.disconnect()
             }
         }
@@ -390,7 +384,7 @@ class OnnxModelManager(
         var currentUrl = initialUrl
         for (hop in 0..MAX_REDIRECTS) {
             currentCoroutineContext().ensureActive()
-            if (!currentUrl.startsWith("https://")) {
+            if (!currentUrl.startsWith("https://", ignoreCase = true)) {
                 throw SecurityException("Rejected non-HTTPS redirect: $currentUrl")
             }
             val conn = connectionFactory(currentUrl)
@@ -402,11 +396,18 @@ class OnnxModelManager(
             val code = try {
                 conn.responseCode
             } catch (e: Exception) {
+                activeConnection.compareAndSet(conn, null)
                 conn.disconnect()
                 throw e
             }
-            if (code in 300..399) {
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_SEE_OTHER ||
+                code == 307 ||
+                code == 308
+            ) {
                 val location = conn.getHeaderField("Location")
+                activeConnection.compareAndSet(conn, null)
                 conn.disconnect()
                 if (location.isNullOrBlank()) {
                     throw IllegalStateException("Redirect missing Location header.")
@@ -415,6 +416,7 @@ class OnnxModelManager(
                 continue
             }
             if (code !in 200..299) {
+                activeConnection.compareAndSet(conn, null)
                 conn.disconnect()
                 throw IllegalStateException("Server returned HTTP $code.")
             }
@@ -550,8 +552,14 @@ class OnnxModelManager(
                         }
                     }
                     // Drain trailing tar padding & bzip2/raw stream to EOF so SHA-256 covers the full archive.
-                    while (bzIn.read(copyBuf) >= 0) {
+                    while (true) {
                         currentCoroutineContext().ensureActive()
+                        val n = bzIn.read(copyBuf)
+                        if (n < 0) break
+                        totalExtracted += n
+                        if (totalExtracted > maxExtractedBytes) {
+                            throw SecurityException("Archive exceeded max allowed extracted size.")
+                        }
                     }
                     while (digestIn.read(copyBuf) >= 0) {
                         currentCoroutineContext().ensureActive()

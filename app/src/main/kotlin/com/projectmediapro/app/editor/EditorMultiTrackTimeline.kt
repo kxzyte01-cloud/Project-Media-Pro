@@ -542,11 +542,12 @@ fun EditorMultiTrackTimeline(
                                     )
                                 } else {
                                     for (line in captionLines) {
-                                        val startUs = (line.startTimeUs + captionOffsetUs).coerceAtLeast(0L)
-                                        val durUs = (line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L)
-                                        val startDp = ((startUs / 1_000_000f) * effectiveDpPerSecond).dp
-                                        val durDp = ((durUs / 1_000_000f) * effectiveDpPerSecond).dp
-                                        Box(
+                                        key(line.startTimeUs, line.endTimeUs, line.text) {
+                                            val startUs = (line.startTimeUs + captionOffsetUs).coerceAtLeast(0L)
+                                            val durUs = (line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L)
+                                            val startDp = ((startUs / 1_000_000f) * effectiveDpPerSecond).dp
+                                            val durDp = ((durUs / 1_000_000f) * effectiveDpPerSecond).dp
+                                            Box(
                                             modifier = Modifier
                                                 .offset(x = startDp)
                                                 .width(durDp.coerceAtLeast(28.dp))
@@ -565,6 +566,7 @@ fun EditorMultiTrackTimeline(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            }
                                         }
                                     }
                                 }

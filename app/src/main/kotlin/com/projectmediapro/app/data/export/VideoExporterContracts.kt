@@ -130,7 +130,9 @@ class AndroidExportSaver(
                 val publish = ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 0)
                 }
-                resolver.update(itemUri, publish, null, null)
+                if (resolver.update(itemUri, publish, null, null) <= 0) {
+                    throw IOException("Failed to publish exported video")
+                }
             }
             return SavedExport(contentUri = itemUri.toString(), displayName = displayName)
         } catch (cancelled: CancellationException) {

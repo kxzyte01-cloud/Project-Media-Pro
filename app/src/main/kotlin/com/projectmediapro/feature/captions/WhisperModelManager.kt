@@ -140,7 +140,11 @@ class WhisperModelManager(
      */
     fun cancelActiveDownload() {
         activeDownloadJob?.cancel()
-        runCatching { activeConnection?.disconnect() }
+        val conn = activeConnection
+        activeConnection = null
+        if (conn != null) {
+            scope.launch { runCatching { conn.disconnect() } }
+        }
     }
 
 
@@ -198,27 +202,27 @@ class WhisperModelManager(
      */
     suspend fun deleteModelAwait(
         variant: WhisperModelVariant = _selectedVariant.value,
-    ): Boolean {
+    ): Boolean = withContext(ioDispatcher) {
         val job = activeDownloadJob
+        val conn = activeConnection
+        activeConnection = null
         if (job != null) {
             job.cancel()
-            runCatching { activeConnection?.disconnect() }
+            runCatching { conn?.disconnect() }
             job.join()
         } else {
-            runCatching { activeConnection?.disconnect() }
+            runCatching { conn?.disconnect() }
         }
-        return downloadMutex.withLock {
-            withContext(ioDispatcher) {
-                WhisperNativeBridge.requestAbort()
-                val removed = WhisperNativeBridge.withNativeLock {
-                    unlinkModelFilesLocked(variant)
-                }
-                _installedVariants.value = scanInstalledVariants()
-                if (_selectedVariant.value == variant) {
-                    _state.value = resolveDiskState(variant)
-                }
-                removed
+        downloadMutex.withLock {
+            WhisperNativeBridge.requestAbort()
+            val removed = WhisperNativeBridge.withNativeLock {
+                unlinkModelFilesLocked(variant)
             }
+            _installedVariants.value = scanInstalledVariants()
+            if (_selectedVariant.value == variant) {
+                _state.value = resolveDiskState(variant)
+            }
+            removed
         }
     }
 

@@ -124,13 +124,13 @@ object EditorPlaybackMapper {
                 )
             }
 
+        val captionOffsetUs = captionDocument?.globalOffsetUs ?: 0L
         val speechWindows = captionDocument?.lines
             ?.filter { it.endTimeUs > it.startTimeUs }
-            ?.map { line ->
-                SpeechWindowMs(
-                    startMs = (line.startTimeUs / 1_000L).coerceAtLeast(0L),
-                    endMs = (line.endTimeUs / 1_000L).coerceAtLeast(0L),
-                )
+            ?.mapNotNull { line ->
+                val startMs = ((line.startTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                val endMs = ((line.endTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                if (endMs > startMs) SpeechWindowMs(startMs = startMs, endMs = endMs) else null
             }
             .orEmpty()
 
@@ -295,7 +295,11 @@ class EditorPlaybackCoordinator {
     val attachedEngine: StudioPlaybackEngine? get() = engine
 
     fun attachEngine(playbackEngine: StudioPlaybackEngine, lifecycle: Lifecycle? = null) {
-        if (engine === playbackEngine) return
+        if (playbackEngine.isReleased) return
+        if (engine === playbackEngine) {
+            lifecycle?.let { playbackEngine.attachLifecycle(it) }
+            return
+        }
         engine?.release()
         engine = playbackEngine
         lifecycle?.let { playbackEngine.attachLifecycle(it) }
@@ -303,14 +307,21 @@ class EditorPlaybackCoordinator {
         lastLoaded?.let { syncFromState(it) }
     }
 
+    fun detachEngine(playbackEngine: StudioPlaybackEngine) {
+        if (engine === playbackEngine) {
+            engine = null
+        }
+    }
+
     fun setCaptionFrameSource(source: CaptionFrameSource?) {
         captionSource = source
-        engine?.setCaptionFrameSource(source)
+        val active = engine?.takeIf { !it.isReleased } ?: return
+        active.setCaptionFrameSource(source)
     }
 
     fun syncFromState(loaded: EditorUiState.Loaded) {
         lastLoaded = loaded
-        val activeEngine = engine ?: return
+        val activeEngine = engine?.takeIf { !it.isReleased } ?: return
         val timeline = EditorPlaybackMapper.buildPlaybackTimeline(
             project = loaded.project,
             clipFilePaths = loaded.clipFilePaths,
@@ -327,41 +338,43 @@ class EditorPlaybackCoordinator {
 
     fun currentPositionMs(): Long = engine?.currentPositionMs() ?: 0L
 
+    private fun liveEngine(): StudioPlaybackEngine? = engine?.takeIf { !it.isReleased }
+
     fun togglePlayPause() {
-        engine?.togglePlayPause()
+        liveEngine()?.togglePlayPause()
     }
 
     fun pause() {
-        engine?.pause()
+        liveEngine()?.pause()
     }
 
     fun seekTo(timelineMs: Long, isScrubbing: Boolean = false) {
-        engine?.seekTo(timelineMs, isScrubbing)
+        liveEngine()?.seekTo(timelineMs, isScrubbing)
     }
 
     fun stepFrames(frames: Int) {
-        engine?.stepFrames(frames)
+        liveEngine()?.stepFrames(frames)
     }
 
     fun jumpToStart() {
-        engine?.jumpToStart()
+        liveEngine()?.jumpToStart()
     }
 
     fun jumpToEnd() {
-        engine?.jumpToEnd()
+        liveEngine()?.jumpToEnd()
     }
 
     fun toggleMasterMute() {
-        val activeEngine = engine ?: return
+        val activeEngine = liveEngine() ?: return
         activeEngine.setMasterMuted(!activeEngine.masterMuted.value)
     }
 
     fun clearDiagnostic() {
-        engine?.clearDiagnostic()
+        liveEngine()?.clearDiagnostic()
     }
 
     fun toggleAuditionSelected(loaded: EditorUiState.Loaded) {
-        val activeEngine = engine ?: return
+        val activeEngine = liveEngine() ?: return
         val location = loaded.selectedLocation() ?: return
         if (location.trackType != TrackType.AUDIO) return
         val clip = location.clip
@@ -388,7 +401,7 @@ class EditorPlaybackCoordinator {
     }
 
     fun stopAudition() {
-        engine?.stopAudition()
+        liveEngine()?.stopAudition()
     }
 
     fun release() {

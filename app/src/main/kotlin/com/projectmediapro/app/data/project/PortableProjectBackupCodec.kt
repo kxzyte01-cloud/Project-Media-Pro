@@ -118,7 +118,7 @@ class PortableProjectBackupCodec(
                     entries.add(ProjectBackupEntry(entryName, written.sha256, written.sizeBytes))
                     entryCount++
                     totalBytes += written.sizeBytes
-                    if (entryCount > BackupArchiveIo.MAX_ENTRIES) {
+                    if (entryCount + 1 > BackupArchiveIo.MAX_ENTRIES) {
                         throw IOException("Project backup exceeds maximum entry count")
                     }
                 }
@@ -132,6 +132,9 @@ class PortableProjectBackupCodec(
                         val written = writeFileEntry(zip, entryName, fontFile, BackupArchiveIo.MAX_BACKUP_BYTES - totalBytes)
                         entries.add(ProjectBackupEntry(entryName, written.sha256, written.sizeBytes))
                         entryCount++
+                        if (entryCount + 1 > BackupArchiveIo.MAX_ENTRIES) {
+                            throw IOException("Project backup exceeds maximum entry count")
+                        }
                         totalBytes += written.sizeBytes
                     }
                 }

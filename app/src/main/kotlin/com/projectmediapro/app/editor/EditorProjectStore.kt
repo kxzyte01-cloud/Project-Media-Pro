@@ -7,7 +7,6 @@ import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.core.model.videoClips
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -135,8 +134,10 @@ class EditorProjectStore(
             }
             return@withLock EditorEditOutcome.NO_CHANGE
         }
+        var persisted = false
         try {
             withContext(ioDispatcher) { persistence.save(targetProject) }
+            persisted = true
             when {
                 resetHistoryOnSave -> history.reset(targetProject)
                 undoable -> history.pushState(targetProject)
@@ -167,11 +168,14 @@ class EditorProjectStore(
             }
             EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
+            if (!persisted) onSaveFailure()
             throw cancelled
-        } catch (ignored: IOException) {
-            onSaveFailure()
-            val rollbackIndex = withContext(ioDispatcher) { media.index(previousProject) }
-            _uiState.update { state -> (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex) }
+        } catch (ignored: Exception) {
+            if (!persisted) {
+                onSaveFailure()
+                val rollbackIndex = withContext(ioDispatcher) { media.index(previousProject) }
+                _uiState.update { state -> (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex) }
+            }
             EditorEditOutcome.FAILED
         }
     }

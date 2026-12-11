@@ -270,7 +270,7 @@ class LyricsIsolationAndAlignEngine(
         }
 
         val effectivePastedLang = if (isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
-            config.languageHint
+            "en"
         } else {
             "auto"
         }
