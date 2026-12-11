@@ -526,7 +526,7 @@ class NewsCanvasRenderer {
         while (end > 1 && paint.measureText(text, 0, end) + ellW > maxWidth) {
             end--
         }
-        if (end > 1 && Character.isHighSurrogate(text[end - 1])) {
+        if (end > 0 && Character.isHighSurrogate(text[end - 1])) {
             end--
         }
         return text.substring(0, end).trimEnd() + ell

@@ -47,8 +47,9 @@ internal class LinearResampler(val sourceRate: Int) {
     private var hasPrevious = false
 
     fun push(sample: Float, out: ShortAccumulator) {
+        val clean = if (sample.isFinite()) sample else 0f
         if (!hasPrevious) {
-            previous = sample
+            previous = clean
             hasPrevious = true
             index = 0L
             while (nextPosition <= 0.0) {
@@ -60,15 +61,16 @@ internal class LinearResampler(val sourceRate: Int) {
         val currentIndex = index + 1L
         while (nextPosition <= currentIndex.toDouble()) {
             val fraction = (nextPosition - index.toDouble()).toFloat()
-            emit(previous + (sample - previous) * fraction, out)
+            emit(previous + (clean - previous) * fraction, out)
             nextPosition += step
         }
-        previous = sample
+        previous = clean
         index = currentIndex
     }
 
     private fun emit(value: Float, out: ShortAccumulator) {
-        out.add(value.roundToInt().coerceIn(-32768, 32767).toShort())
+        val safe = if (value.isFinite()) value else 0f
+        out.add(safe.roundToInt().coerceIn(-32768, 32767).toShort())
     }
 
     companion object {
@@ -257,7 +259,8 @@ class MediaCodecPcmAudioExtractor : PcmAudioExtractor {
                 val base = frame * channels
                 var sum = 0f
                 for (channel in 0 until channels) {
-                    sum += samples.get(base + channel)
+                    val sample = samples.get(base + channel)
+                    if (sample.isFinite()) sum += sample
                 }
                 resampler.push(sum / channels * 32768f, out)
                 if (out.isFull) break

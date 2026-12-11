@@ -213,7 +213,7 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
         playbackSpeed: Float = 1f,
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
     ): Boolean {
-        if (line == null || line.words.isEmpty()) return false
+        if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
         val resized = ensureViewport(widthPx, heightPx)
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)
@@ -344,7 +344,15 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
                     textP.typeface = stampTf
                     textP.letterSpacing = 0f
                     textP.textSize = b.size * 0.72f
-                    val n = w.text.length
+                    val cps = ArrayList<String>(w.text.length)
+                    var ci = 0
+                    while (ci < w.text.length) {
+                        val cp = Character.codePointAt(w.text, ci)
+                        val end = ci + Character.charCount(cp)
+                        cps.add(w.text.substring(ci, end).uppercase(Locale.ROOT))
+                        ci = end
+                    }
+                    val n = cps.size
                     val box = b.size
                     var x = -(n * (box + 3f * u)) * 0.5f
                     for (c in 0 until n) {
@@ -360,7 +368,7 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
                         strokeP.color = alphaOf(0xFF5A0606.toInt(), a)
                         strokeP.strokeWidth = 2f * u
                         canvas.drawRoundRect(rect, 3f * u, 3f * u, strokeP)
-                        val ch = w.text[c].uppercaseChar().toString()
+                        val ch = cps[c]
                         textP.color = alphaOf(inkCrimson, a)
                         canvas.drawText(ch, -textP.measureText(ch) * 0.5f, 0f, textP)
                         canvas.restore()

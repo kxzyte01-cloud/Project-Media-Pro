@@ -368,8 +368,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         val accent = KineticLyricTemplates.resolveAccentArgb(spec, style)
         val upper = style.uppercase || spec.forceUppercase
         val lower = spec.forceLowercase && !upper
-        val fontScale = style.fontSizeScale.coerceIn(0.4f, 2.5f)
-        val yFraction = style.yFraction.coerceIn(0.05f, 0.95f)
+        val fontScale = (if (style.fontSizeScale.isFinite()) style.fontSizeScale else 1f).coerceIn(0.4f, 2.5f)
+        val yFraction = (if (style.yFraction.isFinite()) style.yFraction else 0.78f).coerceIn(0.05f, 0.95f)
 
         val layout = findOrBuildLayout(
             line, spec, face, widthPx, heightPx, fontScale, yFraction, upper, lower, primary
@@ -927,8 +927,9 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     // ------------------------------------------------------------------------------------
 
     private fun drawGlyphs(canvas: Canvas, text: String, count: Int, x: Float, y: Float, paint: Paint) {
-        val n = min(count, text.length)
+        var n = min(count, text.length)
         if (n <= 0) return
+        if (n < text.length && Character.isHighSurrogate(text[n - 1])) n++
         canvas.drawText(text, 0, n, x, y, paint)
     }
 
@@ -1034,10 +1035,13 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
         val text = layout.texts[i]
         val len = text.length
-        val shown = if (typewriter) {
+        var shown = if (typewriter) {
             if (past) len else min(len, ceil(len * KineticMotion.typeReveal(wordProgress)).toInt())
         } else {
             len
+        }
+        if (shown in 1 until len && Character.isHighSurrogate(text[shown - 1])) {
+            shown++
         }
 
         // ---- Transform: pivot at mid x-height so pops and tilts feel centred ----

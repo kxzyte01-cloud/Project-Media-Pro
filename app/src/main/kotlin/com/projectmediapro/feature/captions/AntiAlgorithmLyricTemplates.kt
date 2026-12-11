@@ -332,7 +332,8 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
         val flipDur = SyncMath.entryMs(SyncMath.wordDur(activeWord), pacingMode, sp) * 1.15f
         val baseFlipT = SyncMath.clamp01((positionMs - activeWord.startMs) / max(1f, flipDur))
 
-        val charCount = max(3, min(16, wordText.length))
+        val wordCodePoints = codePointStrings(wordText)
+        val charCount = max(3, min(16, wordCodePoints.size))
         val boardMaxW = vw * 0.90f
         val padX = 12f * u
         val gap = min(4.5f * u, max(1.5f * u, (boardMaxW * 0.015f)))
@@ -381,7 +382,6 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
         }
 
         // Individual split-flap character tiles (Unicode code-point safe)
-        val wordCodePoints = codePointStrings(wordText)
         val prevCodePoints = codePointStrings(prevText)
         val tilesStartX = boardLeft + (boardW - totalTilesW) * 0.5f
         val tilesTop = boardTop + 26f * u
@@ -1089,7 +1089,12 @@ class TransitLedStripTemplate : BaseLyricTemplate() {
         }
         for (i in 0 until nWords) {
             val next = if (i + 1 < nWords) wordsRaw[i + 1].uppercase(Locale.ROOT) else "TERMINUS"
-            nextClipped[i] = if (next.length > 10) next.substring(0, 10) else next
+            nextClipped[i] = if (next.length > 10) {
+                val cut = if (Character.isHighSurrogate(next[9])) 9 else 10
+                next.substring(0, cut)
+            } else {
+                next
+            }
         }
     }
 

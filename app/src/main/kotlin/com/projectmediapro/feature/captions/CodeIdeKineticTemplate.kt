@@ -81,6 +81,7 @@ class CodeIdeKineticTemplate(
     private val sheet = OffscreenLayer()
     private val small = OffscreenLayer()
     private val dof = OffscreenLayer()
+    private var sheetScale = 1.5f
     private var sheetW = 0
     private var sheetH = 0
     private var fs = 0f
@@ -181,13 +182,14 @@ class CodeIdeKineticTemplate(
     private val tintGrads = arrayOfNulls<RadialGradient>(3)
 
     override fun onSize(w: Int, h: Int) {
-        sheetW = max(2, (w * 1.5f).toInt())
-        sheetH = max(2, (h * 1.5f).toInt())
+        sheetScale = min(1.5f, 2560f / max(1, max(w, h)))
+        sheetW = max(2, (w * sheetScale).toInt())
+        sheetH = max(2, (h * sheetScale).toInt())
         sheet.ensure(sheetW, sheetH)
         small.ensure(max(1, sheetW / 6), max(1, sheetH / 6))
         dof.ensure(w, h)
         smallRect.set(0f, 0f, max(1, sheetW / 6).toFloat(), max(1, sheetH / 6).toFloat())
-        fs = vh * 0.075f * 1.5f
+        fs = vh * 0.075f * sheetScale
         lineH = fs * 1.5f
         gutterX = sheetW * 0.08f
         x0 = sheetW * 0.13f
@@ -406,7 +408,7 @@ class CodeIdeKineticTemplate(
         playbackSpeed: Float = 1f,
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
     ): Boolean {
-        if (line == null || line.words.isEmpty()) return false
+        if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
         ensureViewport(widthPx, heightPx)
         val sp = SyncMath.speed(playbackSpeed)
         val es = SyncMath.effSec(positionMs, sp)
@@ -466,11 +468,14 @@ class CodeIdeKineticTemplate(
         val glitch = variant == Variant.SPOTLIGHT_TUNNEL && beat > 0.4f
         for (i in 0 until cl.toks.size) {
             val t = cl.toks[i]
-            val count: Int = when {
+            var count: Int = when {
                 t.wordIdx < aw -> t.text.length
                 t.wordIdx > aw -> 0
                 t.attachEnd -> if (awp >= 0.999f || positionMs >= ws[aw].endMs) t.text.length else 0
                 else -> (t.text.length * SyncMath.clamp01(awp / 0.85f)).toInt()
+            }
+            if (count in 1 until t.text.length && Character.isHighSurrogate(t.text[count - 1])) {
+                count++
             }
             if (t.wordIdx == cl.heroWord) {
                 heroX0 = t.x
@@ -651,7 +656,7 @@ class CodeIdeKineticTemplate(
         cam.restore()
         m.set(camM)
         m.preTranslate(-cx, -cy)
-        m.postScale(zoom / 1.5f, zoom / 1.5f)
+        m.postScale(zoom / sheetScale, zoom / sheetScale)
         m.postTranslate(ax, ay)
 
         /* ---------- composite ---------- */
@@ -760,7 +765,7 @@ class CodeIdeKineticTemplate(
         }
 
         if (variant == Variant.MACRO_NOIR) {
-            val hw = (heroX1 - heroX0) * zoom / 1.5f
+            val hw = (heroX1 - heroX0) * zoom / sheetScale
             if (aw == cl.heroWord && hw > 0f) {
                 hpts[0] = (heroX0 + heroX1) * 0.5f
                 hpts[1] = yActive - fs * 0.3f
@@ -824,10 +829,15 @@ class CodeIdeKineticTemplate(
 
     private fun drawGlitchChars(sc: Canvas, t: Tok, count: Int, y: Float, seed: Int) {
         var x = t.x
-        for (i in 0 until count) {
-            val h = HashRand.mix(seed * 131L + i * 17L + t.wordIdx)
-            val ch = t.text[i]
-            val s = if ((h and 1L) == 0L) ch.uppercaseChar().toString() else ch.lowercaseChar().toString()
+        var i = 0
+        var glyphIdx = 0
+        val limit = min(count, t.text.length)
+        while (i < limit) {
+            val cp = Character.codePointAt(t.text, i)
+            val end = min(limit, i + Character.charCount(cp))
+            val raw = t.text.substring(i, end)
+            val h = HashRand.mix(seed * 131L + glyphIdx * 17L + t.wordIdx)
+            val s = if ((h and 1L) == 0L) raw.uppercase(Locale.ROOT) else raw.lowercase(Locale.ROOT)
             val dy = (((h ushr 8) % 100L) / 100f - 0.5f) * 0.08f * fs
             val rot = (((h ushr 16) % 100L) / 100f - 0.5f) * 16f
             val cw = textP.measureText(s)
@@ -840,23 +850,32 @@ class CodeIdeKineticTemplate(
             sc.drawText(s, -cw * 0.5f + 1.5f * u, 0f, textP)
             sc.restore()
             x += cw
+            i = end
+            glyphIdx++
         }
     }
 
     private fun drawCollapseChars(sc: Canvas, t: Tok, count: Int, y: Float, p: Float) {
         var x = t.x
-        for (i in 0 until count) {
-            val s = t.text[i].toString()
+        var i = 0
+        var glyphIdx = 0
+        val limit = min(count, t.text.length)
+        while (i < limit) {
+            val cp = Character.codePointAt(t.text, i)
+            val end = min(limit, i + Character.charCount(cp))
+            val s = t.text.substring(i, end)
             val cw = textP.measureText(s)
-            val stag = SyncMath.clamp01(p * 1.6f - i * 0.09f)
-            val dy = SyncMath.easeOutCubic(stag) * (8f + 10f * HashRand.f01(i * 7L)) * u
-            val rot = stag * (HashRand.f01(i * 13L) - 0.5f) * 24f
+            val stag = SyncMath.clamp01(p * 1.6f - glyphIdx * 0.09f)
+            val dy = SyncMath.easeOutCubic(stag) * (8f + 10f * HashRand.f01(glyphIdx * 7L)) * u
+            val rot = stag * (HashRand.f01(glyphIdx * 13L) - 0.5f) * 24f
             sc.save()
             sc.translate(x + cw * 0.5f, y + dy)
             sc.rotate(rot)
             sc.drawText(s, -cw * 0.5f, 0f, textP)
             sc.restore()
             x += cw
+            i = end
+            glyphIdx++
         }
     }
 

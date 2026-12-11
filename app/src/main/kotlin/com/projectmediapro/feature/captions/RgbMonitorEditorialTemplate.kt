@@ -189,7 +189,7 @@ class RgbMonitorEditorialTemplate(private val fullBleed: Boolean = false) : Base
         playbackSpeed: Float = 1f,
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
     ): Boolean {
-        if (line == null || line.words.isEmpty()) return false
+        if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
         val resized = ensureViewport(widthPx, heightPx)
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)

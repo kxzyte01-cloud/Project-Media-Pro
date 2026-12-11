@@ -278,7 +278,7 @@ class CrimsonDomeRainTemplate : BaseLyricTemplate() {
         playbackSpeed: Float = 1f,
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
     ): Boolean {
-        if (line == null || line.words.isEmpty()) return false
+        if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
         ensureViewport(widthPx, heightPx)
         val sp = SyncMath.speed(playbackSpeed)
         val es = SyncMath.effSec(positionMs, sp)

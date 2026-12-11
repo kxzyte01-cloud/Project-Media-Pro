@@ -175,13 +175,16 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
             wc.drawPaint(washFillP)
             val txt = heroUpper
             val wp = SyncMath.wordProgress(positionMs, hero)
-            val shown = if (SyncMath.wordDur(hero) > 500f && txt.length > 4) {
+            var shown = if (SyncMath.wordDur(hero) > 500f && txt.length > 4) {
                 val chunks = (txt.length / 3).coerceIn(2, 4)
                 val per = (txt.length + chunks - 1) / chunks
                 val k = (SyncMath.clamp01(wp / 0.7f) * chunks).toInt().coerceAtLeast(1)
                 min(txt.length, k * per)
             } else {
                 txt.length
+            }
+            if (shown in 1 until txt.length && Character.isHighSurrogate(txt[shown - 1])) {
+                shown++
             }
             cutP.typeface = black
             cutP.textScaleX = 1f

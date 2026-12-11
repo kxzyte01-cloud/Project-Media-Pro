@@ -147,7 +147,13 @@ object LrcCaptionCodec {
         val matches = wordTagRegex.findAll(body).toList()
         if (matches.isEmpty()) return null
 
-        val rawSlices = ArrayList<Pair<Long, String>>(matches.size)
+        val rawSlices = ArrayList<Pair<Long, String>>(matches.size + 1)
+        val leading = whitespaceRegex.replace(body.substring(0, matches[0].range.first), " ").trim()
+        if (leading.isNotEmpty()) {
+            rawSlices.add(lineStartUs to leading)
+        }
+        var taggedSlices = 0
+        var trailingEndUs = -1L
         for (i in matches.indices) {
             val m = matches[i]
             val tsUs = max(
@@ -159,9 +165,13 @@ object LrcCaptionCodec {
             val chunk = whitespaceRegex.replace(body.substring(textStart, textEnd), " ").trim()
             if (chunk.isNotEmpty()) {
                 rawSlices.add(tsUs to chunk)
+                taggedSlices++
+            } else if (i == matches.lastIndex) {
+                trailingEndUs = tsUs
             }
         }
         if (rawSlices.isEmpty()) return null
+        if (taggedSlices == 0 && trailingEndUs <= rawSlices[0].first) return null
 
         val out = ArrayList<CaptionWord>()
         var wordIdx = firstIndex
@@ -169,6 +179,7 @@ object LrcCaptionCodec {
             val sliceStart = rawSlices[i].first
             val sliceEnd = when {
                 i + 1 < rawSlices.size -> max(rawSlices[i + 1].first, sliceStart + 80_000L)
+                trailingEndUs > sliceStart -> trailingEndUs
                 nextEventUs > sliceStart -> min(nextEventUs, sliceStart + 1_500_000L)
                 else -> sliceStart + 650_000L
             }

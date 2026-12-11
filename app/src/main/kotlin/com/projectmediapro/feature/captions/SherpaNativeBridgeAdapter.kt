@@ -72,12 +72,11 @@ interface SherpaBackend {
  * and model deletion / directory promotion in [OnnxModelManager] (exclusive write lock).
  */
 object SherpaNativeLock {
-    @PublishedApi
-    internal val rwLock = ReentrantReadWriteLock()
+    private val rwLock = ReentrantReadWriteLock()
 
-    inline fun <T> withInferenceLock(block: () -> T): T = rwLock.read(block)
+    fun <T> withInferenceLock(block: () -> T): T = rwLock.read(block)
 
-    inline fun <T> withModelMutationLock(block: () -> T): T = rwLock.write(block)
+    fun <T> withModelMutationLock(block: () -> T): T = rwLock.write(block)
 }
 
 class ReflectiveSherpaBackend : SherpaBackend {
@@ -110,14 +109,15 @@ class ReflectiveSherpaBackend : SherpaBackend {
         sileroVadFile: File,
     ): List<VoicedSampleSegment>? {
         if (!sileroVadFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
-        coroutineContext.ensureActive()
+        val ctx = coroutineContext
+        ctx.ensureActive()
 
         return SherpaNativeLock.withInferenceLock {
             var vadInstance: Any? = null
             try {
-            val sileroCls = loadClass("com.k2fsa.sherpa.onnx.SileroVadModelConfig") ?: return null
-            val vadCfgCls = loadClass("com.k2fsa.sherpa.onnx.VadModelConfig") ?: return null
-            val vadCls = loadClass("com.k2fsa.sherpa.onnx.Vad") ?: return null
+            val sileroCls = loadClass("com.k2fsa.sherpa.onnx.SileroVadModelConfig") ?: return@withInferenceLock null
+            val vadCfgCls = loadClass("com.k2fsa.sherpa.onnx.VadModelConfig") ?: return@withInferenceLock null
+            val vadCls = loadClass("com.k2fsa.sherpa.onnx.Vad") ?: return@withInferenceLock null
 
             val sileroCfg = sileroCls.getDeclaredConstructor().newInstance()
             sileroCls.getMethod("setModel", String::class.java).invoke(sileroCfg, sileroVadFile.absolutePath)
@@ -134,7 +134,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             vadCfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(vadCfg, false)
 
             val vad: Any = vadCls.getConstructor(AssetManager::class.java, vadCfgCls).newInstance(null, vadCfg)
-                ?: return null
+                ?: return@withInferenceLock null
             vadInstance = vad
 
             val acceptMethod = vadCls.getMethod("acceptWaveform", FloatArray::class.java)
@@ -146,7 +146,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             val segments = mutableListOf<VoicedSampleSegment>()
             var offset = 0
             while (offset < mono16k.size) {
-                coroutineContext.ensureActive()
+                ctx.ensureActive()
                 val end = min(mono16k.size, offset + VAD_WINDOW_SIZE)
                 val chunk = mono16k.copyOfRange(offset, end)
                 acceptMethod.invoke(vad, chunk)
@@ -191,14 +191,15 @@ class ReflectiveSherpaBackend : SherpaBackend {
         ) {
             return null
         }
-        coroutineContext.ensureActive()
+        val ctx = coroutineContext
+        ctx.ensureActive()
 
         return SherpaNativeLock.withInferenceLock {
             var aligner: Any? = null
             var stream: Any? = null
             try {
-            val cfgCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAlignerConfig") ?: return null
-            val alignerCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAligner") ?: return null
+            val cfgCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAlignerConfig") ?: return@withInferenceLock null
+            val alignerCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAligner") ?: return@withInferenceLock null
 
             val cfg = cfgCls.getDeclaredConstructor().newInstance()
             cfgCls.getMethod("setModelDir", String::class.java).invoke(cfg, mfaModelDir.absolutePath)
@@ -206,25 +207,25 @@ class ReflectiveSherpaBackend : SherpaBackend {
             cfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(cfg, false)
 
             val createdAligner: Any = alignerCls.getConstructor(AssetManager::class.java, cfgCls).newInstance(null, cfg)
-                ?: return null
+                ?: return@withInferenceLock null
             aligner = createdAligner
-            val createdStream: Any = alignerCls.getMethod("createStream").invoke(createdAligner) ?: return null
+            val createdStream: Any = alignerCls.getMethod("createStream").invoke(createdAligner) ?: return@withInferenceLock null
             stream = createdStream
             val streamCls = createdStream.javaClass
             streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
                 .invoke(createdStream, mono16k, SAMPLE_RATE_HZ)
 
-            coroutineContext.ensureActive()
+            ctx.ensureActive()
             val result = alignerCls.getMethod("compute", streamCls, String::class.java)
-                .invoke(createdAligner, createdStream, cleanedText) ?: return null
+                .invoke(createdAligner, createdStream, cleanedText) ?: return@withInferenceLock null
 
-            val tiers = result.javaClass.getMethod("getTiers").invoke(result) as? List<*> ?: return null
+            val tiers = result.javaClass.getMethod("getTiers").invoke(result) as? List<*> ?: return@withInferenceLock null
             val wordTier = tiers.firstOrNull { tier ->
                 val name = tier?.javaClass?.getMethod("getName")?.invoke(tier) as? String
                 name.equals("words", ignoreCase = true)
-            } ?: tiers.firstOrNull() ?: return null
+            } ?: tiers.firstOrNull() ?: return@withInferenceLock null
 
-            val intervals = wordTier.javaClass.getMethod("getIntervals").invoke(wordTier) as? List<*> ?: return null
+            val intervals = wordTier.javaClass.getMethod("getIntervals").invoke(wordTier) as? List<*> ?: return@withInferenceLock null
             intervals.mapNotNull { interval ->
                 if (interval == null) return@mapNotNull null
                 val start = (interval.javaClass.getMethod("getStart").invoke(interval) as? Number)?.toDouble() ?: return@mapNotNull null
@@ -286,7 +287,8 @@ class ReflectiveSherpaBackend : SherpaBackend {
         } else {
             null
         }
-        coroutineContext.ensureActive()
+        val ctx = coroutineContext
+        ctx.ensureActive()
 
         val windows = buildDecodeWindows(mono16k.size, voicedSegments)
             .filterNot { isRangeNearSilent(mono16k, it.startSample, it.endSample) }
@@ -295,9 +297,9 @@ class ReflectiveSherpaBackend : SherpaBackend {
         return SherpaNativeLock.withInferenceLock {
             var recognizer: Any? = null
             try {
-            val modelCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineModelConfig") ?: return null
-            val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return null
-            val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return null
+            val modelCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineModelConfig") ?: return@withInferenceLock null
+            val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return@withInferenceLock null
+            val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return@withInferenceLock null
 
             val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC || modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) 1 else 2
             val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
@@ -308,15 +310,15 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
             when (modelKind) {
                 SherpaAsrModelKind.OMNILINGUAL_CTC -> {
-                    val modelFile = singleModelFile ?: return null
-                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig") ?: return null
+                    val modelFile = singleModelFile ?: return@withInferenceLock null
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig") ?: return@withInferenceLock null
                     val sub = subCls.getDeclaredConstructor().newInstance()
                     subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
                     modelCfgCls.getMethod("setOmnilingual", subCls).invoke(modelCfg, sub)
                 }
                 SherpaAsrModelKind.SENSE_VOICE -> {
-                    val modelFile = singleModelFile ?: return null
-                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig") ?: return null
+                    val modelFile = singleModelFile ?: return@withInferenceLock null
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig") ?: return@withInferenceLock null
                     val sub = subCls.getDeclaredConstructor().newInstance()
                     subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
                     subCls.getMethod("setLanguage", String::class.java).invoke(sub, "auto")
@@ -324,20 +326,20 @@ class ReflectiveSherpaBackend : SherpaBackend {
                     modelCfgCls.getMethod("setSenseVoice", subCls).invoke(modelCfg, sub)
                 }
                 SherpaAsrModelKind.ZIPFORMER_CTC -> {
-                    val modelFile = singleModelFile ?: return null
-                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig") ?: return null
+                    val modelFile = singleModelFile ?: return@withInferenceLock null
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig") ?: return@withInferenceLock null
                     val sub = subCls.getDeclaredConstructor().newInstance()
                     subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
                     val setter = modelCfgCls.methods.firstOrNull { m ->
                         m.parameterCount == 1 && m.parameterTypes[0] == subCls
-                    } ?: return null
+                    } ?: return@withInferenceLock null
                     setter.invoke(modelCfg, sub)
                 }
                 SherpaAsrModelKind.PARAKEET_TDT_EN -> {
-                    val encoderFile = parakeetEncoder ?: return null
-                    val decoderFile = parakeetDecoder ?: return null
-                    val joinerFile = parakeetJoiner ?: return null
-                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig") ?: return null
+                    val encoderFile = parakeetEncoder ?: return@withInferenceLock null
+                    val decoderFile = parakeetDecoder ?: return@withInferenceLock null
+                    val joinerFile = parakeetJoiner ?: return@withInferenceLock null
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig") ?: return@withInferenceLock null
                     val sub = subCls.getDeclaredConstructor().newInstance()
                     subCls.getMethod("setEncoder", String::class.java).invoke(sub, encoderFile.absolutePath)
                     subCls.getMethod("setDecoder", String::class.java).invoke(sub, decoderFile.absolutePath)
@@ -352,13 +354,13 @@ class ReflectiveSherpaBackend : SherpaBackend {
             recCfgCls.getMethod("setDecodingMethod", String::class.java).invoke(recCfg, "greedy_search")
 
             val createdRecognizer: Any = recCls.getConstructor(AssetManager::class.java, recCfgCls).newInstance(null, recCfg)
-                ?: return null
+                ?: return@withInferenceLock null
             recognizer = createdRecognizer
             val createStreamMethod = recCls.getMethod("createStream")
             val allTokens = ArrayList<TimedAcousticToken>()
 
             for ((chunkIdx, window) in windows.withIndex()) {
-                coroutineContext.ensureActive()
+                ctx.ensureActive()
                 val slice = mono16k.copyOfRange(window.startSample, window.endSample)
                 val chunkOffsetSec = window.startSample / SAMPLE_RATE_HZ.toDouble()
                 val chunkDurationSec = slice.size / SAMPLE_RATE_HZ.toDouble()
@@ -371,7 +373,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
                     streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
                         .invoke(createdStream, slice, SAMPLE_RATE_HZ)
 
-                    coroutineContext.ensureActive()
+                    ctx.ensureActive()
                     recCls.getMethod("decode", streamCls).invoke(createdRecognizer, createdStream)
                     val result = recCls.getMethod("getResult", streamCls).invoke(createdRecognizer, createdStream) ?: continue
 
