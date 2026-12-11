@@ -62,6 +62,7 @@ data class CompactedSpeechAudio(
 }
 
 object SilenceDetector {
+    const val DEFAULT_SPEECH_GUARD_MS: Long = 80L
     private const val MIN_SHRUNK_SILENCE_MS: Long = 120L
     private const val MIN_GAP_TO_MERGE_SPEECH_MS: Long = 100L
     private const val FLOOR_DB: Float = -96f
@@ -117,6 +118,92 @@ object SilenceDetector {
         }
         flushSilence(totalDurationMs)
         return results
+    }
+
+    /**
+     * Subtracts spoken [protectedRangesMs] (expanded by [speechGuardMs]) from selected
+     * [silences] so soft speech syllables covered by captions are never clipped.
+     * Unselected segments pass through unchanged; split fragments shorter than
+     * [minRemainingSilenceMs] are discarded.
+     */
+    fun protectSpeechIntervals(
+        silences: List<SilenceSegment>,
+        protectedRangesMs: List<LongRange>,
+        speechGuardMs: Long = DEFAULT_SPEECH_GUARD_MS,
+        minRemainingSilenceMs: Long = MIN_SHRUNK_SILENCE_MS,
+    ): List<SilenceSegment> {
+        if (silences.isEmpty() || protectedRangesMs.isEmpty()) return silences
+        val guard = max(0L, speechGuardMs)
+        val minRemaining = max(1L, minRemainingSilenceMs)
+
+        val expanded = protectedRangesMs
+            .filter { it.last > it.first && it.last > 0L }
+            .map { range ->
+                val safeStart = max(0L, range.first)
+                val pStart = if (safeStart <= guard) 0L else safeStart - guard
+                val pEnd = if (Long.MAX_VALUE - range.last < guard) Long.MAX_VALUE else range.last + guard
+                pStart..pEnd
+            }
+            .sortedBy { it.first }
+        if (expanded.isEmpty()) return silences
+
+        val mergedProtected = mutableListOf<LongRange>()
+        for (range in expanded) {
+            val prev = mergedProtected.lastOrNull()
+            if (prev != null && range.first <= prev.last) {
+                mergedProtected[mergedProtected.lastIndex] = prev.first..max(prev.last, range.last)
+            } else {
+                mergedProtected.add(range)
+            }
+        }
+
+        val usedIds = silences.mapTo(HashSet(silences.size * 2)) { it.id }
+        fun uniqueId(base: String): String {
+            if (usedIds.add(base)) return base
+            var suffix = 2
+            while (!usedIds.add("${base}_$suffix")) {
+                suffix++
+            }
+            return "${base}_$suffix"
+        }
+
+        val result = ArrayList<SilenceSegment>(silences.size)
+        for (seg in silences) {
+            if (!seg.selected || seg.endMs <= seg.startMs) {
+                usedIds.add(seg.id)
+                result.add(seg)
+                continue
+            }
+            var fragments = listOf(seg.startMs..seg.endMs)
+            for (prot in mergedProtected) {
+                if (fragments.isEmpty()) break
+                val nextFragments = ArrayList<LongRange>(fragments.size)
+                for (frag in fragments) {
+                    if (prot.last <= frag.first || prot.first >= frag.last) {
+                        nextFragments.add(frag)
+                    } else {
+                        if (prot.first > frag.first) {
+                            nextFragments.add(frag.first..prot.first)
+                        }
+                        if (prot.last < frag.last) {
+                            nextFragments.add(prot.last..frag.last)
+                        }
+                    }
+                }
+                fragments = nextFragments
+            }
+            val surviving = fragments.filter { (it.last - it.first) >= minRemaining }
+            if (surviving.size == 1 && surviving[0].first == seg.startMs && surviving[0].last == seg.endMs) {
+                usedIds.add(seg.id)
+                result.add(seg)
+            } else {
+                surviving.forEachIndexed { idx, frag ->
+                    val fragId = if (surviving.size == 1) seg.id else uniqueId("${seg.id}_p${idx + 1}")
+                    result.add(seg.copy(id = fragId, startMs = frag.first, endMs = frag.last))
+                }
+            }
+        }
+        return result
     }
 
     fun computeSpeechIntervals(

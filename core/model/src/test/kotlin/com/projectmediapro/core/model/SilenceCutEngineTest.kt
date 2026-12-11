@@ -34,4 +34,55 @@ class SilenceCutEngineTest {
         assertEquals(1_500L, SilenceDetector.remapPackedTimeMs(1_500L, mappings))
         assertEquals(7_500L, SilenceDetector.remapPackedTimeMs(4_500L, mappings))
     }
+
+    @Test fun protectSpeechIntervals_carvesOutProtectedCaptionWithSpeechGuard() {
+        val silences = listOf(SilenceSegment("s1", 2_000L, 6_000L, selected = true))
+        val protected = listOf(3_500L..4_200L)
+        val guarded = SilenceDetector.protectSpeechIntervals(silences, protected, speechGuardMs = 80L)
+        assertEquals(2, guarded.size)
+        assertEquals(2_000L, guarded[0].startMs)
+        assertEquals(3_420L, guarded[0].endMs)
+        assertEquals(4_280L, guarded[1].startMs)
+        assertEquals(6_000L, guarded[1].endMs)
+    }
+
+    @Test fun removeSilencesFromVideoClip_respectsProtectedSpeechRanges() {
+        val project = VideoTrackEngine.appendClip(
+            Project(id = "p", title = "T"),
+            Clip(
+                id = "v1",
+                mediaUri = "a.mp4",
+                startTimeMs = 0L,
+                durationMs = 10_000L,
+                trimStartMs = 0L,
+                trimEndMs = 10_000L,
+                sourceDurationMs = 10_000L,
+                isVideo = true,
+            ),
+            "t-v",
+        )
+        var counter = 0
+        val unchanged = SilenceCutEngine.removeSilencesFromVideoClip(
+            project = project,
+            clipId = "v1",
+            silences = listOf(SilenceSegment("s", 3_000L, 6_000L, selected = true)),
+            protectedSpeechRangesMs = listOf(2_900L..6_100L),
+        ) { "seg-${counter++}" }
+        assertEquals(1, unchanged.videoClips().size)
+    }
+
+    @Test fun protectSpeechIntervals_ignoresNegativeRangesAndDeduplicatesFragmentIds() {
+        val silences = listOf(
+            SilenceSegment("s1", 2_000L, 6_000L, selected = true),
+            SilenceSegment("s1_p1", 7_000L, 8_000L, selected = false),
+        )
+        // Negative range must not overflow to Long.MAX_VALUE and wipe out silences
+        val guarded = SilenceDetector.protectSpeechIntervals(
+            silences = silences,
+            protectedRangesMs = listOf(-500L..-100L, 3_500L..4_200L),
+            speechGuardMs = 80L,
+        )
+        assertEquals(3, guarded.size)
+        assertEquals(3, guarded.map { it.id }.toSet().size)
+    }
 }

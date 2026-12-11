@@ -53,6 +53,22 @@ class OnnxModelManagerTest {
     }
 
     @Test
+    fun mergeCtcTokensToWords_stripsSenseVoiceMetadataTagsAndSkipsNegativeTimestamps() {
+        val tokens = listOf("<|en|><|NEUTRAL|>", "<|Speech|>\u2581Hello", "\u2581world<|woitn|>", "\u2581ghost")
+        val timestamps = floatArrayOf(0.05f, 0.40f, 1.10f, -0.50f)
+
+        val words = ReflectiveSherpaBackend.mergeCtcTokensToWords(
+            tokens = tokens,
+            timestamps = timestamps,
+            audioDurationSec = 2.0,
+        )
+
+        assertEquals(listOf("Hello", "world"), words.map { it.text })
+        assertEquals(0.40, words[0].startSec, 0.01)
+        assertEquals(1.10, words[1].startSec, 0.01)
+    }
+
+    @Test
     fun resolveModelPaths_detectsDirectAndNestedExtractedModels() = runBlocking {
         val root = File(System.getProperty("java.io.tmpdir"), "onnx_mgr_${System.nanoTime()}").apply { mkdirs() }
         try {

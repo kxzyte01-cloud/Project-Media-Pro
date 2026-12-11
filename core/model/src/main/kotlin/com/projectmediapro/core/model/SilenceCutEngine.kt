@@ -1,7 +1,13 @@
 package com.projectmediapro.core.model
 
 object SilenceCutEngine {
-    fun removeSilencesFromVideoClip(project: Project, clipId: String, silences: List<SilenceSegment>, idProvider: () -> String): Project {
+    fun removeSilencesFromVideoClip(
+        project: Project,
+        clipId: String,
+        silences: List<SilenceSegment>,
+        protectedSpeechRangesMs: List<LongRange> = emptyList(),
+        idProvider: () -> String,
+    ): Project {
         val trackIndex = project.tracks.indexOfFirst { it.type == TrackType.VIDEO }
         if (trackIndex < 0) return project
         val videoClips = project.tracks[trackIndex].clips
@@ -21,7 +27,12 @@ object SilenceCutEngine {
             val sEnd = seg.endMs.coerceIn(sStart, sourceSpanMs)
             seg.copy(startMs = sStart, endMs = sEnd)
         }
-        val speechIntervals = SilenceDetector.computeSpeechIntervals(sourceSpanMs, sourceSilences).filter { (it.last - it.first) >= TimelineSanitizer.MIN_CLIP_DURATION_MS }
+        val guardedSilences = if (protectedSpeechRangesMs.isEmpty()) {
+            sourceSilences
+        } else {
+            SilenceDetector.protectSpeechIntervals(sourceSilences, protectedSpeechRangesMs)
+        }
+        val speechIntervals = SilenceDetector.computeSpeechIntervals(sourceSpanMs, guardedSilences).filter { (it.last - it.first) >= TimelineSanitizer.MIN_CLIP_DURATION_MS }
         if (speechIntervals.isEmpty()) return project
         if (speechIntervals.size == 1 && speechIntervals.first().first == 0L && speechIntervals.first().last == sourceSpanMs) return project
         val replacementClips = speechIntervals.mapIndexed { idx, interval ->

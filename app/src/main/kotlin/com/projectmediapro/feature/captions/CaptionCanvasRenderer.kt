@@ -312,18 +312,14 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         } else {
             raw.lines
         }
-        if (sourceLines.size <= 1) {
+        if (sourceLines.isEmpty()) {
             return if (sourceLines === raw.lines) raw else raw.copy(lines = sourceLines)
         }
-        var sorted = true
-        for (i in 1 until sourceLines.size) {
-            if (sourceLines[i].startTimeUs < sourceLines[i - 1].startTimeUs) {
-                sorted = false
-                break
-            }
-        }
-        val finalLines = if (sorted) sourceLines else sourceLines.sortedBy { it.startTimeUs }
-        return if (finalLines === raw.lines) raw else raw.copy(lines = finalLines)
+        val polished = CaptionDisplaySanitizer.polishLinesForDisplay(
+            lines = sourceLines,
+            templateId = raw.style.templateId,
+        )
+        return if (polished === raw.lines) raw else raw.copy(lines = polished)
     }
 
     // ------------------------------------------------------------------------------------

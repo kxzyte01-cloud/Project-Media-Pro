@@ -22,6 +22,7 @@ import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.VideoTrackEngine
 import com.projectmediapro.core.model.videoClips
+import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import java.io.File
 import java.io.IOException
@@ -433,12 +434,21 @@ class EditorMediaCoordinator(
     }
 
     suspend fun applySilenceCut(): EditorEditOutcome {
-        val scan = store.loadedOrNull?.silenceScan ?: return EditorEditOutcome.NO_CHANGE
+        val loaded = store.loadedOrNull ?: return EditorEditOutcome.NO_CHANGE
+        val scan = loaded.silenceScan ?: return EditorEditOutcome.NO_CHANGE
+        val captionDoc = loaded.captionDocument
         val outcome = store.transition(undoable = true) { project ->
+            val targetClip = project.videoClips().firstOrNull { it.id == scan.clipId }
+            val protectedRanges = if (targetClip != null && captionDoc != null) {
+                protectedSourceRangesForClip(targetClip, captionDoc)
+            } else {
+                emptyList()
+            }
             SilenceCutEngine.removeSilencesFromVideoClip(
                 project = project,
                 clipId = scan.clipId,
                 silences = scan.segments,
+                protectedSpeechRangesMs = protectedRanges,
                 idProvider = idProvider,
             ).takeIf { it != project }
         }
@@ -447,9 +457,10 @@ class EditorMediaCoordinator(
     }
 
     private fun recomputeSilenceSegments() {
-        val scan = store.loadedOrNull?.silenceScan ?: return
+        val loaded = store.loadedOrNull ?: return
+        val scan = loaded.silenceScan ?: return
         val samples = cachedSilenceSamples?.takeIf { cachedSilenceClipId == scan.clipId } ?: return
-        val segments = SilenceDetector.detectSilences(
+        val rawSegments = SilenceDetector.detectSilences(
             samples = samples,
             sampleRateHz = 16_000,
             config = SilenceDetectionConfig(
@@ -457,8 +468,76 @@ class EditorMediaCoordinator(
                 minSilenceMs = scan.minSilenceMs,
             ),
         )
-        store.updateLoaded { loaded ->
-            loaded.copy(silenceScan = loaded.silenceScan?.copy(segments = segments, isScanning = false))
+        val targetClip = loaded.project.videoClips().firstOrNull { it.id == scan.clipId }
+        val captionDoc = loaded.captionDocument
+        val segments = if (targetClip != null && captionDoc != null) {
+            SilenceDetector.protectSpeechIntervals(
+                silences = rawSegments,
+                protectedRangesMs = protectedSourceRangesForClip(targetClip, captionDoc),
+            )
+        } else {
+            rawSegments
         }
+        store.updateLoaded { current ->
+            current.copy(silenceScan = current.silenceScan?.copy(segments = segments, isScanning = false))
+        }
+    }
+
+    private fun protectedSourceRangesForClip(
+        clip: Clip,
+        captionDocument: CaptionDocument,
+    ): List<LongRange> {
+        if (captionDocument.lines.isEmpty() && captionDocument.rawWords.isEmpty()) return emptyList()
+        val clipStartMs = clip.startTimeMs
+        val clipDurationMs = TimelineSanitizer.effectiveDurationMs(clip)
+        if (clipDurationMs <= 0L) return emptyList()
+        val clipEndMs = TimelineSanitizer.saturatingAdd(clipStartMs, clipDurationMs)
+        val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
+        if (sourceSpanMs <= 0L) return emptyList()
+        val offsetUs = captionDocument.globalOffsetUs
+
+        fun signedSaturatingAddNonNegative(a: Long, b: Long): Long {
+            val sum = when {
+                b > 0L && a > Long.MAX_VALUE - b -> Long.MAX_VALUE
+                b < 0L && a < Long.MIN_VALUE - b -> Long.MIN_VALUE
+                else -> a + b
+            }
+            return sum.coerceAtLeast(0L)
+        }
+
+        val protected = ArrayList<LongRange>()
+        fun recordSpanUs(startUs: Long, endUs: Long) {
+            val spanStartMs = signedSaturatingAddNonNegative(startUs, offsetUs) / 1_000L
+            val spanEndMs = signedSaturatingAddNonNegative(endUs, offsetUs) / 1_000L
+            if (spanEndMs <= spanStartMs || spanEndMs <= clipStartMs || spanStartMs >= clipEndMs) return
+            val relStartTimelineMs = (spanStartMs - clipStartMs).coerceIn(0L, clipDurationMs)
+            val relEndTimelineMs = (spanEndMs - clipStartMs).coerceIn(relStartTimelineMs, clipDurationMs)
+            val srcStartMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+                timelineOffsetMs = relStartTimelineMs,
+                sourceSpanMs = sourceSpanMs,
+                baseSpeed = clip.playbackSpeed,
+                preset = clip.speedRamp,
+            ).coerceIn(0L, sourceSpanMs)
+            val srcEndMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+                timelineOffsetMs = relEndTimelineMs,
+                sourceSpanMs = sourceSpanMs,
+                baseSpeed = clip.playbackSpeed,
+                preset = clip.speedRamp,
+            ).coerceIn(srcStartMs, sourceSpanMs)
+            if (srcEndMs > srcStartMs) {
+                protected.add(srcStartMs..srcEndMs)
+            }
+        }
+
+        if (captionDocument.lines.isNotEmpty()) {
+            for (line in captionDocument.lines) {
+                recordSpanUs(line.startTimeUs, line.endTimeUs)
+            }
+        } else {
+            for (word in captionDocument.rawWords) {
+                recordSpanUs(word.startUs, word.endUs)
+            }
+        }
+        return protected
     }
 }

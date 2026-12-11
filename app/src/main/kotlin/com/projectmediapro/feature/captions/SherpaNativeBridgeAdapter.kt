@@ -495,6 +495,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
     companion object {
         private const val TAG = "SherpaNativeBridge"
         private const val SAMPLE_RATE_HZ = 16_000
+        private val SENSEVOICE_TAG_REGEX = Regex("<\\|[^|]*\\|>")
         private const val VAD_WINDOW_SIZE = 512
 
         // 12-second decode cap cuts Wav2Vec2/Omnilingual O(T^2) attention peak RAM by >55% vs 18s
@@ -591,9 +592,13 @@ class ReflectiveSherpaBackend : SherpaBackend {
             }
 
             for (i in 0 until count) {
-                val raw = tokens[i]
+                val raw = SENSEVOICE_TAG_REGEX.replace(tokens[i], "")
                 if (raw.isEmpty() || (raw.startsWith("<") && raw.endsWith(">"))) continue
-                val tSec = timestamps[i].toDouble().takeIf { it.isFinite() } ?: continue
+                val tSec = timestamps[i].toDouble()
+                if (!tSec.isFinite() || tSec < 0.0) {
+                    flushWord()
+                    continue
+                }
                 val durSec = if (i < durations.size && durations[i].isFinite() && durations[i] > 0f) {
                     durations[i].toDouble()
                 } else if (i + 1 < count && timestamps[i + 1].isFinite() && timestamps[i + 1] > timestamps[i]) {
@@ -627,7 +632,8 @@ class ReflectiveSherpaBackend : SherpaBackend {
         }
 
         private fun fallbackSplitFullText(text: String, audioDurationSec: Double): List<TimedAcousticToken> {
-            val parts = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val sanitized = SENSEVOICE_TAG_REGEX.replace(text, " ").replace('\u2581', ' ')
+            val parts = sanitized.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
             if (parts.isEmpty()) return emptyList()
             val total = max(audioDurationSec, parts.size * 0.15)
             val step = total / parts.size
