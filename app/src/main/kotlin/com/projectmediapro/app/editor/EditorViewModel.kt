@@ -353,8 +353,15 @@ class EditorViewModel(
                 }
             }
             is EditorEvent.ToggleSilenceSegment -> mediaCoordinator.toggleSilenceSegment(event.segmentId)
-            EditorEvent.CancelSilenceScan -> mediaCoordinator.cancelSilenceScan()
-            EditorEvent.ApplySilenceCut -> launchSerial { mediaCoordinator.applySilenceCut() }
+            EditorEvent.CancelSilenceScan -> {
+                silenceRecomputeJob?.cancel()
+                silenceRecomputeJob = null
+                mediaCoordinator.cancelSilenceScan()
+            }
+            EditorEvent.ApplySilenceCut -> launchSerial {
+                silenceRecomputeJob?.join()
+                mediaCoordinator.applySilenceCut()
+            }
 
             // ---- Captions ----
             is EditorEvent.GenerateCaptions -> {

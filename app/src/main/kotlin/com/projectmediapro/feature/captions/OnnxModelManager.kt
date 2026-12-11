@@ -552,13 +552,15 @@ class OnnxModelManager(
                         }
                     }
                     // Drain trailing tar padding & bzip2/raw stream to EOF so SHA-256 covers the full archive.
+                    var trailingDrainBytes = 0L
+                    val maxTrailingDrainBytes = 1_048_576L
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val n = bzIn.read(copyBuf)
                         if (n < 0) break
-                        totalExtracted += n
-                        if (totalExtracted > maxExtractedBytes) {
-                            throw SecurityException("Archive exceeded max allowed extracted size.")
+                        trailingDrainBytes += n
+                        if (trailingDrainBytes > maxTrailingDrainBytes) {
+                            throw SecurityException("Archive trailing stream exceeded max allowed size.")
                         }
                     }
                     while (digestIn.read(copyBuf) >= 0) {

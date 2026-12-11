@@ -1,5 +1,7 @@
 package com.projectmediapro.app.editor
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import com.projectmediapro.app.data.export.FrameSnapshotSaver
 import com.projectmediapro.app.data.export.buildSnapshotFileName
@@ -342,7 +344,24 @@ class EditorMediaCoordinator(
         val tempPng = File(tempDirectory, "snapshot_${idProvider()}.png")
         try {
             val sourcePng = if (targetClip.isStillImage) {
-                videoFile
+                if (videoFile.name.endsWith(".png", ignoreCase = true)) {
+                    videoFile
+                } else {
+                    withContext(ioDispatcher) {
+                        val decoded = BitmapFactory.decodeFile(videoFile.absolutePath)
+                            ?: throw IOException("Unable to decode still image snapshot")
+                        try {
+                            tempPng.outputStream().use { out ->
+                                if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                                    throw IOException("Unable to encode snapshot PNG")
+                                }
+                            }
+                        } finally {
+                            decoded.recycle()
+                        }
+                    }
+                    tempPng
+                }
             } else {
                 freezeFrameExtractor.extractFrame(videoFile, absoluteSourceUs, tempPng)
                 tempPng

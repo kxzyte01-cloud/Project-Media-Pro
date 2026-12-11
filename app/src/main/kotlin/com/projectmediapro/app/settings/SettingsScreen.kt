@@ -57,6 +57,7 @@ import com.projectmediapro.feature.captions.WhisperModelVariant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,6 +114,8 @@ class SettingsViewModel(
 
     private val _uiState = MutableStateFlow(SettingsUiState(appVersionName = appVersionName))
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+    private var whisperDownloadJob: Job? = null
+    private var onnxDownloadJob: Job? = null
 
     init {
         whisperModelManager.refreshState()
@@ -177,16 +180,20 @@ class SettingsViewModel(
             is SettingsEvent.SelectWhisperVariant -> {
                 whisperModelManager.selectVariant(event.variant)
             }
-            SettingsEvent.DownloadWhisperModel -> viewModelScope.launch {
-                if (whisperModelManager.state.value is WhisperModelState.Downloading) return@launch
-                val variant = whisperModelManager.selectedVariant.value
-                try {
-                    withContext(ioDispatcher) { whisperModelManager.downloadModel(variant) }
-                    refreshStorageInternal()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (ignored: Exception) {
-                    _uiState.update { it.copy(lastStatusMessage = "Model download failed.") }
+            SettingsEvent.DownloadWhisperModel -> {
+                if (whisperDownloadJob?.isActive == true ||
+                    whisperModelManager.state.value is WhisperModelState.Downloading
+                ) return
+                whisperDownloadJob = viewModelScope.launch {
+                    val variant = whisperModelManager.selectedVariant.value
+                    try {
+                        withContext(ioDispatcher) { whisperModelManager.downloadModel(variant) }
+                        refreshStorageInternal()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (ignored: Exception) {
+                        _uiState.update { it.copy(lastStatusMessage = "Model download failed.") }
+                    }
                 }
             }
             SettingsEvent.CancelWhisperDownload -> {
@@ -206,17 +213,21 @@ class SettingsViewModel(
             is SettingsEvent.SelectOnnxVariant -> {
                 onnxModelManager?.selectVariant(event.variant)
             }
-            SettingsEvent.DownloadOnnxModel -> viewModelScope.launch {
-                val manager = onnxModelManager ?: return@launch
-                if (manager.state.value is OnnxModelState.Downloading) return@launch
-                val variant = manager.selectedVariant.value
-                try {
-                    withContext(ioDispatcher) { manager.downloadModel(variant) }
-                    refreshStorageInternal()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (ignored: Exception) {
-                    _uiState.update { it.copy(lastStatusMessage = "Lyrics AI model download failed.") }
+            SettingsEvent.DownloadOnnxModel -> {
+                val manager = onnxModelManager ?: return
+                if (onnxDownloadJob?.isActive == true ||
+                    manager.state.value is OnnxModelState.Downloading
+                ) return
+                onnxDownloadJob = viewModelScope.launch {
+                    val variant = manager.selectedVariant.value
+                    try {
+                        withContext(ioDispatcher) { manager.downloadModel(variant) }
+                        refreshStorageInternal()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (ignored: Exception) {
+                        _uiState.update { it.copy(lastStatusMessage = "Lyrics AI model download failed.") }
+                    }
                 }
             }
             SettingsEvent.CancelOnnxDownload -> {

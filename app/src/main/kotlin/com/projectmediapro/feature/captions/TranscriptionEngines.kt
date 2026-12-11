@@ -8,11 +8,15 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.min
 import kotlin.math.sqrt
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
@@ -341,21 +345,29 @@ class WhisperTranscriptionEngine(
         onProgress: ((Int) -> Unit)?,
     ): List<TimedSegment> {
         val samples = VocalPreFilter.prepareForWhisper(compactPcm)
-        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                WhisperNativeBridge.requestAbort()
+        val raw = coroutineScope {
+            val completedNormally = AtomicBoolean(false)
+            val abortWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (!completedNormally.get()) {
+                        WhisperNativeBridge.requestAbort()
+                    }
+                }
             }
-        }
-        val raw = try {
-            runInterruptible(Dispatchers.IO) {
-                WhisperNativeBridge.transcribePcm16k(
-                    modelPath = modelPath,
-                    samplesFloat = samples,
-                    onProgress = onProgress,
-                )
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    WhisperNativeBridge.transcribePcm16k(
+                        modelPath = modelPath,
+                        samplesFloat = samples,
+                        onProgress = onProgress,
+                    )
+                }
+            } finally {
+                completedNormally.set(true)
+                abortWatcher.cancel()
             }
-        } finally {
-            cancelHandle?.dispose()
         }
         currentCoroutineContext().ensureActive()
         return raw?.map { TimedSegment(it.text, it.startMs, it.endMs) }.orEmpty()

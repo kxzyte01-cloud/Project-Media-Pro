@@ -204,13 +204,18 @@ class WhisperModelManager(
         variant: WhisperModelVariant = _selectedVariant.value,
     ): Boolean = withContext(ioDispatcher) {
         val job = activeDownloadJob
-        val conn = activeConnection
-        activeConnection = null
         if (job != null) {
             job.cancel()
+            val conn = activeConnection
+            activeConnection = null
             runCatching { conn?.disconnect() }
             job.join()
+            val lateConn = activeConnection
+            activeConnection = null
+            runCatching { lateConn?.disconnect() }
         } else {
+            val conn = activeConnection
+            activeConnection = null
             runCatching { conn?.disconnect() }
         }
         downloadMutex.withLock {

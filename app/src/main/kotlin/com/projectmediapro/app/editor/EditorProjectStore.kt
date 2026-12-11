@@ -134,50 +134,46 @@ class EditorProjectStore(
             }
             return@withLock EditorEditOutcome.NO_CHANGE
         }
-        var persisted = false
         try {
             withContext(ioDispatcher) { persistence.save(targetProject) }
-            persisted = true
-            when {
-                resetHistoryOnSave -> history.reset(targetProject)
-                undoable -> history.pushState(targetProject)
-            }
-            val remappedCaptions = latest.captionDocument?.let { doc ->
-                remapCaptionDocumentForTimelineChange(previousProject, targetProject, doc)
-            }
-            if (remappedCaptions != null) {
-                try {
-                    withContext(ioDispatcher) { captions.save(remappedCaptions) }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (ignored: Exception) {
-                    // Project edit is committed; remap persistence retried on next caption edit.
-                }
-            }
-            val index = withContext(ioDispatcher) { media.index(targetProject) }
-            _uiState.update { state ->
-                val base = state as? EditorUiState.Loaded ?: latest
-                base.synced(
-                    previousProject = previousProject,
-                    targetProject = targetProject,
-                    preferredSelectedId = preferredSelectedClipId ?: base.selectedClipId,
-                    keepActiveDialog = keepActiveDialog,
-                    index = index,
-                    remappedCaptions = remappedCaptions,
-                )
-            }
-            EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
-            if (!persisted) onSaveFailure()
+            onSaveFailure()
             throw cancelled
         } catch (ignored: Exception) {
-            if (!persisted) {
-                onSaveFailure()
-                val rollbackIndex = withContext(ioDispatcher) { media.index(previousProject) }
-                _uiState.update { state -> (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex) }
-            }
-            EditorEditOutcome.FAILED
+            onSaveFailure()
+            val rollbackIndex = withContext(ioDispatcher) { media.index(previousProject) }
+            _uiState.update { state -> (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex) }
+            return@withLock EditorEditOutcome.FAILED
         }
+        when {
+            resetHistoryOnSave -> history.reset(targetProject)
+            undoable -> history.pushState(targetProject)
+        }
+        val remappedCaptions = latest.captionDocument?.let { doc ->
+            remapCaptionDocumentForTimelineChange(previousProject, targetProject, doc)
+        }
+        if (remappedCaptions != null) {
+            try {
+                withContext(ioDispatcher) { captions.save(remappedCaptions) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
+                // Project edit is committed; remap persistence retried on next caption edit.
+            }
+        }
+        val index = withContext(ioDispatcher) { media.index(targetProject) }
+        _uiState.update { state ->
+            val base = state as? EditorUiState.Loaded ?: latest
+            base.synced(
+                previousProject = previousProject,
+                targetProject = targetProject,
+                preferredSelectedId = preferredSelectedClipId ?: base.selectedClipId,
+                keepActiveDialog = keepActiveDialog,
+                index = index,
+                remappedCaptions = remappedCaptions,
+            )
+        }
+        EditorEditOutcome.APPLIED
     }
 
 
