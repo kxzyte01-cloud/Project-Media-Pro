@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,6 +87,10 @@ internal fun TrimSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    if (clip.isStillImage) {
+        StillImageDurationSheet(clip = clip, onEvent = onEvent, onDismiss = onDismiss)
+        return
+    }
     val realSrcDur = TimelineSanitizer.effectiveSourceDurationMs(clip)
     val canTrim = realSrcDur > 200L
     val sliderMax = realSrcDur.coerceAtLeast(201L)
@@ -112,6 +118,119 @@ internal fun TrimSheet(
         ) {
             Text("Apply Trim")
         }
+    }
+}
+
+@Composable
+private fun StillImageDurationSheet(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val minMs = TimelineSanitizer.MIN_CLIP_DURATION_MS
+    val maxMs = TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS
+    val initialMs = TimelineSanitizer.effectiveDurationMs(clip).coerceIn(minMs, maxMs)
+    var durationMs by remember(clip.id) { mutableLongStateOf(initialMs) }
+    var sliderMaxMs by remember(clip.id) {
+        mutableLongStateOf(maxOf(60_000L, initialMs).coerceAtMost(maxMs))
+    }
+    var customSecondsText by remember(clip.id) {
+        mutableStateOf(formatSecondsInput(initialMs))
+    }
+
+    fun updateDuration(nextMs: Long) {
+        val clamped = nextMs.coerceIn(minMs, maxMs)
+        durationMs = clamped
+        if (clamped > sliderMaxMs) sliderMaxMs = clamped
+        customSecondsText = formatSecondsInput(clamped)
+    }
+
+    val presets = remember { listOf(1_000L, 3_000L, 5_000L, 10_000L, 30_000L, 60_000L) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SheetHeaderRow(title = "Photo Duration", onDismiss = onDismiss)
+        LabeledSlider(
+            label = "Duration",
+            valueText = TimeFormat.precise(durationMs),
+            value = durationMs.toFloat(),
+            range = minMs.toFloat()..sliderMaxMs.toFloat(),
+        ) { next ->
+            val snapped = ((next.toLong() + 50L) / 100L) * 100L
+            updateDuration(snapped)
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(presets, key = { it }) { presetMs ->
+                FilterChip(
+                    selected = durationMs == presetMs,
+                    onClick = { updateDuration(presetMs) },
+                    label = { Text("${presetMs / 1_000L}s") },
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            OutlinedButton(
+                onClick = { updateDuration(durationMs - 5_000L) },
+                modifier = Modifier.weight(1f),
+            ) { Text("-5s") }
+            OutlinedButton(
+                onClick = { updateDuration(durationMs - 1_000L) },
+                modifier = Modifier.weight(1f),
+            ) { Text("-1s") }
+            OutlinedButton(
+                onClick = { updateDuration(durationMs + 1_000L) },
+                modifier = Modifier.weight(1f),
+            ) { Text("+1s") }
+            OutlinedButton(
+                onClick = { updateDuration(durationMs + 5_000L) },
+                modifier = Modifier.weight(1f),
+            ) { Text("+5s") }
+        }
+        OutlinedTextField(
+            value = customSecondsText,
+            onValueChange = { raw ->
+                val filtered = raw.filter { it.isDigit() || it == '.' }
+                if (filtered.count { it == '.' } <= 1) {
+                    customSecondsText = filtered
+                    val parsedSec = filtered.toDoubleOrNull()
+                    if (parsedSec != null && parsedSec.isFinite()) {
+                        val parsedMs = (parsedSec * 1_000.0).roundToLong()
+                        if (parsedMs in minMs..maxMs) {
+                            durationMs = parsedMs
+                            if (parsedMs > sliderMaxMs) sliderMaxMs = parsedMs
+                        }
+                    }
+                }
+            },
+            label = { Text("Exact seconds (0.5 - 3600)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = { onEvent(EditorEvent.SetStillImageDuration(clip.id, durationMs)) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Apply Duration (${TimeFormat.standard(durationMs)})")
+        }
+    }
+}
+
+private fun formatSecondsInput(ms: Long): String {
+    val sec = ms / 1_000.0
+    return if (ms % 1_000L == 0L) {
+        (ms / 1_000L).toString()
+    } else {
+        String.format(Locale.US, "%.1f", sec)
     }
 }
 

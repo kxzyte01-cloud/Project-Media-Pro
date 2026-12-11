@@ -115,13 +115,14 @@ fun EditorBottomToolbar(
     val actions = remember(
         selected?.clip?.id,
         selected?.clip?.isVideo,
+        selected?.clip?.isStillImage,
         selected?.clip?.muted,
         selected?.trackType,
         loaded.isBusy,
     ) {
         buildList {
             if (selected == null) {
-                add(ToolbarActionItem("add_video", "+ Video", Icons.Rounded.Videocam, Color(0xFF38BDF8), onPickVideo))
+                add(ToolbarActionItem("add_video", "+ Media", Icons.Rounded.Videocam, Color(0xFF38BDF8), onPickVideo))
                 add(ToolbarActionItem("add_audio", "+ Audio", Icons.Rounded.MusicNote, Color(0xFF34D399), onPickAudio))
                 add(ToolbarActionItem("add_overlay", "+ Overlay", Icons.Rounded.AddPhotoAlternate, Color(0xFF818CF8), onPickOverlay))
                 add(ToolbarActionItem("add_text", "+ Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenAddText) })
@@ -136,41 +137,56 @@ fun EditorBottomToolbar(
                         onEvent(EditorEvent.ClearSelection)
                     },
                 )
-                add(
-                    ToolbarActionItem("from_here", "From Here", Icons.Rounded.FirstPage, Color(0xFF38BDF8)) {
-                        onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider()))
-                    },
-                )
-                add(
-                    ToolbarActionItem("till_here", "Till Here", Icons.Rounded.LastPage, Color(0xFF38BDF8)) {
-                        onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider()))
-                    },
-                )
-                if (selected.trackType == TrackType.VIDEO) {
-                    add(ToolbarActionItem("split", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitAtPlayhead(playheadProvider())) })
-                    add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
-                    add(ToolbarActionItem("copy_from", "Copy From", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyFromHere(playheadProvider())) })
-                    add(ToolbarActionItem("copy_till", "Copy Till", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyTillHere(playheadProvider())) })
-                    add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
-                    add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
-                    add(ToolbarActionItem("volume", "Audio", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
+                val isStillVideoClip = selected.trackType == TrackType.VIDEO && selected.clip.isStillImage
+                if (!isStillVideoClip) {
                     add(
-                        ToolbarActionItem(
-                            id = "mute",
-                            label = if (selected.clip.muted) "Unmute" else "Mute",
-                            icon = if (selected.clip.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        ) { onEvent(EditorEvent.ToggleSelectedMute) },
+                        ToolbarActionItem("from_here", "From Here", Icons.Rounded.FirstPage, Color(0xFF38BDF8)) {
+                            onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider()))
+                        },
                     )
-                    add(ToolbarActionItem("extract_audio", "Extract Audio", Icons.Rounded.AudioFile, Color(0xFF34D399)) { onEvent(EditorEvent.ExtractAudioFromSelected) })
-                    add(ToolbarActionItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
-                    add(ToolbarActionItem("crop", "Crop", Icons.Rounded.Crop) { onEvent(EditorEvent.OpenCrop) })
-                    add(ToolbarActionItem("trim", "Trim", Icons.Rounded.Tune) { onEvent(EditorEvent.OpenTrim) })
-                    add(ToolbarActionItem("freeze", "Freeze", Icons.Rounded.AcUnit) { onEvent(EditorEvent.OpenFreezeFrame) })
-                    add(ToolbarActionItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
-                    add(ToolbarActionItem("silence", "Silence Cut", Icons.Rounded.GraphicEq) { onEvent(EditorEvent.OpenSilenceCut) })
-                    add(ToolbarActionItem("earlier", "Earlier", Icons.AutoMirrored.Rounded.ArrowBack) { onEvent(EditorEvent.MoveSelected(-1)) })
-                    add(ToolbarActionItem("later", "Later", Icons.AutoMirrored.Rounded.ArrowForward) { onEvent(EditorEvent.MoveSelected(1)) })
-                    add(ToolbarActionItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
+                    add(
+                        ToolbarActionItem("till_here", "Till Here", Icons.Rounded.LastPage, Color(0xFF38BDF8)) {
+                            onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider()))
+                        },
+                    )
+                }
+                if (selected.trackType == TrackType.VIDEO) {
+                    if (isStillVideoClip) {
+                        add(ToolbarActionItem("duration", "Duration", Icons.Rounded.Schedule, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenTrim) })
+                        add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
+                        add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
+                        add(ToolbarActionItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
+                        add(ToolbarActionItem("crop", "Crop", Icons.Rounded.Crop) { onEvent(EditorEvent.OpenCrop) })
+                        add(ToolbarActionItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
+                        add(ToolbarActionItem("earlier", "Earlier", Icons.AutoMirrored.Rounded.ArrowBack) { onEvent(EditorEvent.MoveSelected(-1)) })
+                        add(ToolbarActionItem("later", "Later", Icons.AutoMirrored.Rounded.ArrowForward) { onEvent(EditorEvent.MoveSelected(1)) })
+                        add(ToolbarActionItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
+                    } else {
+                        add(ToolbarActionItem("split", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitAtPlayhead(playheadProvider())) })
+                        add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
+                        add(ToolbarActionItem("copy_from", "Copy From", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyFromHere(playheadProvider())) })
+                        add(ToolbarActionItem("copy_till", "Copy Till", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyTillHere(playheadProvider())) })
+                        add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
+                        add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
+                        add(ToolbarActionItem("volume", "Audio", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
+                        add(
+                            ToolbarActionItem(
+                                id = "mute",
+                                label = if (selected.clip.muted) "Unmute" else "Mute",
+                                icon = if (selected.clip.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            ) { onEvent(EditorEvent.ToggleSelectedMute) },
+                        )
+                        add(ToolbarActionItem("extract_audio", "Extract Audio", Icons.Rounded.AudioFile, Color(0xFF34D399)) { onEvent(EditorEvent.ExtractAudioFromSelected) })
+                        add(ToolbarActionItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
+                        add(ToolbarActionItem("crop", "Crop", Icons.Rounded.Crop) { onEvent(EditorEvent.OpenCrop) })
+                        add(ToolbarActionItem("trim", "Trim", Icons.Rounded.Tune) { onEvent(EditorEvent.OpenTrim) })
+                        add(ToolbarActionItem("freeze", "Freeze", Icons.Rounded.AcUnit) { onEvent(EditorEvent.OpenFreezeFrame) })
+                        add(ToolbarActionItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
+                        add(ToolbarActionItem("silence", "Silence Cut", Icons.Rounded.GraphicEq) { onEvent(EditorEvent.OpenSilenceCut) })
+                        add(ToolbarActionItem("earlier", "Earlier", Icons.AutoMirrored.Rounded.ArrowBack) { onEvent(EditorEvent.MoveSelected(-1)) })
+                        add(ToolbarActionItem("later", "Later", Icons.AutoMirrored.Rounded.ArrowForward) { onEvent(EditorEvent.MoveSelected(1)) })
+                        add(ToolbarActionItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
+                    }
                 } else if (selected.trackType == TrackType.AUDIO) {
                     add(ToolbarActionItem("split_audio", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitSelectedAudioAtPlayhead(playheadProvider())) })
                     add(ToolbarActionItem("volume", "Audio Mix", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })

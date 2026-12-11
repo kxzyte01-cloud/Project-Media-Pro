@@ -1,7 +1,14 @@
 package com.projectmediapro.app.data.media
 
+import android.content.ContentResolver
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.projectmediapro.app.data.media.VideoImportException.Reason
+import com.projectmediapro.core.model.TimelineSanitizer
+import java.io.File
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,6 +27,49 @@ class AndroidVideoImporter(
 
     override suspend fun importVideo(projectId: String, sourceUri: String): ImportedVideo =
         withContext(ioDispatcher) {
+            val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
+                ?: throw VideoImportException(Reason.UNREADABLE)
+            val reported = runCatching { appContext.contentResolver.getType(uri) }
+                .getOrNull()?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+
+            val isImage = when {
+                reported.startsWith("image/") -> true
+                reported.startsWith("video/") -> false
+                reported.isEmpty() || reported == OCTET_STREAM -> {
+                    val hint = queryDisplayName(appContext.contentResolver, uri)
+                        .substringAfterLast('.', "")
+                        .lowercase(Locale.US)
+                    imageMimeFromExtension(hint) != null
+                }
+                else -> throw VideoImportException(Reason.NOT_A_VIDEO)
+            }
+
+            if (isImage) {
+                val (relativePath, bounds) = copyValidatedMediaFromContentUri(
+                    appContext = appContext,
+                    storage = storage,
+                    projectId = projectId,
+                    sourceUri = sourceUri,
+                    allowedMimePrefixes = listOf("image/"),
+                    fallbackExtension = "png",
+                    clipIdProvider = idProvider,
+                    extensionForMime = ::imageExtensionFor,
+                    sniffMime = ::imageMimeFromExtension,
+                    checkActive = { ensureActive() },
+                    validateFile = ::validateStillImage,
+                )
+                return@withContext ImportedVideo(
+                    relativePath = relativePath,
+                    durationMs = TimelineSanitizer.DEFAULT_STILL_IMAGE_DURATION_MS,
+                    width = bounds.first,
+                    height = bounds.second,
+                    rotationDegrees = 0,
+                    frameRate = 30f,
+                    hasAudio = false,
+                    isStillImage = true,
+                )
+            }
+
             val (relativePath, info) = copyValidatedMediaFromContentUri(
                 appContext = appContext,
                 storage = storage,
@@ -59,6 +109,30 @@ class AndroidVideoImporter(
                 rotationDegrees = info.rotationDegrees,
                 frameRate = info.frameRate,
                 hasAudio = info.hasAudio,
+                isStillImage = false,
             )
         }
+
+    private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String = try {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use ""
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index < 0 || cursor.isNull(index)) "" else cursor.getString(index).orEmpty()
+        }.orEmpty()
+    } catch (ignored: RuntimeException) {
+        ""
+    }
+
+    private fun validateStillImage(file: File): Pair<Int, Int> {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            throw VideoImportException(Reason.NOT_A_VIDEO)
+        }
+        return options.outWidth to options.outHeight
+    }
+
+    private companion object {
+        const val OCTET_STREAM = "application/octet-stream"
+    }
 }

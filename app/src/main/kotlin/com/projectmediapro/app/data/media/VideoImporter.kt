@@ -13,6 +13,7 @@ data class ImportedVideo(
     val rotationDegrees: Int = 0,
     val frameRate: Float = 30f,
     val hasAudio: Boolean = true,
+    val isStillImage: Boolean = false,
 )
 
 class VideoImportException(

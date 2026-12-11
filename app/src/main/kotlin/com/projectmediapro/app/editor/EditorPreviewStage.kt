@@ -1,6 +1,9 @@
 package com.projectmediapro.app.editor
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.foundation.Image
@@ -160,6 +163,16 @@ fun EditorPreviewStage(
                 // 1. Main Video Surface (never recomposes on 60 Hz playhead ticks)
                 MainVideoTextureSurface(
                     player = engine.videoPlayer,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // 1b. Main-Track Still Photo Layer (renders active JPG/PNG/WebP clip above TextureView)
+                MainStillImageLayer(
+                    project = project,
+                    clipFilePaths = loaded.clipFilePaths,
+                    engine = engine,
+                    playheadFlow = playheadFlow,
+                    canvasColor = canvasColor,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -566,6 +579,59 @@ private fun ChromaTransparentPipTexture(
     )
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun MainStillImageLayer(
+    project: com.projectmediapro.core.model.Project,
+    clipFilePaths: Map<String, String>,
+    engine: StudioPlaybackEngine,
+    playheadFlow: StateFlow<Long>,
+    canvasColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val videoClipsSnapshot = remember(project) { project.videoClips() }
+    val activeClip = remember(videoClipsSnapshot, playheadMs) {
+        videoClipsSnapshot.firstOrNull { clip ->
+            val start = clip.startTimeMs.coerceAtLeast(0L)
+            val end = start + TimelineSanitizer.effectiveDurationMs(clip)
+            end > start && playheadMs >= start && playheadMs < end
+        } ?: videoClipsSnapshot.lastOrNull()?.takeIf { last ->
+            val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
+            end > 0L && playheadMs == end
+        }
+    }
+    if (activeClip?.isStillImage != true) return
+    val imagePath = clipFilePaths[activeClip.id] ?: engine.stillImagePathFor(activeClip.id)
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath) {
+        value = if (imagePath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { decodeSampledBitmap(imagePath, maxDimPx = 1440) }
+        }
+    }
+    Box(
+        modifier = modifier.background(canvasColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = bitmap
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = "Photo clip preview",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationZ = activeClip.rotationDegrees.toFloat()
+                        scaleX = if (activeClip.flipHorizontal) -1f else 1f
+                        scaleY = if (activeClip.flipVertical) -1f else 1f
+                    },
+            )
+        }
+    }
+}
+
 @Composable
 private fun StaticOverlayImage(
     path: String?,
@@ -599,5 +665,38 @@ private fun decodeSampledBitmap(path: String, maxDimPx: Int): ImageBitmap? {
         sampleSize *= 2
     }
     val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    return BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+    val raw = BitmapFactory.decodeFile(path, opts) ?: return null
+    val oriented = applyExifOrientation(path, raw)
+    return oriented.asImageBitmap()
+}
+
+private fun applyExifOrientation(path: String, bitmap: Bitmap): Bitmap {
+    val orientation = runCatching {
+        ExifInterface(path).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL,
+        )
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.postRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.postRotate(270f)
+            matrix.postScale(-1f, 1f)
+        }
+        else -> return bitmap
+    }
+    return runCatching {
+        val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (transformed !== bitmap) bitmap.recycle()
+        transformed
+    }.getOrDefault(bitmap)
 }

@@ -77,7 +77,9 @@ class EditorMediaCoordinator(
                 trimStartMs = 0L,
                 trimEndMs = imported.durationMs,
                 sourceDurationMs = imported.durationMs,
-                isVideo = true,
+                volume = if (imported.isStillImage) 0f else 1.0f,
+                isVideo = !imported.isStillImage,
+                isStillImage = imported.isStillImage,
             )
             store.updateLoaded { it.copy(importingTrack = null) }
             val outcome = store.transition(
@@ -199,7 +201,11 @@ class EditorMediaCoordinator(
                 resetHistoryOnSave = true,
             ) { project ->
                 VideoTrackEngine.replaceClipMedia(
-                    project, selected.clip.id, imported.relativePath, imported.durationMs,
+                    project = project,
+                    clipId = selected.clip.id,
+                    newMediaUri = imported.relativePath,
+                    newDurationMs = imported.durationMs,
+                    isStillImage = imported.isStillImage,
                 ).takeIf { it != project }
             }
             if (outcome == EditorEditOutcome.FAILED) {

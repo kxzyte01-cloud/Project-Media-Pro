@@ -55,9 +55,64 @@ object VideoTrackEngine {
         return trimClip(project, clip.id, currentStart, newEnd)
     }
 
+    fun setStillImageDuration(project: Project, clipId: String, durationMs: Long): Project {
+        if (durationMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
+        val clampedMs = durationMs.coerceIn(
+            TimelineSanitizer.MIN_CLIP_DURATION_MS,
+            TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS,
+        )
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.VIDEO) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (!clip.isStillImage) return@modifyClipTrack null
+            if (TimelineSanitizer.effectiveDurationMs(clip) == clampedMs &&
+                clip.trimStartMs == 0L &&
+                clip.trimEndMs == clampedMs &&
+                clip.sourceDurationMs == clampedMs
+            ) {
+                return@modifyClipTrack null
+            }
+            val updatedEffects = clip.visualEffects?.sanitized(clampedMs)?.takeUnless { it.isIdentity }
+            clips.toMutableList().apply {
+                set(
+                    clipIndex,
+                    clip.copy(
+                        durationMs = clampedMs,
+                        trimStartMs = 0L,
+                        trimEndMs = clampedMs,
+                        sourceDurationMs = clampedMs,
+                        visualEffects = updatedEffects,
+                    ),
+                )
+            }
+        }
+    }
+
     fun trimClip(project: Project, clipId: String, newStartMs: Long, newEndMs: Long): Project =
         TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.VIDEO) { clips, clipIndex ->
             val clip = clips[clipIndex]
+            if (clip.isStillImage) {
+                val desiredMs = (newEndMs - newStartMs)
+                if (newStartMs < 0L || desiredMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) {
+                    return@modifyClipTrack null
+                }
+                val clampedMs = desiredMs.coerceIn(
+                    TimelineSanitizer.MIN_CLIP_DURATION_MS,
+                    TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS,
+                )
+                val updatedEffects = clip.visualEffects?.sanitized(clampedMs)?.takeUnless { it.isIdentity }
+                return@modifyClipTrack clips.toMutableList().apply {
+                    set(
+                        clipIndex,
+                        clip.copy(
+                            durationMs = clampedMs,
+                            trimStartMs = 0L,
+                            trimEndMs = clampedMs,
+                            sourceDurationMs = clampedMs,
+                            visualEffects = updatedEffects,
+                        ),
+                    )
+                }
+            }
             val sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip)
             if (newStartMs < 0L || newEndMs <= newStartMs || newEndMs > sourceDurationMs || newEndMs - newStartMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) {
                 return@modifyClipTrack null
@@ -123,13 +178,44 @@ object VideoTrackEngine {
             clips.toMutableList().apply { removeAt(clipIndex) }
         }
 
-    fun replaceClipMedia(project: Project, clipId: String, newMediaUri: String, newDurationMs: Long): Project {
+    fun replaceClipMedia(
+        project: Project,
+        clipId: String,
+        newMediaUri: String,
+        newDurationMs: Long,
+        isStillImage: Boolean = false,
+    ): Project {
         if (newMediaUri.isBlank() || newDurationMs <= 0L) return project
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.VIDEO) { clips, clipIndex ->
             val clip = clips[clipIndex]
+            if (isStillImage) {
+                val clampedDurationMs = newDurationMs.coerceIn(
+                    TimelineSanitizer.MIN_CLIP_DURATION_MS,
+                    TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS,
+                )
+                val nextEffects = clip.visualEffects?.sanitized(clampedDurationMs)?.takeUnless { it.isIdentity }
+                return@modifyClipTrack clips.toMutableList().apply {
+                    set(
+                        clipIndex,
+                        clip.copy(
+                            mediaUri = newMediaUri,
+                            durationMs = clampedDurationMs,
+                            trimStartMs = 0L,
+                            trimEndMs = clampedDurationMs,
+                            sourceDurationMs = clampedDurationMs,
+                            playbackSpeed = Clip.DEFAULT_PLAYBACK_SPEED,
+                            speedRamp = SpeedRampPreset.NONE,
+                            volume = 0f,
+                            visualEffects = nextEffects,
+                            isStillImage = true,
+                            isVideo = false,
+                        ),
+                    )
+                }
+            }
             val oldStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)
             val oldEndMs = TimelineSanitizer.effectiveTrimEndMs(clip)
-            val (nextTrimStart, nextTrimEnd) = if (oldStartMs + TimelineSanitizer.MIN_CLIP_DURATION_MS <= newDurationMs && oldEndMs > oldStartMs) {
+            val (nextTrimStart, nextTrimEnd) = if (!clip.isStillImage && oldStartMs + TimelineSanitizer.MIN_CLIP_DURATION_MS <= newDurationMs && oldEndMs > oldStartMs) {
                 oldStartMs to oldEndMs.coerceAtMost(newDurationMs).coerceAtLeast(oldStartMs + TimelineSanitizer.MIN_CLIP_DURATION_MS)
             } else {
                 0L to newDurationMs
@@ -138,7 +224,20 @@ object VideoTrackEngine {
             val nextDuration = SpeedRampEvaluator.scaledDurationMs(nextSpan, clip.playbackSpeed, clip.speedRamp)
             val nextEffects = clip.visualEffects?.sanitized(nextDuration)?.takeUnless { it.isIdentity }
             clips.toMutableList().apply {
-                set(clipIndex, clip.copy(mediaUri = newMediaUri, durationMs = nextDuration, trimStartMs = nextTrimStart, trimEndMs = nextTrimEnd, sourceDurationMs = newDurationMs, visualEffects = nextEffects, isStillImage = false))
+                set(
+                    clipIndex,
+                    clip.copy(
+                        mediaUri = newMediaUri,
+                        durationMs = nextDuration,
+                        trimStartMs = nextTrimStart,
+                        trimEndMs = nextTrimEnd,
+                        sourceDurationMs = newDurationMs,
+                        volume = if (clip.isStillImage) 1.0f else clip.volume,
+                        visualEffects = nextEffects,
+                        isStillImage = false,
+                        isVideo = true,
+                    ),
+                )
             }
         }
     }

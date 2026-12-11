@@ -110,7 +110,12 @@ class TemplateProjectCreator(
             }
             else -> {
                 val imported = videoImporter.importVideo(projectId, sourceUri)
-                ResolvedTemplateMedia(imported.relativePath, imported.durationMs, isVideo = true)
+                ResolvedTemplateMedia(
+                    relativePath = imported.relativePath,
+                    durationMs = imported.durationMs,
+                    isVideo = !imported.isStillImage,
+                    isStillImage = imported.isStillImage,
+                )
             }
         }
     } catch (cancelled: CancellationException) {

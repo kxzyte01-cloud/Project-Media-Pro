@@ -10,6 +10,8 @@ object TimelineSanitizer {
     const val DEFAULT_TEXT_DURATION_MS: Long = 4_000L
     const val DEFAULT_FREEZE_DURATION_MS: Long = 3_000L
     const val MAX_FREEZE_DURATION_MS: Long = 10_000L
+    const val DEFAULT_STILL_IMAGE_DURATION_MS: Long = 5_000L
+    const val MAX_STILL_IMAGE_DURATION_MS: Long = 3_600_000L
 
     private const val SPEED_EPSILON: Float = 0.001f
 

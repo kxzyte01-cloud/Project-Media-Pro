@@ -85,6 +85,7 @@ sealed interface EditorEvent {
 
     // ---- Sequential timeline edits ----
     data class ApplyTrim(val startMs: Long, val endMs: Long) : EditorEvent
+    data class SetStillImageDuration(val clipId: String? = null, val durationMs: Long) : EditorEvent
     data class ApplySplit(val offsetMs: Long) : EditorEvent
     data class SplitAtPlayhead(val timelinePositionMs: Long) : EditorEvent
     data class TrimLeftToPlayhead(val timelinePositionMs: Long) : EditorEvent

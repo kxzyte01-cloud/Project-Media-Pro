@@ -186,6 +186,9 @@ class EditorViewModel(
 
             // ---- Sequential timeline edits ----
             is EditorEvent.ApplyTrim -> launchSerial { timelineCoordinator.applyTrim(event.startMs, event.endMs) }
+            is EditorEvent.SetStillImageDuration -> launchSerial {
+                timelineCoordinator.setStillImageDuration(event.clipId, event.durationMs)
+            }
             is EditorEvent.ApplySplit -> launchSerial { timelineCoordinator.applySplit(event.offsetMs) }
             is EditorEvent.SplitAtPlayhead -> launchSerial {
                 timelineCoordinator.splitAtPlayhead(event.timelinePositionMs)

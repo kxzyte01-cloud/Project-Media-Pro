@@ -47,6 +47,22 @@ class EditorTimelineCoordinator(
         }
     }
 
+    suspend fun setStillImageDuration(clipId: String?, durationMs: Long): EditorEditOutcome {
+        val loaded = store.loadedOrNull ?: return EditorEditOutcome.NO_CHANGE
+        val location = if (clipId != null) {
+            loaded.project.findClipLocation(clipId)
+        } else {
+            loaded.selectedLocation()
+        } ?: return EditorEditOutcome.NO_CHANGE
+        if (location.trackType != TrackType.VIDEO || !location.clip.isStillImage) {
+            return EditorEditOutcome.NO_CHANGE
+        }
+        return store.transition(undoable = true) { project ->
+            val updated = VideoTrackEngine.setStillImageDuration(project, location.clip.id, durationMs)
+            updated.takeIf { it != project }
+        }
+    }
+
     suspend fun applySplit(offsetMs: Long): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.VIDEO) return EditorEditOutcome.NO_CHANGE

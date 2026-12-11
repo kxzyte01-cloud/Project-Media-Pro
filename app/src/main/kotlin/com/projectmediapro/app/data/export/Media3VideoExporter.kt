@@ -1,6 +1,8 @@
 package com.projectmediapro.app.data.export
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
@@ -175,11 +177,18 @@ class Media3VideoExporter(
         val videoItems = mutableListOf<EditedMediaItem>()
         val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
         var videoCursorMs = 0L
+        var hasAudioLessVideoItem = false
+        var hasAudioBearingVideoItem = false
         for (clip in project.videoClips()) {
             val file = mediaStorage.resolve(clip.mediaUri) ?: continue
             if (!file.exists() || file.length() <= 0L) continue
             val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip)
             if (clipDurMs <= 0L) continue
+            if (clip.isStillImage || clip.muted || !hasAudioTrack(file)) {
+                hasAudioLessVideoItem = true
+            } else {
+                hasAudioBearingVideoItem = true
+            }
             videoItems.add(
                 buildVideoEditedItem(
                     project = project,
@@ -269,6 +278,9 @@ class Media3VideoExporter(
         }
 
         val compositionBuilder = Composition.Builder(sequences)
+        if (hasAudioLessVideoItem && hasAudioBearingVideoItem) {
+            compositionBuilder.experimentalSetForceAudioTrack(true)
+        }
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
         val hasGlVideoEffects = hasBeatFx || project.videoClips().any { clip ->
             clip.visualEffects?.rainGlass?.enabled == true ||
@@ -598,7 +610,33 @@ class Media3VideoExporter(
         project: Project,
         mediaStorage: ProjectMediaStorage,
     ): Pair<Int?, Int?> {
-        val first = project.videoClips().firstOrNull { !it.isStillImage } ?: return null to null
+        val first = project.videoClips().firstOrNull { !it.isStillImage }
+        if (first == null) {
+            val firstStill = project.videoClips().firstOrNull { it.isStillImage } ?: return null to null
+            val stillFile = mediaStorage.resolve(firstStill.mediaUri) ?: return null to null
+            if (!stillFile.exists()) return null to null
+            return try {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(stillFile.absolutePath, opts)
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    val orientation = runCatching {
+                        ExifInterface(stillFile.absolutePath).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL,
+                        )
+                    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+                    val rotated = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                        orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                        orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                        orientation == ExifInterface.ORIENTATION_TRANSVERSE
+                    if (rotated) opts.outHeight to opts.outWidth else opts.outWidth to opts.outHeight
+                } else {
+                    null to null
+                }
+            } catch (ignored: Exception) {
+                null to null
+            }
+        }
         val file = mediaStorage.resolve(first.mediaUri) ?: return null to null
         if (!file.exists()) return null to null
         val retriever = MediaMetadataRetriever()

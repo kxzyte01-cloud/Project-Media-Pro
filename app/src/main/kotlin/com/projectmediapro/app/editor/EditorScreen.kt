@@ -321,10 +321,10 @@ fun EditorScreen(
                                 loaded = uiState,
                                 playheadProvider = { playheadFlow.value },
                                 onEvent = dispatchEvent,
-                                onPickVideo = { pickVideoLauncher.launch(arrayOf("video/*")) },
+                                onPickVideo = { pickVideoLauncher.launch(arrayOf("video/*", "image/*")) },
                                 onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
                                 onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
-                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*")) },
+                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
                             )
                         }
                     }

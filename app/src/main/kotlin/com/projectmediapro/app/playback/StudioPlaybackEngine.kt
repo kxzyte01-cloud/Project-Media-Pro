@@ -272,6 +272,10 @@ class StudioPlaybackEngine(
     }
 
 
+    fun stillImagePathFor(clipId: String): String? =
+        timeline.videoSegments.firstOrNull { it.clipId == clipId && it.isStillImage }?.path
+
+
     fun invalidateCaptionOverlay() {
         if (released) return
         if (mountedOverLyrics) {

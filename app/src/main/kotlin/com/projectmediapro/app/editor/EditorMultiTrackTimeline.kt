@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -32,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Newspaper
@@ -435,13 +437,16 @@ fun EditorMultiTrackTimeline(
                             pxPerMs = pxPerMs,
                             isFreeTimedLane = false,
                             maxTimedEndMs = null,
-                            emptyHint = "Tap + Video below",
+                            emptyHint = "Tap + Media below",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = null,
                             onReorderVideoClip = { clipId, delta ->
                                 onEvent(EditorEvent.SelectClip(clipId))
                                 onEvent(EditorEvent.MoveSelected(delta))
+                            },
+                            onResizeStillClip = { clipId, newDurationMs ->
+                                onEvent(EditorEvent.SetStillImageDuration(clipId, newDurationMs))
                             },
                         )
                     }
@@ -794,6 +799,7 @@ private fun TimelineTrackRow(
     onClearSelection: () -> Unit,
     onMoveTimedClip: ((clipId: String, newStartMs: Long, durationMs: Long) -> Unit)?,
     onReorderVideoClip: ((clipId: String, delta: Int) -> Unit)?,
+    onResizeStillClip: ((clipId: String, newDurationMs: Long) -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -827,13 +833,16 @@ private fun TimelineTrackRow(
                         key(clip.id) {
                         val baseStartMs = clip.startTimeMs.coerceAtLeast(0L)
                         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
-                        val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(24.dp)
                         val isSelected = clip.id == selectedClipId
+                        val minClipWidthDp = if (isSelected && clip.isStillImage && onResizeStillClip != null) 44.dp else 24.dp
+                        val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
                         val label = clip.textContent.takeIf { it.isNotBlank() }
                             ?: clip.mediaUri.substringAfterLast('/').ifBlank { "Clip" }
 
                         var isDragging by remember(clip.id) { mutableStateOf(false) }
                         var dragDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
+                        var isResizingStill by remember(clip.id) { mutableStateOf(false) }
+                        var resizeDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
 
                         val latestBaseStartMs by rememberUpdatedState(baseStartMs)
                         val latestDurMs by rememberUpdatedState(durMs)
@@ -841,6 +850,21 @@ private fun TimelineTrackRow(
                         val latestMaxTimedEndMs by rememberUpdatedState(maxTimedEndMs)
                         val latestMoveTimed by rememberUpdatedState(onMoveTimedClip)
                         val latestReorderVideo by rememberUpdatedState(onReorderVideoClip)
+                        val latestResizeStill by rememberUpdatedState(onResizeStillClip)
+                        val latestIsResizingStill by rememberUpdatedState(isResizingStill)
+                        val previewStillDurMs = if (isResizingStill) {
+                            (durMs + (resizeDeltaPx / pxPerMs).toLong()).coerceIn(
+                                TimelineSanitizer.MIN_CLIP_DURATION_MS,
+                                TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS,
+                            )
+                        } else {
+                            durMs
+                        }
+                        val effectiveWidthDp = if (isResizingStill) {
+                            ((previewStillDurMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
+                        } else {
+                            widthDp
+                        }
                         val maxAllowedStartMs = if (isFreeTimedLane && maxTimedEndMs != null) {
                             (maxTimedEndMs - durMs).coerceAtLeast(0L)
                         } else {
@@ -866,9 +890,9 @@ private fun TimelineTrackRow(
 
                         Box(
                             modifier = Modifier
-                                .zIndex(if (isDragging) 10f else if (isSelected) 2f else 0f)
+                                .zIndex(if (isDragging || isResizingStill) 10f else if (isSelected) 2f else 0f)
                                 .offset(x = visualOffsetDp)
-                                .width(widthDp)
+                                .width(effectiveWidthDp)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
@@ -887,11 +911,13 @@ private fun TimelineTrackRow(
                                 .pointerInput(clip.id, isFreeTimedLane) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
+                                            if (latestIsResizingStill) return@detectDragGesturesAfterLongPress
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             isDragging = true
                                             dragDeltaPx = 0f
                                         },
                                         onDrag = { change, dragAmount ->
+                                            if (!isDragging || latestIsResizingStill) return@detectDragGesturesAfterLongPress
                                             change.consume()
                                             val basePx = latestBaseStartMs.toFloat() * latestPxPerMs
                                             val nextDelta = dragDeltaPx + dragAmount.x
@@ -910,6 +936,7 @@ private fun TimelineTrackRow(
                                             }
                                         },
                                         onDragEnd = {
+                                            if (!isDragging) return@detectDragGesturesAfterLongPress
                                             val totalPx = dragDeltaPx
                                             isDragging = false
                                             dragDeltaPx = 0f
@@ -940,22 +967,35 @@ private fun TimelineTrackRow(
                                             dragDeltaPx = 0f
                                         },
                                     )
-                                }
-                                .padding(horizontal = 6.dp),
+                                },
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 6.dp,
+                                        end = if (isSelected && clip.isStillImage && onResizeStillClip != null) 20.dp else 6.dp,
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                if (clip.isStillImage) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Image,
+                                        contentDescription = "Photo clip",
+                                        tint = Color(0xFF7DD3FC),
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
                                 Text(
-                                    text = if (isDragging && isFreeTimedLane) {
-                                        TimeFormat.standard(previewStartMs)
-                                    } else {
-                                        label
+                                    text = when {
+                                        isResizingStill -> TimeFormat.standard(previewStillDurMs)
+                                        isDragging && isFreeTimedLane -> TimeFormat.standard(previewStartMs)
+                                        else -> label
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDragging) Color(0xFFFEF08A) else Color.White,
+                                    color = if (isDragging || isResizingStill) Color(0xFFFEF08A) else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
@@ -966,6 +1006,53 @@ private fun TimelineTrackRow(
                                         contentDescription = "FX active",
                                         tint = Color(0xFFFACC15),
                                         modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
+                            if (isSelected && clip.isStillImage && onResizeStillClip != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .width(18.dp)
+                                        .fillMaxHeight()
+                                        .background(Color(0xFF38BDF8).copy(alpha = 0.85f))
+                                        .pointerInput(clip.id) {
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    isResizingStill = true
+                                                    resizeDeltaPx = 0f
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    resizeDeltaPx += dragAmount
+                                                },
+                                                onDragEnd = {
+                                                    val deltaMs = (resizeDeltaPx / latestPxPerMs).toLong()
+                                                    val targetMs = (latestDurMs + deltaMs).coerceIn(
+                                                        TimelineSanitizer.MIN_CLIP_DURATION_MS,
+                                                        TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS,
+                                                    )
+                                                    isResizingStill = false
+                                                    resizeDeltaPx = 0f
+                                                    if (targetMs != latestDurMs) {
+                                                        latestResizeStill?.invoke(clip.id, targetMs)
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    isResizingStill = false
+                                                    resizeDeltaPx = 0f
+                                                },
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(16.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFF0F172A)),
                                     )
                                 }
                             }
