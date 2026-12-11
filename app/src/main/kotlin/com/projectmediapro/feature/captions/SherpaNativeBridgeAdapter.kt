@@ -72,7 +72,8 @@ interface SherpaBackend {
  * and model deletion / directory promotion in [OnnxModelManager] (exclusive write lock).
  */
 object SherpaNativeLock {
-    private val rwLock = ReentrantReadWriteLock()
+    @PublishedApi
+    internal val rwLock = ReentrantReadWriteLock()
 
     inline fun <T> withInferenceLock(block: () -> T): T = rwLock.read(block)
 
@@ -111,8 +112,9 @@ class ReflectiveSherpaBackend : SherpaBackend {
         if (!sileroVadFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
         coroutineContext.ensureActive()
 
-        var vadInstance: Any? = null
-        return SherpaNativeLock.withInferenceLock { try {
+        return SherpaNativeLock.withInferenceLock {
+            var vadInstance: Any? = null
+            try {
             val sileroCls = loadClass("com.k2fsa.sherpa.onnx.SileroVadModelConfig") ?: return null
             val vadCfgCls = loadClass("com.k2fsa.sherpa.onnx.VadModelConfig") ?: return null
             val vadCls = loadClass("com.k2fsa.sherpa.onnx.Vad") ?: return null
@@ -131,7 +133,9 @@ class ReflectiveSherpaBackend : SherpaBackend {
             vadCfgCls.getMethod("setProvider", String::class.java).invoke(vadCfg, "cpu")
             vadCfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(vadCfg, false)
 
-            vadInstance = vadCls.getConstructor(AssetManager::class.java, vadCfgCls).newInstance(null, vadCfg)
+            val vad: Any = vadCls.getConstructor(AssetManager::class.java, vadCfgCls).newInstance(null, vadCfg)
+                ?: return null
+            vadInstance = vad
 
             val acceptMethod = vadCls.getMethod("acceptWaveform", FloatArray::class.java)
             val flushMethod = vadCls.getMethod("flush")
@@ -145,12 +149,12 @@ class ReflectiveSherpaBackend : SherpaBackend {
                 coroutineContext.ensureActive()
                 val end = min(mono16k.size, offset + VAD_WINDOW_SIZE)
                 val chunk = mono16k.copyOfRange(offset, end)
-                acceptMethod.invoke(vadInstance, chunk)
-                drainVadSegments(vadInstance, emptyMethod, frontMethod, popMethod, segments)
+                acceptMethod.invoke(vad, chunk)
+                drainVadSegments(vad, emptyMethod, frontMethod, popMethod, segments)
                 offset = end
             }
-            flushMethod.invoke(vadInstance)
-            drainVadSegments(vadInstance, emptyMethod, frontMethod, popMethod, segments)
+            flushMethod.invoke(vad)
+            drainVadSegments(vad, emptyMethod, frontMethod, popMethod, segments)
             segments
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -189,9 +193,10 @@ class ReflectiveSherpaBackend : SherpaBackend {
         }
         coroutineContext.ensureActive()
 
-        var aligner: Any? = null
-        var stream: Any? = null
-        return SherpaNativeLock.withInferenceLock { try {
+        return SherpaNativeLock.withInferenceLock {
+            var aligner: Any? = null
+            var stream: Any? = null
+            try {
             val cfgCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAlignerConfig") ?: return null
             val alignerCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAligner") ?: return null
 
@@ -200,15 +205,18 @@ class ReflectiveSherpaBackend : SherpaBackend {
             cfgCls.getMethod("setLexicon", String::class.java).invoke(cfg, lexiconFile.absolutePath)
             cfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(cfg, false)
 
-            aligner = alignerCls.getConstructor(AssetManager::class.java, cfgCls).newInstance(null, cfg)
-            stream = alignerCls.getMethod("createStream").invoke(aligner) ?: return null
-            val streamCls = stream.javaClass
+            val createdAligner: Any = alignerCls.getConstructor(AssetManager::class.java, cfgCls).newInstance(null, cfg)
+                ?: return null
+            aligner = createdAligner
+            val createdStream: Any = alignerCls.getMethod("createStream").invoke(createdAligner) ?: return null
+            stream = createdStream
+            val streamCls = createdStream.javaClass
             streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
-                .invoke(stream, mono16k, SAMPLE_RATE_HZ)
+                .invoke(createdStream, mono16k, SAMPLE_RATE_HZ)
 
             coroutineContext.ensureActive()
             val result = alignerCls.getMethod("compute", streamCls, String::class.java)
-                .invoke(aligner, stream, cleanedText) ?: return null
+                .invoke(createdAligner, createdStream, cleanedText) ?: return null
 
             val tiers = result.javaClass.getMethod("getTiers").invoke(result) as? List<*> ?: return null
             val wordTier = tiers.firstOrNull { tier ->
@@ -284,8 +292,9 @@ class ReflectiveSherpaBackend : SherpaBackend {
             .filterNot { isRangeNearSilent(mono16k, it.startSample, it.endSample) }
         if (windows.isEmpty()) return emptyList()
 
-        var recognizer: Any? = null
-        return SherpaNativeLock.withInferenceLock { try {
+        return SherpaNativeLock.withInferenceLock {
+            var recognizer: Any? = null
+            try {
             val modelCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineModelConfig") ?: return null
             val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return null
             val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return null
@@ -342,7 +351,9 @@ class ReflectiveSherpaBackend : SherpaBackend {
             recCfgCls.getMethod("setModelConfig", modelCfgCls).invoke(recCfg, modelCfg)
             recCfgCls.getMethod("setDecodingMethod", String::class.java).invoke(recCfg, "greedy_search")
 
-            recognizer = recCls.getConstructor(AssetManager::class.java, recCfgCls).newInstance(null, recCfg)
+            val createdRecognizer: Any = recCls.getConstructor(AssetManager::class.java, recCfgCls).newInstance(null, recCfg)
+                ?: return null
+            recognizer = createdRecognizer
             val createStreamMethod = recCls.getMethod("createStream")
             val allTokens = ArrayList<TimedAcousticToken>()
 
@@ -354,14 +365,15 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
                 var stream: Any? = null
                 try {
-                    stream = createStreamMethod.invoke(recognizer) ?: continue
-                    val streamCls = stream.javaClass
+                    val createdStream: Any = createStreamMethod.invoke(createdRecognizer) ?: continue
+                    stream = createdStream
+                    val streamCls = createdStream.javaClass
                     streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
-                        .invoke(stream, slice, SAMPLE_RATE_HZ)
+                        .invoke(createdStream, slice, SAMPLE_RATE_HZ)
 
                     coroutineContext.ensureActive()
-                    recCls.getMethod("decode", streamCls).invoke(recognizer, stream)
-                    val result = recCls.getMethod("getResult", streamCls).invoke(recognizer, stream) ?: continue
+                    recCls.getMethod("decode", streamCls).invoke(createdRecognizer, createdStream)
+                    val result = recCls.getMethod("getResult", streamCls).invoke(createdRecognizer, createdStream) ?: continue
 
                     val tokens = result.javaClass.getMethod("getTokens").invoke(result) as? Array<*> ?: emptyArray<Any?>()
                     val timestamps = result.javaClass.getMethod("getTimestamps").invoke(result) as? FloatArray ?: FloatArray(0)

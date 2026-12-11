@@ -34,7 +34,7 @@ import com.projectmediapro.app.editor.EditorPlaybackMapper
 import com.projectmediapro.app.editor.resolveActivePlaybackSpeed
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
-import BeatFxSnapshot
+import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.core.model.AudioDuckingEnvelope
