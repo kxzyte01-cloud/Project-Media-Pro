@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Project Media Pro logo">
+  <rect width="512" height="512" rx="112" fill="#05070B"/>
+  <path d="M 124 158 L 222 158 L 222 354 L 124 354 A 28 28 0 0 1 96 326 L 96 186 A 28 28 0 0 1 124 158 Z" fill="#F4F7FB"/>
+  <path d="M 234 112 L 278 112 A 8 8 0 0 1 286 120 L 286 138 L 268 156 L 268 388 A 12 12 0 0 1 244 388 L 244 156 L 226 138 L 226 120 A 8 8 0 0 1 234 112 Z" fill="#FF2D3A"/>
+  <rect x="290" y="158" width="30" height="196" rx="10" fill="#F4F7FB"/>
+  <rect x="338" y="192" width="30" height="128" rx="10" fill="#C4D0E0"/>
+  <rect x="386" y="224" width="30" height="64" rx="10" fill="#7A899E"/>
+</svg>

@@ -4,23 +4,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Monochrome Playhead Split-P mark for Android 13+ Material You themed icons -->
-    <group
-        android:scaleX="0.165"
-        android:scaleY="0.165"
-        android:translateX="11.76"
-        android:translateY="11.76">
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M150.0,134.0 L186.0,134.0 Q204.0,134.0 204.0,152.0 L204.0,368.0 Q204.0,386.0 186.0,386.0 L150.0,386.0 Q132.0,386.0 132.0,368.0 L132.0,152.0 Q132.0,134.0 150.0,134.0 Z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M284.0,148.0 Q284.0,128.0 299.8,140.2 L390.2,209.8 Q406.0,222.0 390.2,234.2 L299.8,303.8 Q284.0,316.0 284.0,296.0 Z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M247.0,142.0 L247.0,142.0 Q259.0,142.0 259.0,154.0 L259.0,390.0 Q259.0,402.0 247.0,402.0 L247.0,402.0 Q235.0,402.0 235.0,390.0 L235.0,154.0 Q235.0,142.0 247.0,142.0 Z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M220.0,115.0 Q220.0,108.0 227.0,108.0 L267.0,108.0 Q274.0,108.0 274.0,115.0 L274.0,129.0 Q274.0,136.0 268.8,140.7 L252.2,155.3 Q247.0,160.0 241.8,155.3 L225.2,140.7 Q220.0,136.0 220.0,129.0 Z" />
-    </group>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31.3,37.14 L48.15,37.14 L48.15,70.86 L31.3,70.86 A4.82,4.82 0 0,1 26.48,66.04 L26.48,41.96 A4.82,4.82 0 0,1 31.3,37.14 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50.22,29.23 L57.78,29.23 A1.38,1.38 0 0,1 59.16,30.61 L59.16,33.7 L56.06,36.8 L56.06,76.7 A2.06,2.06 0 0,1 51.94,76.7 L51.94,36.8 L48.84,33.7 L48.84,30.61 A1.38,1.38 0 0,1 50.22,29.23 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M61.57,37.14 L63.29,37.14 A1.72,1.72 0 0,1 65.01,38.86 L65.01,69.14 A1.72,1.72 0 0,1 63.29,70.86 L61.57,70.86 A1.72,1.72 0 0,1 59.85,69.14 L59.85,38.86 A1.72,1.72 0 0,1 61.57,37.14 Z" />
+    <path
+        android:fillAlpha="0.78"
+        android:fillColor="#FFFFFF"
+        android:pathData="M69.82,42.99 L71.54,42.99 A1.72,1.72 0 0,1 73.26,44.71 L73.26,63.29 A1.72,1.72 0 0,1 71.54,65.01 L69.82,65.01 A1.72,1.72 0 0,1 68.1,63.29 L68.1,44.71 A1.72,1.72 0 0,1 69.82,42.99 Z" />
+    <path
+        android:fillAlpha="0.55"
+        android:fillColor="#FFFFFF"
+        android:pathData="M78.08,48.5 L79.8,48.5 A1.72,1.72 0 0,1 81.52,50.22 L81.52,57.78 A1.72,1.72 0 0,1 79.8,59.5 L78.08,59.5 A1.72,1.72 0 0,1 76.36,57.78 L76.36,50.22 A1.72,1.72 0 0,1 78.08,48.5 Z" />
 </vector>
