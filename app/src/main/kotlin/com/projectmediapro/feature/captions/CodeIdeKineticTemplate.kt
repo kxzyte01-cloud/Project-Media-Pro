@@ -477,7 +477,7 @@ class CodeIdeKineticTemplate(
             if (count in 1 until t.text.length && Character.isHighSurrogate(t.text[count - 1])) {
                 count++
             }
-            if (t.wordIdx == cl.heroWord) {
+            if (t.wordIdx == cl.heroWord && !t.attachEnd) {
                 heroX0 = t.x
                 heroX1 = t.x + t.w
             }

@@ -15,10 +15,12 @@ internal object BackupArchiveIo {
     const val MAX_ENTRIES: Int = 4096
     private const val BUFFER_BYTES = 64 * 1024
 
-    fun isSafeEntryName(name: String): Boolean {
+    fun isSafeEntryName(name: String, allowTrailingSlash: Boolean = false): Boolean {
         if (name.isEmpty() || name.length > 255) return false
         if (name.startsWith("/") || name.contains('\\') || name.contains('\u0000')) return false
-        val segments = name.split('/')
+        val normalized = if (allowTrailingSlash && name.endsWith("/")) name.dropLast(1) else name
+        if (normalized.isEmpty()) return false
+        val segments = normalized.split('/')
         return segments.none { it.isEmpty() || it == "." || it == ".." }
     }
 

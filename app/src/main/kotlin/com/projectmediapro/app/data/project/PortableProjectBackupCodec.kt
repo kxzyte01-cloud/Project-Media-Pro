@@ -185,7 +185,7 @@ class PortableProjectBackupCodec(
                         throw IOException("Backup archive contains too many entries")
                     }
                     val name = entry.name
-                    if (!BackupArchiveIo.isSafeEntryName(name)) {
+                    if (!BackupArchiveIo.isSafeEntryName(name, allowTrailingSlash = entry.isDirectory)) {
                         throw IOException("Unsafe backup entry path: $name")
                     }
                     if (entry.isDirectory) {

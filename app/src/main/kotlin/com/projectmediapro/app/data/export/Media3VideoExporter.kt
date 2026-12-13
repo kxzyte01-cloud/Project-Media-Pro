@@ -64,6 +64,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -611,15 +612,26 @@ class Media3VideoExporter(
             putInt(dataSize)
         }.array()
         file.parentFile?.mkdirs()
-        FileOutputStream(file).use { out ->
-            out.write(header)
-            val zeros = ByteArray(8_192)
-            var left = dataSize
-            while (left > 0) {
-                val n = left.coerceAtMost(zeros.size)
-                out.write(zeros, 0, n)
-                left -= n
+        try {
+            FileOutputStream(file).use { out ->
+                out.write(header)
+                val zeros = ByteArray(8_192)
+                var left = dataSize
+                while (left > 0) {
+                    val n = left.coerceAtMost(zeros.size)
+                    out.write(zeros, 0, n)
+                    left -= n
+                }
             }
+        } catch (io: IOException) {
+            if (isNoSpaceError(io)) {
+                throw VideoExportException(
+                    reason = VideoExportException.Reason.NO_SPACE,
+                    message = io.message,
+                    cause = io,
+                )
+            }
+            throw io
         }
     }
 
@@ -753,9 +765,14 @@ class Media3VideoExporter(
                 if (finished.compareAndSet(false, true)) {
                     mainHandler.removeCallbacksAndMessages(null)
                     if (cont.isActive) {
+                        val reason = if (isNoSpaceError(err)) {
+                            VideoExportException.Reason.NO_SPACE
+                        } else {
+                            VideoExportException.Reason.FAILED
+                        }
                         cont.resumeWithException(
                             VideoExportException(
-                                reason = VideoExportException.Reason.FAILED,
+                                reason = reason,
                                 message = err.message,
                                 cause = err,
                             ),
@@ -767,9 +784,8 @@ class Media3VideoExporter(
     }
 
     private fun mapExportExceptionReason(err: ExportException): VideoExportException.Reason {
-        val msg = (err.message.orEmpty() + " " + err.cause?.message.orEmpty()).lowercase()
         return when {
-            msg.contains("enospc") || msg.contains("no space") -> VideoExportException.Reason.NO_SPACE
+            isNoSpaceError(err) -> VideoExportException.Reason.NO_SPACE
             err.errorCode == ExportException.ERROR_CODE_ENCODER_INIT_FAILED ||
                 err.errorCode == ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
                 err.errorCode == ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED ->

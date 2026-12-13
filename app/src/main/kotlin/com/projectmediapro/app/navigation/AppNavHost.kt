@@ -241,6 +241,7 @@ fun AppNavHost(
                     projectTemplateSaver = container.projectTemplateSaver,
                     templateRepository = container.templateRepository,
                     customFontStorage = container.customFontStorage,
+                    registerCacheTrimmer = container::registerCacheTrimmer,
                     newVoiceoverRecorder = container::newVoiceoverRecorder,
                     onnxModelManager = container.onnxModelManager,
                     lyricsEngine = container.lyricsIsolationAndAlignEngine,
@@ -262,6 +263,7 @@ fun AppNavHost(
                 playback = viewModel.playback,
                 effects = viewModel.effects,
                 attachPlaybackEngine = viewModel::attachPlaybackEngine,
+                registerCacheTrimmer = container::registerCacheTrimmer,
                 onClearError = viewModel::clearError,
             )
         }

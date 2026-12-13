@@ -104,7 +104,7 @@ object TemplatePackCodec {
                         throw IOException("Template pack contains too many entries")
                     }
                     val entryName = entry.name
-                    if (!BackupArchiveIo.isSafeEntryName(entryName)) {
+                    if (!BackupArchiveIo.isSafeEntryName(entryName, allowTrailingSlash = entry.isDirectory)) {
                         throw IOException("Template pack contains unsafe entry path: $entryName")
                     }
                     if (entry.isDirectory) {

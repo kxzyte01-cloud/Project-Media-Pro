@@ -224,8 +224,9 @@ class AppContainer(appContext: Context) {
      * [onTrimMemory] can release them under memory pressure without the app entry
      * point depending on editor internals.
      */
-    fun registerCacheTrimmer(trimmer: () -> Unit) {
+    fun registerCacheTrimmer(trimmer: () -> Unit): () -> Unit {
         cacheTrimmers.add(trimmer)
+        return { cacheTrimmers.remove(trimmer) }
     }
 
 

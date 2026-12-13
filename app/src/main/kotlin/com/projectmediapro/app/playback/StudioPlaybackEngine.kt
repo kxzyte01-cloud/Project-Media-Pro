@@ -45,7 +45,7 @@ import kotlin.math.abs
 @androidx.annotation.OptIn(UnstableApi::class)
 class StudioPlaybackEngine(
     context: Context,
-    registerCacheTrimmer: ((() -> Unit) -> Unit)? = null,
+    registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val appContext = context.applicationContext
@@ -134,6 +134,7 @@ class StudioPlaybackEngine(
     private var pendingSeekDeadlineMs: Long = 0L
     private var lifecycleObserver: LifecycleEventObserver? = null
     private var observedLifecycle: Lifecycle? = null
+    private var unregisterCacheTrimmer: (() -> Unit)? = null
 
 
     private val tickRunnable = Runnable {
@@ -209,12 +210,11 @@ class StudioPlaybackEngine(
         focus.setCallback { change ->
             when (change) {
                 PlaybackFocusController.FocusChange.LOSS -> {
-                    resumeAfterTransientLoss = false
                     pause()
                 }
                 PlaybackFocusController.FocusChange.LOSS_TRANSIENT -> {
                     resumeAfterTransientLoss = _isPlaying.value
-                    pause()
+                    pauseInternal(abandonFocus = false)
                 }
                 PlaybackFocusController.FocusChange.DUCK -> focusDuckGain = 0.35f
                 PlaybackFocusController.FocusChange.GAIN,
@@ -230,7 +230,9 @@ class StudioPlaybackEngine(
             scheduleTick()
         }
         rebuildVideoEffects(force = false)
-        registerCacheTrimmer?.invoke { captionPump.let { if (!it.isAttached) it.detach() } }
+        unregisterCacheTrimmer = registerCacheTrimmer?.invoke {
+            captionPump.let { if (!it.isAttached) it.detach() }
+        }
     }
 
 
@@ -380,9 +382,14 @@ class StudioPlaybackEngine(
 
 
     fun pause() {
+        resumeAfterTransientLoss = false
+        pauseInternal(abandonFocus = true)
+    }
+
+    private fun pauseInternal(abandonFocus: Boolean) {
         stopAudition()
         setTransport(false)
-        if (!resumeAfterTransientLoss) focus.abandon()
+        if (abandonFocus) focus.abandon()
         scheduleTick()
     }
 
@@ -473,6 +480,9 @@ class StudioPlaybackEngine(
     fun release() {
         if (released) return
         released = true
+        resumeAfterTransientLoss = false
+        unregisterCacheTrimmer?.invoke()
+        unregisterCacheTrimmer = null
         handler.removeCallbacks(tickRunnable)
         observedLifecycle?.let { life -> lifecycleObserver?.let { life.removeObserver(it) } }
         observedLifecycle = null

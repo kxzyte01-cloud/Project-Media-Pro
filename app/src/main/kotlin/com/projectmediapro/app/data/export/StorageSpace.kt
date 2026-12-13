@@ -20,5 +20,5 @@ fun isNoSpaceError(error: Throwable): Boolean =
     generateSequence(error) { it.cause }.any { cause ->
         (cause is ErrnoException && cause.errno == OsConstants.ENOSPC) ||
             cause.message?.contains("ENOSPC", ignoreCase = true) == true ||
-            cause.message?.contains("No space left", ignoreCase = true) == true
+            cause.message?.contains("no space", ignoreCase = true) == true
     }

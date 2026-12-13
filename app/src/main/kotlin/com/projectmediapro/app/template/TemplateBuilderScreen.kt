@@ -152,6 +152,7 @@ class TemplateBuilderViewModel(
                         id = "slot_ov_${idProvider()}",
                         label = "Overlay $count",
                         requiredType = TrackType.OVERLAY,
+                        role = SlotRole.OVERLAY,
                         durationMs = 3_000L,
                     )
                     TrackType.TEXT -> Slot(

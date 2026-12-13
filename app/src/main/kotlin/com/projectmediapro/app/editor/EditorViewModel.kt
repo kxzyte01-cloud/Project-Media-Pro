@@ -59,12 +59,13 @@ class EditorViewModel(
     val templateRepository: TemplateRepository? = null,
     val customFontStorage: CustomFontStorage? = null,
     val newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
-    private val registerCacheTrimmer: ((() -> Unit) -> Unit)? = null,
+    private val registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
 ) : ViewModel() {
 
     val uiState: StateFlow<EditorUiState> = store.uiState
     private var captionJob: Job? = null
     private var silenceRecomputeJob: Job? = null
+    private var unregisterCacheTrimmer: (() -> Unit)? = null
     val effects: Flow<EditorEffect> = effectChannel.receiveAsFlow()
     private val serialEvents = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -98,7 +99,7 @@ class EditorViewModel(
                     }
                 }
         }
-        registerCacheTrimmer?.invoke {
+        unregisterCacheTrimmer = registerCacheTrimmer?.invoke {
             playback.clearDiagnostic()
         }
     }
@@ -442,6 +443,8 @@ class EditorViewModel(
     }
 
     override fun onCleared() {
+        unregisterCacheTrimmer?.invoke()
+        unregisterCacheTrimmer = null
         captionJob?.cancel()
         exportCoordinator.cancelExport()
         mediaCoordinator.cancelSilenceScan()
@@ -504,7 +507,7 @@ class EditorViewModel(
             projectTemplateSaver: ProjectTemplateSaver? = null,
             templateRepository: TemplateRepository? = null,
             customFontStorage: CustomFontStorage? = null,
-            registerCacheTrimmer: ((() -> Unit) -> Unit)? = null,
+            registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
             newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
             onnxModelManager: OnnxModelManager? = null,
             lyricsEngine: LyricsIsolationAndAlignEngine? = null,

@@ -31,7 +31,7 @@ class PipPreviewPool(
     private val maxPlayers: Int = 2,
     private val nowMs: () -> Long,
     private val onError: (String, PlaybackException) -> Unit,
-    registerCacheTrimmer: ((() -> Unit) -> Unit)? = null,
+    registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
 ) {
     private class Entry(
         val clipId: String,
@@ -46,10 +46,11 @@ class PipPreviewPool(
 
     private val entries = LinkedHashMap<String, Entry>()
     private var activeTickIds: Set<String> = emptySet()
+    private var unregisterCacheTrimmer: (() -> Unit)? = null
 
 
     init {
-        registerCacheTrimmer?.invoke { releaseIdle() }
+        unregisterCacheTrimmer = registerCacheTrimmer?.invoke { releaseIdle() }
     }
 
 
@@ -126,6 +127,8 @@ class PipPreviewPool(
 
 
     fun release() {
+        unregisterCacheTrimmer?.invoke()
+        unregisterCacheTrimmer = null
         for (entry in entries.values) entry.player.release()
         entries.clear()
         activeTickIds = emptySet()

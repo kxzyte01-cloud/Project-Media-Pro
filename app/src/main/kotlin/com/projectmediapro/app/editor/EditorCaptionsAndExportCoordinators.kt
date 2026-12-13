@@ -568,6 +568,7 @@ class EditorExportCoordinator(
     private val nanoClock: () -> Long = System::nanoTime,
 ) {
     private var exportJob: Job? = null
+    private val activeExportRunId = AtomicLong(0L)
 
     suspend fun selectExportQuality(
         quality: ExportQuality,
@@ -622,15 +623,24 @@ class EditorExportCoordinator(
         }
 
         val startNanos = nanoClock()
-        store.updateLoaded {
-            it.copy(
-                activeDialog = null,
-                export = ExportUiState.Running(0),
-                exportStartedAtNanos = startNanos,
-                exportElapsedMs = 0L,
-                error = null,
-            )
+        var claimed = false
+        store.updateLoaded { current ->
+            if (current.isBusy) {
+                claimed = false
+                current
+            } else {
+                claimed = true
+                current.copy(
+                    activeDialog = null,
+                    export = ExportUiState.Running(0),
+                    exportStartedAtNanos = startNanos,
+                    exportElapsedMs = 0L,
+                    error = null,
+                )
+            }
         }
+        if (!claimed) return
+        val runId = activeExportRunId.incrementAndGet()
         val outputFile = File(tempDirectory, "export_${idProvider()}.mp4")
         try {
             withContext(ioDispatcher) {
@@ -641,9 +651,10 @@ class EditorExportCoordinator(
                     outputFile = outputFile,
                     captionDocument = freshLoaded.captionDocument,
                     onProgress = { percent ->
+                        if (activeExportRunId.get() != runId) return@export
                         val elapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
                         store.updateLoaded { state ->
-                            if (state.export is ExportUiState.Running) {
+                            if (state.export is ExportUiState.Running && activeExportRunId.get() == runId) {
                                 state.copy(
                                     export = ExportUiState.Running(percent.coerceIn(0, 99)),
                                     exportElapsedMs = elapsedMs,
@@ -655,6 +666,8 @@ class EditorExportCoordinator(
                     },
                 )
             }
+            currentCoroutineContext().ensureActive()
+            if (activeExportRunId.get() != runId) return
             val saved = withContext(ioDispatcher) {
                 if (destinationUri != null) {
                     exportSaver.saveToUri(outputFile, destinationUri)
@@ -663,27 +676,39 @@ class EditorExportCoordinator(
                     exportSaver.saveToGallery(outputFile, freshLoaded.project.title)
                 }
             }
+            currentCoroutineContext().ensureActive()
+            if (activeExportRunId.get() != runId) return
             val elapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
             store.updateLoaded {
-                it.copy(
-                    export = ExportUiState.Done(
-                        savedToGallery = destinationUri == null,
-                        shareUri = saved?.contentUri ?: destinationUri,
-                    ),
-                    exportElapsedMs = elapsedMs,
-                    exportFinishedAtEpochMs = clockMs(),
-                )
+                if (activeExportRunId.get() == runId) {
+                    it.copy(
+                        export = ExportUiState.Done(
+                            savedToGallery = destinationUri == null,
+                            shareUri = saved?.contentUri ?: destinationUri,
+                        ),
+                        exportElapsedMs = elapsedMs,
+                        exportFinishedAtEpochMs = clockMs(),
+                    )
+                } else {
+                    it
+                }
             }
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(export = ExportUiState.Idle) }
+            if (activeExportRunId.get() == runId) {
+                store.updateLoaded { it.copy(export = ExportUiState.Idle) }
+            }
             throw cancelled
         } catch (failure: VideoExportException) {
-            store.updateLoaded {
-                it.copy(export = ExportUiState.Idle, error = mapExportError(failure.reason))
+            if (activeExportRunId.get() == runId) {
+                store.updateLoaded {
+                    it.copy(export = ExportUiState.Idle, error = mapExportError(failure.reason))
+                }
             }
         } catch (ignored: Exception) {
-            store.updateLoaded {
-                it.copy(export = ExportUiState.Idle, error = EditorError.EXPORT_SAVE_FAILED)
+            if (activeExportRunId.get() == runId) {
+                store.updateLoaded {
+                    it.copy(export = ExportUiState.Idle, error = EditorError.EXPORT_SAVE_FAILED)
+                }
             }
         } finally {
             runCatching { if (outputFile.exists()) outputFile.delete() }
@@ -698,6 +723,7 @@ class EditorExportCoordinator(
     }
 
     fun cancelExport() {
+        activeExportRunId.incrementAndGet()
         exportJob?.cancel()
         exportJob = null
         store.updateLoaded { it.copy(export = ExportUiState.Idle) }

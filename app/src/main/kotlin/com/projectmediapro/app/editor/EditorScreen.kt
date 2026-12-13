@@ -85,6 +85,7 @@ fun EditorScreen(
     playback: EditorPlaybackCoordinator? = null,
     effects: Flow<EditorEffect> = emptyFlow(),
     attachPlaybackEngine: ((StudioPlaybackEngine, Lifecycle) -> Unit)? = null,
+    registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
     onClearError: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -92,7 +93,12 @@ fun EditorScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    val engine = remember(context) { StudioPlaybackEngine(context.applicationContext) }
+    val engine = remember(context) {
+        StudioPlaybackEngine(
+            context = context.applicationContext,
+            registerCacheTrimmer = registerCacheTrimmer,
+        )
+    }
     DisposableEffect(engine) {
         onDispose {
             playback?.detachEngine(engine)
