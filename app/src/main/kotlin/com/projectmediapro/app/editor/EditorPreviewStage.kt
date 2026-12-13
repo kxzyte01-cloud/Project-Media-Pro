@@ -769,8 +769,9 @@ private fun MainStillImageLayer(
     val clipStartMs = activeClip.startTimeMs.coerceAtLeast(0L)
     val clipDurMs = TimelineSanitizer.effectiveDurationMs(activeClip).coerceAtLeast(1L)
     val posInClipMs = (playheadMs - clipStartMs).coerceIn(0L, clipDurMs)
-    val transitionTransform = if (activeClip.visualEffects?.hasFades == true) {
-        activeClip.visualEffects.transitionTransformAt(posInClipMs, clipDurMs)
+    val activeFx = activeClip.visualEffects
+    val transitionTransform = if (activeFx?.hasFades == true) {
+        activeFx.transitionTransformAt(posInClipMs, clipDurMs)
     } else {
         ClipTransitionTransform.IDENTITY
     }
