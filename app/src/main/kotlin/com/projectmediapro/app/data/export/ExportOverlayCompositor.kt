@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.text.Layout
@@ -21,6 +23,8 @@ import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.KeyframeInterpolator
+import com.projectmediapro.core.model.OverlayBlendMode
+import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.TextAlignment
 import com.projectmediapro.core.model.TextFontFamily
@@ -126,7 +130,15 @@ class ExportOverlayCompositor(
                 }
             } else {
                 decodeSampledBitmap(file.absolutePath, maxOverlayDim)?.let { bmp ->
-                    staticImageCache[clip.id] = bmp
+                    val blendMode = clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL
+                    val styled = if (blendMode != OverlayBlendMode.NORMAL) {
+                        applyOverlayBlendMode(bmp, blendMode).also {
+                            if (it !== bmp && !bmp.isRecycled) bmp.recycle()
+                        }
+                    } else {
+                        bmp
+                    }
+                    staticImageCache[clip.id] = styled
                 }
             }
         }
@@ -314,12 +326,20 @@ class ExportOverlayCompositor(
         }
 
         val chroma = clip.chromaKey
-        val processed = if (chroma.enabled) {
+        val keyed = if (chroma.enabled) {
             applyCpuYCbCrChromaKey(sized, chroma).also {
                 if (it !== sized && !sized.isRecycled) sized.recycle()
             }
         } else {
             sized
+        }
+        val blendMode = clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL
+        val processed = if (blendMode != OverlayBlendMode.NORMAL) {
+            applyOverlayBlendMode(keyed, blendMode).also {
+                if (it !== keyed && !keyed.isRecycled) keyed.recycle()
+            }
+        } else {
+            keyed
         }
 
         pipFrameCache.put(clip.id, processed)?.let { old ->
@@ -606,6 +626,20 @@ class ExportOverlayCompositor(
         return t * t * (3f - 2f * t)
     }
 
+    private fun applyOverlayBlendMode(src: Bitmap, mode: OverlayBlendMode): Bitmap {
+        if (mode == OverlayBlendMode.NORMAL) return src
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            pixels[i] = OverlayVisualStyle.transformPixel(pixels[i], mode)
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
     private fun decodeSampledBitmap(path: String, maxDimPx: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
@@ -615,7 +649,39 @@ class ExportOverlayCompositor(
             sampleSize *= 2
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        return BitmapFactory.decodeFile(path, opts)
+        val raw = BitmapFactory.decodeFile(path, opts) ?: return null
+        return applyExifOrientation(path, raw)
+    }
+
+    private fun applyExifOrientation(path: String, bitmap: Bitmap): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(path).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (transformed !== bitmap && !bitmap.isRecycled) bitmap.recycle()
+            transformed
+        }.getOrDefault(bitmap)
     }
 
     companion object {

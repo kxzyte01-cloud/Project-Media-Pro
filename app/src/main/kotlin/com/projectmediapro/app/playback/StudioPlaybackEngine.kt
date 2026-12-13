@@ -328,19 +328,26 @@ class StudioPlaybackEngine(
         }
         lastSegmentIndex = -1
         lastVideoDspConfig = null
-        val activeAtPreserve = clock.activeAt(preserveMs)?.segment
+        val activeEntryAtPreserve = clock.activeAt(preserveMs)
+        val activeAtPreserve = activeEntryAtPreserve?.segment
         if (activeAtPreserve != null) {
             currentRainOrder = activeAtPreserve.rain.layerOrder
         }
+        val resolvedGradeAtPreserve = if (activeEntryAtPreserve != null && activeAtPreserve != null) {
+            val posInClip = (preserveMs - activeEntryAtPreserve.timelineStartMs).coerceIn(0L, activeEntryAtPreserve.timelineDurationMs)
+            resolveGradeWithTransition(activeAtPreserve, posInClip, activeEntryAtPreserve.timelineDurationMs)
+        } else {
+            null
+        }
         val visualParamsChanged = activeAtPreserve != null && (
-            activeAtPreserve.grade != lastAppliedGrade ||
+            resolvedGradeAtPreserve != lastAppliedGrade ||
                 activeAtPreserve.rain != lastAppliedRain
             )
         val effectsChanged = rebuildVideoEffects(force = false)
-        if (activeAtPreserve != null) {
-            gradeEffect.update(activeAtPreserve.grade)
+        if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
+            gradeEffect.update(resolvedGradeAtPreserve)
             rainEffect.update(activeAtPreserve.rain)
-            lastAppliedGrade = activeAtPreserve.grade
+            lastAppliedGrade = resolvedGradeAtPreserve
             lastAppliedRain = activeAtPreserve.rain
         }
         if (videoChanged || lanesChanged ||
@@ -606,7 +613,7 @@ class StudioPlaybackEngine(
 
 
     private fun rebuildVideoEffects(force: Boolean): Boolean {
-        val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
+        val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity || it.hasTransitions }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         // GPU RainGlassGlEffect renders optical refraction + 5-tap fog directly on video (60 FPS).
         val wantOver = false
@@ -717,15 +724,35 @@ class StudioPlaybackEngine(
             lastVideoSpeed = targetSpeed
             lastSpeedChangeAtMs = now
         }
-        gradeEffect.update(segment.grade)
+        val effectiveGrade = resolveGradeWithTransition(segment, posInClip, entry.timelineDurationMs)
+        gradeEffect.update(effectiveGrade)
         gradeEffect.updateBeat(beatFxProvider(timelineMs))
         rainEffect.update(segment.rain)
-        lastAppliedGrade = segment.grade
+        lastAppliedGrade = effectiveGrade
         lastAppliedRain = segment.rain
         if (segment.rain.layerOrder != currentRainOrder) {
             currentRainOrder = segment.rain.layerOrder
             rebuildVideoEffects(force = false)
         }
+    }
+
+
+    private fun resolveGradeWithTransition(
+        segment: PlaybackVideoSegment,
+        posInClipMs: Long,
+        clipDurationMs: Long,
+    ): ColorGradeParams {
+        val effects = segment.visualEffects
+        if (effects == null || !effects.hasFades) return segment.grade
+        val trans = effects.transitionTransformAt(posInClipMs, clipDurationMs)
+        if (trans.isIdentity) return segment.grade
+        return segment.grade.copy(
+            fadeScrimAlpha = trans.scrimAlpha,
+            fadeScrimWhite = trans.scrimIsWhite,
+            transitionScale = trans.scale,
+            transitionOffsetX = trans.translationXFraction,
+            transitionOffsetY = trans.translationYFraction,
+        ).sanitized()
     }
 
 

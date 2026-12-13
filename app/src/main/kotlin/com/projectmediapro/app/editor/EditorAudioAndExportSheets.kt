@@ -567,7 +567,6 @@ internal fun ExportQualitySheet(
     var quality by remember(project.exportQuality) { mutableStateOf(project.exportQuality) }
     var frameRate by remember(project.exportFrameRate) { mutableStateOf(project.exportFrameRate) }
     var bitrate by remember(project.exportBitrate) { mutableStateOf(project.exportBitrate) }
-    var opticalFlow by remember(project.opticalFlowEnabled) { mutableStateOf(project.opticalFlowEnabled) }
 
     Column(
         modifier = Modifier
@@ -614,15 +613,6 @@ internal fun ExportQualitySheet(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Smooth Slow-Mo (Optical Flow)", style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = opticalFlow, onCheckedChange = { opticalFlow = it })
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
@@ -632,7 +622,7 @@ internal fun ExportQualitySheet(
                             quality = quality,
                             frameRate = frameRate,
                             bitrate = bitrate,
-                            opticalFlowEnabled = opticalFlow,
+                            opticalFlowEnabled = project.opticalFlowEnabled,
                         ),
                     )
                     onDismiss()
@@ -649,7 +639,7 @@ internal fun ExportQualitySheet(
                             quality = quality,
                             frameRate = frameRate,
                             bitrate = bitrate,
-                            opticalFlowEnabled = opticalFlow,
+                            opticalFlowEnabled = project.opticalFlowEnabled,
                         ),
                     )
                 },

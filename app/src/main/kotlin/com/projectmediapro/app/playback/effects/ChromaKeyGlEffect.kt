@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
+import com.projectmediapro.core.model.OverlayBlendMode
 
 /**
  * Broadcast-grade GPU chroma key (green / blue / custom) using BT.601 YCbCr (Cb/Cr) chroma
@@ -66,6 +67,13 @@ class ChromaKeyGlEffect : GlEffect {
             glProgram.setFloatUniform("uSimilarity", p.similarity)
             glProgram.setFloatUniform("uSmoothness", p.smoothness)
             glProgram.setFloatUniform("uSpill", p.spillSuppression)
+            val blendCode = when (p.blendMode) {
+                OverlayBlendMode.NORMAL -> 0f
+                OverlayBlendMode.SCREEN_LUMA -> 1f
+                OverlayBlendMode.LIGHTEN -> 2f
+                OverlayBlendMode.MULTIPLY -> 3f
+            }
+            glProgram.setFloatUniform("uBlendMode", blendCode)
             glProgram.bindAttributesAndUniforms()
             GlUtil.clearFocusedBuffers()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -88,6 +96,7 @@ class ChromaKeyGlEffect : GlEffect {
                 "uniform float uSimilarity;\n" +
                 "uniform float uSmoothness;\n" +
                 "uniform float uSpill;\n" +
+                "uniform float uBlendMode;\n" +
                 // BT.601 Cb/Cr chroma coordinates (luminance-invariant for uneven screen lighting)
                 "vec2 rgbToCbCr(vec3 c) {\n" +
                 "  float cb = -0.168736 * c.r - 0.331264 * c.g + 0.500000 * c.b;\n" +
@@ -96,37 +105,66 @@ class ChromaKeyGlEffect : GlEffect {
                 "}\n" +
                 "void main() {\n" +
                 "  vec4 tex = texture2D(uTexSampler, vTexCoord);\n" +
-                "  if (uEnabled < 0.5) {\n" +
+                "  if (uEnabled < 0.5 && uBlendMode < 0.5) {\n" +
                 "    gl_FragColor = tex;\n" +
                 "    return;\n" +
                 "  }\n" +
-                "  float dist = distance(rgbToCbCr(tex.rgb), rgbToCbCr(uKeyColor));\n" +
-                "  float sim = max(uSimilarity, 0.01);\n" +
-                "  float smoothW = max(uSmoothness, 0.005);\n" +
-                "  float mask = smoothstep(sim, sim + smoothW, dist);\n" +
                 "  vec3 c = tex.rgb;\n" +
-                "  float spillMask = clamp(1.0 - smoothstep(sim, sim + smoothW * 2.5 + 0.12, dist), 0.0, 1.0);\n" +
-                "  float spillAmt = uSpill * spillMask;\n" +
-                "  float keyChroma = max(uKeyColor.r, max(uKeyColor.g, uKeyColor.b)) - min(uKeyColor.r, min(uKeyColor.g, uKeyColor.b));\n" +
-                "  if (keyChroma > 0.05 && spillAmt > 0.001) {\n" +
-                "    if (uKeyColor.g >= uKeyColor.r && uKeyColor.g >= uKeyColor.b) {\n" +
-                "      float limit = max(c.r, c.b);\n" +
-                "      c.g = mix(c.g, min(c.g, limit), spillAmt);\n" +
-                "    } else if (uKeyColor.b >= uKeyColor.r && uKeyColor.b >= uKeyColor.g) {\n" +
-                "      float limit = max(c.r, c.g);\n" +
-                "      c.b = mix(c.b, min(c.b, limit), spillAmt);\n" +
+                "  float outAlpha = tex.a;\n" +
+                "  if (uEnabled >= 0.5) {\n" +
+                "    float dist = distance(rgbToCbCr(tex.rgb), rgbToCbCr(uKeyColor));\n" +
+                "    float sim = max(uSimilarity, 0.01);\n" +
+                "    float smoothW = max(uSmoothness, 0.005);\n" +
+                "    float mask = smoothstep(sim, sim + smoothW, dist);\n" +
+                "    float spillMask = clamp(1.0 - smoothstep(sim, sim + smoothW * 2.5 + 0.12, dist), 0.0, 1.0);\n" +
+                "    float spillAmt = uSpill * spillMask;\n" +
+                "    float keyChroma = max(uKeyColor.r, max(uKeyColor.g, uKeyColor.b)) - min(uKeyColor.r, min(uKeyColor.g, uKeyColor.b));\n" +
+                "    if (keyChroma > 0.05 && spillAmt > 0.001) {\n" +
+                "      if (uKeyColor.g >= uKeyColor.r && uKeyColor.g >= uKeyColor.b) {\n" +
+                "        float limit = max(c.r, c.b);\n" +
+                "        c.g = mix(c.g, min(c.g, limit), spillAmt);\n" +
+                "      } else if (uKeyColor.b >= uKeyColor.r && uKeyColor.b >= uKeyColor.g) {\n" +
+                "        float limit = max(c.r, c.g);\n" +
+                "        c.b = mix(c.b, min(c.b, limit), spillAmt);\n" +
+                "      } else {\n" +
+                "        float limit = max(c.g, c.b);\n" +
+                "        c.r = mix(c.r, min(c.r, limit), spillAmt);\n" +
+                "      }\n" +
+                "    }\n" +
+                "    outAlpha = clamp(mask * tex.a, 0.0, 1.0);\n" +
+                "  }\n" +
+                "  if (uBlendMode > 0.5 && outAlpha > 0.001) {\n" +
+                "    if (uBlendMode < 1.5) {\n" +
+                "      float maxCh = max(c.r, max(c.g, c.b));\n" +
+                "      if (maxCh <= 0.0235) {\n" +
+                "        outAlpha = 0.0;\n" +
+                "      } else {\n" +
+                "        float lf = clamp((maxCh - 0.0235) / 0.9765, 0.0, 1.0);\n" +
+                "        outAlpha *= lf;\n" +
+                "        float lift = 1.0 / max(maxCh, 0.004);\n" +
+                "        c = clamp(c * (1.0 + (lift - 1.0) * 0.45), 0.0, 1.0);\n" +
+                "      }\n" +
+                "    } else if (uBlendMode < 2.5) {\n" +
+                "      float maxCh = max(c.r, max(c.g, c.b));\n" +
+                "      if (maxCh <= 0.1098) {\n" +
+                "        outAlpha = 0.0;\n" +
+                "      } else {\n" +
+                "        float norm = clamp((maxCh - 0.1098) / 0.8902, 0.0, 1.0);\n" +
+                "        outAlpha *= norm * norm;\n" +
+                "      }\n" +
                 "    } else {\n" +
-                "      float limit = max(c.g, c.b);\n" +
-                "      c.r = mix(c.r, min(c.r, limit), spillAmt);\n" +
+                "      float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+                "      float darkness = clamp(1.0 - luma, 0.0, 1.0);\n" +
+                "      outAlpha *= (0.20 + 0.80 * darkness);\n" +
+                "      c *= 0.88;\n" +
                 "    }\n" +
                 "  }\n" +
-                "  float outAlpha = clamp(mask * tex.a, 0.0, 1.0);\n" +
                 "  // Premultiplied alpha required for Android TextureView(isOpaque=false) & Media3 compositing\n" +
                 "  gl_FragColor = vec4(c * outAlpha, outAlpha);\n" +
                 "}\n"
 
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
-            "uTexSampler", "uEnabled", "uKeyColor", "uSimilarity", "uSmoothness", "uSpill",
+            "uTexSampler", "uEnabled", "uKeyColor", "uSimilarity", "uSmoothness", "uSpill", "uBlendMode",
         )
     }
 }

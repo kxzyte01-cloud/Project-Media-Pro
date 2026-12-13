@@ -23,6 +23,7 @@ import kotlin.math.sin
 @androidx.annotation.OptIn(UnstableApi::class)
 class LiveColorGradeGlEffect(
     private val beatFxProvider: ((presentationTimeUs: Long) -> BeatFxSnapshot)? = null,
+    private val paramsProvider: ((presentationTimeUs: Long) -> ColorGradeParams)? = null,
 ) : GlEffect {
 
 
@@ -71,7 +72,7 @@ class LiveColorGradeGlEffect(
 
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-            val p = params
+            val p = paramsProvider?.invoke(presentationTimeUs)?.sanitized() ?: params
             val fx = beatFxProvider?.invoke(presentationTimeUs)?.sanitized() ?: beat
             val angleRad = Math.toRadians(p.motionBlurAngleDegrees.toDouble())
             val blurScale = p.motionBlurIntensity * 0.012f
@@ -95,6 +96,8 @@ class LiveColorGradeGlEffect(
             glProgram.setFloatUniform("uBlurIntensity", p.motionBlurIntensity)
             glProgram.setFloatUniform("uScrimAlpha", p.fadeScrimAlpha)
             glProgram.setFloatUniform("uScrimWhite", if (p.fadeScrimWhite) 1f else 0f)
+            glProgram.setFloatUniform("uTransScale", p.transitionScale)
+            glProgram.setFloatsUniform("uTransOffset", floatArrayOf(p.transitionOffsetX, p.transitionOffsetY))
             glProgram.setFloatUniform("uFlash", fx.flashAlpha)
             glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
             glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
@@ -148,6 +151,8 @@ class LiveColorGradeGlEffect(
                 "uniform float uBlurIntensity;\n" +
                 "uniform float uScrimAlpha;\n" +
                 "uniform float uScrimWhite;\n" +
+                "uniform float uTransScale;\n" +
+                "uniform vec2 uTransOffset;\n" +
                 "uniform float uFlash;\n" +
                 "uniform float uGlitch;\n" +
                 "uniform float uGlow;\n" +
@@ -161,7 +166,8 @@ class LiveColorGradeGlEffect(
                 "  return c;\n" +
                 "}\n" +
                 "void main() {\n" +
-                "  vec2 uv = vTexCoord;\n" +
+                "  vec2 uv = (vTexCoord - vec2(0.5) - uTransOffset) / max(uTransScale, 0.001) + vec2(0.5);\n" +
+                "  float inBounds = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
                 "  vec2 glitchOff = vec2(sin(uv.y * 90.0 + uTimeSec * 40.0) * uGlitch * 0.012, 0.0);\n" +
                 "  vec3 c;\n" +
                 "  if (uGlitch > 0.001) {\n" +
@@ -186,6 +192,7 @@ class LiveColorGradeGlEffect(
                 "  c.b -= uWarmth * 0.08;\n" +
                 "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
+                "  c *= inBounds;\n" +
                 "  vec3 scrim = mix(vec3(0.0), vec3(1.0), uScrimWhite);\n" +
                 "  c = mix(c, scrim, clamp(uScrimAlpha, 0.0, 1.0));\n" +
                 "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);\n" +
@@ -195,7 +202,7 @@ class LiveColorGradeGlEffect(
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
             "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uBrightness",
             "uContrast", "uSaturation", "uWarmth", "uBlurVec", "uBlurIntensity",
-            "uScrimAlpha", "uScrimWhite", "uFlash", "uGlitch", "uGlow", "uTimeSec",
+            "uScrimAlpha", "uScrimWhite", "uTransScale", "uTransOffset", "uFlash", "uGlitch", "uGlow", "uTimeSec",
         )
     }
 }

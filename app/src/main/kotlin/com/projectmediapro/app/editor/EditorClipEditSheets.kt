@@ -91,9 +91,10 @@ internal fun TrimSheet(
         StillImageDurationSheet(clip = clip, onEvent = onEvent, onDismiss = onDismiss)
         return
     }
+    val minDur = TimelineSanitizer.MIN_CLIP_DURATION_MS
     val realSrcDur = TimelineSanitizer.effectiveSourceDurationMs(clip)
-    val canTrim = realSrcDur > 200L
-    val sliderMax = realSrcDur.coerceAtLeast(201L)
+    val canTrim = realSrcDur >= minDur
+    val sliderMax = realSrcDur.coerceAtLeast(minDur)
     var startMs by remember(clip.id) { mutableLongStateOf(TimelineSanitizer.effectiveTrimStartMs(clip)) }
     var endMs by remember(clip.id) { mutableLongStateOf(TimelineSanitizer.effectiveTrimEndMs(clip)) }
 
@@ -106,14 +107,14 @@ internal fun TrimSheet(
     ) {
         SheetHeaderRow(title = "Trim Clip", onDismiss = onDismiss)
         LabeledSlider("Start", TimeFormat.precise(startMs), startMs.toFloat(), 0f..sliderMax.toFloat()) {
-            startMs = it.toLong().coerceAtMost((endMs - 200L).coerceAtLeast(0L))
+            startMs = it.toLong().coerceAtMost((endMs - minDur).coerceAtLeast(0L))
         }
         LabeledSlider("End", TimeFormat.precise(endMs), endMs.toFloat(), 0f..sliderMax.toFloat()) {
-            endMs = it.toLong().coerceAtLeast(startMs + 200L).coerceAtMost(sliderMax)
+            endMs = it.toLong().coerceAtLeast(startMs + minDur).coerceAtMost(sliderMax)
         }
         Button(
             onClick = { onEvent(EditorEvent.ApplyTrim(startMs, endMs)) },
-            enabled = canTrim,
+            enabled = canTrim && (endMs - startMs) >= minDur,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Apply Trim")
@@ -240,10 +241,11 @@ internal fun SplitSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val realDurMs = TimelineSanitizer.effectiveDurationMs(clip)
-    val canSplit = realDurMs > 200L
-    val maxSplit = (realDurMs - 100L).coerceAtLeast(101L)
-    var offsetMs by remember(clip.id) { mutableLongStateOf((realDurMs / 2L).coerceIn(100L, maxSplit)) }
+    val minDur = TimelineSanitizer.MIN_CLIP_DURATION_MS
+    val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
+    val canSplit = !clip.isStillImage && sourceSpanMs >= minDur * 2L
+    val maxSplit = (sourceSpanMs - minDur).coerceAtLeast(minDur + 1L)
+    var offsetMs by remember(clip.id) { mutableLongStateOf((sourceSpanMs / 2L).coerceIn(minDur, maxSplit)) }
 
     Column(
         modifier = Modifier
@@ -257,8 +259,8 @@ internal fun SplitSheet(
             label = "Split Point",
             valueText = TimeFormat.precise(offsetMs),
             value = offsetMs.toFloat(),
-            range = 100f..maxSplit.toFloat(),
-            onValueChange = { offsetMs = it.toLong() },
+            range = minDur.toFloat()..maxSplit.toFloat(),
+            onValueChange = { offsetMs = it.toLong().coerceIn(minDur, maxSplit) },
         )
         Button(
             onClick = { onEvent(EditorEvent.ApplySplit(offsetMs)) },
@@ -483,8 +485,9 @@ internal fun OverlayTimingSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val minDur = TimelineSanitizer.MIN_CLIP_DURATION_MS
     var startMs by remember(clip.id) { mutableLongStateOf(clip.startTimeMs.coerceAtLeast(0L)) }
-    var durMs by remember(clip.id) { mutableLongStateOf(TimelineSanitizer.effectiveDurationMs(clip)) }
+    var durMs by remember(clip.id) { mutableLongStateOf(TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(minDur)) }
     val maxStart = maxOf(projectDurationMs, startMs, 10_000L)
     val maxDur = maxOf(projectDurationMs, durMs, 10_000L)
 
@@ -499,8 +502,8 @@ internal fun OverlayTimingSheet(
         LabeledSlider("Start", TimeFormat.standard(startMs), startMs.toFloat(), 0f..maxStart.toFloat()) {
             startMs = it.toLong()
         }
-        LabeledSlider("Duration", TimeFormat.standard(durMs), durMs.toFloat(), 300f..maxDur.toFloat()) {
-            durMs = it.toLong()
+        LabeledSlider("Duration", TimeFormat.standard(durMs), durMs.toFloat(), minDur.toFloat()..maxDur.toFloat()) {
+            durMs = it.toLong().coerceAtLeast(minDur)
         }
         Button(
             onClick = { onEvent(EditorEvent.ApplyOverlayTiming(startMs, durMs)) },
@@ -585,8 +588,9 @@ internal fun TextTimingSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val minDur = TimelineSanitizer.MIN_CLIP_DURATION_MS
     var startMs by remember(clip.id) { mutableLongStateOf(clip.startTimeMs.coerceAtLeast(0L)) }
-    var durMs by remember(clip.id) { mutableLongStateOf(TimelineSanitizer.effectiveDurationMs(clip)) }
+    var durMs by remember(clip.id) { mutableLongStateOf(TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(minDur)) }
     val maxStart = maxOf(projectDurationMs, startMs, 10_000L)
     val maxDur = maxOf(projectDurationMs, durMs, 10_000L)
 
@@ -601,8 +605,8 @@ internal fun TextTimingSheet(
         LabeledSlider("Start", TimeFormat.standard(startMs), startMs.toFloat(), 0f..maxStart.toFloat()) {
             startMs = it.toLong()
         }
-        LabeledSlider("Duration", TimeFormat.standard(durMs), durMs.toFloat(), 300f..maxDur.toFloat()) {
-            durMs = it.toLong()
+        LabeledSlider("Duration", TimeFormat.standard(durMs), durMs.toFloat(), minDur.toFloat()..maxDur.toFloat()) {
+            durMs = it.toLong().coerceAtLeast(minDur)
         }
         Button(
             onClick = { onEvent(EditorEvent.ApplyTextTiming(startMs, durMs)) },
@@ -622,7 +626,26 @@ internal fun KeyframesSheet(
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val existing = clip.keyframes
-    val localOffsetMs = (playheadMs - clip.startTimeMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1L)
+    val durF = clipDurMs.toFloat()
+    val normalizedExisting = remember(existing, clipDurMs) {
+        existing.map { kf ->
+            val resolvedOffsetMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
+                (kf.timeFraction * durF).roundToLong().coerceIn(0L, clipDurMs)
+            } else {
+                kf.timeOffsetMs.coerceAtLeast(0L)
+            }
+            val resolvedFraction = if (kf.timeOffsetMs > 0L && kf.timeFraction == 0f) {
+                (kf.timeOffsetMs.toFloat() / durF).coerceIn(0f, 1f)
+            } else {
+                kf.timeFraction.coerceIn(0f, 1f)
+            }
+            kf.copy(timeFraction = resolvedFraction, timeOffsetMs = resolvedOffsetMs)
+        }
+    }
+    val localOffsetMs = (playheadMs - clip.startTimeMs.coerceAtLeast(0L)).coerceIn(0L, clipDurMs)
+    val canAddOrUpdate = normalizedExisting.size < OverlayKeyframe.MAX_KEYFRAMES_PER_CLIP ||
+        normalizedExisting.any { it.timeOffsetMs == localOffsetMs }
     var scale by remember(clip.id) { mutableFloatStateOf(1f) }
     var opacity by remember(clip.id) { mutableFloatStateOf(1f) }
 
@@ -633,13 +656,21 @@ internal fun KeyframesSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SheetHeaderRow(title = "Keyframes (${existing.size})", onDismiss = onDismiss)
+        SheetHeaderRow(
+            title = "Keyframes (${existing.size}/${OverlayKeyframe.MAX_KEYFRAMES_PER_CLIP})",
+            onDismiss = onDismiss,
+        )
         Text(
             text = "Keyframing at local offset ${TimeFormat.precise(localOffsetMs)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        LabeledSlider("Scale", String.format(Locale.US, "%.2fx", scale), scale, 0.25f..3.0f) { scale = it }
+        LabeledSlider(
+            label = "Scale",
+            valueText = String.format(Locale.US, "%.2fx", scale),
+            value = scale,
+            range = OverlayKeyframe.MIN_SCALE..OverlayKeyframe.MAX_SCALE,
+        ) { scale = it }
         LabeledSlider("Opacity", "${(opacity * 100).roundToInt()}%", opacity, 0f..1f) { opacity = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
@@ -651,16 +682,19 @@ internal fun KeyframesSheet(
             }
             Button(
                 onClick = {
-                    val next = (existing.filterNot { it.timeOffsetMs == localOffsetMs } +
+                    val fraction = (localOffsetMs.toFloat() / durF).coerceIn(0f, 1f)
+                    val next = (normalizedExisting.filterNot { it.timeOffsetMs == localOffsetMs } +
                         OverlayKeyframe(
+                            timeFraction = fraction,
                             timeOffsetMs = localOffsetMs,
                             centerX = clip.overlayCenterX,
                             centerY = clip.overlayCenterY,
                             scale = scale,
                             opacity = opacity,
-                        )).sortedBy { it.timeOffsetMs }
+                        )).sortedBy { it.timeFraction }
                     onEvent(EditorEvent.ApplyKeyframes(next))
                 },
+                enabled = canAddOrUpdate,
                 modifier = Modifier.weight(1f),
             ) {
                 Text("Add Keyframe")

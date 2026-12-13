@@ -1,5 +1,6 @@
 package com.projectmediapro.app.playback.effects
 
+import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.RainGlassPreset
 
@@ -36,6 +37,9 @@ data class ColorGradeParams(
     val motionBlurAngleDegrees: Float = 0f,
     val fadeScrimAlpha: Float = 0f,
     val fadeScrimWhite: Boolean = false,
+    val transitionScale: Float = 1f,
+    val transitionOffsetX: Float = 0f,
+    val transitionOffsetY: Float = 0f,
 ) {
     fun sanitized(): ColorGradeParams = copy(
         brightness = clampSigned(brightness),
@@ -49,6 +53,9 @@ data class ColorGradeParams(
             0f
         },
         fadeScrimAlpha = clamp01(fadeScrimAlpha),
+        transitionScale = if (transitionScale.isFinite()) transitionScale.coerceIn(0.5f, 2.0f) else 1f,
+        transitionOffsetX = clampSigned(transitionOffsetX),
+        transitionOffsetY = clampSigned(transitionOffsetY),
     )
 
 
@@ -56,7 +63,8 @@ data class ColorGradeParams(
         get() = look == StudioLook.NONE &&
             sanitized().let {
                 it.brightness == 0f && it.contrast == 0f && it.saturation == 0f &&
-                    it.warmth == 0f && it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f
+                    it.warmth == 0f && it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
+                    it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f
             }
 
 
@@ -120,6 +128,7 @@ data class ChromaKeyParams(
     val similarity: Float = 0.40f,
     val smoothness: Float = 0.08f,
     val spillSuppression: Float = 0.50f,
+    val blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
 ) {
     fun sanitized(): ChromaKeyParams = copy(
         similarity = if (similarity.isFinite()) similarity.coerceIn(0.01f, 1f) else 0.40f,

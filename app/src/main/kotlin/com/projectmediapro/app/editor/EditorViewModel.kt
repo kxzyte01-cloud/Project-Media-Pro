@@ -168,7 +168,7 @@ class EditorViewModel(
             EditorEvent.OpenEditText -> openClipDialog(TrackType.TEXT) { EditorDialog.TextEdit(it) }
             EditorEvent.OpenTextPosition -> openClipDialog(TrackType.TEXT) { EditorDialog.TextPosition(it) }
             EditorEvent.OpenTextTiming -> openClipDialog(TrackType.TEXT) { EditorDialog.TextTiming(it) }
-            EditorEvent.OpenKeyframes -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY, TrackType.TEXT) {
+            EditorEvent.OpenKeyframes -> openClipDialog(TrackType.OVERLAY, TrackType.TEXT) {
                 EditorDialog.Keyframes(it)
             }
             EditorEvent.OpenCaptions -> openGlobalDialog(EditorDialog.Captions)

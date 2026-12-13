@@ -113,7 +113,21 @@ object KeyframeInterpolator {
         keyframes: List<OverlayKeyframe>,
         elapsedTime: Long,
         totalDuration: Long,
-    ): ResolvedOverlayTransform = evaluate(baseCenterX, baseCenterY, keyframes, progressFor(elapsedTime, totalDuration))
+    ): ResolvedOverlayTransform {
+        val normalized = if (totalDuration > 0L && keyframes.any { it.timeOffsetMs > 0L && it.timeFraction == 0f }) {
+            val durF = totalDuration.toFloat()
+            keyframes.map { kf ->
+                if (kf.timeOffsetMs > 0L && kf.timeFraction == 0f) {
+                    kf.copy(timeFraction = (kf.timeOffsetMs.toFloat() / durF).coerceIn(0f, 1f))
+                } else {
+                    kf
+                }
+            }
+        } else {
+            keyframes
+        }
+        return evaluate(baseCenterX, baseCenterY, normalized, progressFor(elapsedTime, totalDuration))
+    }
 
     fun evaluateSanitizedAtTime(
         baseCenterX: Float,

@@ -37,10 +37,9 @@ object ClipTransformEngine {
     }
 
     fun setKeyframes(project: Project, clipId: String, keyframes: List<OverlayKeyframe>): Project =
-        TrackMutations.modifyClipTrack(project = project, clipId = clipId, trackFilter = { it == TrackType.VIDEO || it == TrackType.OVERLAY || it == TrackType.TEXT }) { clips, clipIndex ->
+        TrackMutations.modifyClipTrack(project = project, clipId = clipId, trackFilter = { it == TrackType.OVERLAY || it == TrackType.TEXT }) { clips, clipIndex ->
             val clip = clips[clipIndex]
-            val isMainVideo = project.tracks.any { track -> track.type == TrackType.VIDEO && track.clips.any { it.id == clipId } }
-            val sanitized = KeyframeInterpolator.sanitizeList(keyframes, if (isMainVideo) 0.5f else clip.overlayCenterX, if (isMainVideo) 0.5f else clip.overlayCenterY)
+            val sanitized = KeyframeInterpolator.sanitizeList(keyframes, clip.overlayCenterX, clip.overlayCenterY)
             if (clip.keyframes == sanitized) return@modifyClipTrack null
             clips.toMutableList().apply { set(clipIndex, clip.copy(keyframes = sanitized)) }
         }

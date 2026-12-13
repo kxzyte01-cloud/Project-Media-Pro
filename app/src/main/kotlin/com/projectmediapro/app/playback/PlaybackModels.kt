@@ -5,6 +5,7 @@ import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import com.projectmediapro.app.playback.effects.ChromaKeyParams
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
+import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
@@ -65,7 +66,11 @@ data class PlaybackVideoSegment(
     val audio: AudioDspConfig,
     val grade: ColorGradeParams,
     val rain: RainGlassParams,
+    val visualEffects: ClipVisualEffects? = null,
 ) {
+    val hasTransitions: Boolean
+        get() = visualEffects?.hasFades == true
+
     val sourceSpanMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(0L)
 

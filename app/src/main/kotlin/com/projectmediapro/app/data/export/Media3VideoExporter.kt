@@ -37,6 +37,7 @@ import com.projectmediapro.app.editor.resolveActivePlaybackSpeed
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
+import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.core.model.AudioDuckingEnvelope
@@ -284,6 +285,7 @@ class Media3VideoExporter(
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
         val hasGlVideoEffects = hasBeatFx || project.videoClips().any { clip ->
             clip.visualEffects?.rainGlass?.enabled == true ||
+                clip.visualEffects?.hasFades == true ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
         }
         if (hasOverlays || hasGlVideoEffects || project.canvasBackground != CanvasBackground.BLACK) {
@@ -412,7 +414,8 @@ class Media3VideoExporter(
         }
 
         val gradeParams = EditorPlaybackMapper.toColorGradeParams(clip.visualEffects)
-        if (!gradeParams.isIdentity || hasBeatFx) {
+        val hasTransitions = clip.visualEffects?.hasFades == true
+        if (!gradeParams.isIdentity || hasBeatFx || hasTransitions) {
             val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
                 { ptsUs ->
                     val timelineMs = clipTimelineStartMs + (ptsUs / 1_000L).coerceAtLeast(0L)
@@ -421,7 +424,21 @@ class Media3VideoExporter(
             } else {
                 null
             }
-            videoEffects.add(LiveColorGradeGlEffect(beatFxProvider = beatProvider).apply { update(gradeParams) })
+            val paramsProvider: ((Long) -> ColorGradeParams)? = if (hasTransitions) {
+                val clipEffects = clip.visualEffects
+                { ptsUs ->
+                    val posInClipMs = (ptsUs / 1_000L).coerceIn(0L, durMs)
+                    EditorPlaybackMapper.toColorGradeParamsAt(clipEffects, posInClipMs, durMs)
+                }
+            } else {
+                null
+            }
+            videoEffects.add(
+                LiveColorGradeGlEffect(
+                    beatFxProvider = beatProvider,
+                    paramsProvider = paramsProvider,
+                ).apply { update(gradeParams) },
+            )
         }
 
         val rainParams = EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass)

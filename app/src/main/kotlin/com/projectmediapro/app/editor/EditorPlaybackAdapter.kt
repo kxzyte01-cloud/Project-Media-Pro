@@ -31,6 +31,7 @@ import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.MuffledSweepConfig
 import com.projectmediapro.core.model.MuffledSweepMode
+import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.RainGlassLayer
@@ -78,6 +79,7 @@ object EditorPlaybackMapper {
                 audio = toAudioDspConfig(clip, durMs),
                 grade = toColorGradeParams(clip.visualEffects),
                 rain = toRainGlassParams(clip.visualEffects?.rainGlass),
+                visualEffects = clip.visualEffects,
             )
         }
 
@@ -120,7 +122,10 @@ object EditorPlaybackMapper {
                     playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
                     volume = TimelineSanitizer.sanitizeVolume(clip.volume),
                     muted = clip.muted,
-                    chroma = toChromaKeyParams(clip.chromaKey),
+                    chroma = toChromaKeyParams(
+                        clip.chromaKey,
+                        clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL,
+                    ),
                 )
             }
 
@@ -170,6 +175,24 @@ object EditorPlaybackMapper {
         ).sanitized()
     }
 
+    fun toColorGradeParamsAt(
+        effects: ClipVisualEffects?,
+        positionInClipMs: Long,
+        clipDurationMs: Long,
+    ): ColorGradeParams {
+        val base = toColorGradeParams(effects)
+        if (effects == null || !effects.hasFades) return base
+        val trans = effects.transitionTransformAt(positionInClipMs, clipDurationMs)
+        if (trans.isIdentity) return base
+        return base.copy(
+            fadeScrimAlpha = trans.scrimAlpha,
+            fadeScrimWhite = trans.scrimIsWhite,
+            transitionScale = trans.scale,
+            transitionOffsetX = trans.translationXFraction,
+            transitionOffsetY = trans.translationYFraction,
+        ).sanitized()
+    }
+
     fun toStudioLook(preset: VideoFilterPreset): StudioLook = when (preset) {
         VideoFilterPreset.NONE -> StudioLook.NONE
         VideoFilterPreset.CINEMA -> StudioLook.CINEMA
@@ -202,7 +225,10 @@ object EditorPlaybackMapper {
         ).sanitized()
     }
 
-    fun toChromaKeyParams(config: ChromaKeyConfig): ChromaKeyParams {
+    fun toChromaKeyParams(
+        config: ChromaKeyConfig,
+        blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
+    ): ChromaKeyParams {
         val safe = config.sanitized()
         return ChromaKeyParams(
             enabled = safe.enabled,
@@ -210,6 +236,7 @@ object EditorPlaybackMapper {
             similarity = safe.similarity,
             smoothness = safe.smoothness,
             spillSuppression = safe.spillSuppression,
+            blendMode = blendMode,
         ).sanitized()
     }
 
