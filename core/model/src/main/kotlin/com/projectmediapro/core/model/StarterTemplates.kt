@@ -25,7 +25,7 @@ object StarterTemplates {
     private fun softGlowLyrics(): Template = Template(
         id = MUSIC_LYRICS_REEL_ID, name = "Soft Glow Lyrics",
         description = "Vertical lyrics edit with 3 clip slots, Soft Glow grade, song track, and cover overlay.",
-        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, updatedAt = 0L,
         slots = listOf(
             Slot(id = "slr-in", label = "Intro", requiredType = TrackType.VIDEO, role = SlotRole.INTRO, isReplaceable = false),
             Slot(id = "slr-v1", label = "Hook Clip", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.DREAMY_GLOW, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 350L)),
@@ -40,7 +40,7 @@ object StarterTemplates {
     private fun retroSquare(): Template = Template(
         id = AESTHETIC_LYRIC_SQUARE_ID, name = "Retro Square",
         description = "Square retro-film music edit with 2 background clips and warm Lo-Fi radio audio.",
-        canvasAspect = CanvasAspect.RATIO_1_1, canvasBackground = CanvasBackground.BLACK, createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_1_1, canvasBackground = CanvasBackground.BLACK, updatedAt = 0L,
         slots = listOf(
             Slot(id = "sls-in", label = "Intro", requiredType = TrackType.VIDEO, role = SlotRole.INTRO, isReplaceable = false),
             Slot(id = "sls-v1", label = "Background 1", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.RETRO_FILM, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 400L)),
@@ -53,7 +53,7 @@ object StarterTemplates {
     private fun cinemaWide(): Template = Template(
         id = YOUTUBE_INTRO_OUTRO_ID, name = "Cinema Wide",
         description = "Widescreen cinema format with locked intro/outro, vocal clarity EQ, and auto-ducking music.",
-        canvasAspect = CanvasAspect.RATIO_16_9, canvasBackground = CanvasBackground.BLACK, createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_16_9, canvasBackground = CanvasBackground.BLACK, updatedAt = 0L,
         slots = listOf(
             Slot(id = "syt-in", label = "Intro", requiredType = TrackType.VIDEO, role = SlotRole.INTRO, isReplaceable = false),
             Slot(id = "syt-v1", label = "Video 1", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.CINEMA, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 350L), audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.VOCAL_CLARITY, noiseGateEnabled = true)),
@@ -67,7 +67,7 @@ object StarterTemplates {
     private fun rhythmCut(): Template = Template(
         id = QUICK_BEAT_MONTAGE_ID, name = "Rhythm Cut",
         description = "Fast 4-clip vertical montage with Whip/Zoom transitions, speed ramps, and Bass Boost beat track.",
-        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, soundReactiveEnabled = true, createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, soundReactiveEnabled = true, updatedAt = 0L,
         slots = listOf(
             Slot(id = "sqm-in", label = "Intro", requiredType = TrackType.VIDEO, role = SlotRole.INTRO, isReplaceable = false),
             Slot(id = "sqm-v1", label = "Clip 1", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.VIVID, transitionIn = ClipTransition.ZOOM_IN, fadeInMs = 250L), speedRamp = SpeedRampPreset.MONTAGE),
@@ -82,7 +82,7 @@ object StarterTemplates {
     private fun kineticPop(): Template = Template(
         id = MISTY_KINETIC_LYRICS_ID, name = "Kinetic Pop",
         description = "Aerial or nature clip with Misty Moss LUT, warm studio audio, and kinetic typography.",
-        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"KINETIC_POP\"}", createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"KINETIC_POP\"}", updatedAt = 0L,
         slots = listOf(
             Slot(id = "smk-v1", label = "Aerial / Nature Clip", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.MISTY_MOSS, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 450L)),
             Slot(id = "smk-a1", label = "Song Track", requiredType = TrackType.AUDIO, role = SlotRole.AUDIO, isReplaceable = true, audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.STUDIO_WARMTH)),
@@ -92,7 +92,7 @@ object StarterTemplates {
     private fun goldenHour(): Template = Template(
         id = SUNSET_MASK_MONTAGE_ID, name = "Golden Hour",
         description = "Golden Sunset LUT, video-through-text intro, 4 sky montage cuts with Whip/Zoom transitions, and Bass Boost.",
-        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"CINEMA_ANAMORPHIC\"}", createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"CINEMA_ANAMORPHIC\"}", updatedAt = 0L,
         slots = listOf(
             Slot(id = "ssm-v1", label = "Text Mask Clip (Clouds)", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.GOLDEN_SUNSET, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 350L)),
             Slot(id = "ssm-v2", label = "Montage Shot 1", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.GOLDEN_SUNSET, transitionIn = ClipTransition.ZOOM_IN, fadeInMs = 250L)),
@@ -106,7 +106,7 @@ object StarterTemplates {
     private fun editorialSerif(): Template = Template(
         id = CRIMSON_ZINE_EDIT_ID, name = "Editorial Serif",
         description = "Crimson Mood LUT, multiply paper overlay, and editorial serif typography.",
-        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"EDITORIAL_SERIF\"}", createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"EDITORIAL_SERIF\"}", updatedAt = 0L,
         slots = listOf(
             Slot(id = "scz-v1", label = "Sketch / Art Backdrop", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.CRIMSON_MOOD, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 400L)),
             Slot(id = "scz-a1", label = "Song Track", requiredType = TrackType.AUDIO, role = SlotRole.AUDIO, isReplaceable = true, audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.STUDIO_WARMTH)),
@@ -117,7 +117,7 @@ object StarterTemplates {
     private fun neonPulse(): Template = Template(
         id = COLD_INVERT_EDIT_ID, name = "Neon Pulse",
         description = "High-contrast Noir strobe lyric edit with sound-reactive pulse and neon typography.",
-        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, soundReactiveEnabled = true, captionStyleJson = "{\"templateId\":\"NEON_PULSE\"}", createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, soundReactiveEnabled = true, captionStyleJson = "{\"templateId\":\"NEON_PULSE\"}", updatedAt = 0L,
         slots = listOf(
             Slot(id = "sci-v1", label = "Backdrop Clip", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.NOIR_PUNCH, transitionIn = ClipTransition.FADE_WHITE, fadeInMs = 200L)),
             Slot(id = "sci-a1", label = "Song Track", requiredType = TrackType.AUDIO, role = SlotRole.AUDIO, isReplaceable = true, audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.BASS_BOOST)),
@@ -127,7 +127,7 @@ object StarterTemplates {
     private fun cyberNeon(): Template = Template(
         id = CODE_POEM_EDIT_ID, name = "Cyber Neon",
         description = "Dark-room Cyber Neon IDE lyric edit with monospace code typography.",
-        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"TYPEWRITER_MONO\"}", createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_9_16, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"TYPEWRITER_MONO\"}", updatedAt = 0L,
         slots = listOf(
             Slot(id = "scp-v1", label = "Dark Ambient Backdrop", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.CYBER_NEON, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 350L)),
             Slot(id = "scp-a1", label = "Song Track", requiredType = TrackType.AUDIO, role = SlotRole.AUDIO, isReplaceable = true, audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.LOFI_RADIO)),
@@ -137,7 +137,7 @@ object StarterTemplates {
     private fun minimalClean(): Template = Template(
         id = BLACKOUT_LYRICS_16_9_ID, name = "Minimal Clean",
         description = "Pure black 16:9 canvas with Noir contrast and crisp white kinetic lyrics.",
-        canvasAspect = CanvasAspect.RATIO_16_9, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"MINIMAL_STUDIO\"}", createdAt = 0L, updatedAt = 0L,
+        canvasAspect = CanvasAspect.RATIO_16_9, canvasBackground = CanvasBackground.BLACK, captionStyleJson = "{\"templateId\":\"MINIMAL_STUDIO\"}", updatedAt = 0L,
         slots = listOf(
             Slot(id = "sbl-v1", label = "Black / Ambient Clip", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.NOIR_PUNCH, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 350L)),
             Slot(id = "sbl-a1", label = "Song Track", requiredType = TrackType.AUDIO, role = SlotRole.AUDIO, isReplaceable = true, audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.STUDIO_WARMTH)),

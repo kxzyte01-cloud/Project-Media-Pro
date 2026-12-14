@@ -51,16 +51,6 @@ data class SpeechChunkMapping(
     val originalStartMs: Long,
 )
 
-data class CompactedSpeechAudio(
-    val floatPcm: FloatArray,
-    val mappings: List<SpeechChunkMapping>,
-    val originalDurationMs: Long,
-    val compactedDurationMs: Long,
-) {
-    val savedMs: Long
-        get() = (originalDurationMs - compactedDurationMs).coerceAtLeast(0L)
-}
-
 object SilenceDetector {
     const val DEFAULT_SPEECH_GUARD_MS: Long = 80L
     private const val MIN_SHRUNK_SILENCE_MS: Long = 120L
@@ -247,42 +237,6 @@ object SilenceDetector {
         }
         return mergedKept
     }
-
-    fun compactSpeechPcm(
-        samples: ShortArray,
-        sampleRateHz: Int = 16_000,
-        speechIntervalsMs: List<LongRange>,
-    ): CompactedSpeechAudio {
-        if (samples.isEmpty() || sampleRateHz <= 0 || speechIntervalsMs.isEmpty()) {
-            return CompactedSpeechAudio(FloatArray(0), emptyList(), 0L, 0L)
-        }
-        val originalDurationMs = (samples.size.toLong() * 1_000L) / sampleRateHz.toLong()
-        val sampleSlices = mutableListOf<Triple<Int, Int, Long>>()
-        var totalPackedSamples = 0
-        for (interval in speechIntervalsMs) {
-            val startIdx = ((interval.first * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(0, samples.size)
-            val endIdx = ((interval.last * sampleRateHz.toLong()) / 1_000L).toInt().coerceIn(startIdx, samples.size)
-            val len = endIdx - startIdx
-            if (len > 0) {
-                sampleSlices.add(Triple(startIdx, endIdx, interval.first))
-                totalPackedSamples += len
-            }
-        }
-        val packed = FloatArray(totalPackedSamples)
-        val mappings = mutableListOf<SpeechChunkMapping>()
-        var writeCursor = 0
-        for ((startIdx, endIdx, origStartMs) in sampleSlices) {
-            val packedStartMs = (writeCursor.toLong() * 1_000L) / sampleRateHz.toLong()
-            for (i in startIdx until endIdx) {
-                packed[writeCursor++] = (samples[i].toFloat() / 32768f).coerceIn(-1f, 1f)
-            }
-            val packedEndMs = (writeCursor.toLong() * 1_000L) / sampleRateHz.toLong()
-            mappings.add(SpeechChunkMapping(packedStartMs, packedEndMs, origStartMs))
-        }
-        val compactedDurationMs = (writeCursor.toLong() * 1_000L) / sampleRateHz.toLong()
-        return CompactedSpeechAudio(packed, mappings, originalDurationMs, compactedDurationMs)
-    }
-
 
     /**
      * Convenience overload for Whisper transcription: detects silences on 16-bit mono PCM and

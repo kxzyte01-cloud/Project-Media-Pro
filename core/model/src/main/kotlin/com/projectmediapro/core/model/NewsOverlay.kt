@@ -219,11 +219,6 @@ data class NewsOverlayItem(
     }
 }
 
-data class OccupiedBand(
-    val topFraction: Float,
-    val bottomFraction: Float,
-)
-
 data class NewsAnimState(
     val visible: Boolean,
     val alpha: Float,
@@ -240,10 +235,6 @@ object NewsOverlayLayout {
     private const val EDITORIAL_FIRST_LINE_DELAY_MS: Float = 180f
     private const val EDITORIAL_SWEEP_MS: Float = 750f
     private const val EDITORIAL_MAX_LINES: Int = 3
-    private const val BAND_EPS: Float = 0.0005f
-
-    const val STATIC_HOLD_BUCKET: Int = -1
-    const val DYNAMIC_FRAME_BUCKET: Int = -2
 
     fun evaluateAnimation(item: NewsOverlayItem, timeMs: Long): NewsAnimState {
         val start = item.startTimeMs.coerceAtLeast(0L)
@@ -295,88 +286,4 @@ object NewsOverlayLayout {
 
     fun shouldSuppressOverlay(item: NewsOverlayItem, isPortrait: Boolean, captionsActive: Boolean): Boolean =
         item.motion.safeZoneLock && isPortrait && captionsActive && item.templateId == NewsTemplateId.DATA_TICKER_DESK
-
-    fun bandForItem(item: NewsOverlayItem, isPortrait: Boolean): OccupiedBand = when (item.templateId) {
-        NewsTemplateId.BREAKING_DESK_16_9 -> if (isPortrait) OccupiedBand(0.54f, 0.68f) else OccupiedBand(0.67f, 0.95f)
-        NewsTemplateId.BREAKING_SHORTS_9_16 -> if (isPortrait) OccupiedBand(0.15f, 0.34f) else OccupiedBand(0.06f, 0.28f)
-        NewsTemplateId.EDITORIAL_QUOTE_CARD, NewsTemplateId.ARTICLE_PUSH_IN_25D -> if (isPortrait) OccupiedBand(0.28f, 0.56f) else OccupiedBand(0.22f, 0.62f)
-        NewsTemplateId.SPEAKER_LOWER_THIRD -> if (isPortrait) OccupiedBand(0.50f, 0.64f) else OccupiedBand(0.72f, 0.93f)
-        NewsTemplateId.STAT_PROOF_CARD -> if (isPortrait) OccupiedBand(0.24f, 0.48f) else OccupiedBand(0.20f, 0.54f)
-        NewsTemplateId.DATA_TICKER_DESK, NewsTemplateId.TIMELINE_SCRUBBER -> if (isPortrait) OccupiedBand(0.57f, 0.66f) else OccupiedBand(0.84f, 0.95f)
-        NewsTemplateId.LIVE_BUG_CLOCK -> when (item.motion.corner) {
-            NewsCorner.BOTTOM_LEFT, NewsCorner.BOTTOM_RIGHT -> OccupiedBand(0.84f, 0.96f)
-            else -> OccupiedBand(0.04f, 0.14f)
-        }
-        NewsTemplateId.OTS_TOPIC_CARD -> when (item.motion.corner) {
-            NewsCorner.BOTTOM_LEFT, NewsCorner.BOTTOM_RIGHT -> OccupiedBand(0.58f, 0.91f)
-            else -> OccupiedBand(0.08f, 0.42f)
-        }
-        NewsTemplateId.STINGER_WIPE -> OccupiedBand(0.0f, 1.0f)
-        NewsTemplateId.CALLOUT_ANNOTATOR -> OccupiedBand(0.0f, 0.0f)
-        NewsTemplateId.SOURCE_ARCHIVE_HUD -> OccupiedBand(0.04f, 0.12f)
-        NewsTemplateId.DUAL_BOX_SPLIT -> OccupiedBand(0.12f, 0.88f)
-        NewsTemplateId.L_BAR_STUDIO_FRAME -> OccupiedBand(0.78f, 1.0f)
-    }
-
-    fun occupiedBandsAt(overlays: List<NewsOverlayItem>, timeMs: Long, isPortrait: Boolean, captionsActive: Boolean = false): List<OccupiedBand> {
-        if (overlays.isEmpty()) return emptyList()
-        return buildList {
-            for (item in overlays) {
-                if (shouldSuppressOverlay(item, isPortrait, captionsActive)) continue
-                if (evaluateAnimation(item, timeMs).visible) {
-                    val band = bandForItem(item, isPortrait)
-                    if (band.bottomFraction > band.topFraction) add(band)
-                }
-            }
-        }
-    }
-
-    fun resolveCaptionSafeYFraction(
-        requestedYFraction: Float,
-        occupiedBands: List<OccupiedBand>,
-        captionHalfHeight: Float = 0.07f,
-        margin: Float = 0.025f,
-    ): Float {
-        if (occupiedBands.isEmpty()) return requestedYFraction
-        var y = requestedYFraction.coerceIn(0.10f, 0.90f)
-        var pass = 0
-        while (pass < 4) {
-            val hit = firstCollision(y, occupiedBands, captionHalfHeight, margin)
-            if (hit < 0) return y.coerceIn(0.10f, 0.90f)
-            val band = occupiedBands[hit]
-            val aboveY = band.topFraction - captionHalfHeight - margin
-            val belowY = band.bottomFraction + captionHalfHeight + margin
-            when {
-                aboveY >= 0.12f -> y = aboveY
-                belowY <= 0.88f -> y = belowY
-                else -> break
-            }
-            pass++
-        }
-        return y.coerceIn(0.10f, 0.90f)
-    }
-
-    private fun firstCollision(y: Float, bands: List<OccupiedBand>, half: Float, margin: Float): Int {
-        for (i in bands.indices) {
-            val band = bands[i]
-            if (!(band.topFraction <= 0.01f && band.bottomFraction >= 0.99f)) {
-                val overlaps = (y + half) > (band.topFraction - margin + BAND_EPS) &&
-                    (y - half) < (band.bottomFraction + margin - BAND_EPS)
-                if (overlaps) return i
-            }
-        }
-        return -1
-    }
-
-    fun quantizedFrameBucket(
-        item: NewsOverlayItem,
-        timeMs: Long,
-        anim: NewsAnimState = evaluateAnimation(item, timeMs),
-    ): Int {
-        if (!anim.visible || anim.isStaticHold) return STATIC_HOLD_BUCKET
-        if (item.templateId == NewsTemplateId.LIVE_BUG_CLOCK && !item.content.showLiveDot) {
-            return (timeMs.coerceAtLeast(0L) / 1_000L).toInt()
-        }
-        return DYNAMIC_FRAME_BUCKET
-    }
 }

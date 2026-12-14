@@ -107,15 +107,6 @@ object TimelineSanitizer {
         return SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, clip.playbackSpeed, clip.speedRamp)
     }
 
-    fun isClipTrimmed(clip: Clip): Boolean {
-        val sourceDurationMs = effectiveSourceDurationMs(clip)
-        val hasValidTrimRange = clip.trimStartMs >= 0L && clip.trimEndMs > clip.trimStartMs
-        return hasValidTrimRange && (clip.trimStartMs > 0L || clip.trimEndMs < sourceDurationMs)
-    }
-
-    fun resolvedTrimBounds(clip: Clip): Pair<Long, Long> =
-        if (isClipTrimmed(clip)) effectiveTrimStartMs(clip) to effectiveTrimEndMs(clip) else 0L to 0L
-
     fun canTrimClip(clip: Clip): Boolean =
         !clip.isStillImage && effectiveSourceDurationMs(clip) >= MIN_CLIP_DURATION_MS
 
@@ -169,7 +160,4 @@ object TimelineSanitizer {
         val clampedDurationMs = durationMs.coerceIn(MIN_CLIP_DURATION_MS, maxDurationMs)
         return clampedStartMs to clampedDurationMs
     }
-
-    fun hasClipId(project: Project, clipId: String): Boolean =
-        project.tracks.any { track -> track.clips.any { it.id == clipId } }
 }

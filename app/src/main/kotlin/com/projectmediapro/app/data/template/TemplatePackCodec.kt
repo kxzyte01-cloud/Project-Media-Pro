@@ -162,7 +162,6 @@ object TemplatePackCodec {
             return source.copy(
                 id = newTemplateId,
                 slots = remappedSlots,
-                createdAt = now,
                 updatedAt = now,
             )
         } catch (cancelled: CancellationException) {

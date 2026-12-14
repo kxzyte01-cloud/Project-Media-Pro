@@ -21,8 +21,6 @@ data class ProjectBackupManifest(
     val createdAt: Long = 0L,
     val totalBytes: Long = 0L,
 ) {
-    fun entryFor(path: String): ProjectBackupEntry? = entries.firstOrNull { it.path == path }
-
     companion object {
         const val CURRENT_MANIFEST_VERSION: Int = 1
         const val PROJECT_JSON_ENTRY: String = "project.json"
@@ -30,6 +28,5 @@ data class ProjectBackupManifest(
         const val MANIFEST_ENTRY: String = "manifest.json"
         const val MEDIA_PREFIX: String = "media/"
         const val FONT_PREFIX: String = "fonts/"
-        const val FILE_EXTENSION: String = ".pmp.zip"
     }
 }

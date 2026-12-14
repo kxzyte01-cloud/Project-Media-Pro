@@ -7,14 +7,7 @@ fun Project.audioClips(): List<Clip> = tracks.filter { it.type == TrackType.AUDI
 fun Project.overlayClips(): List<Clip> = tracks.filter { it.type == TrackType.OVERLAY }.flatMap { it.clips }.sortedBy { it.startTimeMs }
 fun Project.textClips(): List<Clip> = tracks.filter { it.type == TrackType.TEXT }.flatMap { it.clips }.sortedBy { it.startTimeMs }
 fun Project.tracksOf(type: TrackType): List<Track> = tracks.filter { it.type == type }
-fun Project.totalClipCount(): Int = tracks.sumOf { it.clips.size }
 fun Project.timelineDurationMs(): Long = TimelineSanitizer.latestClipEndMs(tracks)
-
-fun Project.isMediaReferenced(mediaUri: String): Boolean {
-    if (mediaUri.isBlank()) return false
-    return tracks.any { track -> track.clips.any { it.mediaUri == mediaUri } }
-}
-
 fun Project.hasVideoContent(): Boolean = tracks.any { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }
 
 object TimeFormat {

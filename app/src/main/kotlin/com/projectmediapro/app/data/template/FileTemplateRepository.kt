@@ -77,7 +77,6 @@ class FileTemplateRepository(
                 id = templateId,
                 name = normalizeName(name),
                 slots = TemplateBuilder.createDefaultSlots(introId, videoId, outroId),
-                createdAt = now,
                 updatedAt = now,
                 schemaVersion = Template.CURRENT_SCHEMA_VERSION,
             )

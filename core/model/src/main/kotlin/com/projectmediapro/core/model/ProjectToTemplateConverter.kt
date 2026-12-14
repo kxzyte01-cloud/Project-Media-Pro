@@ -11,7 +11,7 @@ object ProjectToTemplateConverter {
         project.audioClips().forEachIndexed { index, clip ->
             val isReplaceable = clip.id in replaceableClipIds
             val lockedPath = if (isReplaceable) null else lockedMediaPathsByClipId[clip.id]
-            slots.add(Slot(id = idProvider(), label = "Audio ${index + 1}", requiredType = TrackType.AUDIO, filledMediaUri = lockedPath, role = SlotRole.AUDIO, isReplaceable = isReplaceable || lockedPath == null, durationMs = clip.durationMs.coerceAtLeast(0L), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), playbackSpeed = clip.playbackSpeed, volume = clip.volume, audioBoost = clip.audioBoost, audioFadeInMs = clip.audioFadeInMs, audioFadeOutMs = clip.audioFadeOutMs, audioEnhance = clip.audioEnhance))
+            slots.add(Slot(id = idProvider(), label = "Audio ${index + 1}", requiredType = TrackType.AUDIO, filledMediaUri = lockedPath, role = SlotRole.AUDIO, isReplaceable = isReplaceable || lockedPath == null, durationMs = clip.durationMs.coerceAtLeast(0L), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), playbackSpeed = clip.playbackSpeed, speedRamp = clip.speedRamp, volume = clip.volume, audioBoost = clip.audioBoost, audioFadeInMs = clip.audioFadeInMs, audioFadeOutMs = clip.audioFadeOutMs, audioEnhance = clip.audioEnhance))
         }
         project.overlayClips().forEachIndexed { index, clip ->
             val isReplaceable = clip.id in replaceableClipIds

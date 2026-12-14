@@ -8,6 +8,8 @@ import com.projectmediapro.core.designsystem.theme.DarkOnSurface
 import com.projectmediapro.core.designsystem.theme.DarkSurface
 import com.projectmediapro.core.designsystem.theme.LightBackground
 import com.projectmediapro.core.designsystem.theme.LightOnBackground
+import com.projectmediapro.core.designsystem.theme.LightOnSecondary
+import com.projectmediapro.core.designsystem.theme.LightSecondary
 import com.projectmediapro.core.designsystem.theme.MediaProLaneColors
 import com.projectmediapro.core.designsystem.theme.MediaProSpacing
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
@@ -38,6 +40,7 @@ class DesignTokensTest {
         assertTrue(contrastRatio(DarkOnBackground, DarkBackground) >= 4.5)
         assertTrue(contrastRatio(DarkOnSurface, DarkSurface) >= 4.5)
         assertTrue(contrastRatio(LightOnBackground, LightBackground) >= 4.5)
+        assertTrue(contrastRatio(LightOnSecondary, LightSecondary) >= 4.5)
     }
 
     @Test

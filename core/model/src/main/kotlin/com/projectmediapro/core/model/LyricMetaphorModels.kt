@@ -18,12 +18,7 @@ data class LyricDanceSettings(
     val metaphorFxEnabled: Boolean = true,
     val intensity: MetaphorIntensity = MetaphorIntensity.RHYTHMIC,
     val motifOverrides: Map<String, LyricMotif> = emptyMap(),
-) {
-    fun resolvedMotif(lineId: String, detected: LyricMotif): LyricMotif {
-        if (!metaphorFxEnabled) return LyricMotif.NONE
-        return motifOverrides[lineId] ?: detected
-    }
-}
+)
 
 data class LineMotifMatch(
     val motif: LyricMotif,

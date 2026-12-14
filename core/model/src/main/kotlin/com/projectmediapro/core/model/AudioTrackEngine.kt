@@ -53,8 +53,22 @@ object AudioTrackEngine {
             if (leftSpanMs < TimelineSanitizer.AUDIO_SPLIT_MIN_HALF_MS || rightSpanMs < TimelineSanitizer.AUDIO_SPLIT_MIN_HALF_MS) return@modifyClipTrack null
             val leftDurationMs = SpeedRampEvaluator.scaledDurationMs(leftSpanMs, clip.playbackSpeed, clip.speedRamp)
             val rightDurationMs = SpeedRampEvaluator.scaledDurationMs(rightSpanMs, clip.playbackSpeed, clip.speedRamp)
-            val left = clip.copy(durationMs = leftDurationMs, trimStartMs = currentStart, trimEndMs = splitSourceMs, audioFadeOutMs = 0L)
-            val right = clip.copy(id = newClipId, startTimeMs = splitPositionMs, durationMs = rightDurationMs, trimStartMs = splitSourceMs, trimEndMs = currentEnd, audioFadeInMs = 0L)
+            val left = clip.copy(
+                durationMs = leftDurationMs,
+                trimStartMs = currentStart,
+                trimEndMs = splitSourceMs,
+                audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, leftDurationMs),
+                audioFadeOutMs = 0L,
+            )
+            val right = clip.copy(
+                id = newClipId,
+                startTimeMs = splitPositionMs,
+                durationMs = rightDurationMs,
+                trimStartMs = splitSourceMs,
+                trimEndMs = currentEnd,
+                audioFadeInMs = 0L,
+                audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, rightDurationMs),
+            )
             buildList(clips.size + 1) {
                 clips.forEachIndexed { i, existing -> if (i == index) { add(left); add(right) } else add(existing) }
             }

@@ -67,4 +67,30 @@ class VideoTrackEngineTest {
         assertEquals(1.4142f, clamped.scale, 0.01f)
         assertTrue(clamped.translationX <= clamped.scale / 1.4143f - 1f + 0.001f)
     }
+    @Test fun splitClipZerosInnerAudioFadesAndClampsOuterFades() {
+        var project = Project(id = "p-fade", title = "Fades")
+        project = VideoTrackEngine.appendClip(
+            project,
+            Clip(
+                id = "v1",
+                mediaUri = "a.mp4",
+                startTimeMs = 0L,
+                durationMs = 10_000L,
+                trimStartMs = 0L,
+                trimEndMs = 10_000L,
+                sourceDurationMs = 10_000L,
+                audioFadeInMs = 3_000L,
+                audioFadeOutMs = 3_000L,
+                isVideo = true,
+            ),
+            "t-v",
+        )
+        val split = VideoTrackEngine.splitClip(project, "v1", offsetMs = 1_000L, newClipId = "v1b")
+        val first = split.videoClips()[0]
+        val second = split.videoClips()[1]
+        assertEquals(500L, first.audioFadeInMs)
+        assertEquals(0L, first.audioFadeOutMs)
+        assertEquals(0L, second.audioFadeInMs)
+        assertEquals(3_000L, second.audioFadeOutMs)
+    }
 }

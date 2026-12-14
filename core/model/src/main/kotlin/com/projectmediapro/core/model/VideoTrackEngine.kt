@@ -143,8 +143,25 @@ object VideoTrackEngine {
             val secondDurationMs = SpeedRampEvaluator.scaledDurationMs(secondSourceDurationMs, clip.playbackSpeed, clip.speedRamp)
             val firstFx = clip.visualEffects?.copy(transitionOut = ClipTransition.NONE, fadeOutMs = 0L)?.sanitized(firstDurationMs)?.takeUnless { it.isIdentity }
             val secondFx = clip.visualEffects?.copy(transitionIn = ClipTransition.NONE, fadeInMs = 0L)?.sanitized(secondDurationMs)?.takeUnless { it.isIdentity }
-            val firstPart = clip.copy(durationMs = firstDurationMs, trimStartMs = currentStartMs, trimEndMs = splitPointMs, sourceDurationMs = sourceDurationMs, visualEffects = firstFx)
-            val secondPart = clip.copy(id = newClipId, durationMs = secondDurationMs, trimStartMs = splitPointMs, trimEndMs = currentEndMs, sourceDurationMs = sourceDurationMs, visualEffects = secondFx)
+            val firstPart = clip.copy(
+                durationMs = firstDurationMs,
+                trimStartMs = currentStartMs,
+                trimEndMs = splitPointMs,
+                sourceDurationMs = sourceDurationMs,
+                audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, firstDurationMs),
+                audioFadeOutMs = 0L,
+                visualEffects = firstFx,
+            )
+            val secondPart = clip.copy(
+                id = newClipId,
+                durationMs = secondDurationMs,
+                trimStartMs = splitPointMs,
+                trimEndMs = currentEndMs,
+                sourceDurationMs = sourceDurationMs,
+                audioFadeInMs = 0L,
+                audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, secondDurationMs),
+                visualEffects = secondFx,
+            )
             buildList(clips.size + 1) {
                 clips.forEachIndexed { index, existing ->
                     if (index == clipIndex) { add(firstPart); add(secondPart) } else add(existing)
