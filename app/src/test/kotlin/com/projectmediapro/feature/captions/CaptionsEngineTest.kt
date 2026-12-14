@@ -421,4 +421,19 @@ class CaptionsEngineTest {
         }
         assertEquals(2f, prevPos, 0.001f)
     }
+
+    @Test
+    fun rgbMonitorTransparentChromaticMathBehaves() {
+        val preset = requireNotNull(CaptionPresets.styleForId("RGB_MONITOR"))
+        assertEquals(CaptionTemplateId.RGB_MONITOR, preset.templateId)
+        assertEquals(0f, preset.backgroundAlpha, 0.0001f)
+
+        val onset = RgbMonitorChromaticMath.channelOffsetPx(0f, 0f, 2f)
+        val settled = RgbMonitorChromaticMath.channelOffsetPx(1f, 0f, 2f)
+        val beatBoosted = RgbMonitorChromaticMath.channelOffsetPx(1f, 1f, 2f)
+        assertTrue("onset ($onset) > settled ($settled)", onset > settled)
+        assertTrue("beat ($beatBoosted) > quiet ($settled)", beatBoosted > settled)
+        assertEquals(0f, RgbMonitorChromaticMath.channelOffsetPx(0.5f, 0.5f, 0f), 0f)
+        assertEquals(0f, RgbMonitorChromaticMath.channelOffsetPx(Float.NaN, Float.NaN, Float.NaN), 0f)
+    }
 }

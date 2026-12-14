@@ -1,119 +1,149 @@
 package com.projectmediapro.feature.captions
 
-import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
-class RgbMonitorEditorialTemplate(private val fullBleed: Boolean = false) : BaseLyricTemplate() {
+/**
+ * Pure-Kotlin chromatic split math for [RgbMonitorEditorialTemplate], exposed internally
+ * so onset decay, beat pulse, and NaN/zero boundaries are unit-tested on the JVM.
+ */
+internal object RgbMonitorChromaticMath {
 
-    private val wallBright = intArrayOf(
-        0xFF1C1EE0.toInt(), 0xFFD80A1E.toInt(), 0xFF0EE02A.toInt(),
-        0xFFE8D20E.toInt(), 0xFFD816CC.toInt(), 0xFF0EE0D8.toInt(),
-    )
-    private val wallDark = intArrayOf(
-        0xFF0A0C5A.toInt(), 0xFF4A0208.toInt(), 0xFF04480E.toInt(),
-        0xFF4E4404.toInt(), 0xFF4A0644.toInt(), 0xFF044A48.toInt(),
-    )
-    private val darkBg = 0xFF060606.toInt()
-    private val darkInk = 0xFFF2F2EE.toInt()
-    private val lightBg = 0xFFF0F0EA.toInt()
-    private val lightInk = 0xFF080808.toInt()
+    /**
+     * Computes RGB channel separation in pixels for a word at normalized progress [wordProgress]
+     * (`0..1`), beat intensity [beatGlow] (`0..1`), and viewport scale unit [unitPx].
+     * Always finite and non-negative.
+     */
+    fun channelOffsetPx(wordProgress: Float, beatGlow: Float, unitPx: Float): Float {
+        if (!unitPx.isFinite() || unitPx <= 0f) return 0f
+        val wp = SyncMath.clamp01(wordProgress)
+        val beat = SyncMath.clamp01(beatGlow)
+        val kickT = SyncMath.clamp01(wp / 0.28f)
+        val onsetKick = 6.2f * (1f - SyncMath.easeOutCubic(kickT))
+        val steadyPulse = 1.25f + 2.4f * beat
+        return (onsetKick + steadyPulse) * unitPx
+    }
+}
+
+/**
+ * Transparent-background RGB kinetic lyric template.
+ *
+ * Renders pure RGB chromatic-split typography (red / green / cyan phosphor separation + crisp
+ * legibility shadow + phosphor-white core ink) directly over the underlying video frame with
+ * zero opaque monitor bezel, wall backdrop, or solid screen fill.
+ *
+ * All Paint objects and layout buffers are reused across frames (zero steady-state allocations),
+ * and rendering is 100% deterministic from media time for live preview and Media3 export parity.
+ */
+class RgbMonitorEditorialTemplate(
+    @Suppress("UNUSED_PARAMETER") fullBleed: Boolean = false,
+) : BaseLyricTemplate() {
+
+    private val rgbRed = 0xFFFF2442.toInt()
+    private val rgbGreen = 0xFF18F26A.toInt()
+    private val rgbCyan = 0xFF00E5FF.toInt()
+    private val coreInk = 0xFFF8FAFC.toInt()
+    private val shadowInk = 0xFF020617.toInt()
 
     private val geoBold = Typeface.create("sans-serif", Typeface.BOLD)
     private val serifBold = Typeface.create("serif", Typeface.BOLD)
     private val condensedBold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-    private val mono = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
 
-    private val bgP = Paint()
-    private val textP = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val haloP = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val wallP = Paint()
-    private val rect = RectF()
-    private val screen = RectF()
-    private val wallGrads = arrayOfNulls<RadialGradient>(6)
-    private val hopAnchors = floatArrayOf(0.25f, 0.5f, 0.75f)
-    private var haloBlur: BlurMaskFilter? = null
+    private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val shadowP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val hopAnchors = floatArrayOf(0.28f, 0.50f, 0.72f)
 
     private var layoutId = 0
     private var nWords = 0
-    private var basePolarity = 0
-    private var colorIdx = 0
-    private val rowOf = IntArray(24)
-    private val rowStart = IntArray(6)
-    private val rowEnd = IntArray(6)
     private var rows = 0
-    private val wordX = FloatArray(24)
-    private val wordW = FloatArray(24)
+    private var rowOf = IntArray(24)
+    private var rowStart = IntArray(12)
+    private var rowEnd = IntArray(12)
+    private var rowWidth = FloatArray(12)
+    private var wordX = FloatArray(24)
+    private var wordW = FloatArray(24)
+    private var wordSpace = 0f
     private var fitSize = 0f
-    private var lineText = ""
-    private var sw = 0f
-    private var sh = 0f
+    private var singleUpper = ""
+    private var safeW = 0f
 
     override fun onSize(w: Int, h: Int) {
-        for (i in 0 until 6) {
-            wallGrads[i] = RadialGradient(
-                w * 0.5f, h * 0.5f, max(w, h) * 0.75f,
-                intArrayOf(wallBright[i], wallDark[i], 0xFF050506.toInt()),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+        safeW = w * 0.86f
+    }
+
+    private fun ensureWordCapacity(count: Int) {
+        if (count > rowOf.size) {
+            rowOf = IntArray(count)
+            wordX = FloatArray(count)
+            wordW = FloatArray(count)
         }
-        haloBlur = BlurMaskFilter(max(1f, 22f * u), BlurMaskFilter.Blur.NORMAL)
-        if (fullBleed) {
-            screen.set(0f, 0f, w.toFloat(), h.toFloat())
-        } else {
-            var sW = w * 0.86f
-            var sH = sW * 9f / 16f
-            if (sH > h * 0.7f) {
-                sH = h * 0.7f
-                sW = sH * 16f / 9f
-            }
-            screen.set((w - sW) * 0.5f, (h - sH) * 0.5f, (w + sW) * 0.5f, (h + sH) * 0.5f)
+        val maxRows = max(12, count)
+        if (maxRows > rowStart.size) {
+            rowStart = IntArray(maxRows)
+            rowEnd = IntArray(maxRows)
+            rowWidth = FloatArray(maxRows)
         }
-        sw = screen.width()
-        sh = screen.height()
     }
 
     private fun buildLayout(line: CaptionLine) {
-        nWords = min(24, line.words.size)
+        val count = line.words.size
+        ensureWordCapacity(count)
+        nWords = count
         val hash = HashRand.mix(line.startMs)
-        basePolarity = ((hash ushr 3) and 1L).toInt()
-        colorIdx = HashRand.mod(line.startMs + 6L, 6)
         layoutId = when {
-            nWords == 1 -> if ((hash and 1L) == 0L) 2 else 4
-            nWords >= 5 -> if ((hash and 1L) == 0L) 0 else 3
-            else -> HashRand.mod(line.startMs + 2L, 3).let { if (it == 2) 3 else it }
+            nWords == 1 -> {
+                if ((hash and 1L) == 0L) 2 else 4
+            }
+            nWords >= 8 -> 3
+            nWords >= 5 -> {
+                if ((hash and 1L) == 0L) 0 else 3
+            }
+            else -> {
+                val pick = HashRand.mod(line.startMs + 2L, 4)
+                if (pick == 2) 4 else pick
+            }
         }
         rows = 0
+        singleUpper = if (nWords == 1) line.words[0].text.uppercase(Locale.ROOT) else ""
+        val minDim = min(vw.toFloat(), vh.toFloat())
+
         when (layoutId) {
             0 -> {
-                lineText = line.text
                 textP.typeface = geoBold
-                textP.letterSpacing = -0.04f
+                textP.letterSpacing = -0.03f
                 textP.textScaleX = 1f
-                fitSize = TextFit.fit(textP, lineText, sw * 0.92f, sh * 0.065f)
-                val space = textP.measureText(" ")
+                fitSize = TextFit.fit(textP, buildRowMeasureString(line, 0, nWords), safeW, minDim * 0.088f)
+                textP.textSize = fitSize
+                wordSpace = textP.measureText(" ")
                 var total = 0f
-                for (i in 0 until nWords) total += textP.measureText(line.words[i].text) + space
-                var x = sw * 0.5f - (total - space) * 0.5f
+                for (i in 0 until nWords) {
+                    val w = textP.measureText(line.words[i].text)
+                    wordW[i] = w
+                    total += w + wordSpace
+                }
+                var x = vw * 0.5f - (total - wordSpace) * 0.5f
                 for (i in 0 until nWords) {
                     wordX[i] = x
-                    wordW[i] = textP.measureText(line.words[i].text)
-                    x += wordW[i] + space
+                    x += wordW[i] + wordSpace
                 }
             }
             1 -> {
                 var i = 0
-                while (i < nWords && rows < 5) {
+                while (i < nWords && rows < rowStart.size) {
                     val take = if (i == nWords - 1 || line.words[i].text.length > 5) 1 else min(2, nWords - i)
                     rowStart[rows] = i
                     rowEnd[rows] = i + take
@@ -123,23 +153,30 @@ class RgbMonitorEditorialTemplate(private val fullBleed: Boolean = false) : Base
                 }
                 textP.typeface = serifBold
                 textP.letterSpacing = 0f
-                var rowFit = sh * 0.11f
+                textP.textScaleX = 1f
+                var rowFit = minDim * 0.125f
                 for (r in 0 until rows) {
-                    val rowStr = line.words.subList(rowStart[r], rowEnd[r]).joinToString(" ") { it.text }
-                    rowFit = min(rowFit, TextFit.fit(textP, rowStr, sw * 0.88f, rowFit))
+                    val rowStr = buildRowMeasureString(line, rowStart[r], rowEnd[r])
+                    rowFit = min(rowFit, TextFit.fit(textP, rowStr, safeW, rowFit))
                 }
                 fitSize = rowFit
+                textP.textSize = fitSize
+                wordSpace = textP.measureText(" ")
+                for (r in 0 until rows) {
+                    var total = 0f
+                    for (idx in rowStart[r] until rowEnd[r]) {
+                        val w = textP.measureText(line.words[idx].text)
+                        wordW[idx] = w
+                        total += w + wordSpace
+                    }
+                    rowWidth[r] = max(0f, total - wordSpace)
+                }
             }
             2 -> {
                 textP.typeface = condensedBold
-                textP.textScaleX = 0.40f
-                textP.letterSpacing = 0f
-                fitSize = TextFit.fit(
-                    textP,
-                    line.words[0].text.uppercase(Locale.ROOT),
-                    sw * 0.9f,
-                    sh * 0.48f,
-                )
+                textP.textScaleX = 0.58f
+                textP.letterSpacing = 0.02f
+                fitSize = TextFit.fit(textP, singleUpper, safeW, minDim * 0.28f)
                 textP.textScaleX = 1f
             }
             3 -> {
@@ -154,29 +191,99 @@ class RgbMonitorEditorialTemplate(private val fullBleed: Boolean = false) : Base
                 for (i in 0 until nWords) rowOf[i] = if (i < half || rows == 1) 0 else 1
                 textP.typeface = geoBold
                 textP.letterSpacing = -0.02f
-                var rowFit = sh * 0.085f
+                textP.textScaleX = 1f
+                var rowFit = minDim * 0.098f
                 for (r in 0 until rows) {
-                    val rowStr = line.words.subList(rowStart[r], rowEnd[r]).joinToString(" ") { it.text }
-                    rowFit = min(rowFit, TextFit.fit(textP, rowStr, sw * 0.88f, rowFit))
+                    val rowStr = buildRowMeasureString(line, rowStart[r], rowEnd[r])
+                    rowFit = min(rowFit, TextFit.fit(textP, rowStr, safeW, rowFit))
                 }
                 fitSize = rowFit
                 textP.textSize = fitSize
+                wordSpace = textP.measureText(" ")
                 for (r in 0 until rows) {
-                    val space = textP.measureText(" ")
                     var total = 0f
-                    for (i in rowStart[r] until rowEnd[r]) total += textP.measureText(line.words[i].text) + space
-                    var x = sw * 0.5f - (total - space) * 0.5f
-                    for (i in rowStart[r] until rowEnd[r]) {
-                        wordX[i] = x
-                        wordW[i] = textP.measureText(line.words[i].text)
-                        x += wordW[i] + space
+                    for (idx in rowStart[r] until rowEnd[r]) {
+                        val w = textP.measureText(line.words[idx].text)
+                        wordW[idx] = w
+                        total += w + wordSpace
+                    }
+                    var x = vw * 0.5f - max(0f, total - wordSpace) * 0.5f
+                    for (idx in rowStart[r] until rowEnd[r]) {
+                        wordX[idx] = x
+                        x += wordW[idx] + wordSpace
                     }
                 }
             }
             else -> {
-                fitSize = sh * 0.045f
+                textP.typeface = geoBold
+                textP.letterSpacing = 0f
+                textP.textScaleX = 1f
+                fitSize = minDim * 0.095f
+                for (i in 0 until nWords) {
+                    fitSize = min(fitSize, TextFit.fit(textP, line.words[i].text, safeW * 0.84f, fitSize))
+                }
             }
         }
+    }
+
+    private fun buildRowMeasureString(line: CaptionLine, start: Int, end: Int): String {
+        if (end - start <= 1) return line.words[start].text
+        val sb = StringBuilder(32)
+        for (i in start until end) {
+            if (i > start) sb.append(' ')
+            sb.append(line.words[i].text)
+        }
+        return sb.toString()
+    }
+
+    private fun syncAuxPaints() {
+        shadowP.typeface = textP.typeface
+        shadowP.textSize = textP.textSize
+        shadowP.letterSpacing = textP.letterSpacing
+        shadowP.textScaleX = textP.textScaleX
+
+        strokeP.typeface = textP.typeface
+        strokeP.textSize = textP.textSize
+        strokeP.letterSpacing = textP.letterSpacing
+        strokeP.textScaleX = textP.textScaleX
+    }
+
+    /**
+     * Draws a single word on a fully transparent background with a crisp dark legibility shadow,
+     * 3-channel R/G/C chromatic split, and phosphor-white core ink.
+     */
+    private fun drawRgbWord(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        rgbOff: Float,
+        alpha: Float,
+    ) {
+        val a = SyncMath.clamp01(alpha)
+        if (a <= 0.002f) return
+
+        // Dark drop shadow keeps transparent-background text legible over bright video frames
+        shadowP.color = alphaOf(shadowInk, 0.72f * a)
+        canvas.drawText(text, x + 2.2f * u, y + 2.6f * u, shadowP)
+
+        if (rgbOff > 0.25f) {
+            // Red channel shifted left-up
+            textP.color = alphaOf(rgbRed, 0.72f * a)
+            canvas.drawText(text, x - rgbOff, y - rgbOff * 0.22f, textP)
+
+            // Green phosphor micro-shift
+            textP.color = alphaOf(rgbGreen, 0.42f * a)
+            canvas.drawText(text, x + rgbOff * 0.22f, y + rgbOff * 0.18f, textP)
+
+            // Cyan/blue channel shifted right-down
+            textP.color = alphaOf(rgbCyan, 0.74f * a)
+            canvas.drawText(text, x + rgbOff, y + rgbOff * 0.22f, textP)
+        }
+
+        // Crisp phosphor-white core glyph on top
+        textP.color = alphaOf(coreInk, a)
+        canvas.drawText(text, x, y, textP)
     }
 
     fun draw(
@@ -193,170 +300,142 @@ class RgbMonitorEditorialTemplate(private val fullBleed: Boolean = false) : Base
         val resized = ensureViewport(widthPx, heightPx)
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)
-        val lp = SyncMath.lineProgress(positionMs, line)
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
+        if (fade <= 0.001f) return false
         if (lineChanged(line) || resized) buildLayout(line)
+        if (nWords == 0) return false
 
-        var aw = 0
-        for (i in 0 until nWords) if (positionMs >= line.words[i].startMs) aw = i
-        val wp = SyncMath.wordProgress(positionMs, line.words[aw])
-
-        if (!fullBleed) {
-            bgP.shader = null
-            bgP.color = alphaOf(0xFF050506.toInt(), fade)
-            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), bgP)
-            val blend = SyncMath.smoothstep(lp / 0.12f)
-            wallP.shader = wallGrads[(colorIdx + 5) % 6]
-            wallP.alpha = (255 * (1f - blend) * fade).toInt()
-            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), wallP)
-            wallP.shader = wallGrads[colorIdx]
-            wallP.alpha = (255 * blend * fade).toInt()
-            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), wallP)
-
-            haloP.color = alphaOf(wallBright[colorIdx], 0.5f * (0.4f + 0.6f * beat))
-            haloP.maskFilter = haloBlur
-            rect.set(screen.left - 10f * u, screen.top - 10f * u, screen.right + 10f * u, screen.bottom + 10f * u)
-            canvas.drawRoundRect(rect, 14f * u, 14f * u, haloP)
-            haloP.maskFilter = null
-            fillP.color = 0xFF101012.toInt()
-            rect.set(screen.left - 7f * u, screen.top - 7f * u, screen.right + 7f * u, screen.bottom + 7f * u)
-            canvas.drawRoundRect(rect, 10f * u, 10f * u, fillP)
-            strokeP.color = 0xFF26262A.toInt()
-            strokeP.strokeWidth = 1.5f * u
-            canvas.drawRoundRect(rect, 10f * u, 10f * u, strokeP)
+        var aw = -1
+        for (i in 0 until nWords) {
+            if (positionMs >= line.words[i].startMs) aw = i
         }
-
-        canvas.save()
-        canvas.clipRect(screen)
-        canvas.translate(screen.left, screen.top)
-        val wordPolarity = if (layoutId == 2 || layoutId == 4) (aw + basePolarity) and 1 else basePolarity
-        val bg = if (wordPolarity == 0) darkBg else lightBg
-        val ink = if (wordPolarity == 0) darkInk else lightInk
-        fillP.color = alphaOf(bg, fade)
-        canvas.drawRect(0f, 0f, sw, sh, fillP)
-        textP.alpha = (255 * fade).toInt()
+        if (aw < 0 && layoutId != 3) return false
+        val wp = if (aw >= 0) SyncMath.wordProgress(positionMs, line.words[aw]) else 1f
+        val activeRgbOff = min(RgbMonitorChromaticMath.channelOffsetPx(wp, beat, u), fitSize * 0.18f)
+        val settledRgbOff = min((0.9f + 1.1f * beat) * u, fitSize * 0.08f)
+        val centerY = vh * 0.50f
 
         when (layoutId) {
             0 -> {
                 textP.typeface = geoBold
-                textP.letterSpacing = -0.04f
+                textP.letterSpacing = -0.03f
+                textP.textScaleX = 1f
                 textP.textSize = fitSize
-                val y = sh * 0.5f + fitSize * 0.34f
+                syncAuxPaints()
+                val y = centerY + fitSize * 0.34f
                 for (i in 0 until nWords) {
                     val w = line.words[i]
                     if (positionMs < w.startMs) continue
-                    val glitchT = if (i == aw) SyncMath.clamp01(wp / 0.2f) else 1f
-                    val off = 5f * u * (1f - SyncMath.easeOutCubic(glitchT))
-                    if (off > 0.3f) {
-                        textP.color = alphaOf(0xFF00E0FF.toInt(), 0.6f * fade)
-                        canvas.drawText(w.text, wordX[i] - off, y, textP)
-                        textP.color = alphaOf(0xFFFF2020.toInt(), 0.6f * fade)
-                        canvas.drawText(w.text, wordX[i] + off, y, textP)
-                    }
-                    textP.color = alphaOf(ink, fade)
+                    val isActive = i == aw
+                    val off = if (isActive) activeRgbOff else settledRgbOff
+                    val glitchT = if (isActive) SyncMath.clamp01(wp / 0.22f) else 1f
                     canvas.save()
                     canvas.translate(wordX[i] + wordW[i] * 0.5f, y)
                     canvas.scale(1f + 0.06f * (1f - glitchT), 1f)
-                    canvas.drawText(w.text, -wordW[i] * 0.5f, 0f, textP)
+                    drawRgbWord(canvas, w.text, -wordW[i] * 0.5f, 0f, off, fade)
                     canvas.restore()
                 }
             }
             1 -> {
                 textP.typeface = serifBold
                 textP.letterSpacing = 0f
+                textP.textScaleX = 1f
                 textP.textSize = fitSize
-                val lh = fitSize * 0.88f
-                val top = sh * 0.5f - (rows - 1) * lh * 0.5f
+                syncAuxPaints()
+                val lh = fitSize * 1.04f
+                val top = centerY - (rows - 1) * lh * 0.5f + fitSize * 0.34f
                 for (r in 0 until rows) {
                     val first = line.words[rowStart[r]]
                     if (positionMs < first.startMs) continue
                     val e = SyncMath.clamp01(
-                        (positionMs - first.startMs) / SyncMath.entryMs(SyncMath.wordDur(first), pacingMode, sp),
+                        (positionMs - first.startMs) / max(1f, SyncMath.entryMs(SyncMath.wordDur(first), pacingMode, sp)),
                     )
                     val s = SyncMath.popScale(e)
-                    var total = 0f
-                    val space = textP.measureText(" ")
-                    for (i in rowStart[r] until rowEnd[r]) total += textP.measureText(line.words[i].text) + space
-                    var x = sw * 0.5f - (total - space) * 0.5f
+                    val rowAlpha = SyncMath.easeOutCubic(e) * fade
+                    val isRowActive = aw in rowStart[r] until rowEnd[r]
+                    val off = if (isRowActive) activeRgbOff else settledRgbOff
+                    var x = vw * 0.5f - rowWidth[r] * 0.5f
                     val y = top + r * lh
                     canvas.save()
-                    canvas.translate(sw * 0.5f, y)
+                    canvas.translate(vw * 0.5f, y)
                     canvas.scale(s, s)
-                    canvas.translate(-sw * 0.5f, -y)
-                    textP.color = alphaOf(ink, SyncMath.easeOutCubic(e) * fade)
+                    canvas.translate(-vw * 0.5f, -y)
                     for (i in rowStart[r] until rowEnd[r]) {
-                        canvas.drawText(line.words[i].text, x, y, textP)
-                        x += textP.measureText(line.words[i].text) + space
+                        drawRgbWord(canvas, line.words[i].text, x, y, off, rowAlpha)
+                        x += wordW[i] + wordSpace
                     }
                     canvas.restore()
-                }
-                textP.typeface = mono
-                textP.textSize = sh * 0.018f
-                textP.color = alphaOf(ink, 0.55f * fade)
-                val tag = ".mp4"
-                canvas.drawText(tag, sw * 0.5f - textP.measureText(tag) * 0.5f, sh * 0.965f, textP)
-                fillP.color = alphaOf(ink, 0.4f * fade)
-                for (k in 0 until 4) {
-                    rect.set(
-                        sw * 0.955f, sh * (0.05f + 0.045f * k),
-                        sw * 0.955f + 5f * u, sh * (0.05f + 0.045f * k) + 5f * u,
-                    )
-                    canvas.drawRoundRect(rect, 1.5f * u, 1.5f * u, fillP)
                 }
             }
             2 -> {
                 textP.typeface = condensedBold
-                textP.textScaleX = 0.40f
+                textP.textScaleX = 0.58f
+                textP.letterSpacing = 0.02f
                 textP.textSize = fitSize
-                textP.color = alphaOf(ink, fade)
-                val txt = line.words[0].text.uppercase(Locale.ROOT)
-                val tw = textP.measureText(txt)
-                canvas.drawText(txt, sw * 0.5f - tw * 0.5f, sh * 0.5f + fitSize * 0.34f, textP)
+                syncAuxPaints()
+                val tw = textP.measureText(singleUpper)
+                val pop = 1f + 0.05f * (1f - SyncMath.easeOutCubic(SyncMath.clamp01(wp / 0.25f)))
+                canvas.save()
+                canvas.translate(vw * 0.5f, centerY)
+                canvas.scale(pop, pop)
+                drawRgbWord(canvas, singleUpper, -tw * 0.5f, fitSize * 0.34f, activeRgbOff * 1.15f, fade)
+                canvas.restore()
                 textP.textScaleX = 1f
             }
             3 -> {
                 textP.typeface = geoBold
                 textP.letterSpacing = -0.02f
+                textP.textScaleX = 1f
                 textP.textSize = fitSize
-                val lh = fitSize * 1.25f
-                val top = sh * 0.5f - (rows - 1) * lh * 0.5f + fitSize * 0.34f
+                syncAuxPaints()
+                val lh = fitSize * 1.28f
+                val top = centerY - (rows - 1) * lh * 0.5f + fitSize * 0.34f
                 for (i in 0 until nWords) {
                     val y = top + rowOf[i] * lh
-                    val active = i == aw && positionMs <= line.words[i].endMs
+                    val active = aw >= 0 && i == aw && positionMs <= line.words[i].endMs
                     if (active) {
-                        val pop = 1f + 0.04f * (1f - SyncMath.easeOutCubic(SyncMath.clamp01(wp / 0.3f)))
+                        val pop = 1f + 0.05f * (1f - SyncMath.easeOutCubic(SyncMath.clamp01(wp / 0.30f)))
                         canvas.save()
                         canvas.translate(wordX[i] + wordW[i] * 0.5f, y)
                         canvas.scale(pop, pop)
-                        textP.style = Paint.Style.FILL
-                        textP.color = alphaOf(ink, fade)
-                        canvas.drawText(line.words[i].text, -wordW[i] * 0.5f, 0f, textP)
+                        drawRgbWord(canvas, line.words[i].text, -wordW[i] * 0.5f, 0f, activeRgbOff, fade)
                         canvas.restore()
                     } else {
-                        textP.style = Paint.Style.STROKE
-                        textP.strokeWidth = 1.5f * u
-                        textP.color = alphaOf(ink, 0.55f * fade)
-                        canvas.drawText(line.words[i].text, wordX[i], y, textP)
+                        // Crisp hollow RGB-edged outline on transparent background (capped to fitSize)
+                        strokeP.strokeWidth = min(2.6f * u, fitSize * 0.09f)
+                        strokeP.color = alphaOf(shadowInk, 0.58f * fade)
+                        canvas.drawText(line.words[i].text, wordX[i] + 1.5f * u, y + 1.8f * u, strokeP)
+
+                        strokeP.strokeWidth = min(1.6f * u, fitSize * 0.06f)
+                        strokeP.color = alphaOf(rgbCyan, 0.45f * fade)
+                        canvas.drawText(line.words[i].text, wordX[i] + settledRgbOff, y, strokeP)
+
+                        strokeP.color = alphaOf(coreInk, 0.72f * fade)
+                        canvas.drawText(line.words[i].text, wordX[i], y, strokeP)
                     }
                 }
-                textP.style = Paint.Style.FILL
             }
             else -> {
                 textP.typeface = geoBold
                 textP.letterSpacing = 0f
+                textP.textScaleX = 1f
                 textP.textSize = fitSize
-                textP.color = alphaOf(ink, fade)
-                val ax = sw * hopAnchors[aw % 3]
+                syncAuxPaints()
+                val ax = if (nWords == 1) vw * 0.50f else vw * hopAnchors[aw % 3]
                 val txt = line.words[aw].text
-                canvas.drawText(txt, ax - textP.measureText(txt) * 0.5f, sh * 0.5f + fitSize * 0.34f, textP)
+                val tw = textP.measureText(txt)
+                val minX = vw * 0.07f
+                val maxX = (vw - tw - vw * 0.07f).coerceAtLeast(minX)
+                val drawX = (ax - tw * 0.5f).coerceIn(minX, maxX)
+                drawRgbWord(canvas, txt, drawX, centerY + fitSize * 0.34f, activeRgbOff, fade)
             }
         }
-        canvas.restore()
         return true
     }
 
     override fun release() {
-        wallP.shader = null
+        nWords = 0
+        rows = 0
         resetBaseState()
     }
 }
