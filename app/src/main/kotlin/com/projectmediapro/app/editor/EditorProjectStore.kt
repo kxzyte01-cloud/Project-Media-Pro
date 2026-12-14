@@ -231,6 +231,7 @@ class EditorProjectStore(
         activeDialog = if (keepActiveDialog) activeDialog else null,
         importingTrack = null,
         captionDocument = remappedCaptions ?: captionDocument,
+        detectedBeatBpm = if (targetProject.beatMarkers != previousProject.beatMarkers) null else detectedBeatBpm,
         error = null,
     )
 

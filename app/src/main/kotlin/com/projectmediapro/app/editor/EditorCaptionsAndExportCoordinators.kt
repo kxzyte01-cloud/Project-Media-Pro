@@ -6,7 +6,9 @@ import com.projectmediapro.app.data.export.VideoExportException
 import com.projectmediapro.app.data.export.VideoExporter
 import com.projectmediapro.app.data.export.buildExportFileName
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatEffectKind
+import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.ExportBitrate
@@ -48,6 +50,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /**
@@ -435,60 +438,130 @@ class EditorCaptionsAndBeatsCoordinator(
         }
     }
 
+    fun updateBeatDetectionOptions(
+        mode: BeatDetectionMode,
+        sensitivity: BeatSensitivity,
+        percussiveFocus: Boolean,
+    ) {
+        store.updateLoaded { current ->
+            if (current.isDetectingBeats) {
+                current
+            } else {
+                current.copy(
+                    beatDetectionMode = mode,
+                    beatSensitivity = sensitivity,
+                    beatPercussiveFocus = percussiveFocus,
+                )
+            }
+        }
+    }
+
     suspend fun autoDetectBeats() {
         var claimedProject: Project? = null
+        var claimedMode = BeatDetectionMode.ALL_BEATS
+        var claimedSensitivity = BeatSensitivity.BALANCED
+        var claimedPercussiveFocus = true
         store.updateLoaded { current ->
             if (current.isBusy) {
                 claimedProject = null
                 current
             } else {
                 claimedProject = current.project
+                claimedMode = current.beatDetectionMode
+                claimedSensitivity = current.beatSensitivity
+                claimedPercussiveFocus = current.beatPercussiveFocus
                 current.copy(isDetectingBeats = true, error = null)
             }
         }
         val projectSnapshot = claimedProject ?: return
         try {
-            val sourceClip = projectSnapshot.audioClips().firstOrNull()
-                ?: projectSnapshot.videoClips().firstOrNull { !it.isStillImage }
-                ?: run {
-                    store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
-                    return
+            val allSourceClips = projectSnapshot.audioClips()
+                .ifEmpty { projectSnapshot.videoClips().filter { !it.isStillImage } }
+                .sortedBy { it.startTimeMs }
+            if (allSourceClips.isEmpty()) {
+                store.updateLoaded { it.copy(detectedBeatBpm = null, error = EditorError.BEATS_DETECT_FAILED) }
+                return
+            }
+            val hasSubstantialClips = allSourceClips.any {
+                TimelineSanitizer.effectiveSourceSpanMs(it) >= MIN_SUBSTANTIAL_CLIP_MS
+            }
+            val sourceClips = allSourceClips
+                .filter { !hasSubstantialClips || TimelineSanitizer.effectiveSourceSpanMs(it) >= MIN_SUBSTANTIAL_CLIP_MS }
+                .take(MAX_BEAT_SOURCE_CLIPS)
+
+            val allMarkers = ArrayList<BeatMarker>()
+            var weightedBpmSum = 0.0
+            var weightedBpmCount = 0
+            var decodedSourceMs = 0L
+
+            for (sourceClip in sourceClips) {
+                currentCoroutineContext().ensureActive()
+                val clipSourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(sourceClip).coerceAtLeast(1L)
+                if (decodedSourceMs > 0L && decodedSourceMs + clipSourceSpanMs > MAX_BEAT_TOTAL_SOURCE_MS) {
+                    break
                 }
-            val mediaFile = mediaStorage.resolve(sourceClip.mediaUri) ?: run {
-                store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
+                val mediaFile = mediaStorage.resolve(sourceClip.mediaUri) ?: continue
+                val pcm = runInterruptible(ioDispatcher) {
+                    pcmAudioExtractor.extractMono16k(
+                        mediaFile = mediaFile,
+                        trimStartMs = TimelineSanitizer.effectiveTrimStartMs(sourceClip),
+                        trimEndMs = TimelineSanitizer.effectiveTrimEndMs(sourceClip),
+                    )
+                }
+                decodedSourceMs += clipSourceSpanMs
+                currentCoroutineContext().ensureActive()
+                if (pcm.isEmpty()) continue
+                val clipSpeed = TimelineSanitizer.effectiveSpeed(sourceClip).toDouble().coerceAtLeast(0.1)
+                val clipResult = withContext(Dispatchers.Default) {
+                    detectOnsetMarkers(
+                        samples = pcm,
+                        sampleRateHz = 16_000,
+                        baseOffsetMs = sourceClip.startTimeMs.coerceAtLeast(0L),
+                        speed = clipSpeed,
+                        sourceSpanMs = clipSourceSpanMs,
+                        speedRamp = sourceClip.speedRamp,
+                        mode = claimedMode,
+                        sensitivity = claimedSensitivity,
+                        percussiveFocus = claimedPercussiveFocus,
+                        isCancelled = { !isActive },
+                    )
+                }
+                currentCoroutineContext().ensureActive()
+                if (clipResult.markers.isNotEmpty()) {
+                    allMarkers.addAll(clipResult.markers)
+                    if (clipResult.bpm > 0f && sourceClip.speedRamp == SpeedRampPreset.NONE) {
+                        val timelineBpm = (clipResult.bpm.toDouble() * clipSpeed).coerceIn(30.0, 300.0)
+                        weightedBpmSum += timelineBpm * clipResult.markers.size.toDouble()
+                        weightedBpmCount += clipResult.markers.size
+                    }
+                }
+            }
+
+            val mergeSpacingMs = if (claimedMode == BeatDetectionMode.BASS_DROPS) {
+                BASS_DROP_SPACING_MS
+            } else {
+                MIN_BEAT_SPACING_MS
+            }
+            val mergedMarkers = mergeAndCapBeatMarkers(allMarkers, mergeSpacingMs)
+            if (mergedMarkers.isEmpty()) {
+                store.updateLoaded { it.copy(detectedBeatBpm = null, error = EditorError.BEATS_DETECT_FAILED) }
                 return
             }
-            val pcm = withContext(ioDispatcher) {
-                pcmAudioExtractor.extractMono16k(
-                    mediaFile = mediaFile,
-                    trimStartMs = TimelineSanitizer.effectiveTrimStartMs(sourceClip),
-                    trimEndMs = TimelineSanitizer.effectiveTrimEndMs(sourceClip),
-                )
+            val resolvedBpm = if (weightedBpmCount > 0) {
+                (weightedBpmSum / weightedBpmCount.toDouble()).toFloat()
+            } else {
+                null
             }
-            currentCoroutineContext().ensureActive()
-            val markers = withContext(Dispatchers.Default) {
-                detectOnsetMarkers(
-                    samples = pcm,
-                    sampleRateHz = 16_000,
-                    baseOffsetMs = sourceClip.startTimeMs.coerceAtLeast(0L),
-                    speed = TimelineSanitizer.effectiveSpeed(sourceClip).toDouble(),
-                    sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(sourceClip).coerceAtLeast(1L),
-                    speedRamp = sourceClip.speedRamp,
-                    isCancelled = { !isActive },
-                )
+            val outcome = store.transition(keepActiveDialog = true, undoable = true, allowBusy = true) { project ->
+                BeatSyncEngine.replaceMarkers(project, mergedMarkers)
             }
-            currentCoroutineContext().ensureActive()
-            if (markers.isEmpty()) {
-                store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
-                return
-            }
-            store.transition(keepActiveDialog = true, undoable = true, allowBusy = true) { project ->
-                BeatSyncEngine.replaceMarkers(project, markers)
+            if (outcome == EditorEditOutcome.APPLIED) {
+                store.updateLoaded { it.copy(detectedBeatBpm = resolvedBpm) }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
+            store.updateLoaded { it.copy(detectedBeatBpm = null, error = EditorError.BEATS_DETECT_FAILED) }
         } finally {
             store.updateLoaded { it.copy(isDetectingBeats = false) }
         }
@@ -517,6 +590,11 @@ class EditorCaptionsAndBeatsCoordinator(
      * Offline spectral-flux + Ellis DP beat tracker powered by [SpectralAudioEngine]
      * (librosa-inspired, zero network/native libs).
      */
+    private data class ClipBeatDetectionResult(
+        val markers: List<BeatMarker>,
+        val bpm: Float,
+    )
+
     private fun detectOnsetMarkers(
         samples: ShortArray,
         sampleRateHz: Int,
@@ -524,20 +602,31 @@ class EditorCaptionsAndBeatsCoordinator(
         speed: Double = 1.0,
         sourceSpanMs: Long = 1L,
         speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
+        mode: BeatDetectionMode = BeatDetectionMode.ALL_BEATS,
+        sensitivity: BeatSensitivity = BeatSensitivity.BALANCED,
+        percussiveFocus: Boolean = true,
         isCancelled: () -> Boolean = { false },
-    ): List<BeatMarker> {
-        if (samples.isEmpty() || sampleRateHz <= 0) return emptyList()
+    ): ClipBeatDetectionResult {
+        if (samples.isEmpty() || sampleRateHz <= 0) return ClipBeatDetectionResult(emptyList(), 0f)
         val safeSpeed = speed.coerceAtLeast(0.1)
-        val sourceMinSpacingMs = (MIN_BEAT_SPACING_MS * safeSpeed)
+        val timelineMinSpacingMs = if (mode == BeatDetectionMode.BASS_DROPS) {
+            BASS_DROP_SPACING_MS
+        } else {
+            MIN_BEAT_SPACING_MS
+        }
+        val sourceMinSpacingMs = (timelineMinSpacingMs * safeSpeed)
             .roundToLong()
-            .coerceIn(120L, MIN_BEAT_SPACING_MS)
+            .coerceIn(120L, MAX_SOURCE_MIN_SPACING_MS)
         val tracked = SpectralAudioEngine.trackBeats(
             samples = samples,
             sampleRateHz = sampleRateHz,
             minSpacingMs = sourceMinSpacingMs,
             isCancelled = isCancelled,
+            mode = mode,
+            sensitivity = sensitivity,
+            percussiveFocus = percussiveFocus,
         )
-        if (tracked.beatTimesMs.isEmpty()) return emptyList()
+        if (tracked.beatTimesMs.isEmpty()) return ClipBeatDetectionResult(emptyList(), 0f)
         val markers = ArrayList<BeatMarker>(tracked.beatTimesMs.size)
         var lastBeatMs = -MIN_BEAT_SPACING_MS
         for (i in tracked.beatTimesMs.indices) {
@@ -566,11 +655,36 @@ class EditorCaptionsAndBeatsCoordinator(
                 lastBeatMs = timeMs
             }
         }
-        return markers
+        return ClipBeatDetectionResult(markers = markers, bpm = tracked.bpm)
+    }
+
+    private fun mergeAndCapBeatMarkers(
+        raw: List<BeatMarker>,
+        minSpacingMs: Long = MIN_BEAT_SPACING_MS,
+    ): List<BeatMarker> {
+        if (raw.isEmpty()) return emptyList()
+        val sorted = raw.sortedBy { it.timeMs }
+        val merged = ArrayList<BeatMarker>(minOf(sorted.size, MAX_AUTO_BEAT_MARKERS))
+        for (marker in sorted) {
+            if (merged.size >= MAX_AUTO_BEAT_MARKERS) break
+            val prev = merged.lastOrNull()
+            if (prev == null || marker.timeMs - prev.timeMs >= minSpacingMs) {
+                merged.add(marker)
+            } else if (marker.strength > prev.strength) {
+                merged[merged.lastIndex] = marker
+            }
+        }
+        return merged
     }
 
     private companion object {
         const val MIN_BEAT_SPACING_MS = 280L
+        const val BASS_DROP_SPACING_MS = 420L
+        const val MAX_SOURCE_MIN_SPACING_MS = 2_000L
+        const val MIN_SUBSTANTIAL_CLIP_MS = 600L
+        const val MAX_BEAT_SOURCE_CLIPS = 32
+        const val MAX_BEAT_TOTAL_SOURCE_MS = 15L * 60_000L
+        const val MAX_AUTO_BEAT_MARKERS = 2_000
     }
 }
 

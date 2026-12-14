@@ -64,6 +64,7 @@ class EditorViewModel(
     val uiState: StateFlow<EditorUiState> = store.uiState
     private var captionJob: Job? = null
     private var silenceRecomputeJob: Job? = null
+    private var beatDetectJob: Job? = null
     private var unregisterCacheTrimmer: (() -> Unit)? = null
     val effects: Flow<EditorEffect> = effectChannel.receiveAsFlow()
     private val serialEvents = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -312,8 +313,18 @@ class EditorViewModel(
             }
 
             // ---- Beat sync ----
-            EditorEvent.AutoDetectBeats -> launchSerial {
-                captionsAndBeatsCoordinator.autoDetectBeats()
+            EditorEvent.AutoDetectBeats -> {
+                if (beatDetectJob?.isActive == true) return
+                beatDetectJob = viewModelScope.launch {
+                    captionsAndBeatsCoordinator.autoDetectBeats()
+                }
+            }
+            is EditorEvent.UpdateBeatDetectionOptions -> {
+                captionsAndBeatsCoordinator.updateBeatDetectionOptions(
+                    mode = event.mode,
+                    sensitivity = event.sensitivity,
+                    percussiveFocus = event.percussiveFocus,
+                )
             }
             is EditorEvent.TapBeatMarker -> launchSerial {
                 timelineCoordinator.tapBeatMarker(event.timeMs, event.effect)
@@ -375,6 +386,7 @@ class EditorViewModel(
             }
             EditorEvent.CancelCaptions -> {
                 captionJob?.cancel()
+        beatDetectJob?.cancel()
                 captionJob = null
                 captionsAndBeatsCoordinator.cancelActiveCaptions()
             }

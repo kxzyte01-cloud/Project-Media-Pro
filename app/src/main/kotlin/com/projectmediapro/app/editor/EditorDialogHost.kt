@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,12 +53,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatEffectKind
+import com.projectmediapro.core.model.BeatSensitivity
+import com.projectmediapro.feature.captions.LyricTempoResolver
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipVisualEffects
@@ -112,7 +115,7 @@ fun EditorDialogHost(
         is EditorDialog.TextTiming -> dialog.clipId
         is EditorDialog.Keyframes -> dialog.clipId
         is EditorDialog.SilenceCut -> dialog.clipId
-        is EditorDialog.TextEdit -> null
+        is EditorDialog.TextEdit -> dialog.clipId
         EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
         EditorDialog.Canvas, EditorDialog.Captions, EditorDialog.NewsStudio -> null
     }
@@ -281,163 +284,265 @@ internal fun BeatsSheet(
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val markers = loaded.project.beatMarkers
+    val canMutate = !loaded.isDetectingBeats
+    val displayBpm = remember(loaded.detectedBeatBpm, markers) {
+        if (markers.isEmpty()) {
+            null
+        } else {
+            loaded.detectedBeatBpm?.takeIf { it > 0f }
+                ?: LyricTempoResolver.estimateBpmFromBeatTimesMs(
+                    LongArray(markers.size) { markers[it].timeMs },
+                )
+        }
+    }
+    val sheetTitle = if (displayBpm != null && displayBpm > 0f) {
+        "Beat Sync (${markers.size}) • ${displayBpm.roundToInt()} BPM"
+    } else {
+        "Beat Sync (${markers.size})"
+    }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SheetHeaderRow(title = "Beat Sync (${markers.size})", onDismiss = onDismiss)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(
-                onClick = { onEvent(EditorEvent.AutoDetectBeats) },
-                enabled = !loaded.isDetectingBeats,
-                modifier = Modifier.weight(1f),
-            ) {
-                if (loaded.isDetectingBeats) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Auto Detect")
-            }
-            OutlinedButton(
-                onClick = { onEvent(EditorEvent.TapBeatMarker(playheadMs, BeatEffectKind.NONE)) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Add at ${TimeFormat.standard(playheadMs)}")
-            }
+        item(key = "beats_header") {
+            SheetHeaderRow(title = sheetTitle, onDismiss = onDismiss)
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = { onEvent(EditorEvent.AutoCutOnBeats) },
-                enabled = markers.isNotEmpty(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Auto-Cut")
-            }
-            OutlinedButton(
-                onClick = { onEvent(EditorEvent.SnapCutsToBeats) },
-                enabled = markers.isNotEmpty(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Snap Cuts")
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Sound-Reactive FX", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "Triggers each beat's assigned effect during playback & export",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = loaded.project.soundReactiveEnabled,
-                onCheckedChange = { onEvent(EditorEvent.ToggleSoundReactive(it)) },
-            )
-        }
-
-        if (markers.isNotEmpty()) {
-            Text(
-                text = "Apply Effect to All Beats",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        item(key = "beats_modes") {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(vertical = 2.dp),
             ) {
-                items(items = BeatEffectKind.entries, key = { "bulk_${it.name}" }) { kind ->
-                    val allMatch = markers.all { it.effect == kind }
+                items(items = BeatDetectionMode.entries, key = { "mode_${it.name}" }) { mode ->
                     FilterChip(
-                        selected = allMatch,
-                        onClick = { onEvent(EditorEvent.ApplyBeatEffectToAll(kind)) },
-                        label = { Text(beatEffectLabel(kind)) },
+                        selected = loaded.beatDetectionMode == mode,
+                        enabled = canMutate,
+                        onClick = {
+                            onEvent(
+                                EditorEvent.UpdateBeatDetectionOptions(
+                                    mode = mode,
+                                    sensitivity = loaded.beatSensitivity,
+                                    percussiveFocus = loaded.beatPercussiveFocus,
+                                ),
+                            )
+                        },
+                        label = { Text(beatDetectionModeLabel(mode)) },
                     )
                 }
             }
+        }
 
+        item(key = "beats_sensitivity_and_focus") {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+            ) {
+                items(items = BeatSensitivity.entries, key = { "sens_${it.name}" }) { sens ->
+                    FilterChip(
+                        selected = loaded.beatSensitivity == sens,
+                        enabled = canMutate,
+                        onClick = {
+                            onEvent(
+                                EditorEvent.UpdateBeatDetectionOptions(
+                                    mode = loaded.beatDetectionMode,
+                                    sensitivity = sens,
+                                    percussiveFocus = loaded.beatPercussiveFocus,
+                                ),
+                            )
+                        },
+                        label = { Text(beatSensitivityLabel(sens), style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+                item(key = "beat_drum_focus") {
+                    FilterChip(
+                        selected = loaded.beatPercussiveFocus,
+                        enabled = canMutate,
+                        onClick = {
+                            onEvent(
+                                EditorEvent.UpdateBeatDetectionOptions(
+                                    mode = loaded.beatDetectionMode,
+                                    sensitivity = loaded.beatSensitivity,
+                                    percussiveFocus = !loaded.beatPercussiveFocus,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        },
+                        label = { Text("Drum Focus", style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+            }
+        }
+
+        item(key = "beats_primary_actions") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "Tap any beat to change its effect (works paused)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Button(
+                    onClick = { onEvent(EditorEvent.AutoDetectBeats) },
+                    enabled = canMutate,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (loaded.isDetectingBeats) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Auto Detect")
+                }
+                OutlinedButton(
+                    onClick = { onEvent(EditorEvent.TapBeatMarker(playheadMs, BeatEffectKind.NONE)) },
+                    enabled = canMutate,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add at ${TimeFormat.standard(playheadMs)}")
+                }
+            }
+        }
+
+        item(key = "beats_cut_actions") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { onEvent(EditorEvent.AutoCutOnBeats) },
+                    enabled = canMutate && markers.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Auto-Cut")
+                }
+                OutlinedButton(
+                    onClick = { onEvent(EditorEvent.SnapCutsToBeats) },
+                    enabled = canMutate && markers.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Snap Cuts")
+                }
+            }
+        }
+
+        item(key = "beats_sound_reactive") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Sound-Reactive FX", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Triggers each beat's assigned effect during playback & export",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = loaded.project.soundReactiveEnabled,
+                    enabled = canMutate,
+                    onCheckedChange = { onEvent(EditorEvent.ToggleSoundReactive(it)) },
                 )
-                TextButton(onClick = { onEvent(EditorEvent.ClearBeatMarkers) }) {
-                    Text("Clear All", color = MaterialTheme.colorScheme.error)
+            }
+        }
+
+        if (markers.isNotEmpty()) {
+            item(key = "beats_bulk_fx") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Apply Effect to All Beats",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        items(items = BeatEffectKind.entries, key = { "bulk_${it.name}" }) { kind ->
+                            val allMatch = markers.all { it.effect == kind }
+                            FilterChip(
+                                selected = allMatch,
+                                enabled = canMutate,
+                                onClick = { onEvent(EditorEvent.ApplyBeatEffectToAll(kind)) },
+                                label = { Text(beatEffectLabel(kind)) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Tap any beat to change its effect (works paused)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { onEvent(EditorEvent.ClearBeatMarkers) },
+                            enabled = canMutate,
+                        ) {
+                            Text("Clear All", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(items = markers, key = { it.id }) { marker ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+            items(items = markers, key = { it.id }) { marker ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            TextButton(
+                                onClick = { onEvent(EditorEvent.SeekTimeline(marker.timeMs, isScrubbing = false)) },
                             ) {
-                                TextButton(
-                                    onClick = { onEvent(EditorEvent.SeekTimeline(marker.timeMs, isScrubbing = false)) },
-                                ) {
-                                    Text(
-                                        text = TimeFormat.precise(marker.timeMs),
-                                        style = MediaProTimecodeStyle,
-                                    )
-                                }
-                                IconButton(onClick = { onEvent(EditorEvent.RemoveBeatMarker(marker.id)) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Delete,
-                                        contentDescription = "Delete beat",
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
-                                }
+                                Text(
+                                    text = TimeFormat.precise(marker.timeMs),
+                                    style = MediaProTimecodeStyle,
+                                )
                             }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(items = BeatEffectKind.entries, key = { "${marker.id}_${it.name}" }) { kind ->
-                                    FilterChip(
-                                        selected = marker.effect == kind,
-                                        onClick = { onEvent(EditorEvent.UpdateBeatMarkerEffect(marker.id, kind)) },
-                                        label = { Text(beatEffectLabel(kind), style = MaterialTheme.typography.labelSmall) },
-                                    )
-                                }
+                            IconButton(
+                                onClick = { onEvent(EditorEvent.RemoveBeatMarker(marker.id)) },
+                                enabled = canMutate,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete beat",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(items = BeatEffectKind.entries, key = { "${marker.id}_${it.name}" }) { kind ->
+                                FilterChip(
+                                    selected = marker.effect == kind,
+                                    enabled = canMutate,
+                                    onClick = { onEvent(EditorEvent.UpdateBeatMarkerEffect(marker.id, kind)) },
+                                    label = { Text(beatEffectLabel(kind), style = MaterialTheme.typography.labelSmall) },
+                                )
                             }
                         }
                     }
@@ -744,7 +849,13 @@ internal fun SheetHeaderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         TextButton(onClick = onDismiss) {
             Text("Close")
         }
@@ -781,6 +892,19 @@ internal fun LabeledSlider(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+private fun beatDetectionModeLabel(mode: BeatDetectionMode): String = when (mode) {
+    BeatDetectionMode.ALL_BEATS -> "All Beats"
+    BeatDetectionMode.STRONG_DOWNBEATS -> "Downbeats"
+    BeatDetectionMode.HALF_TIME -> "Half-Time"
+    BeatDetectionMode.BASS_DROPS -> "Bass Drops"
+}
+
+private fun beatSensitivityLabel(sensitivity: BeatSensitivity): String = when (sensitivity) {
+    BeatSensitivity.LOW -> "Low"
+    BeatSensitivity.BALANCED -> "Balanced"
+    BeatSensitivity.HIGH -> "High"
 }
 
 private fun beatEffectLabel(kind: BeatEffectKind): String = when (kind) {

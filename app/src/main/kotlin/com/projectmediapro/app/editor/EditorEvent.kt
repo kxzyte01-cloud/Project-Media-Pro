@@ -2,7 +2,9 @@ package com.projectmediapro.app.editor
 
 
 import com.projectmediapro.core.model.AudioEnhanceConfig
+import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatEffectKind
+import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.ChromaKeyConfig
@@ -156,6 +158,11 @@ sealed interface EditorEvent {
 
     // ---- Beat sync ----
     data object AutoDetectBeats : EditorEvent
+    data class UpdateBeatDetectionOptions(
+        val mode: BeatDetectionMode,
+        val sensitivity: BeatSensitivity,
+        val percussiveFocus: Boolean,
+    ) : EditorEvent
     data class TapBeatMarker(val timeMs: Long, val effect: BeatEffectKind = BeatEffectKind.NONE) : EditorEvent
     data class RemoveBeatMarker(val markerId: String) : EditorEvent
     data class UpdateBeatMarkerEffect(val markerId: String, val effect: BeatEffectKind) : EditorEvent

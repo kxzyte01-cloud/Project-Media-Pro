@@ -22,6 +22,19 @@ import kotlin.math.sqrt
  *    ring-buffer time/frequency median filtering + Wiener soft masking (~55 KB heap at any length).
  * 5. Relative `top_db` adaptive silence threshold (`librosa.effects.split`).
  */
+enum class BeatDetectionMode {
+    ALL_BEATS,
+    STRONG_DOWNBEATS,
+    HALF_TIME,
+    BASS_DROPS,
+}
+
+enum class BeatSensitivity {
+    LOW,
+    BALANCED,
+    HIGH,
+}
+
 data class BeatTrackingResult(
     val bpm: Float,
     val beatTimesMs: List<Long>,
@@ -123,14 +136,18 @@ object SpectralAudioEngine {
         samples: ShortArray,
         sampleRateHz: Int = 16_000,
         isCancelled: () -> Boolean = { false },
+        bandWeights: FloatArray? = null,
+        percussiveFocus: Boolean = false,
     ): FloatArray {
         if (samples.size < FFT_SIZE || sampleRateHz < MIN_SAMPLE_RATE_HZ) return FloatArray(0)
         val frameCount = (samples.size - FFT_SIZE) / HOP_SIZE + 1
         if (frameCount < 2) return FloatArray(0)
 
         val bandEdges = buildLogBandEdges(sampleRateHz)
+        val effectiveWeights = bandWeights?.takeIf { it.size == NUM_BANDS }
         val rawFlux = FloatArray(frameCount)
         val prevBand = FloatArray(NUM_BANDS)
+        val prev2Band = if (percussiveFocus) FloatArray(NUM_BANDS) else null
         val re = FloatArray(FFT_SIZE)
         val im = FloatArray(FFT_SIZE)
         val win = hannWindow
@@ -157,8 +174,19 @@ object SpectralAudioEngine {
                 val avgMag = magSum / max(1, hi - lo).toFloat()
                 val logEnergy = ln(1.0 + 12.0 * avgMag.toDouble()).toFloat()
                 if (f > 0) {
-                    val diff = logEnergy - prevBand[b]
-                    if (diff > 0f) flux += diff
+                    val baseline = if (prev2Band != null && f > 1) {
+                        max(prevBand[b], 0.5f * (prevBand[b] + prev2Band[b]))
+                    } else {
+                        prevBand[b]
+                    }
+                    val diff = logEnergy - baseline
+                    if (diff > 0f) {
+                        val w = effectiveWeights?.get(b) ?: 1f
+                        flux += diff * w
+                    }
+                }
+                if (prev2Band != null) {
+                    prev2Band[b] = prevBand[b]
                 }
                 prevBand[b] = logEnergy
             }
@@ -198,9 +226,25 @@ object SpectralAudioEngine {
         sampleRateHz: Int = 16_000,
         minSpacingMs: Long = 280L,
         isCancelled: () -> Boolean = { false },
+        mode: BeatDetectionMode = BeatDetectionMode.ALL_BEATS,
+        sensitivity: BeatSensitivity = BeatSensitivity.BALANCED,
+        percussiveFocus: Boolean = false,
     ): BeatTrackingResult {
-        val safeMinSpacingMs = minSpacingMs.coerceAtLeast(1L)
-        val onset = computeOnsetStrength(samples, sampleRateHz, isCancelled)
+        val safeMinSpacingMs = if (mode == BeatDetectionMode.BASS_DROPS) {
+            max(minSpacingMs.coerceAtLeast(1L), 420L)
+        } else {
+            minSpacingMs.coerceAtLeast(1L)
+        }
+        val usePercussive = percussiveFocus || mode == BeatDetectionMode.BASS_DROPS
+        val bandEdges = if (sampleRateHz >= MIN_SAMPLE_RATE_HZ) buildLogBandEdges(sampleRateHz) else null
+        val bandWeights = bandEdges?.let { buildBandWeights(it, sampleRateHz, mode, usePercussive) }
+        val onset = computeOnsetStrength(
+            samples = samples,
+            sampleRateHz = sampleRateHz,
+            isCancelled = isCancelled,
+            bandWeights = bandWeights,
+            percussiveFocus = usePercussive,
+        )
         if (onset.size < 8 || isCancelled()) return BeatTrackingResult(0f, emptyList(), emptyList())
 
         val frameMs = (HOP_SIZE.toDouble() * 1_000.0) / sampleRateHz.toDouble()
@@ -215,11 +259,24 @@ object SpectralAudioEngine {
         meanOnset /= onset.size.toDouble()
         if (peakOnset < 0.15f) return BeatTrackingResult(0f, emptyList(), emptyList())
 
+        val fallbackPeakMin = when (sensitivity) {
+            BeatSensitivity.LOW -> 0.48f
+            BeatSensitivity.BALANCED -> 0.35f
+            BeatSensitivity.HIGH -> 0.24f
+        }
         val minLag = max(2, ((60.0 / MAX_BPM) * framesPerSec).roundToInt())
         val maxLag = min(onset.size / 2, ((60.0 / MIN_BPM) * framesPerSec).roundToInt())
 
         if (maxLag <= minLag + 2) {
-            return pickOnsetPeaksFallback(onset, frameMs, safeMinSpacingMs)
+            val fb = pickOnsetPeaksFallback(onset, frameMs, safeMinSpacingMs, fallbackPeakMin)
+            return applyDetectionMode(
+                bpm = fb.bpm,
+                beatTimes = fb.beatTimesMs,
+                beatStrengths = fb.beatStrengths,
+                mode = mode,
+                sensitivity = sensitivity,
+                minSpacingMs = safeMinSpacingMs,
+            )
         }
 
         // 1. Tempo estimation via log-Gaussian-weighted autocorrelation (prior centered at 120 BPM)
@@ -311,7 +368,15 @@ object SpectralAudioEngine {
         rawFrames.reverse()
 
         // 5. Trim weak beats and snap each DP beat to the nearest local onset peak
-        val minBeatEnergy = max(0.10f, (meanOnset * 1.15).toFloat()).coerceAtMost(0.35f)
+        val (energyMult, minFloor, maxFloor) = when (sensitivity) {
+            BeatSensitivity.LOW -> Triple(1.45, 0.22f, 0.45f)
+            BeatSensitivity.BALANCED -> Triple(1.15, 0.10f, 0.35f)
+            BeatSensitivity.HIGH -> Triple(0.85, 0.06f, 0.26f)
+        }
+        var minBeatEnergy = max(minFloor, (meanOnset * energyMult).toFloat()).coerceAtMost(maxFloor)
+        if (mode == BeatDetectionMode.BASS_DROPS) {
+            minBeatEnergy = max(minBeatEnergy, 0.28f).coerceAtMost(0.55f)
+        }
         val snapRadius = max(1, min(3, bestLag / 8))
         val beatTimes = ArrayList<Long>(rawFrames.size)
         val beatStrengths = ArrayList<Float>(rawFrames.size)
@@ -335,12 +400,23 @@ object SpectralAudioEngine {
         }
 
         if (beatTimes.isEmpty()) {
-            return pickOnsetPeaksFallback(onset, frameMs, safeMinSpacingMs)
+            val fb = pickOnsetPeaksFallback(onset, frameMs, safeMinSpacingMs, fallbackPeakMin)
+            return applyDetectionMode(
+                bpm = fb.bpm,
+                beatTimes = fb.beatTimesMs,
+                beatStrengths = fb.beatStrengths,
+                mode = mode,
+                sensitivity = sensitivity,
+                minSpacingMs = safeMinSpacingMs,
+            )
         }
-        return BeatTrackingResult(
+        return applyDetectionMode(
             bpm = estimatedBpm,
-            beatTimesMs = beatTimes,
+            beatTimes = beatTimes,
             beatStrengths = beatStrengths,
+            mode = mode,
+            sensitivity = sensitivity,
+            minSpacingMs = safeMinSpacingMs,
         )
     }
 
@@ -514,13 +590,14 @@ object SpectralAudioEngine {
         onset: FloatArray,
         frameMs: Double,
         minSpacingMs: Long,
+        minPeakStrength: Float = 0.35f,
     ): BeatTrackingResult {
         val beatTimes = ArrayList<Long>()
         val beatStrengths = ArrayList<Float>()
         var lastMs = -minSpacingMs
         for (f in 1 until onset.size - 1) {
             val v = onset[f]
-            if (v >= 0.35f && v >= onset[f - 1] && v >= onset[f + 1]) {
+            if (v >= minPeakStrength && v >= onset[f - 1] && v >= onset[f + 1]) {
                 val timeMs = (f.toDouble() * frameMs).roundToLong()
                 if (timeMs - lastMs >= minSpacingMs) {
                     beatTimes.add(timeMs)
@@ -530,6 +607,148 @@ object SpectralAudioEngine {
             }
         }
         return BeatTrackingResult(0f, beatTimes, beatStrengths)
+    }
+
+    private fun applyDetectionMode(
+        bpm: Float,
+        beatTimes: List<Long>,
+        beatStrengths: List<Float>,
+        mode: BeatDetectionMode,
+        sensitivity: BeatSensitivity,
+        minSpacingMs: Long,
+    ): BeatTrackingResult {
+        if (beatTimes.isEmpty() || mode == BeatDetectionMode.ALL_BEATS) {
+            return BeatTrackingResult(bpm, beatTimes, beatStrengths)
+        }
+        val outTimes = ArrayList<Long>(beatTimes.size)
+        val outStrengths = ArrayList<Float>(beatStrengths.size)
+
+        when (mode) {
+            BeatDetectionMode.ALL_BEATS -> return BeatTrackingResult(bpm, beatTimes, beatStrengths)
+            BeatDetectionMode.HALF_TIME -> {
+                if (beatTimes.size < 4) {
+                    return BeatTrackingResult(bpm, beatTimes, beatStrengths)
+                }
+                var evenSum = 0.0
+                var oddSum = 0.0
+                for (i in beatStrengths.indices) {
+                    if (i % 2 == 0) evenSum += beatStrengths[i] else oddSum += beatStrengths[i]
+                }
+                val parity = if (oddSum > evenSum) 1 else 0
+                for (i in beatTimes.indices) {
+                    if (i % 2 == parity) {
+                        outTimes.add(beatTimes[i])
+                        outStrengths.add(beatStrengths[i])
+                    }
+                }
+            }
+            BeatDetectionMode.STRONG_DOWNBEATS -> {
+                if (beatTimes.size < 4) {
+                    return BeatTrackingResult(bpm, beatTimes, beatStrengths)
+                }
+                // Score 4-beat bar phases and pick the strongest downbeat alignment
+                val phaseSum = DoubleArray(4)
+                val phaseCount = IntArray(4)
+                for (i in beatStrengths.indices) {
+                    val p = i % 4
+                    phaseSum[p] += beatStrengths[i].toDouble()
+                    phaseCount[p]++
+                }
+                var bestPhase = 0
+                var bestAvg = -1.0
+                for (p in 0 until 4) {
+                    val avg = if (phaseCount[p] > 0) phaseSum[p] / phaseCount[p] else 0.0
+                    if (avg > bestAvg) {
+                        bestAvg = avg
+                        bestPhase = p
+                    }
+                }
+                val accentThreshold = when (sensitivity) {
+                    BeatSensitivity.LOW -> 0.90f
+                    BeatSensitivity.BALANCED -> 0.82f
+                    BeatSensitivity.HIGH -> 0.72f
+                }
+                val periodMs = if (bpm > 1f) (60_000.0 / bpm.toDouble()).roundToLong() else minSpacingMs
+                val downbeatMinGapMs = max(minSpacingMs, (periodMs * 1.4).roundToLong())
+                var lastMs = -downbeatMinGapMs
+                for (i in beatTimes.indices) {
+                    val isBarDownbeat = (i % 4 == bestPhase)
+                    val isStrongAccent = beatStrengths[i] >= accentThreshold
+                    if (isBarDownbeat || isStrongAccent) {
+                        val t = beatTimes[i]
+                        if (t - lastMs >= downbeatMinGapMs) {
+                            outTimes.add(t)
+                            outStrengths.add(beatStrengths[i])
+                            lastMs = t
+                        }
+                    }
+                }
+            }
+            BeatDetectionMode.BASS_DROPS -> {
+                if (beatTimes.size < 6) {
+                    return BeatTrackingResult(bpm, beatTimes, beatStrengths)
+                }
+                var meanStr = 0.0
+                for (s in beatStrengths) meanStr += s.toDouble()
+                meanStr /= beatStrengths.size.toDouble()
+                val dropMult = when (sensitivity) {
+                    BeatSensitivity.LOW -> 1.05
+                    BeatSensitivity.BALANCED -> 0.88
+                    BeatSensitivity.HIGH -> 0.74
+                }
+                val dropFloor = (meanStr * dropMult).toFloat().coerceIn(0.25f, 0.78f)
+                for (i in beatTimes.indices) {
+                    if (beatStrengths[i] >= dropFloor) {
+                        outTimes.add(beatTimes[i])
+                        outStrengths.add(beatStrengths[i])
+                    }
+                }
+            }
+        }
+        if (outTimes.isEmpty()) {
+            return BeatTrackingResult(bpm, beatTimes, beatStrengths)
+        }
+        return BeatTrackingResult(bpm, outTimes, outStrengths)
+    }
+
+    private fun buildBandWeights(
+        bandEdges: IntArray,
+        sampleRateHz: Int,
+        mode: BeatDetectionMode,
+        percussiveFocus: Boolean,
+    ): FloatArray? {
+        if (!percussiveFocus && mode != BeatDetectionMode.BASS_DROPS) return null
+        val binHz = sampleRateHz.toDouble() / FFT_SIZE.toDouble()
+        val weights = FloatArray(NUM_BANDS)
+        var sum = 0f
+        for (b in 0 until NUM_BANDS) {
+            val centerFreq = 0.5 * (bandEdges[b] + bandEdges[b + 1]).toDouble() * binHz
+            val w = if (mode == BeatDetectionMode.BASS_DROPS) {
+                when {
+                    centerFreq <= 220.0 -> 2.8f
+                    centerFreq <= 400.0 -> 1.15f
+                    centerFreq <= 2_400.0 -> 0.20f
+                    else -> 0.45f
+                }
+            } else {
+                // Percussive / drum focus: emphasize kick (<= 220 Hz) and snare/hi-hat snap (> 2200 Hz)
+                // while attenuating vocal formant range (350-2200 Hz).
+                when {
+                    centerFreq <= 220.0 -> 1.85f
+                    centerFreq <= 350.0 -> 0.90f
+                    centerFreq <= 2_200.0 -> 0.40f
+                    else -> 1.35f
+                }
+            }
+            weights[b] = w
+            sum += w
+        }
+        val mean = sum / NUM_BANDS.toFloat()
+        if (mean > 1e-4f) {
+            val inv = 1f / mean
+            for (b in 0 until NUM_BANDS) weights[b] *= inv
+        }
+        return weights
     }
 
     private fun buildLogBandEdges(sampleRateHz: Int): IntArray {

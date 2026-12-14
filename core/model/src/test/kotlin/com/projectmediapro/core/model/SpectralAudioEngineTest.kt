@@ -141,6 +141,99 @@ class SpectralAudioEngineTest {
         assertEquals(-38f, SpectralAudioEngine.computeAdaptiveThresholdDb(ShortArray(0)), 0.01f)
     }
 
+    @Test
+    fun trackBeats_halfTimeAndDownbeatsReduceDensityAndPreserveBpm() {
+        val sr = 16_000
+        val durationSec = 8
+        val pcm = ShortArray(sr * durationSec)
+        val beatSamples = sr / 2 // 120 BPM (500 ms per beat)
+        for (beatIdx in 0 until durationSec * 2) {
+            val start = beatIdx * beatSamples
+            val accent = if (beatIdx % 4 == 0) 1.0 else 0.55
+            for (k in 0 until 650) {
+                val idx = start + k
+                if (idx < pcm.size) {
+                    val env = exp(-k.toDouble() / 95.0)
+                    val tone = sin(2.0 * PI * 90.0 * k / sr) + 0.5 * sin(2.0 * PI * 2_600.0 * k / sr)
+                    pcm[idx] = (env * tone * 15_000.0 * accent).toInt().coerceIn(-32767, 32767).toShort()
+                }
+            }
+        }
+
+        val all = SpectralAudioEngine.trackBeats(
+            pcm,
+            sampleRateHz = sr,
+            mode = BeatDetectionMode.ALL_BEATS,
+            percussiveFocus = true,
+        )
+        val half = SpectralAudioEngine.trackBeats(
+            pcm,
+            sampleRateHz = sr,
+            mode = BeatDetectionMode.HALF_TIME,
+            percussiveFocus = true,
+        )
+        val down = SpectralAudioEngine.trackBeats(
+            pcm,
+            sampleRateHz = sr,
+            mode = BeatDetectionMode.STRONG_DOWNBEATS,
+            percussiveFocus = true,
+        )
+
+        assertTrue("Expected ALL_BEATS >= 10, got ${all.beatTimesMs.size}", all.beatTimesMs.size >= 10)
+        assertTrue("Expected HALF_TIME (${half.beatTimesMs.size}) < ALL_BEATS (${all.beatTimesMs.size})", half.beatTimesMs.size < all.beatTimesMs.size)
+        assertTrue("Expected DOWNBEATS (${down.beatTimesMs.size}) < ALL_BEATS (${all.beatTimesMs.size})", down.beatTimesMs.size < all.beatTimesMs.size)
+        assertTrue("Expected HALF_TIME BPM near 120, got ${half.bpm}", half.bpm in 112f..128f)
+        assertTrue("Expected DOWNBEATS BPM near 120, got ${down.bpm}", down.bpm in 112f..128f)
+    }
+
+    @Test
+    fun trackBeats_bassDropsAndSensitivityHandleMixedAndSilentSignals() {
+        val sr = 16_000
+        val durationSec = 6
+        val pcm = ShortArray(sr * durationSec)
+        val beatSamples = sr / 2 // 120 BPM low-end kicks + steady vocal-band carrier
+        for (i in pcm.indices) {
+            pcm[i] = (sin(2.0 * PI * 850.0 * i / sr) * 2_200.0).toInt().toShort()
+        }
+        for (beatIdx in 0 until durationSec * 2) {
+            val start = beatIdx * beatSamples
+            for (k in 0 until 800) {
+                val idx = start + k
+                if (idx < pcm.size) {
+                    val env = exp(-k.toDouble() / 130.0)
+                    val kick = sin(2.0 * PI * 75.0 * k / sr) * 18_000.0 * env
+                    pcm[idx] = (pcm[idx].toDouble() + kick).toInt().coerceIn(-32767, 32767).toShort()
+                }
+            }
+        }
+
+        val drops = SpectralAudioEngine.trackBeats(
+            pcm,
+            sampleRateHz = sr,
+            mode = BeatDetectionMode.BASS_DROPS,
+            sensitivity = BeatSensitivity.BALANCED,
+            percussiveFocus = true,
+        )
+        assertTrue("Expected bass drops >= 4, got ${drops.beatTimesMs.size}", drops.beatTimesMs.size >= 4)
+        for (i in 1 until drops.beatTimesMs.size) {
+            assertTrue("Bass drops spacing >= 420ms", drops.beatTimesMs[i] - drops.beatTimesMs[i - 1] >= 420L)
+        }
+
+        val silence = ShortArray(sr * 3)
+        for (mode in BeatDetectionMode.entries) {
+            for (sens in BeatSensitivity.entries) {
+                val res = SpectralAudioEngine.trackBeats(
+                    silence,
+                    sampleRateHz = sr,
+                    mode = mode,
+                    sensitivity = sens,
+                    percussiveFocus = true,
+                )
+                assertTrue("Silence must yield 0 beats for $mode/$sens", res.beatTimesMs.isEmpty())
+            }
+        }
+    }
+
     private fun rms(buf: FloatArray, start: Int, end: Int): Float {
         var sumSq = 0.0
         for (i in start until end) {

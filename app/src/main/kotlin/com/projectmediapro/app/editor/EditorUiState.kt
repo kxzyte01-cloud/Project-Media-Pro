@@ -1,6 +1,8 @@
 package com.projectmediapro.app.editor
 
 
+import com.projectmediapro.core.model.BeatDetectionMode
+import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.SilenceDetectionConfig
@@ -63,6 +65,10 @@ sealed interface EditorUiState {
         val captionProgressStage: CaptionProgressStage = CaptionProgressStage.IDLE,
         val captionProgressPercent: Int = 0,
         val isDetectingBeats: Boolean = false,
+        val beatDetectionMode: BeatDetectionMode = BeatDetectionMode.ALL_BEATS,
+        val beatSensitivity: BeatSensitivity = BeatSensitivity.BALANCED,
+        val beatPercussiveFocus: Boolean = true,
+        val detectedBeatBpm: Float? = null,
         val silenceScan: SilenceScanUiState? = null,
         val export: ExportUiState = ExportUiState.Idle,
         val exportStartedAtNanos: Long = 0L,
