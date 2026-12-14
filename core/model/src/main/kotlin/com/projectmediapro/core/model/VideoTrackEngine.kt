@@ -300,28 +300,39 @@ object VideoTrackEngine {
     }
 
     private fun copyPlayheadSlice(project: Project, clipId: String, playheadMs: Long, newClipId: String, fromPlayhead: Boolean): Project {
-        if (newClipId.isBlank() || newClipId == clipId) return project
+        if (playheadMs < 0L || newClipId.isBlank() || newClipId == clipId) return project
         if (project.tracks.any { track -> track.clips.any { it.id == newClipId } }) return project
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.VIDEO) { clips, clipIndex ->
             val clip = clips[clipIndex]
-            val insertedCopy = buildList(clips.size + 1) {
-                clips.forEachIndexed { index, existing -> add(existing); if (index == clipIndex) add(clip.copy(id = newClipId)) }
-            }
-            if (clip.isStillImage) return@modifyClipTrack insertedCopy
-            val speed = TimelineSanitizer.effectiveSpeed(clip)
-            val sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip)
-            val currentStartMs = TimelineSanitizer.effectiveTrimStartMs(clip).coerceAtMost(sourceDurationMs)
-            val currentEndMs = TimelineSanitizer.effectiveTrimEndMs(clip).coerceAtLeast(currentStartMs)
             val clipDurationMs = TimelineSanitizer.effectiveDurationMs(clip)
-            val offsetInClipMs = playheadMs.coerceAtLeast(0L) - clip.startTimeMs
-            if (offsetInClipMs <= 0L || offsetInClipMs >= clipDurationMs || currentEndMs <= currentStartMs) return@modifyClipTrack insertedCopy
-            val sourceOffsetMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(offsetInClipMs, TimelineSanitizer.effectiveSourceSpanMs(clip), clip.playbackSpeed, clip.speedRamp).coerceAtLeast(0L)
-            val cutSourceMs = TimelineSanitizer.saturatingAdd(currentStartMs, sourceOffsetMs).coerceIn(currentStartMs, currentEndMs)
-            val (nextStartMs, nextEndMs) = if (fromPlayhead) cutSourceMs to currentEndMs else currentStartMs to cutSourceMs
-            val nextSpanMs = nextEndMs - nextStartMs
-            if (nextSpanMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return@modifyClipTrack insertedCopy
-            val nextDurationMs = SpeedRampEvaluator.scaledDurationMs(nextSpanMs, speed, clip.speedRamp)
-            val copied = clip.copy(id = newClipId, durationMs = nextDurationMs, trimStartMs = nextStartMs, trimEndMs = nextEndMs, sourceDurationMs = sourceDurationMs, visualEffects = clip.visualEffects?.sanitized(nextDurationMs)?.takeUnless { it.isIdentity })
+            val offsetInClipMs = playheadMs - clip.startTimeMs
+            if (offsetInClipMs <= 0L || offsetInClipMs >= clipDurationMs) return@modifyClipTrack null
+            val copied = if (clip.isStillImage) {
+                val nextDurationMs = if (fromPlayhead) clipDurationMs - offsetInClipMs else offsetInClipMs
+                if (nextDurationMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return@modifyClipTrack null
+                clip.copy(
+                    id = newClipId,
+                    durationMs = nextDurationMs,
+                    trimStartMs = 0L,
+                    trimEndMs = nextDurationMs,
+                    sourceDurationMs = nextDurationMs,
+                    visualEffects = clip.visualEffects?.sanitized(nextDurationMs)?.takeUnless { it.isIdentity },
+                )
+            } else {
+                val speed = TimelineSanitizer.effectiveSpeed(clip)
+                val sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip)
+                val currentStartMs = TimelineSanitizer.effectiveTrimStartMs(clip).coerceAtMost(sourceDurationMs)
+                val currentEndMs = TimelineSanitizer.effectiveTrimEndMs(clip).coerceAtLeast(currentStartMs)
+                if (currentEndMs <= currentStartMs) return@modifyClipTrack null
+                val sourceOffsetMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(offsetInClipMs, TimelineSanitizer.effectiveSourceSpanMs(clip), clip.playbackSpeed, clip.speedRamp).coerceAtLeast(0L)
+                val cutSourceMs = TimelineSanitizer.saturatingAdd(currentStartMs, sourceOffsetMs).coerceIn(currentStartMs, currentEndMs)
+                val (nextStartMs, nextEndMs) = if (fromPlayhead) cutSourceMs to currentEndMs else currentStartMs to cutSourceMs
+                val nextSpanMs = nextEndMs - nextStartMs
+                if (nextSpanMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return@modifyClipTrack null
+                val nextDurationMs = SpeedRampEvaluator.scaledDurationMs(nextSpanMs, speed, clip.speedRamp)
+                if (nextDurationMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return@modifyClipTrack null
+                clip.copy(id = newClipId, durationMs = nextDurationMs, trimStartMs = nextStartMs, trimEndMs = nextEndMs, sourceDurationMs = sourceDurationMs, audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, nextDurationMs), audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, nextDurationMs), visualEffects = clip.visualEffects?.sanitized(nextDurationMs)?.takeUnless { it.isIdentity })
+            }
             buildList(clips.size + 1) {
                 clips.forEachIndexed { index, existing -> add(existing); if (index == clipIndex) add(copied) }
             }

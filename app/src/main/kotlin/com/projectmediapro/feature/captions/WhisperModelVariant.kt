@@ -51,12 +51,10 @@ data class WhisperDownloadSpec(
  */
 enum class WhisperModelVariant(
     val fileName: String,
-    val approxMb: Int,
     val downloadSpec: WhisperDownloadSpec,
 ) {
     TINY(
         fileName = "ggml-tiny-q5_1.bin",
-        approxMb = 32,
         downloadSpec = WhisperDownloadSpec(
             url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin",
             expectedBytes = 32_152_673L,
@@ -66,7 +64,6 @@ enum class WhisperModelVariant(
     ),
     BASE(
         fileName = "ggml-base-q5_1.bin",
-        approxMb = 60,
         downloadSpec = WhisperDownloadSpec(
             url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
             expectedBytes = 59_707_625L,
@@ -76,7 +73,6 @@ enum class WhisperModelVariant(
     ),
     SMALL(
         fileName = "ggml-small-q5_1.bin",
-        approxMb = 190,
         downloadSpec = WhisperDownloadSpec(
             url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
             expectedBytes = 190_085_487L,
@@ -84,11 +80,8 @@ enum class WhisperModelVariant(
             sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
         ),
     ),
-    ;
-
-
-    val minValidBytes: Long get() = downloadSpec.minValidBytes
 }
+
 
 
 /**

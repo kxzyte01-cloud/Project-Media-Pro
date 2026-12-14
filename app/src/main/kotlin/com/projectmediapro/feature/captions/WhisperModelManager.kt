@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -58,6 +59,7 @@ class WhisperModelManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val downloadMutex = Mutex()
+    private val stateMutex = Mutex()
 
 
     @Volatile
@@ -114,22 +116,43 @@ class WhisperModelManager(
 
     /** Off-main variant selection; returns the launched [Job] for deterministic awaiting. */
     fun selectVariant(variant: WhisperModelVariant): Job = scope.launch {
-        if (_state.value is WhisperModelState.Downloading) return@launch
-        _selectedVariant.value = variant
-        persistSelectedVariant(variant)
-        _installedVariants.value = scanInstalledVariants()
-        _state.value = resolveDiskState(variant)
+        stateMutex.withLock {
+            if (_state.value is WhisperModelState.Downloading) return@withLock
+            try {
+                persistSelectedVariant(variant)
+                _selectedVariant.value = variant
+                _installedVariants.value = scanInstalledVariants()
+                _state.value = resolveDiskState(variant)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _installedVariants.value = runCatching { scanInstalledVariants() }.getOrDefault(_installedVariants.value)
+                _state.value = WhisperModelState.Error(
+                    failure.message?.takeIf { it.isNotBlank() } ?: "Failed to save Whisper model selection.",
+                )
+            }
+        }
     }
 
 
     /** Off-main disk refresh; returns the launched [Job] for deterministic awaiting. */
     fun refreshState(): Job = scope.launch {
-        if (_state.value !is WhisperModelState.Downloading) {
-            _selectedVariant.value = loadSavedVariant()
-        }
-        _installedVariants.value = scanInstalledVariants()
-        if (_state.value !is WhisperModelState.Downloading) {
-            _state.value = resolveDiskState(_selectedVariant.value)
+        stateMutex.withLock {
+            try {
+                if (_state.value !is WhisperModelState.Downloading) {
+                    _selectedVariant.value = loadSavedVariant()
+                }
+                _installedVariants.value = scanInstalledVariants()
+                if (_state.value !is WhisperModelState.Downloading) {
+                    _state.value = resolveDiskState(_selectedVariant.value)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _state.value = WhisperModelState.Error(
+                    failure.message?.takeIf { it.isNotBlank() } ?: "Failed to refresh Whisper model state.",
+                )
+            }
         }
     }
 
@@ -163,32 +186,46 @@ class WhisperModelManager(
     private suspend fun downloadLocked(variant: WhisperModelVariant): Boolean {
         val spec = specFor(variant)
         return try {
-            AtomicFileStore.ensureDirectory(modelsDirectory, "whisper models")
-            _selectedVariant.value = variant
-            persistSelectedVariant(variant)
-            _state.value = WhisperModelState.Downloading(0)
+            stateMutex.withLock {
+                AtomicFileStore.ensureDirectory(modelsDirectory, "whisper models")
+                persistSelectedVariant(variant)
+                _selectedVariant.value = variant
+                _state.value = WhisperModelState.Downloading(0)
+            }
             downloader.download(spec, modelFile(variant)) { percent ->
                 _state.value = WhisperModelState.Downloading(percent)
             }
-            _installedVariants.value = scanInstalledVariants()
-            _state.value = WhisperModelState.Installed(modelFile(variant).length())
+            stateMutex.withLock {
+                _installedVariants.value = scanInstalledVariants()
+                _state.value = WhisperModelState.Installed(modelFile(variant).length())
+            }
             true
         } catch (cancelled: CancellationException) {
-            _installedVariants.value = scanInstalledVariants()
-            _state.value = resolveDiskState(variant)
+            withContext(NonCancellable) {
+                stateMutex.withLock {
+                    _installedVariants.value = scanInstalledVariants()
+                    _state.value = resolveDiskState(variant)
+                }
+            }
             throw cancelled
         } catch (failure: Exception) {
             if (!currentCoroutineContext().isActive) {
-                _installedVariants.value = scanInstalledVariants()
-                _state.value = resolveDiskState(variant)
+                withContext(NonCancellable) {
+                    stateMutex.withLock {
+                        _installedVariants.value = scanInstalledVariants()
+                        _state.value = resolveDiskState(variant)
+                    }
+                }
                 throw CancellationException("Whisper model download cancelled.").apply {
                     initCause(failure)
                 }
             }
-            _installedVariants.value = scanInstalledVariants()
-            _state.value = WhisperModelState.Error(
-                failure.message?.takeIf { it.isNotBlank() } ?: "The model download failed.",
-            )
+            stateMutex.withLock {
+                _installedVariants.value = scanInstalledVariants()
+                _state.value = WhisperModelState.Error(
+                    failure.message?.takeIf { it.isNotBlank() } ?: "The model download failed.",
+                )
+            }
             false
         }
     }
@@ -223,9 +260,11 @@ class WhisperModelManager(
             val removed = WhisperNativeBridge.withNativeLock {
                 unlinkModelFilesLocked(variant)
             }
-            _installedVariants.value = scanInstalledVariants()
-            if (_selectedVariant.value == variant) {
-                _state.value = resolveDiskState(variant)
+            stateMutex.withLock {
+                _installedVariants.value = scanInstalledVariants()
+                if (_selectedVariant.value == variant) {
+                    _state.value = resolveDiskState(variant)
+                }
             }
             removed
         }

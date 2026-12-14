@@ -63,4 +63,23 @@ class AudioTrackEngineTest {
             assertEquals(2.0f, clip.audioBoost, 0.0001f)
         }
     }
+
+    @Test fun extractFromVideoClipPreservesSpeedRampAndScaledDuration() {
+        val rampedVideo = Clip(
+            id = "v-ramp",
+            mediaUri = "v.mp4",
+            startTimeMs = 0L,
+            durationMs = SpeedRampEvaluator.scaledDurationMs(10_000L, 1.0f, SpeedRampPreset.MONTAGE),
+            trimStartMs = 0L,
+            trimEndMs = 10_000L,
+            sourceDurationMs = 10_000L,
+            speedRamp = SpeedRampPreset.MONTAGE,
+            isVideo = true,
+        )
+        val project = VideoTrackEngine.appendClip(emptyProject(), rampedVideo, "t-v")
+        val extracted = AudioTrackEngine.extractFromVideoClip(project, "v-ramp", "a-ramp", "a.m4a", 10_000L, "t-ax")
+        val audio = extracted.audioClips().single()
+        assertEquals(SpeedRampPreset.MONTAGE, audio.speedRamp)
+        assertEquals(rampedVideo.durationMs, audio.durationMs)
+    }
 }

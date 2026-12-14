@@ -156,10 +156,13 @@ object AudioTrackEngine {
         if (sourceClip.isStillImage) return project
         val mutedProject = VideoAudioSharedMute.setVideoClipVolume(project, sourceClipId, 0f)
         val preservedVolume = TimelineSanitizer.sanitizeVolume(sourceClip.volume).let { if (it <= 0f) 1.0f else it }
+        val preservedSpeed = TimelineSanitizer.effectiveSpeed(sourceClip)
+        val preservedRamp = sourceClip.speedRamp
+        val scaledTimelineMs = SpeedRampEvaluator.scaledDurationMs(audioDurationMs, preservedSpeed, preservedRamp)
         val extractedClip = Clip(
             id = newAudioClipId, mediaUri = audioMediaUri, startTimeMs = sourceClip.startTimeMs.coerceAtLeast(0L),
-            durationMs = audioDurationMs, sourceDurationMs = audioDurationMs, trimStartMs = 0L, trimEndMs = audioDurationMs,
-            volume = preservedVolume, playbackSpeed = TimelineSanitizer.effectiveSpeed(sourceClip),
+            durationMs = scaledTimelineMs, sourceDurationMs = audioDurationMs, trimStartMs = 0L, trimEndMs = audioDurationMs,
+            volume = preservedVolume, playbackSpeed = preservedSpeed, speedRamp = preservedRamp,
         )
         return addPositionedClip(project = mutedProject, clip = extractedClip, newTrackId = newAudioTrackId, lane = AudioLane.EXTRACTED)
     }

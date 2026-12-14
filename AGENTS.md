@@ -2,9 +2,9 @@
 
 
 ## 1. Branch lock
-All active rebuild work happens on `kxzyte01-cloud-mode-rebuilt`. Never commit to or modify `main`. Do not push
-unless explicitly instructed. No code ZIPs are passed between agents; every change lands
-through the branch and is verified by CI.
+All active work happens on `Project-Media-Pro---Application-Code`. Never commit to or modify `main`. Do not push
+unless explicitly instructed. Every change lands on `Project-Media-Pro---Application-Code`
+(including patch ZIPs unpacked by `.github/workflows/apply-patch-zip.yml`) and is verified by CI.
 
 
 ## 2. Offline-first is the product, not a setting
@@ -23,7 +23,7 @@ Settings, implemented only in:
 
 There is **no analytics, no telemetry, no crash reporting, no ads, and no background
 networking** of any kind. Adding any other runtime network client is a build-breaking
-policy violation — CI runs `scripts/check_network_clients.py` on every push.
+policy violation — CI runs `scripts/check_network_clients.py` (scanning Kotlin, Java, and first-party native C/C++ sources under `app/src/main/cpp/`) on every push.
 
 
 `android.permission.RECORD_AUDIO` is strictly for user-initiated voiceover recording.

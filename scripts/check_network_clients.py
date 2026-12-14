@@ -12,6 +12,9 @@ ALLOWED_FILES = {
     "app/src/main/kotlin/com/projectmediapro/feature/captions/OnnxModelManager.kt",
 }
 
+NATIVE_SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
+EXCLUDED_NATIVE_DIRS = {"whisper.cpp"}
+
 NETWORK_PATTERNS = [
     ("HttpURLConnection", re.compile(r"\bHttpURLConnection\b")),
     ("HttpsURLConnection", re.compile(r"\bHttpsURLConnection\b")),
@@ -32,6 +35,21 @@ NETWORK_PATTERNS = [
     ("WebViewLoadUrl", re.compile(r"\bWebView\b.*loadUrl|\.loadUrl\s*\(")),
 ]
 
+NATIVE_NETWORK_PATTERNS = [
+    (
+        "NativeNetworkHeader",
+        re.compile(
+            r"#\s*include\s*[<\"](?:sys/socket|netdb|arpa/inet|netinet/(?:in|tcp|udp|ip)|curl/(?:curl|easy|multi)|android/multinetwork|linux/netlink)\.h[>\"]"
+        ),
+    ),
+    (
+        "NativePosixSocket",
+        re.compile(
+            r"\b(?:socket|socketpair|connect|bind|listen|accept4?|sendto|sendmsg|recvfrom|recvmsg|getaddrinfo|getnameinfo|gethostbyname|android_getaddrinfofornetwork|curl_easy_init|curl_global_init|curl_multi_init)\s*\("
+        ),
+    ),
+]
+
 BUILD_DEPENDENCY_PATTERNS = [
     ("okhttp", re.compile(r"okhttp3|com\.squareup\.okhttp3", re.IGNORECASE)),
     ("retrofit", re.compile(r"retrofit2|com\.squareup\.retrofit2", re.IGNORECASE)),
@@ -43,8 +61,9 @@ BUILD_DEPENDENCY_PATTERNS = [
 
 _COMMENT_OR_STRING_RE = re.compile(
     r'"""[\s\S]*?"""'
-    r'|"(?:\\.|[^"\\])*"'
-    r"|'(?:\\.|[^'\\])*'"
+    r'|R"([^\s()\\]{0,16})\([\s\S]*?\)\1"'
+    r'|"(?:\\.|[^"\\\n])*"'
+    r"|'(?:\\.|[^'\\\n])*'"
     r"|/\*[\s\S]*?\*/"
     r"|//[^\n]*",
 )
@@ -90,6 +109,26 @@ def scan_repo(repo_root: Path) -> tuple[list[str], int]:
                     if pattern.search(line):
                         violations.append(f"{rel}:{lineno}: unapproved network client ({label}): {stripped}")
 
+    cpp_root = app_main / "cpp"
+    if cpp_root.is_dir():
+        for file_path in sorted(cpp_root.rglob("*")):
+            if not file_path.is_file() or file_path.suffix.lower() not in NATIVE_SOURCE_EXTENSIONS:
+                continue
+            rel_cpp_parts = file_path.relative_to(cpp_root).parts
+            if len(rel_cpp_parts) > 1 and rel_cpp_parts[0] in EXCLUDED_NATIVE_DIRS:
+                continue
+            scanned_files += 1
+            rel = file_path.relative_to(repo_root).as_posix()
+            text = file_path.read_text(encoding="utf-8", errors="replace")
+            cleaned = _strip_comments_preserve_lines(text)
+            for lineno, line in enumerate(cleaned.splitlines(), start=1):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                for label, pattern in NATIVE_NETWORK_PATTERNS:
+                    if pattern.search(line):
+                        violations.append(f"{rel}:{lineno}: unapproved native network client ({label}): {stripped}")
+
     for build_file in list(repo_root.glob("**/build.gradle.kts")) + list(repo_root.glob("gradle/libs.versions.toml")):
         if not build_file.is_file():
             continue
@@ -103,7 +142,7 @@ def scan_repo(repo_root: Path) -> tuple[list[str], int]:
                 if pattern.search(line):
                     violations.append(f"{rel}:{lineno}: unapproved network dependency ({label}): {stripped}")
     if scanned_files == 0:
-        raise RuntimeError(f"Scanned 0 Kotlin/Java files under {repo_root}; check repository root.")
+        raise RuntimeError(f"Scanned 0 source files under {repo_root}; check repository root.")
     return violations, scanned_files
 
 
@@ -131,7 +170,34 @@ def run_self_test() -> None:
         found_allowed, _ = scan_repo(root)
         if found_allowed:
             raise AssertionError(f"Self-test failed: allowlisted file was flagged: {found_allowed}")
-    print("Self-test PASS: scanner rejects unapproved network clients and permits allowlisted downloaders.")
+        bad_cpp = root / "app/src/main/cpp/bad_net.cpp"
+        bad_cpp.parent.mkdir(parents=True, exist_ok=True)
+        bad_cpp.write_text(
+            'const char* s = R"delim(" /* )delim";\n#include <sys/socket.h>\nint f() { return socket(2, 1, 0); }\n/* */\n',
+            encoding="utf-8",
+        )
+        found_cpp, _ = scan_repo(root)
+        if len(found_cpp) < 2:
+            raise AssertionError(f"Self-test failed: native C++ raw-string bypass was not detected: {found_cpp}")
+        bad_cpp.write_text("int a = 16'000;\n// never call socket(2, 1, 0)\nint b = 48'000;\n", encoding="utf-8")
+        found_cpp_digit, _ = scan_repo(root)
+        if found_cpp_digit:
+            raise AssertionError(f"Self-test failed: C++14 digit separator caused false positive: {found_cpp_digit}")
+        bad_cpp.unlink()
+        # Top-level file named whisper.cpp must still be scanned, while directory whisper.cpp/... is excluded
+        sneaky_cpp = root / "app/src/main/cpp/whisper.cpp"
+        sneaky_cpp.write_text("#include <curl/easy.h>\n", encoding="utf-8")
+        found_sneaky, _ = scan_repo(root)
+        if not found_sneaky:
+            raise AssertionError("Self-test failed: top-level file app/src/main/cpp/whisper.cpp bypassed scanner!")
+        sneaky_cpp.unlink()
+        vendored_cpp = root / "app/src/main/cpp/whisper.cpp/examples/server/server.cpp"
+        vendored_cpp.parent.mkdir(parents=True, exist_ok=True)
+        vendored_cpp.write_text("#include <sys/socket.h>\nint f() { return socket(2, 1, 0); }\n", encoding="utf-8")
+        found_vendored, _ = scan_repo(root)
+        if found_vendored:
+            raise AssertionError(f"Self-test failed: vendored whisper.cpp file was flagged: {found_vendored}")
+    print("Self-test PASS: scanner rejects unapproved Kotlin/Java/native network clients and permits allowlisted downloaders.")
 
 
 def main() -> int:

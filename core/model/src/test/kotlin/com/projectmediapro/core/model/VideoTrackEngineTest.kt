@@ -93,4 +93,13 @@ class VideoTrackEngineTest {
         assertEquals(0L, second.audioFadeInMs)
         assertEquals(3_000L, second.audioFadeOutMs)
     }
+
+    @Test fun copyPlayheadSliceRejectsOutOfBoundsAndTooShortSlices() {
+        val project = projectWithTwoClips()
+        assertEquals(project, VideoTrackEngine.copyClipFromPlayhead(project, "v1", 0L, "v1copy"))
+        assertEquals(project, VideoTrackEngine.copyClipFromPlayhead(project, "v1", 10_000L, "v1copy"))
+        assertEquals(project, VideoTrackEngine.copyClipFromPlayhead(project, "v1", -500L, "v1copy"))
+        assertEquals(project, VideoTrackEngine.copyClipTillPlayhead(project, "v1", 100L, "v1copy"))
+        assertEquals(project, VideoTrackEngine.copyClipFromPlayhead(project, "v1", 9_900L, "v1copy"))
+    }
 }
