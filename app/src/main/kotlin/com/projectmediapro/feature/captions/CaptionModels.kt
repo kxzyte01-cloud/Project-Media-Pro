@@ -44,7 +44,10 @@ enum class CaptionTemplateId {
     DRAFTING_BLUEPRINT,
     CASSETTE_JCARD,
     TRANSIT_LED_STRIP,
-    SING_SCROLL
+    SING_SCROLL,
+    VINYL_TURNTABLE_3D,
+    CHROME_MONOLITH_3D,
+    CLOCKWORK_GEAR_3D
 }
 
 @Serializable
@@ -246,6 +249,18 @@ object CaptionPresets {
         CaptionTemplateId.SING_SCROLL -> CaptionStyle(
             templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFFFFL,
             accentColorArgb = 0xFFFFFFFFL, yFraction = 0.42f
+        )
+        CaptionTemplateId.VINYL_TURNTABLE_3D -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFBEBL,
+            accentColorArgb = 0xFFF59E0BL, yFraction = 0.46f
+        )
+        CaptionTemplateId.CHROME_MONOLITH_3D -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF8FAFCL,
+            accentColorArgb = 0xFF38BDF8L, yFraction = 0.52f, uppercase = true
+        )
+        CaptionTemplateId.CLOCKWORK_GEAR_3D -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFBEBL,
+            accentColorArgb = 0xFFF59E0BL, yFraction = 0.50f, uppercase = true
         )
     }
 }

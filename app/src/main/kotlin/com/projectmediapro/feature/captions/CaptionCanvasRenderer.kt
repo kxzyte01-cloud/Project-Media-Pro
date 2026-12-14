@@ -173,6 +173,9 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customDraftingBlueprint: DraftingBlueprintTemplate? = null
     private var customCassetteJCard: CassetteJCardTemplate? = null
     private var customTransitLedStrip: TransitLedStripTemplate? = null
+    private var customVinylTurntable3D: VinylTurntable3DTemplate? = null
+    private var customChromeMonolith3D: ChromeMonolith3DTemplate? = null
+    private var customClockworkGear3D: ClockworkGear3DTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
     private var cachedPreparedLine: CaptionLine? = null
@@ -262,6 +265,9 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customDraftingBlueprint?.release(); customDraftingBlueprint = null
             customCassetteJCard?.release(); customCassetteJCard = null
             customTransitLedStrip?.release(); customTransitLedStrip = null
+            customVinylTurntable3D?.release(); customVinylTurntable3D = null
+            customChromeMonolith3D?.release(); customChromeMonolith3D = null
+            customClockworkGear3D?.release(); customClockworkGear3D = null
             singScrollRenderer?.release(); singScrollRenderer = null
             cachedLayoutPrimary = null
             cachedLayoutSecondary = null
@@ -1317,7 +1323,10 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.RISOGRAPH_OVERPRINT,
         CaptionTemplateId.DRAFTING_BLUEPRINT,
         CaptionTemplateId.CASSETTE_JCARD,
-        CaptionTemplateId.TRANSIT_LED_STRIP -> true
+        CaptionTemplateId.TRANSIT_LED_STRIP,
+        CaptionTemplateId.VINYL_TURNTABLE_3D,
+        CaptionTemplateId.CHROME_MONOLITH_3D,
+        CaptionTemplateId.CLOCKWORK_GEAR_3D -> true
         else -> false
     }
 
@@ -1411,6 +1420,18 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
         CaptionTemplateId.TRANSIT_LED_STRIP -> {
             val t = customTransitLedStrip ?: TransitLedStripTemplate().also { customTransitLedStrip = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.VINYL_TURNTABLE_3D -> {
+            val t = customVinylTurntable3D ?: VinylTurntable3DTemplate().also { customVinylTurntable3D = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.CHROME_MONOLITH_3D -> {
+            val t = customChromeMonolith3D ?: ChromeMonolith3DTemplate().also { customChromeMonolith3D = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.CLOCKWORK_GEAR_3D -> {
+            val t = customClockworkGear3D ?: ClockworkGear3DTemplate().also { customClockworkGear3D = it }
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
         }
         else -> false

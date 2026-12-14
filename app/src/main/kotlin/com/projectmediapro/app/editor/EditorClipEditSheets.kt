@@ -1272,7 +1272,11 @@ private fun formatCaptionSeconds(ms: Long): String =
 
 private fun formatCaptionTemplateTitle(id: CaptionTemplateId): String =
     id.name.split('_').joinToString(" ") { part ->
-        part.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() }
+        if (part.equals("3D", ignoreCase = true)) {
+            "3D"
+        } else {
+            part.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() }
+        }
     }
 
 
@@ -1294,6 +1298,9 @@ private fun isArtDirectedCaptionTemplate(id: CaptionTemplateId): Boolean = when 
     CaptionTemplateId.DRAFTING_BLUEPRINT,
     CaptionTemplateId.CASSETTE_JCARD,
     CaptionTemplateId.TRANSIT_LED_STRIP,
-    CaptionTemplateId.SING_SCROLL -> true
+    CaptionTemplateId.SING_SCROLL,
+    CaptionTemplateId.VINYL_TURNTABLE_3D,
+    CaptionTemplateId.CHROME_MONOLITH_3D,
+    CaptionTemplateId.CLOCKWORK_GEAR_3D -> true
     else -> false
 }

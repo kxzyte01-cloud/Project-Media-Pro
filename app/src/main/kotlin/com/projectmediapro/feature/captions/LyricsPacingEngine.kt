@@ -56,7 +56,8 @@ object LyricsPresetRegistry {
         CaptionTemplateId.RGB_MONITOR,
         CaptionTemplateId.SPLIT_FLAP_BOARD,
         CaptionTemplateId.RISOGRAPH_OVERPRINT,
-        CaptionTemplateId.TRANSIT_LED_STRIP -> musicFast
+        CaptionTemplateId.TRANSIT_LED_STRIP,
+        CaptionTemplateId.CLOCKWORK_GEAR_3D -> musicFast
         CaptionTemplateId.EDITORIAL_SERIF,
         CaptionTemplateId.CINEMA_ANAMORPHIC,
         CaptionTemplateId.VELVET_GLOW,
@@ -71,7 +72,9 @@ object LyricsPresetRegistry {
         CaptionTemplateId.CRIMSON_DOME_RAIN,
         CaptionTemplateId.DRAFTING_BLUEPRINT,
         CaptionTemplateId.CASSETTE_JCARD,
-        CaptionTemplateId.SING_SCROLL -> musicSlow
+        CaptionTemplateId.SING_SCROLL,
+        CaptionTemplateId.VINYL_TURNTABLE_3D,
+        CaptionTemplateId.CHROME_MONOLITH_3D -> musicSlow
         else -> speech
     }
 

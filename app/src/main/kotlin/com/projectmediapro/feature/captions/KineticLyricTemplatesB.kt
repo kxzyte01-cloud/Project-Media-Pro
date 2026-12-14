@@ -31,7 +31,10 @@ internal object KineticLyricTemplatesB {
         draftingBlueprint(),
         cassetteJCard(),
         transitLedStrip(),
-        singScroll()
+        singScroll(),
+        vinylTurntable3D(),
+        chromeMonolith3D(),
+        clockworkGear3D()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -640,9 +643,62 @@ internal object KineticLyricTemplatesB {
         entranceCurve = KineticCurve.SMOOTH,
         fxMask = KineticFx.maskOf(KineticFx.SWEEP)
     )
+
+    private fun vinylTurntable3D() = KineticTemplateSpec(
+        id = CaptionTemplateId.VINYL_TURNTABLE_3D,
+        displayName = "Vinyl Turntable 3D",
+        font = KineticFont.SERIF,
+        sizeFraction = 0.067f,
+        letterSpacingEm = 0.015f,
+        signaturePrimaryArgb = 0xFFFFFBEBL,
+        signatureAccentArgb = 0xFFF59E0BL,
+        entranceMs = 205f,
+        exitMs = 152f,
+        activePop = 1.14f,
+        upcomingAlpha = 0.48f,
+        pastAlpha = 0.88f,
+        entranceCurve = KineticCurve.SMOOTH,
+        fxMask = KineticFx.maskOf(KineticFx.HEADLIGHT, KineticFx.SWEEP)
+    )
+
+    private fun chromeMonolith3D() = KineticTemplateSpec(
+        id = CaptionTemplateId.CHROME_MONOLITH_3D,
+        displayName = "Chrome Monolith 3D",
+        font = KineticFont.SANS_BLACK,
+        sizeFraction = 0.071f,
+        letterSpacingEm = 0.045f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFF8FAFCL,
+        signatureAccentArgb = 0xFF38BDF8L,
+        entranceMs = 178f,
+        exitMs = 142f,
+        activePop = 1.16f,
+        upcomingAlpha = 0.50f,
+        pastAlpha = 0.90f,
+        entranceCurve = KineticCurve.SPRING,
+        fxMask = KineticFx.maskOf(KineticFx.GRADIENT_FILL, KineticFx.GLASS)
+    )
+
+    private fun clockworkGear3D() = KineticTemplateSpec(
+        id = CaptionTemplateId.CLOCKWORK_GEAR_3D,
+        displayName = "Clockwork Gear 3D",
+        font = KineticFont.CONDENSED_BOLD,
+        sizeFraction = 0.069f,
+        letterSpacingEm = 0.035f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFFFFBEBL,
+        signatureAccentArgb = 0xFFF59E0BL,
+        entranceMs = 166f,
+        exitMs = 136f,
+        activePop = 1.15f,
+        upcomingAlpha = 0.52f,
+        pastAlpha = 0.91f,
+        entranceCurve = KineticCurve.BACK,
+        fxMask = KineticFx.maskOf(KineticFx.HARD_SHADOW, KineticFx.MOTION_ECHO)
+    )
 }
 
-/** Registry of all 38 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 41 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL
