@@ -15,6 +15,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * Six original, anti-algorithm kinetic lyric templates grounded in distinct physical
@@ -282,18 +283,39 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
         letterSpacing = 0.08f
     }
 
+    private val meshRenderer = ScultaMesh3DRenderer()
+    private val chassisMaterial = ScultaMaterialStyle(
+        baseArgb = 0xFF232934.toInt(),
+        accentArgb = 0xFFF59E0B.toInt(),
+        metallic = 0.62f,
+        roughness = 0.28f,
+        edgeAlpha = 0.24f,
+    )
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
     private val housingRect = RectF()
     private val tileRect = RectF()
-    private val upperWords = Array(24) { "" }
-    private val prevHeaders = Array(24) { "" }
-    private val nextHeaders = Array(24) { "" }
-    private val gateLabels = Array(24) { "" }
+    private var upperWords = Array(24) { "" }
+    private var wordCodePoints = Array<List<String>>(24) { emptyList() }
+    private var prevHeaders = Array(24) { "" }
+    private var nextHeaders = Array(24) { "" }
+    private var gateLabels = Array(24) { "" }
     private var nWords = 0
 
     private fun buildLayout(line: CaptionLine) {
-        nWords = min(24, line.words.size)
+        val count = line.words.size
+        if (count > upperWords.size) {
+            upperWords = Array(count) { "" }
+            wordCodePoints = Array(count) { emptyList() }
+            prevHeaders = Array(count) { "" }
+            nextHeaders = Array(count) { "" }
+            gateLabels = Array(count) { "" }
+        }
+        nWords = count
         for (i in 0 until nWords) {
-            upperWords[i] = line.words[i].text.uppercase(Locale.ROOT)
+            val upper = line.words[i].text.uppercase(Locale.ROOT)
+            upperWords[i] = upper
+            wordCodePoints[i] = codePointStrings(upper)
         }
         for (i in 0 until nWords) {
             prevHeaders[i] = if (i > 0) "PREV ${upperWords[i - 1]}" else "DEPARTURES"
@@ -326,14 +348,12 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
             if (positionMs >= line.words[i].startMs) activeIdx = i
         }
         val activeWord = line.words[activeIdx]
-        val wordText = upperWords[activeIdx]
-        val prevText = if (activeIdx > 0) upperWords[activeIdx - 1] else ""
 
         val flipDur = SyncMath.entryMs(SyncMath.wordDur(activeWord), pacingMode, sp) * 1.15f
         val baseFlipT = SyncMath.clamp01((positionMs - activeWord.startMs) / max(1f, flipDur))
 
-        val wordCodePoints = codePointStrings(wordText)
-        val charCount = max(3, min(16, wordCodePoints.size))
+        val activeCodePoints = wordCodePoints[activeIdx]
+        val charCount = max(3, min(16, activeCodePoints.size))
         val boardMaxW = vw * 0.90f
         val padX = 12f * u
         val gap = min(4.5f * u, max(1.5f * u, (boardMaxW * 0.015f)))
@@ -343,8 +363,46 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
         val totalTilesW = tileW * charCount + gap * (charCount - 1)
         val boardW = min(boardMaxW, totalTilesW + padX * 2f)
         val boardH = tileH + 46f * u
+        val sec = SyncMath.effSec(positionMs, sp)
+        // Unique mechanical Solari drum recoil + pitch snap coupled to each word flip
+        val recoil = sin(baseFlipT * PI.toFloat()) * (1f - baseFlipT * 0.45f)
+        val kickY = recoil * 3.5f * u
+
         val boardLeft = (vw - boardW) * 0.5f
-        val boardTop = vh * 0.52f - boardH * 0.5f
+        val boardTop = (vh * 0.56f - boardH * 0.5f + kickY)
+            .coerceIn(12f * u, max(12f * u, vh - boardH - 8f * u))
+
+        // Sculta 3D mechanical Solari drum chassis above the departure board
+        val rawModuleScale = min(vw * 0.22f, vh * 0.14f) * (1f + beat * 0.03f)
+        val maxModuleScale = ((boardTop - 6f * u) / 1.18f).coerceAtLeast(1f)
+        val moduleScale = min(rawModuleScale, maxModuleScale)
+        val moduleCx = vw * 0.5f
+        val moduleCy = (boardTop - moduleScale * 0.68f).coerceAtLeast(moduleScale * 0.50f)
+        shadowPaint.color = alphaOf(0xFF09090B.toInt(), 0.28f * fade)
+        canvas.drawOval(
+            moduleCx - moduleScale * 0.92f,
+            moduleCy + moduleScale * 0.22f,
+            moduleCx + moduleScale * 0.92f,
+            moduleCy + moduleScale * 0.48f,
+            shadowPaint,
+        )
+        chassisMaterial.rimIntensity = 0.42f + beat * 0.24f + recoil * 0.18f
+        chassisMaterial.overallAlpha = 0.95f * fade
+        chassisMaterial.lightYawRad = 0.35f + sin(sec * 0.8f) * 0.30f
+        chassisMaterial.lightPitchRad = 0.72f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.splitFlapModule,
+            cx = moduleCx,
+            cy = moduleCy,
+            scalePx = moduleScale,
+            yawRad = sin(sec * 0.85f) * 0.32f,
+            pitchRad = -0.34f + recoil * 0.52f + beat * 0.04f,
+            rollRad = sin(sec * 0.55f) * 0.04f,
+            material = chassisMaterial,
+            cameraZ = 4.2f,
+            edgeStrokePx = 0.85f * u,
+        )
 
         // Matte aluminum departure housing
         housingRect.set(boardLeft, boardTop, boardLeft + boardW, boardTop + boardH)
@@ -365,10 +423,13 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
         val prevHdr = prevHeaders[activeIdx]
         val nextHdr = nextHeaders[activeIdx]
         labelPaint.textSize = 9f * u
-        val prevW = labelPaint.measureText(prevHdr)
+        val rawPrevW = labelPaint.measureText(prevHdr)
         val nextW = if (nextHdr.isNotEmpty()) labelPaint.measureText(nextHdr) else 0f
-        if (prevW > availHeaderW * 0.55f) {
+        val prevW = if (rawPrevW > availHeaderW * 0.55f) {
             TextFit.fit(labelPaint, prevHdr, availHeaderW * 0.55f, 9f * u)
+            labelPaint.measureText(prevHdr)
+        } else {
+            rawPrevW
         }
         labelPaint.textAlign = Paint.Align.LEFT
         labelPaint.color = alphaOf(0xFF94A3B8.toInt(), 0.85f * fade)
@@ -382,7 +443,7 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
         }
 
         // Individual split-flap character tiles (Unicode code-point safe)
-        val prevCodePoints = codePointStrings(prevText)
+        val prevCodePoints = if (activeIdx > 0) wordCodePoints[activeIdx - 1] else emptyList()
         val tilesStartX = boardLeft + (boardW - totalTilesW) * 0.5f
         val tilesTop = boardTop + 26f * u
         val midY = tilesTop + tileH * 0.5f
@@ -391,8 +452,8 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
 
         for (i in 0 until charCount) {
             val ch = when {
-                i == 15 && wordCodePoints.size > 16 -> "…"
-                i < wordCodePoints.size -> wordCodePoints[i]
+                i == 15 && activeCodePoints.size > 16 -> "…"
+                i < activeCodePoints.size -> activeCodePoints[i]
                 else -> " "
             }
             val prevCh = if (i < prevCodePoints.size) prevCodePoints[i] else " "
@@ -420,7 +481,7 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
             // Draw static bottom half = old char before 90 deg, new char after 90 deg
             canvas.save()
             canvas.clipRect(tx, midY, tx + tileW, tilesTop + tileH)
-            val bottomChar = if (eased < 0.5f) prevCh else ch
+            val bottomChar = if (eased < 0.5f && localT > 0.001f) prevCh else ch
             tilePaint.color = alphaOf(0xFF161A21.toInt(), 0.98f * fade)
             canvas.drawRect(tx, midY, tx + tileW, tilesTop + tileH, tilePaint)
             glyphPaint.color = alphaOf(0xFFFDE68A.toInt(), 0.92f * fade)
@@ -473,6 +534,20 @@ class SplitFlapBoardTemplate : BaseLyricTemplate() {
     }
 
     override fun release() {
+        nWords = 0
+        if (upperWords.size > 24) {
+            upperWords = Array(24) { "" }
+            wordCodePoints = Array(24) { emptyList() }
+            prevHeaders = Array(24) { "" }
+            nextHeaders = Array(24) { "" }
+            gateLabels = Array(24) { "" }
+        } else {
+            upperWords.fill("")
+            wordCodePoints.fill(emptyList())
+            prevHeaders.fill("")
+            nextHeaders.fill("")
+            gateLabels.fill("")
+        }
         resetBaseState()
     }
 }
@@ -879,14 +954,37 @@ class CassetteJCardTemplate : BaseLyricTemplate() {
         letterSpacing = 0.06f
     }
 
+    private val meshRenderer = ScultaMesh3DRenderer()
+    private val shellMaterial = ScultaMaterialStyle(
+        baseArgb = 0xFF27272A.toInt(),
+        accentArgb = 0xFFD9381E.toInt(),
+        metallic = 0.45f,
+        roughness = 0.32f,
+        edgeAlpha = 0.26f,
+    )
+    private val reelMaterial = ScultaMaterialStyle(
+        baseArgb = 0xFFEFECE4.toInt(),
+        accentArgb = 0xFFEAB308.toInt(),
+        metallic = 0.35f,
+        roughness = 0.28f,
+        edgeAlpha = 0f,
+    )
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
     private val cardRect = RectF()
     private val highlightRect = RectF()
-    private val wordsUpper = Array(24) { "" }
-    private val wordWidths = FloatArray(24)
+    private val boreScratch = FloatArray(3)
+    private var wordsUpper = Array(24) { "" }
+    private var wordWidths = FloatArray(24)
     private var nWords = 0
 
     private fun buildLayout(line: CaptionLine) {
-        nWords = min(24, line.words.size)
+        val count = line.words.size
+        if (count > wordsUpper.size) {
+            wordsUpper = Array(count) { "" }
+            wordWidths = FloatArray(count)
+        }
+        nWords = count
         for (i in 0 until nWords) {
             wordsUpper[i] = line.words[i].text.uppercase(Locale.ROOT)
         }
@@ -920,10 +1018,114 @@ class CassetteJCardTemplate : BaseLyricTemplate() {
         val entryDur = SyncMath.entryMs(SyncMath.wordDur(activeWord), pacingMode, sp)
         val snapT = SyncMath.easeOutCubic(SyncMath.clamp01((positionMs - activeWord.startMs) / max(1f, entryDur)))
 
+        val effSec = SyncMath.effSec(positionMs, sp)
         val cardW = min(vw * 0.88f, 344f * u)
         val cardH = 112f * u
         val cardLeft = (vw - cardW) * 0.5f
-        val cardTop = (vh * 0.72f - cardH * 0.5f).coerceIn(8f * u, max(8f * u, vh - cardH - 8f * u))
+        val cardTop = (vh * 0.74f - cardH * 0.5f).coerceIn(8f * u, max(8f * u, vh - cardH - 8f * u))
+
+        // Sculta 3D retro cassette shell + dual differential-speed spinning 3D tape reels
+        val shellScale = min(vw * 0.26f, vh * 0.16f) * (1f + beat * 0.03f)
+        val deckCx = vw * 0.5f
+        val deckCy = (cardTop - shellScale * 0.62f).coerceAtLeast(shellScale * 0.55f)
+        val deckYaw = sin(effSec * 0.72f) * 0.28f
+        val deckPitch = -0.26f + (1f - snapT) * 0.14f + sin(effSec * 1.4f) * 0.04f + beat * 0.04f
+        val deckRoll = sin(effSec * 1.1f) * 0.045f
+
+        shadowPaint.color = alphaOf(0xFF09090B.toInt(), 0.30f * fade)
+        canvas.drawOval(
+            deckCx - shellScale * 0.96f,
+            deckCy + shellScale * 0.28f,
+            deckCx + shellScale * 0.96f,
+            deckCy + shellScale * 0.56f,
+            shadowPaint,
+        )
+
+        shellMaterial.rimIntensity = 0.44f + beat * 0.22f
+        shellMaterial.overallAlpha = 0.96f * fade
+        shellMaterial.lightYawRad = 0.40f + sin(effSec * 0.7f) * 0.35f
+        shellMaterial.lightPitchRad = 0.68f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.cassetteShell,
+            cx = deckCx,
+            cy = deckCy,
+            scalePx = shellScale,
+            yawRad = deckYaw,
+            pitchRad = deckPitch,
+            rollRad = deckRoll,
+            material = shellMaterial,
+            cameraZ = 4.2f,
+            edgeStrokePx = 0.85f * u,
+        )
+
+        // Twin 3D spoked tape reels seated coaxially inside the shell's (±0.434, +0.070, +0.055) spindle bores
+        val sinRoll = sin(deckRoll)
+        val cosRoll = cos(deckRoll)
+        val sinYaw = sin(deckYaw)
+        val cosYaw = cos(deckYaw)
+        val sinPitch = sin(deckPitch)
+        val cosPitch = cos(deckPitch)
+        reelMaterial.rimIntensity = 0.36f + beat * 0.18f
+        reelMaterial.overallAlpha = 0.95f * fade
+        reelMaterial.lightYawRad = shellMaterial.lightYawRad
+        reelMaterial.lightPitchRad = shellMaterial.lightPitchRad
+
+        ScultaMesh3DMath.rotatePoint(
+            x = -0.434f,
+            y = 0.070f,
+            z = 0.055f,
+            sinRoll = sinRoll,
+            cosRoll = cosRoll,
+            sinYaw = sinYaw,
+            cosYaw = cosYaw,
+            sinPitch = sinPitch,
+            cosPitch = cosPitch,
+            out = boreScratch,
+            outOffset = 0,
+        )
+        val leftPersp = 4.2f / max(ScultaMesh3DMath.NEAR_PLANE_Z, 4.2f - boreScratch[2])
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.cassetteReel,
+            cx = deckCx + boreScratch[0] * shellScale * leftPersp,
+            cy = deckCy - boreScratch[1] * shellScale * leftPersp,
+            scalePx = shellScale * 0.20f * leftPersp,
+            yawRad = deckYaw,
+            pitchRad = deckPitch,
+            rollRad = effSec * 2.65f,
+            material = reelMaterial,
+            cameraZ = 4.2f,
+            edgeStrokePx = 0f,
+        )
+
+        ScultaMesh3DMath.rotatePoint(
+            x = 0.434f,
+            y = 0.070f,
+            z = 0.055f,
+            sinRoll = sinRoll,
+            cosRoll = cosRoll,
+            sinYaw = sinYaw,
+            cosYaw = cosYaw,
+            sinPitch = sinPitch,
+            cosPitch = cosPitch,
+            out = boreScratch,
+            outOffset = 0,
+        )
+        val rightPersp = 4.2f / max(ScultaMesh3DMath.NEAR_PLANE_Z, 4.2f - boreScratch[2])
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.cassetteReel,
+            cx = deckCx + boreScratch[0] * shellScale * rightPersp,
+            cy = deckCy - boreScratch[1] * shellScale * rightPersp,
+            scalePx = shellScale * 0.20f * rightPersp,
+            yawRad = deckYaw,
+            pitchRad = deckPitch,
+            rollRad = effSec * 3.12f,
+            material = reelMaterial,
+            cameraZ = 4.2f,
+            edgeStrokePx = 0f,
+        )
 
         // Warm archival card stock background
         cardRect.set(cardLeft, cardTop, cardLeft + cardW, cardTop + cardH)
@@ -1044,6 +1246,13 @@ class CassetteJCardTemplate : BaseLyricTemplate() {
     }
 
     override fun release() {
+        nWords = 0
+        if (wordsUpper.size > 24) {
+            wordsUpper = Array(24) { "" }
+            wordWidths = FloatArray(24)
+        } else {
+            wordsUpper.fill("")
+        }
         resetBaseState()
     }
 }

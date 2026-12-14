@@ -12,6 +12,9 @@ class ScultaMesh3DTest {
             "vinylDisc" to ScultaMeshAssets.vinylDisc,
             "chromeMonolith" to ScultaMeshAssets.chromeMonolith,
             "mechGear" to ScultaMeshAssets.mechGear,
+            "cassetteShell" to ScultaMeshAssets.cassetteShell,
+            "cassetteReel" to ScultaMeshAssets.cassetteReel,
+            "splitFlapModule" to ScultaMeshAssets.splitFlapModule,
         )
         for ((name, mesh) in meshes) {
             assertTrue("$name vertexCount >= 3", mesh.vertexCount >= 3)
