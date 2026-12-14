@@ -62,10 +62,16 @@ class VideoTrackEngineTest {
         assertEquals(1, removed.videoClips().size)
         assertEquals(0L, removed.videoClips()[0].startTimeMs)
     }
-    @Test fun keyframeCoverageClampPreventsBlackBorders() {
-        val clamped = VideoKeyframeCoverage.clamp(0.8f, 45f, 0.4f, 0.0f)
-        assertEquals(1.4142f, clamped.scale, 0.01f)
-        assertTrue(clamped.translationX <= clamped.scale / 1.4143f - 1f + 0.001f)
+    @Test fun cubicBezierKeyframeEasingAcceleratesEarly() {
+        val frame = OverlayKeyframe(
+            timeFraction = 1f,
+            easing = KeyframeEasing.CUBIC_BEZIER,
+            bezierX1 = 0.16f,
+            bezierY1 = 1f,
+            bezierX2 = 0.3f,
+            bezierY2 = 1f,
+        )
+        assertTrue(KeyframeInterpolator.applyEasing(0.25f, frame) > 0.6f)
     }
     @Test fun splitClipZerosInnerAudioFadesAndClampsOuterFades() {
         var project = Project(id = "p-fade", title = "Fades")

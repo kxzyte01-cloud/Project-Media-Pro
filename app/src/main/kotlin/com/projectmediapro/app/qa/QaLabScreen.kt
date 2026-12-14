@@ -83,6 +83,7 @@ import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.Track
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.feature.captions.CaptionDocument
+import com.projectmediapro.feature.captions.CaptionPresets
 import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
@@ -92,6 +93,7 @@ import com.projectmediapro.feature.captions.LyricsPresetRegistry
 import com.projectmediapro.feature.captions.SherpaOnnxSpikeHarness
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -138,10 +140,19 @@ object QaLabDemoProjectBuilder {
             canvasAspect = CanvasAspect.RATIO_9_16,
             canvasBackground = if (transparentBackground) CanvasBackground.GREY else CanvasBackground.BLACK,
         )
-        projectRepository.saveProject(project)
-        saveSampleCaptions(captionRepository, projectId, templateId, fontScale)
-        File(mediaStorage.rootDirectory(), projectId).mkdirs()
-        projectId
+        try {
+            projectRepository.saveProject(project)
+            saveSampleCaptions(captionRepository, projectId, templateId, fontScale)
+            File(mediaStorage.rootDirectory(), projectId).mkdirs()
+            projectId
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                runCatching { projectRepository.deleteProject(projectId) }
+                runCatching { captionRepository.deleteCaptions(projectId) }
+                runCatching { mediaStorage.deleteProjectMedia(projectId) }
+            }
+            throw t
+        }
     }
 
     suspend fun buildStressProject(
@@ -276,7 +287,11 @@ object QaLabDemoProjectBuilder {
             )
             projectId
         } catch (t: Throwable) {
-            runCatching { mediaStorage.deleteProjectMedia(projectId) }
+            withContext(NonCancellable) {
+                runCatching { projectRepository.deleteProject(projectId) }
+                runCatching { captionRepository.deleteCaptions(projectId) }
+                runCatching { mediaStorage.deleteProjectMedia(projectId) }
+            }
             throw t
         }
     }
@@ -297,11 +312,13 @@ object QaLabDemoProjectBuilder {
             words = words,
             preset = LyricsPresetRegistry.byId(LyricsPresetRegistry.SPEECH_ID),
         )
+        val baseStyle = CaptionPresets.styleForId(templateId.name)
+            ?: CaptionStyle(templateId = templateId)
         val doc = CaptionDocument(
             projectId = projectId,
             rawWords = words,
             lines = lines,
-            style = CaptionStyle(
+            style = baseStyle.copy(
                 templateId = templateId,
                 fontSizeScale = fontScale.coerceIn(0.6f, 2.0f),
             ),

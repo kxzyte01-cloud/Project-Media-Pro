@@ -20,14 +20,21 @@ class TimelineSanitizerTest {
         assertEquals(270, TimelineSanitizer.normalizeRotationDegrees(-91))
         assertEquals(0, TimelineSanitizer.normalizeRotationDegrees(360))
     }
-    @Test fun repositionSequentialNeverAppliesToAudio() {
-        val clips = listOf(Clip(id = "a", mediaUri = "m", startTimeMs = 4_000L, durationMs = 2_000L), Clip(id = "b", mediaUri = "m", startTimeMs = 9_000L, durationMs = 1_000L))
-        val sorted = clips.sortedBy { it.startTimeMs }
-        assertEquals(4_000L, sorted[0].startTimeMs)
-        assertEquals(9_000L, sorted[1].startTimeMs)
+    @Test fun repositionSequentialPacksClipsBackToBackWhileAudioPreservesGaps() {
+        val clips = listOf(
+            Clip(id = "a", mediaUri = "m", startTimeMs = 4_000L, durationMs = 2_000L),
+            Clip(id = "b", mediaUri = "m", startTimeMs = 9_000L, durationMs = 1_000L),
+        )
         val repacked = TimelineSanitizer.repositionSequential(clips)
         assertEquals(0L, repacked[0].startTimeMs)
         assertEquals(2_000L, repacked[1].startTimeMs)
+
+        var audioProject = Project(id = "p-audio-gap", title = "Audio Gap")
+        audioProject = AudioTrackEngine.addPositionedClip(audioProject, clips[0], "t-audio")
+        audioProject = AudioTrackEngine.addPositionedClip(audioProject, clips[1], "t-audio")
+        val audioClips = audioProject.audioClips()
+        assertEquals(4_000L, audioClips[0].startTimeMs)
+        assertEquals(9_000L, audioClips[1].startTimeMs)
     }
     @Test fun audioFadeClampedToHalfClipDuration() {
         assertEquals(2_500L, TimelineSanitizer.sanitizeAudioFadeMs(9_000L, 5_000L))

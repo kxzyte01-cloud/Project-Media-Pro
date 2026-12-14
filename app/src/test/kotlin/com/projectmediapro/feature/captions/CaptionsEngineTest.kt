@@ -1,5 +1,6 @@
 package com.projectmediapro.feature.captions
 
+import java.util.Locale
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -295,7 +296,7 @@ class CaptionsEngineTest {
 
     @Test
     fun everyPresetResolvesToAStyleWithATemplateSpec() {
-        for (presetId in CaptionPresets.allPresetIds) {
+        for (presetId in CaptionTemplateId.entries.map { it.name.lowercase(Locale.ROOT) }) {
             val style = requireNotNull(CaptionPresets.styleForId(presetId))
             val spec = KineticLyricTemplates.specFor(style.templateId)
             assertEquals(style.templateId, spec.id)
@@ -341,8 +342,6 @@ class CaptionsEngineTest {
         )
         renderer.updateDocument(doc)
         assertEquals(initialRev + 1L, renderer.revision.value)
-        val exportCopy = renderer.snapshotForExport()
-        assertEquals(0L, exportCopy.revision.value)
     }
 
     @Test

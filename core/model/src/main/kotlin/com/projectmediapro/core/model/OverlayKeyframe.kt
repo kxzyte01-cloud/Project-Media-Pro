@@ -1,10 +1,6 @@
 package com.projectmediapro.core.model
 
 import kotlinx.serialization.Serializable
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 @Serializable
 enum class KeyframeEasing {
@@ -13,20 +9,6 @@ enum class KeyframeEasing {
     EASE_OUT,
     EASE_IN_OUT,
     CUBIC_BEZIER,
-}
-
-enum class KeyframePresetId {
-    NONE,
-    FADE_IN_OUT,
-    ZOOM_IN,
-    SLIDE_UP,
-    POP_SPIN,
-    KEN_BURNS_ZOOM_IN,
-    KEN_BURNS_ZOOM_OUT,
-    KEN_BURNS_PAN_LEFT,
-    KEN_BURNS_PAN_RIGHT,
-    DRAMATIC_PUSH_IN,
-    FLOATING_DRIFT,
 }
 
 @Serializable
@@ -129,14 +111,6 @@ object KeyframeInterpolator {
         return evaluate(baseCenterX, baseCenterY, normalized, progressFor(elapsedTime, totalDuration))
     }
 
-    fun evaluateSanitizedAtTime(
-        baseCenterX: Float,
-        baseCenterY: Float,
-        sanitizedKeyframes: List<OverlayKeyframe>,
-        elapsedTime: Long,
-        totalDuration: Long,
-    ): ResolvedOverlayTransform = evaluateSanitized(baseCenterX, baseCenterY, sanitizedKeyframes, progressFor(elapsedTime, totalDuration))
-
     fun evaluate(
         baseCenterX: Float,
         baseCenterY: Float,
@@ -228,97 +202,3 @@ object KeyframeInterpolator {
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 }
 
-object KeyframePresets {
-
-    fun build(preset: KeyframePresetId, centerX: Float = 0.5f, centerY: Float = 0.5f): List<OverlayKeyframe> {
-        val x = OverlayKeyframe.sanitizeCoordinate(centerX, 0.5f)
-        val y = OverlayKeyframe.sanitizeCoordinate(centerY, 0.5f)
-        return when (preset) {
-            KeyframePresetId.NONE -> emptyList()
-            KeyframePresetId.FADE_IN_OUT -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 0.18f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 0.82f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.LINEAR),
-                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, opacity = 0f, easing = KeyframeEasing.EASE_IN),
-            )
-            KeyframePresetId.ZOOM_IN -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 0.65f, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 0.25f, centerX = x, centerY = y, scale = 1.0f, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.08f, opacity = 1f, easing = KeyframeEasing.LINEAR),
-            )
-            KeyframePresetId.SLIDE_UP -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = (y + 0.14f).coerceIn(0f, 1f), opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 0.25f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, opacity = 1f, easing = KeyframeEasing.LINEAR),
-            )
-            KeyframePresetId.POP_SPIN -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 0.45f, rotationDegrees = -14f, opacity = 0f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 0.22f, centerX = x, centerY = y, scale = 1.06f, rotationDegrees = 2f, opacity = 1f, easing = KeyframeEasing.EASE_OUT),
-                OverlayKeyframe(timeFraction = 0.36f, centerX = x, centerY = y, scale = 1.0f, rotationDegrees = 0f, opacity = 1f, easing = KeyframeEasing.EASE_IN_OUT),
-            )
-            KeyframePresetId.KEN_BURNS_ZOOM_IN -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 1.0f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.22f, easing = KeyframeEasing.EASE_IN_OUT),
-            )
-            KeyframePresetId.KEN_BURNS_ZOOM_OUT -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 1.22f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.0f, easing = KeyframeEasing.EASE_IN_OUT),
-            )
-            KeyframePresetId.KEN_BURNS_PAN_LEFT -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = 0.57f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(timeFraction = 1f, centerX = 0.43f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
-            )
-            KeyframePresetId.KEN_BURNS_PAN_RIGHT -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = 0.43f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(timeFraction = 1f, centerX = 0.57f, centerY = y, scale = 1.16f, easing = KeyframeEasing.EASE_IN_OUT),
-            )
-            KeyframePresetId.DRAMATIC_PUSH_IN -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = x, centerY = y, scale = 1.0f, easing = KeyframeEasing.EASE_IN),
-                OverlayKeyframe(timeFraction = 1f, centerX = x, centerY = y, scale = 1.38f, easing = KeyframeEasing.EASE_OUT),
-            )
-            KeyframePresetId.FLOATING_DRIFT -> listOf(
-                OverlayKeyframe(timeFraction = 0f, centerX = (x - 0.03f).coerceIn(0f, 1f), centerY = (y + 0.02f).coerceIn(0f, 1f), scale = 1.08f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(timeFraction = 0.5f, centerX = (x + 0.03f).coerceIn(0f, 1f), centerY = (y - 0.02f).coerceIn(0f, 1f), scale = 1.12f, easing = KeyframeEasing.EASE_IN_OUT),
-                OverlayKeyframe(timeFraction = 1f, centerX = (x - 0.02f).coerceIn(0f, 1f), centerY = (y + 0.01f).coerceIn(0f, 1f), scale = 1.08f, easing = KeyframeEasing.EASE_IN_OUT),
-            )
-        }
-    }
-
-    fun matchingPreset(
-        keyframes: List<OverlayKeyframe>,
-        centerX: Float = 0.5f,
-        centerY: Float = 0.5f,
-    ): KeyframePresetId = KeyframePresetId.entries.firstOrNull { preset ->
-        preset != KeyframePresetId.NONE && build(preset, centerX, centerY) == keyframes
-    } ?: KeyframePresetId.NONE
-}
-
-object VideoKeyframeCoverage {
-    data class ClampedTransform(
-        val scale: Float,
-        val translationX: Float,
-        val translationY: Float,
-    )
-
-    fun clamp(
-        scale: Float,
-        rotationDegrees: Float,
-        translationX: Float,
-        translationY: Float,
-    ): ClampedTransform {
-        val safeScale = OverlayKeyframe.sanitizeFinite(scale, OverlayKeyframe.DEFAULT_SCALE)
-        val safeRotation = OverlayKeyframe.sanitizeFinite(rotationDegrees, 0f)
-            .coerceIn(OverlayKeyframe.MIN_ROTATION_DEG, OverlayKeyframe.MAX_ROTATION_DEG)
-        val safeTx = OverlayKeyframe.sanitizeFinite(translationX, 0f)
-        val safeTy = OverlayKeyframe.sanitizeFinite(translationY, 0f)
-        val radians = safeRotation * (PI.toFloat() / 180f)
-        val cover = (abs(cos(radians)) + abs(sin(radians))).coerceAtLeast(1f)
-        val effectiveScale = maxOf(safeScale, cover).coerceAtMost(OverlayKeyframe.MAX_SCALE)
-        val maxTranslation = (effectiveScale / cover - 1f).coerceAtLeast(0f)
-        return ClampedTransform(
-            scale = effectiveScale,
-            translationX = safeTx.coerceIn(-maxTranslation, maxTranslation),
-            translationY = safeTy.coerceIn(-maxTranslation, maxTranslation),
-        )
-    }
-}

@@ -1,7 +1,6 @@
 package com.projectmediapro.feature.captions
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SherpaOnnxSpikeHarnessTest {
@@ -59,15 +58,4 @@ class SherpaOnnxSpikeHarnessTest {
         assertEquals(listOf("तुम्हारी", "यादें"), result.tokens)
     }
 
-    @Test
-    fun sherpaModelCatalog_containsAllSevenPinnedModelsWithHttpsUrls() {
-        assertEquals(7, SherpaModelCatalog.all.size)
-        for (model in SherpaModelCatalog.all) {
-            assertTrue(
-                "Model ${model.id} must use pinned k2-fsa/sherpa-onnx HTTPS release URL",
-                model.downloadUrl.startsWith("https://github.com/k2-fsa/sherpa-onnx/releases/download/"),
-            )
-            assertTrue("Model ${model.id} must have positive size", model.approxSizeMb > 0.0)
-        }
-    }
 }

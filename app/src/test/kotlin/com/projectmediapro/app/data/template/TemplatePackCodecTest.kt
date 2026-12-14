@@ -222,7 +222,11 @@ class TemplatePackCodecTest {
         var caught: Throwable? = null
         try {
             TemplatePackCodec.importTemplatePack(ByteArrayInputStream(pack.toByteArray()), storage) {
-                if (calls++ == 0) "tpl_cancel" else throw CancellationException("cancelled by caller")
+                when (calls++) {
+                    0 -> "tpl_cancel"
+                    1 -> "media_0"
+                    else -> throw CancellationException("cancelled by caller")
+                }
             }
         } catch (t: Throwable) {
             caught = t

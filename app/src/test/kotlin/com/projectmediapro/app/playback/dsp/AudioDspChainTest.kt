@@ -6,6 +6,7 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -166,7 +167,19 @@ class AudioDspChainTest {
         val input = ShortArray(4_800) { i -> (sin(i * 0.05) * 12_000).toInt().toShort() }
         val output = ShortArray(4_800)
         AudioDspChain(48_000, 1, config).processBlock(input, output, 4_800, 0L)
+
+        val inBuf = ByteBuffer.allocate(4_800 * 2).order(ByteOrder.nativeOrder())
+        val outBuf = ByteBuffer.allocate(4_800 * 2).order(ByteOrder.nativeOrder())
+        for (sample in input) inBuf.putShort(sample)
+        inBuf.flip()
+        val frameChain = AudioDspChain(48_000, 1, config)
+        for (f in 0 until 4_800) {
+            frameChain.processFrame(inBuf, outBuf, (f.toLong() * 1_000L) / 48_000L)
+        }
+        outBuf.flip()
+        val frameOut = ShortArray(4_800) { outBuf.short }
+
         assertTrue(output.any { abs(it.toInt()) > 1_000 })
-        assertTrue(output.all { it.toInt() in -32768..32767 })
+        assertArrayEquals(frameOut, output)
     }
 }

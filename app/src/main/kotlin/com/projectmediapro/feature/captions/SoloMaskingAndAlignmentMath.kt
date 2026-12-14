@@ -1,6 +1,5 @@
 package com.projectmediapro.feature.captions
 
-import com.projectmediapro.core.model.SpectralAudioEngine
 import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.PI
@@ -419,16 +418,12 @@ object SoloMaskingAndAlignmentMath {
     /**
      * In-place vocal-band pre-emphasis for unseparated song audio before CTC ASR:
      * 1st-order high-pass (~180 Hz) removes kick/sub-bass, 1st-order low-pass (~4.5 kHz) removes
-     * hi-hat/cymbal bleed, optional HPSS ([SpectralAudioEngine.separateHarmonicInPlace]) suppresses
-     * broadband percussive drum transients inside the vocal band while preserving sustained singing
-     * harmonics, and active-sample RMS normalization (ignoring zero-masked solo regions) prevents
-     * clipping while keeping vocals in speech range.
+     * hi-hat/cymbal bleed, and active-sample RMS normalization (ignoring zero-masked solo regions)
+     * prevents clipping while keeping vocals in speech range.
      */
     fun preprocessVocalsForAsrInPlace(
         mono16k: FloatArray,
         sampleRateHz: Int = 16_000,
-        enableHpss: Boolean = false,
-        isCancelled: () -> Boolean = { false },
     ) {
         if (mono16k.isEmpty() || sampleRateHz <= 0) return
         val dt = 1.0 / sampleRateHz.toDouble()
@@ -448,14 +443,6 @@ object SoloMaskingAndAlignmentMath {
             val lp = prevLp + alphaLp * (hp - prevLp)
             prevLp = lp
             mono16k[i] = lp
-        }
-        if (enableHpss) {
-            SpectralAudioEngine.separateHarmonicInPlace(
-                monoSamples = mono16k,
-                sampleRateHz = sampleRateHz,
-                isCancelled = isCancelled,
-            )
-            if (isCancelled()) return
         }
         var activeSumSq = 0.0
         var activeCount = 0
@@ -482,10 +469,9 @@ object SoloMaskingAndAlignmentMath {
     fun preprocessVocalsForAsr(
         mono16k: FloatArray,
         sampleRateHz: Int = 16_000,
-        enableHpss: Boolean = false,
     ): FloatArray {
         val copy = mono16k.copyOf()
-        preprocessVocalsForAsrInPlace(copy, sampleRateHz, enableHpss)
+        preprocessVocalsForAsrInPlace(copy, sampleRateHz)
         return copy
     }
 

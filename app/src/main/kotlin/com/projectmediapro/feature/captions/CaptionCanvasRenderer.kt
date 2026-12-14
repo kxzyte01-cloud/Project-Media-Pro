@@ -114,12 +114,9 @@ private class LineLayout(
 class CaptionCanvasRenderer : CaptionFrameSource {
 
     @Volatile private var document: CaptionDocument? = null
-    @Volatile private var beatGlowValue: Float = 0f
     @Volatile private var danceSettings: LyricDanceSettings = LyricDanceSettings()
     @Volatile private var danceGain: Float = 1f
-    @Volatile private var customTypeface: Typeface? = null
     @Volatile private var speedResolver: ((Long) -> Float)? = null
-    @Volatile private var rainEnabledValue: Boolean = true
 
     private val revisionState = MutableStateFlow(0L)
 
@@ -210,11 +207,6 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         revisionState.update { it + 1L }
     }
 
-    /** Called every frame by callers that do not pass beat glow directly; does not bump [revision]. */
-    fun updateBeatGlow(glow: Float) {
-        beatGlowValue = KineticMotion.clamp01(glow)
-    }
-
     fun updateDanceSettings(settings: LyricDanceSettings) {
         danceSettings = settings
         danceGain = resolveDanceGain(settings)
@@ -225,11 +217,6 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         revisionState.update { it + 1L }
     }
 
-    fun updateCustomTypeface(typeface: Typeface?) {
-        customTypeface = typeface
-        revisionState.update { it + 1L }
-    }
-
     /**
      * Supplies instantaneous playback speed (including speed ramps) at timeline [positionMs]
      * so all caption animations stay locked to clip speed and sync offset.
@@ -237,13 +224,6 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     fun updateSpeedResolver(resolver: ((Long) -> Float)?) {
         speedResolver = resolver
         revisionState.update { it + 1L }
-    }
-
-    fun updateRainEnabled(enabled: Boolean) {
-        if (rainEnabledValue != enabled) {
-            rainEnabledValue = enabled
-            revisionState.update { it + 1L }
-        }
     }
 
     fun release() {
@@ -272,22 +252,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
     }
 
-    /**
-     * Returns an isolated renderer instance with the current document, dance gain, and typeface
-     * so background video export never contends with live preview on [drawLock] or layout cache.
-     */
-    fun snapshotForExport(): CaptionCanvasRenderer = CaptionCanvasRenderer().also { copy ->
-        copy.document = this.document
-        copy.danceSettings = this.danceSettings
-        copy.danceGain = this.danceGain
-        copy.customTypeface = this.customTypeface
-        copy.speedResolver = this.speedResolver
-        copy.rainEnabledValue = this.rainEnabledValue
-        copy.beatGlowValue = 0f
-    }
-
     override fun drawFrame(canvas: Canvas, widthPx: Int, heightPx: Int, positionMs: Long): Boolean {
-        return drawFrame(canvas, widthPx, heightPx, positionMs, beatGlowValue)
+        return drawFrame(canvas, widthPx, heightPx, positionMs, 0f)
     }
 
     fun drawFrame(
@@ -363,7 +329,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
 
         val spec = KineticLyricTemplates.specFor(style.templateId)
-        val face = customTypeface ?: resolveFileTypeface(style.customFontPath) ?: fontFaces[spec.font.ordinal]
+        val face = resolveFileTypeface(style.customFontPath) ?: fontFaces[spec.font.ordinal]
         val primary = KineticLyricTemplates.resolvePrimaryArgb(spec, style)
         val accent = KineticLyricTemplates.resolveAccentArgb(spec, style)
         val upper = style.uppercase || spec.forceUppercase
@@ -1107,7 +1073,9 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 glowA += 0.25f * burst
             }
             glowA = min(1f, glowA + layout.feel.halo * 0.22f * fGain)
-            radius = max(radius, size * 0.12f * layout.feel.halo)
+            if (fGain > 0f) {
+                radius = max(radius, size * 0.12f * layout.feel.halo)
+            }
             if (radius >= 1f && glowA > 0.01f) {
                 val clampedRadius = clampShadowRadius(radius)
                 if (hollow) {
@@ -1236,6 +1204,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     }
 
     private fun resolveFeel(text: String): MetaphorFeel {
+        if (!danceSettings.metaphorFxEnabled) return MetaphorFeel(0f, 0f, 0f, 0f)
         val match = LyricMetaphorAnalyzer.analyzeLine(text, settings = danceSettings)
         val upper = text.uppercase(Locale.ROOT)
         val speed = match.motif == LyricMotif.BREAK_GLITCH ||
@@ -1348,7 +1317,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
         CaptionTemplateId.CRIMSON_DOME_RAIN -> {
             val t = customCrimsonDome ?: CrimsonDomeRainTemplate().also { customCrimsonDome = it }
-            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, rainEnabledValue, playbackSpeed, pacingMode)
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, true, playbackSpeed, pacingMode)
         }
         CaptionTemplateId.THERMAL_RECEIPT -> {
             val t = customThermalReceipt ?: ThermalReceiptTemplate().also { customThermalReceipt = it }

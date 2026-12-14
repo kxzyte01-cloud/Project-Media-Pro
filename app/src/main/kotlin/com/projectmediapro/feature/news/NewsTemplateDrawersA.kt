@@ -699,12 +699,16 @@ internal fun NewsCanvasRenderer.drawLedMatrixExchangeRibbon(
         val chipH = barH * 0.68f
         val chipTop = top + (barH - chipH) * 0.5f
 
+        val sepText = " ${item.content.tickerSeparator.ifBlank { "//" }}"
+        val sepPad = unit * 0.01f
+        val sepW = if (!item.content.tickerChipMode) sepPad + monoPaint.measureText(sepText) else 0f
+
         var cycleW = 0f
         for (ti in item.content.tickerItems) {
             val labelW = monoPaint.measureText(ti.text)
             val deltaStr = formatDelta(ti.delta, ti.trend)
             val deltaW = if (deltaStr.isNotEmpty()) monoPaint.measureText(" $deltaStr") else 0f
-            cycleW += labelW + deltaW + (if (item.content.tickerChipMode) chipPadX * 2f else 0f) + gap
+            cycleW += labelW + deltaW + (if (item.content.tickerChipMode) chipPadX * 2f else 0f) + sepW + gap
         }
         cycleW = cycleW.coerceAtLeast(1f)
         val scrollPx = (anim.elapsedSec * scaledSpeed) % cycleW
@@ -718,7 +722,7 @@ internal fun NewsCanvasRenderer.drawLedMatrixExchangeRibbon(
                 val deltaW = if (deltaStr.isNotEmpty()) monoPaint.measureText(" $deltaStr") else 0f
                 val totalItemW = labelW + deltaW + (if (item.content.tickerChipMode) chipPadX * 2f else 0f)
 
-                if (itemX + totalItemW > clipLeft && itemX < clipRight) {
+                if (itemX + totalItemW + sepW > clipLeft && itemX < clipRight) {
                     if (item.content.tickerChipMode) {
                         fillPaint.color = withAlpha(lighten(pal.secondary, 0.14f), opacity * 0.9f)
                         canvas.drawRect(itemX, chipTop, itemX + totalItemW, chipTop + chipH, fillPaint)
@@ -733,10 +737,10 @@ internal fun NewsCanvasRenderer.drawLedMatrixExchangeRibbon(
                     }
                     if (!item.content.tickerChipMode) {
                         monoPaint.color = withAlpha(pal.mutedText, anim.alpha * 0.55f)
-                        canvas.drawText(" //", textStartX + labelW + deltaW + unit * 0.01f, baselineY, monoPaint)
+                        canvas.drawText(sepText, textStartX + labelW + deltaW + sepPad, baselineY, monoPaint)
                     }
                 }
-                itemX += totalItemW + gap
+                itemX += totalItemW + sepW + gap
             }
             drawX += cycleW
         }

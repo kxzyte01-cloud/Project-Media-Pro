@@ -1,9 +1,6 @@
 package com.projectmediapro.core.model
 
-fun Template.isStarterTemplate(): Boolean = id.startsWith(StarterTemplates.ID_PREFIX)
-
 object StarterTemplates {
-    const val ID_PREFIX = "starter-"
     const val MUSIC_LYRICS_REEL_ID = "starter-music-lyrics-reel"
     const val AESTHETIC_LYRIC_SQUARE_ID = "starter-aesthetic-lyric-square"
     const val YOUTUBE_INTRO_OUTRO_ID = "starter-youtube-intro-outro"

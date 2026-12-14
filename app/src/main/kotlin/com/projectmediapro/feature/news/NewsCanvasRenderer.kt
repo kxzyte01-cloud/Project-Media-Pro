@@ -375,8 +375,7 @@ class NewsCanvasRenderer {
                     break
                 } else {
                     lines.add(current)
-                    current = word
-                    index++
+                    current = ""
                 }
             }
         }
