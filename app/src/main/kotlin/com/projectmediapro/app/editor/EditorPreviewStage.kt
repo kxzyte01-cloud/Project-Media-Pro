@@ -126,9 +126,10 @@ fun EditorPreviewStage(
             captionRenderer.release()
         }
     }
-    LaunchedEffect(loaded.captionDocument, project, project.lyricDanceSettings) {
+    LaunchedEffect(loaded.captionDocument, project, project.lyricDanceSettings, project.beatMarkers) {
         captionRenderer.updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
         captionRenderer.updateDanceSettings(project.lyricDanceSettings)
+        captionRenderer.updateBeatMarkers(project.beatMarkers)
         captionRenderer.updateDocument(loaded.captionDocument)
     }
     val totalMs = remember(project) {

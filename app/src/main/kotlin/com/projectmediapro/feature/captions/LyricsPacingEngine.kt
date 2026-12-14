@@ -34,7 +34,6 @@ object LyricsPresetRegistry {
         maxGapUs = 1_300_000L
     )
 
-    val allIds: List<String> = listOf(SPEECH_ID, MUSIC_FAST_ID, MUSIC_SLOW_ID)
 
     fun byId(id: String): LyricsPacingPreset = when (id) {
         MUSIC_FAST_ID -> musicFast
@@ -71,7 +70,8 @@ object LyricsPresetRegistry {
         CaptionTemplateId.MATTE_WINDOW,
         CaptionTemplateId.CRIMSON_DOME_RAIN,
         CaptionTemplateId.DRAFTING_BLUEPRINT,
-        CaptionTemplateId.CASSETTE_JCARD -> musicSlow
+        CaptionTemplateId.CASSETTE_JCARD,
+        CaptionTemplateId.SING_SCROLL -> musicSlow
         else -> speech
     }
 

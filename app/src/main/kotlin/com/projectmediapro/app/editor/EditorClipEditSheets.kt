@@ -633,7 +633,7 @@ internal fun KeyframesSheet(
             val resolvedOffsetMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
                 (kf.timeFraction * durF).roundToLong().coerceIn(0L, clipDurMs)
             } else {
-                kf.timeOffsetMs.coerceAtLeast(0L)
+                kf.timeOffsetMs.coerceIn(0L, clipDurMs)
             }
             val resolvedFraction = if (kf.timeOffsetMs > 0L && kf.timeFraction == 0f) {
                 (kf.timeOffsetMs.toFloat() / durF).coerceIn(0f, 1f)
@@ -1218,6 +1218,35 @@ private fun EditCaptionLineWordsDialog(
 }
 
 private fun buildSampleCaptionPreviewDoc(style: CaptionStyle): CaptionDocument {
+    if (style.templateId == CaptionTemplateId.SING_SCROLL) {
+        val prevWords = listOf(
+            CaptionWord("s0", "Late", 0L, 250_000L),
+            CaptionWord("s1", "night", 250_000L, 500_000L),
+            CaptionWord("s2", "drive", 500_000L, 750_000L),
+        )
+        val activeWords = listOf(
+            CaptionWord("s3", "Feel", 800_000L, 1_100_000L),
+            CaptionWord("s4", "the", 1_100_000L, 1_350_000L),
+            CaptionWord("s5", "rhythm", 1_350_000L, 1_900_000L),
+            CaptionWord("s6", "tonight", 1_900_000L, 2_500_000L),
+        )
+        val nextWords = listOf(
+            CaptionWord("s7", "City", 2_600_000L, 3_000_000L),
+            CaptionWord("s8", "lights", 3_000_000L, 3_500_000L),
+            CaptionWord("s9", "fade", 3_500_000L, 4_000_000L),
+        )
+        val lines = listOf(
+            CaptionLine("Late night drive", 0L, 750_000L, prevWords),
+            CaptionLine("Feel the rhythm tonight", 800_000L, 2_500_000L, activeWords),
+            CaptionLine("City lights fade", 2_600_000L, 4_000_000L, nextWords),
+        )
+        return CaptionDocument(
+            projectId = "preview",
+            rawWords = prevWords + activeWords + nextWords,
+            lines = lines,
+            style = style.copy(yFraction = 0.36f),
+        )
+    }
     val words = listOf(
         CaptionWord("p1", "Feel", 0L, 600_000L),
         CaptionWord("p2", "the", 600_000L, 950_000L),
@@ -1264,6 +1293,7 @@ private fun isArtDirectedCaptionTemplate(id: CaptionTemplateId): Boolean = when 
     CaptionTemplateId.RISOGRAPH_OVERPRINT,
     CaptionTemplateId.DRAFTING_BLUEPRINT,
     CaptionTemplateId.CASSETTE_JCARD,
-    CaptionTemplateId.TRANSIT_LED_STRIP -> true
+    CaptionTemplateId.TRANSIT_LED_STRIP,
+    CaptionTemplateId.SING_SCROLL -> true
     else -> false
 }

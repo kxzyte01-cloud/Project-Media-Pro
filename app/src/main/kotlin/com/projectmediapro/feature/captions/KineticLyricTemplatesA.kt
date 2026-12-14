@@ -273,9 +273,9 @@ internal object KineticMotion {
         return lerp(1f, spec.pastAlpha, t)
     }
 
-    /** Typewriter reveal curve: front-loaded so the word is fully typed slightly before it ends. */
+    /** Typewriter reveal curve: smooth 0..1 tracking across the full spoken duration of the word. */
     fun typeReveal(progress: Float): Float =
-        MotionCurves.easeOutCubic(clamp01(progress * 1.25f))
+        MotionCurves.smoothstep(clamp01(progress))
 
     fun lerpColor(from: Int, to: Int, t: Float): Int {
         val k = clamp01(t)

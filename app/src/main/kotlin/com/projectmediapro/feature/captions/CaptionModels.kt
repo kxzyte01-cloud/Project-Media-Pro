@@ -43,7 +43,8 @@ enum class CaptionTemplateId {
     RISOGRAPH_OVERPRINT,
     DRAFTING_BLUEPRINT,
     CASSETTE_JCARD,
-    TRANSIT_LED_STRIP
+    TRANSIT_LED_STRIP,
+    SING_SCROLL
 }
 
 @Serializable
@@ -84,15 +85,7 @@ data class CaptionDocument(
     val globalOffsetUs: Long = 0L
 )
 
-val CaptionWord.durationUs: Long
-    get() = max(0L, endUs - startUs)
-
-val CaptionLine.durationUs: Long
-    get() = max(0L, endTimeUs - startTimeUs)
-
 object CaptionPresets {
-
-    val allPresetIds: List<String> = CaptionTemplateId.entries.map { it.name.lowercase(Locale.ROOT) }
 
     fun styleForId(presetId: String): CaptionStyle? {
         val normalized = presetId.trim().lowercase(Locale.ROOT).replace('-', '_').replace(' ', '_')
@@ -249,6 +242,10 @@ object CaptionPresets {
         CaptionTemplateId.TRANSIT_LED_STRIP -> CaptionStyle(
             templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF8FAFCL,
             accentColorArgb = 0xFF10B981L, yFraction = 0.74f
+        )
+        CaptionTemplateId.SING_SCROLL -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFFFFL,
+            accentColorArgb = 0xFFFFFFFFL, yFraction = 0.42f
         )
     }
 }

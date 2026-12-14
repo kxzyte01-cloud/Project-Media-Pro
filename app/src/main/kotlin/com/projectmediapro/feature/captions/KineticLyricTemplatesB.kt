@@ -30,7 +30,8 @@ internal object KineticLyricTemplatesB {
         risographOverprint(),
         draftingBlueprint(),
         cassetteJCard(),
-        transitLedStrip()
+        transitLedStrip(),
+        singScroll()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -622,9 +623,26 @@ internal object KineticLyricTemplatesB {
         pastAlpha = 0.91f,
         fxMask = KineticFx.maskOf(KineticFx.GLASS, KineticFx.HEADLIGHT)
     )
+
+    private fun singScroll() = KineticTemplateSpec(
+        id = CaptionTemplateId.SING_SCROLL,
+        displayName = "Sing Scroll",
+        font = KineticFont.SANS_BOLD,
+        sizeFraction = 0.056f,
+        letterSpacingEm = 0.01f,
+        signaturePrimaryArgb = 0xFFFFFFFFL,
+        signatureAccentArgb = 0xFFE2E8F0L,
+        entranceMs = 210f,
+        exitMs = 155f,
+        activePop = 1.12f,
+        upcomingAlpha = 0.45f,
+        pastAlpha = 0.92f,
+        entranceCurve = KineticCurve.SMOOTH,
+        fxMask = KineticFx.maskOf(KineticFx.SWEEP)
+    )
 }
 
-/** Registry of all 37 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 38 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL

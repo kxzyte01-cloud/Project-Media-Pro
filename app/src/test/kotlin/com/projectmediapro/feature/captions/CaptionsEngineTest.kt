@@ -22,9 +22,9 @@ class CaptionsEngineTest {
     // ---- Template registry ----
 
     @Test
-    fun registryHasAllThirtySevenTemplatesInEnumOrder() {
+    fun registryHasAllThirtyEightTemplatesInEnumOrder() {
         val ids = KineticLyricTemplates.all.map { it.id }
-        assertEquals(37, ids.size)
+        assertEquals(38, ids.size)
         assertEquals(CaptionTemplateId.values().toList(), ids)
     }
 
@@ -41,10 +41,10 @@ class CaptionsEngineTest {
     }
 
     @Test
-    fun templatesAHoldOneToTenAndBHoldElevenToThirtySeven() {
+    fun templatesAHoldOneToTenAndBHoldElevenToThirtyEight() {
         val allIds = CaptionTemplateId.values().toList()
         assertEquals(allIds.subList(0, 10), KineticLyricTemplatesA.templates.map { it.id })
-        assertEquals(allIds.subList(10, 37), KineticLyricTemplatesB.templates.map { it.id })
+        assertEquals(allIds.subList(10, allIds.size), KineticLyricTemplatesB.templates.map { it.id })
     }
 
     @Test
@@ -361,5 +361,64 @@ class CaptionsEngineTest {
             assertEquals(id, spec.id)
             assertTrue(spec.displayName.isNotBlank())
         }
+    }
+
+    @Test
+    fun tempoResolverAdaptsToSongBpmAndRespectsManualOverride() {
+        // 75 BPM ballad: 800 ms between beats
+        val slowBeats = longArrayOf(0L, 800L, 1_600L, 2_400L, 3_200L)
+        val slowBpm = requireNotNull(LyricTempoResolver.estimateBpmFromBeatTimesMs(slowBeats))
+        assertEquals(75f, slowBpm, 0.5f)
+
+        // 150 BPM fast track: 400 ms between beats
+        val fastBeats = longArrayOf(0L, 400L, 800L, 1_200L, 1_600L)
+        val fastBpm = requireNotNull(LyricTempoResolver.estimateBpmFromBeatTimesMs(fastBeats))
+        assertEquals(150f, fastBpm, 0.5f)
+
+        val slowScale = LyricTempoResolver.tempoScale(slowBpm, 600f, 1f)
+        val fastScale = LyricTempoResolver.tempoScale(fastBpm, 180f, 1f)
+        assertTrue("Slow ballad scale ($slowScale) must exceed 1.15", slowScale > 1.15f)
+        assertTrue("Fast track scale ($fastScale) must be below 0.85", fastScale < 0.85f)
+
+        // Auto pacing follows BPM, while explicit pacingPresetId override always wins
+        val autoStyle = CaptionStyle(templateId = CaptionTemplateId.KINETIC_POP)
+        assertEquals(LyricsPacingMode.MELODIC, LyricTempoResolver.resolveEffectivePacingMode(autoStyle, slowBpm, 500f))
+        assertEquals(LyricsPacingMode.FAST, LyricTempoResolver.resolveEffectivePacingMode(autoStyle, fastBpm, 200f))
+        val overrideStyle = autoStyle.copy(pacingPresetId = LyricsPresetRegistry.MUSIC_FAST_ID)
+        assertEquals(LyricsPacingMode.FAST, LyricTempoResolver.resolveEffectivePacingMode(overrideStyle, slowBpm, 600f))
+    }
+
+    @Test
+    fun typeRevealAndSyncMathTrackFullHeldWordDuration() {
+        assertEquals(0f, KineticMotion.typeReveal(0f), 0.0001f)
+        assertEquals(0.5f, KineticMotion.typeReveal(0.5f), 0.0001f)
+        assertTrue("typeReveal(0.8) must not finish early", KineticMotion.typeReveal(0.8f) < 0.98f)
+        assertEquals(1f, KineticMotion.typeReveal(1f), 0.0001f)
+
+        // Slow 1,500ms sustained ballad word must breathe beyond the old 260ms ceiling
+        val slowEntry = SyncMath.entryMs(1_500f, LyricsPacingMode.MELODIC, 1f)
+        assertTrue("Expected > 350ms entry for held ballad word, got $slowEntry", slowEntry > 350f)
+    }
+
+    @Test
+    fun singScrollTemplateHasPresetSpecAndMonotonicScroll() {
+        val preset = requireNotNull(CaptionPresets.styleForId("SING_SCROLL"))
+        assertEquals(CaptionTemplateId.SING_SCROLL, preset.templateId)
+        val spec = KineticLyricTemplates.specFor(CaptionTemplateId.SING_SCROLL)
+        assertEquals("Sing Scroll", spec.displayName)
+
+        val renderer = SingScrollLyricRenderer()
+        val lines = listOf(
+            CaptionLine("Late night drive home", 1_000_000L, 3_000_000L),
+            CaptionLine("City lights blur past", 3_150_000L, 5_200_000L),
+            CaptionLine("Waiting for the dawn", 5_200_000L, 7_500_000L),
+        )
+        var prevPos = -1f
+        for (ms in 0L..8_000L step 50L) {
+            val pos = renderer.computeSmoothScrollPosition(lines, ms * 1_000L, 1.2f)
+            assertTrue("Scroll must be monotonic at ${ms}ms: $prevPos -> $pos", pos >= prevPos - 0.0001f)
+            prevPos = pos
+        }
+        assertEquals(2f, prevPos, 0.001f)
     }
 }

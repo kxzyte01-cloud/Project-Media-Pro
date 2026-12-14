@@ -55,6 +55,102 @@ enum class LyricsPacingMode(
     }
 }
 
+/* ================= TEMPO-LOCKED BPM & VOCAL-DENSITY RESOLVER ================= */
+
+/**
+ * Derives a dimensionless animation tempo scale (`1.0f` at 120 BPM / 360 ms median word)
+ * from detected song beat markers and local vocal word durations so lyric entrances, pops,
+ * and sweeps stay locked to both musical tempo and held notes.
+ */
+object LyricTempoResolver {
+    private const val REFERENCE_BPM = 120f
+    private const val REFERENCE_WORD_MS = 360f
+    private const val MIN_IBI_MS = 240L
+    private const val MAX_IBI_MS = 1_600L
+
+    fun estimateBpmFromBeatTimesMs(beatTimesMs: LongArray): Float? {
+        if (beatTimesMs.size < 3) return null
+        val sorted = beatTimesMs.copyOf().apply { sort() }
+        val intervals = LongArray(sorted.size - 1)
+        var count = 0
+        for (i in 1 until sorted.size) {
+            val dt = sorted[i] - sorted[i - 1]
+            if (dt in MIN_IBI_MS..MAX_IBI_MS) {
+                intervals[count++] = dt
+            }
+        }
+        if (count < 2) return null
+        intervals.sort(0, count)
+        val medianIbi = if (count % 2 == 1) {
+            intervals[count / 2].toFloat()
+        } else {
+            (intervals[count / 2 - 1] + intervals[count / 2]) * 0.5f
+        }
+        if (medianIbi <= 0f) return null
+        return (60_000f / medianIbi).coerceIn(55f, 190f)
+    }
+
+    fun estimateMedianWordMs(lines: List<CaptionLine>, aroundIndex: Int): Float {
+        if (lines.isEmpty()) return REFERENCE_WORD_MS
+        val clampedIdx = aroundIndex.coerceIn(0, lines.lastIndex)
+        val from = max(0, clampedIdx - 1)
+        val to = min(lines.lastIndex, clampedIdx + 1)
+        val durs = ArrayList<Float>(16)
+        for (li in from..to) {
+            val line = lines[li]
+            if (line.words.isNotEmpty()) {
+                for (w in line.words) {
+                    val d = (w.endUs - w.startUs) / 1000f
+                    if (d in 60f..3_000f) durs.add(d)
+                }
+            } else {
+                val count = max(1, CaptionWordTiming.splitWords(line.text).size)
+                val avg = ((line.endTimeUs - line.startTimeUs) / 1000f) / count
+                if (avg in 60f..3_000f) durs.add(avg)
+            }
+        }
+        if (durs.isEmpty()) return REFERENCE_WORD_MS
+        durs.sort()
+        val mid = durs.size / 2
+        return if (durs.size % 2 == 1) durs[mid] else (durs[mid - 1] + durs[mid]) * 0.5f
+    }
+
+    fun tempoScale(bpm: Float?, localMedianWordMs: Float, playbackSpeed: Float = 1f): Float {
+        val safeWordMs = if (localMedianWordMs.isFinite()) localMedianWordMs.coerceIn(80f, 2_400f) else REFERENCE_WORD_MS
+        val wordScale = (safeWordMs / REFERENCE_WORD_MS).coerceIn(0.55f, 1.85f)
+        val baseScale = if (bpm != null && bpm.isFinite() && bpm > 0f) {
+            val bpmScale = (REFERENCE_BPM / bpm.coerceIn(55f, 190f)).coerceIn(0.55f, 1.85f)
+            bpmScale * 0.65f + wordScale * 0.35f
+        } else {
+            wordScale
+        }
+        return (baseScale / SyncMath.speed(playbackSpeed)).coerceIn(0.42f, 1.95f)
+    }
+
+    fun resolveEffectivePacingMode(
+        style: CaptionStyle,
+        bpm: Float?,
+        localMedianWordMs: Float,
+    ): LyricsPacingMode {
+        if (!style.pacingPresetId.isNullOrBlank()) {
+            return LyricsPacingMode.fromId(style.pacingPresetId)
+        }
+        val safeWordMs = if (localMedianWordMs.isFinite()) localMedianWordMs else REFERENCE_WORD_MS
+        if (bpm != null && bpm.isFinite() && bpm > 0f) {
+            return when {
+                bpm < 92f || safeWordMs >= 520f -> LyricsPacingMode.MELODIC
+                bpm > 132f || safeWordMs <= 220f -> LyricsPacingMode.FAST
+                else -> LyricsPacingMode.SPEECH
+            }
+        }
+        return when {
+            safeWordMs >= 460f -> LyricsPacingMode.MELODIC
+            safeWordMs <= 230f -> LyricsPacingMode.FAST
+            else -> LyricsPresetRegistry.resolveMode(style)
+        }
+    }
+}
+
 /* ================= SYNC-COUPLED ANIMATION LAW ================= */
 
 object SyncMath {
@@ -69,12 +165,16 @@ object SyncMath {
 
     fun entryMs(wordDur: Float, m: LyricsPacingMode, speed: Float): Float {
         val sp = speed(speed)
-        return (wordDur * m.entryFraction).coerceIn(30f / sp, 260f / sp)
+        val minMs = 30f / sp
+        val maxMs = max(minMs, min(wordDur * 0.65f, 520f / sp))
+        return (wordDur * m.entryFraction).coerceIn(minMs, maxMs)
     }
 
     fun exitMs(lineDur: Float, m: LyricsPacingMode, speed: Float): Float {
         val sp = speed(speed)
-        return (lineDur * m.exitFraction).coerceIn(40f / sp, 240f / sp)
+        val minMs = 40f / sp
+        val maxMs = max(minMs, min(lineDur * 0.35f, 480f / sp))
+        return (lineDur * m.exitFraction).coerceIn(minMs, maxMs)
     }
 
     fun exitFade(pos: Long, l: CaptionLine, m: LyricsPacingMode, speed: Float): Float =

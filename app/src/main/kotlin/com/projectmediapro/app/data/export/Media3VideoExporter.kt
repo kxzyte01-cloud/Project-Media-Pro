@@ -310,6 +310,7 @@ class Media3VideoExporter(
                 val exportRenderer = CaptionCanvasRenderer().apply {
                     updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
                     updateDanceSettings(project.lyricDanceSettings)
+                    updateBeatMarkers(project.beatMarkers)
                     updateDocument(captionDocument)
                 }.also { exportRendererRef = it }
                 val exportRainRenderer = if (hasOverLyricsRain) CaptionRainGlassRenderer() else null
