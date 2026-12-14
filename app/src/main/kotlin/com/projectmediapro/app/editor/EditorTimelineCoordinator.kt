@@ -635,15 +635,18 @@ class EditorTimelineCoordinator(
             TimelineSanitizer.scaledDurationMs(nextSourceSpan, speed)
         }.coerceAtLeast(MIN_TRIM_SLICE_MS)
 
-        val clampedFadeIn = clip.fadeInMs.coerceIn(0L, nextDuration)
-        val clampedFadeOut = clip.fadeOutMs.coerceIn(0L, (nextDuration - clampedFadeIn).coerceAtLeast(0L))
+        val clampedFadeIn = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, nextDuration)
+        val clampedFadeOut = TimelineSanitizer.sanitizeAudioFadeMs(
+            clip.audioFadeOutMs,
+            (nextDuration - clampedFadeIn).coerceAtLeast(0L),
+        )
         val updatedClip = clip.copy(
             startTimeMs = if (trimLeft) timelinePositionMs else clipStart,
             trimStartMs = nextTrimStart,
             trimEndMs = nextTrimEnd,
             durationMs = nextDuration,
-            fadeInMs = clampedFadeIn,
-            fadeOutMs = clampedFadeOut,
+            audioFadeInMs = clampedFadeIn,
+            audioFadeOutMs = clampedFadeOut,
         )
         val nextClips = track.clips.toMutableList().apply {
             set(clipIdx, updatedClip)
