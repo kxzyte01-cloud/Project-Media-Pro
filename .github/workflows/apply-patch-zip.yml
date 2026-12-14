@@ -45,6 +45,7 @@ jobs:
               raise SystemExit(0)
 
           extracted_files = []
+          deleted_files = []
           total_written = 0
           for zp in zips:
               print(f"Processing {zp} ...")
@@ -77,6 +78,30 @@ jobs:
                       if norm in seen_paths:
                           raise SystemExit(f"Rejected duplicate normalized path in {zp}: {norm}")
                       seen_paths.add(norm)
+
+                      if norm == ".delete-files.txt":
+                          raw_list = zf.read(info).decode("utf-8", errors="replace")
+                          for line in raw_list.splitlines():
+                              target = line.strip().replace("\\", "/")
+                              if not target or target.startswith("#"):
+                                  continue
+                              tnorm = posixpath.normpath(target).lstrip("/")
+                              if (
+                                  not tnorm
+                                  or tnorm == "."
+                                  or tnorm.startswith("../")
+                                  or "/../" in tnorm
+                                  or tnorm.startswith(".git/")
+                                  or tnorm.startswith(".github/")
+                              ):
+                                  print(f"Skipping unsafe/protected delete target: {target}")
+                                  continue
+                              if os.path.isfile(tnorm):
+                                  os.remove(tnorm)
+                                  deleted_files.append(tnorm)
+                                  print(f"  - deleted {tnorm}")
+                          continue
+
                       if len(extracted_files) + 1 > MAX_FILES:
                           raise SystemExit(f"ZIP unpack exceeded MAX_FILES ({MAX_FILES}) at {zp}:{norm}")
                       parent = os.path.dirname(norm)
@@ -100,7 +125,7 @@ jobs:
               os.remove(zp)
               print(f"Removed processed archive: {zp}")
 
-          print(f"Total files unpacked: {len(extracted_files)} ({total_written} bytes)")
+          print(f"Total files unpacked: {len(extracted_files)} ({total_written} bytes), deleted: {len(deleted_files)}")
           PYEOF
 
       - name: Commit and push unpacked files
