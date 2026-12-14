@@ -202,14 +202,19 @@ data class RainGlassParams(
     }
 
     fun fogTint(): FloatArray = when (preset) {
-        RainGlassPreset.SOFT_MIST -> floatArrayOf(0.95f, 0.97f, 1.01f)
-        RainGlassPreset.MIDNIGHT_RAIN -> floatArrayOf(0.84f, 0.90f, 1.07f)
-        RainGlassPreset.HEAVY_STORM -> floatArrayOf(0.81f, 0.87f, 0.97f)
-        RainGlassPreset.CLEAR_DROPS -> floatArrayOf(1.00f, 1.00f, 1.00f)
+        RainGlassPreset.SOFT_MIST -> TINT_SOFT_MIST
+        RainGlassPreset.MIDNIGHT_RAIN -> TINT_MIDNIGHT_RAIN
+        RainGlassPreset.HEAVY_STORM -> TINT_HEAVY_STORM
+        RainGlassPreset.CLEAR_DROPS -> TINT_CLEAR_DROPS
     }
 
 
     companion object {
+        private val TINT_SOFT_MIST = floatArrayOf(0.95f, 0.97f, 1.01f)
+        private val TINT_MIDNIGHT_RAIN = floatArrayOf(0.84f, 0.90f, 1.07f)
+        private val TINT_HEAVY_STORM = floatArrayOf(0.81f, 0.87f, 0.97f)
+        private val TINT_CLEAR_DROPS = floatArrayOf(1.00f, 1.00f, 1.00f)
+
         fun fromPreset(preset: RainGlassPreset): RainGlassParams {
             val cfg = RainGlassConfig.forPreset(preset = preset, enabled = true).sanitized()
             return RainGlassParams(

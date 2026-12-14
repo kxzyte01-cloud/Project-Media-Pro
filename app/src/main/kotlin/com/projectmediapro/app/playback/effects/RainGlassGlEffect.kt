@@ -11,11 +11,13 @@ import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 
 /**
- * Optical Raindrop-on-Glass GLES 2.0 fragment shader (zero derivatives, fp16 mediump-safe
- * mod-128 hashing, 60 FPS on budget Mali-G57 GPUs):
+ * Optical Raindrop-on-Glass v5 GLES 2.0 fragment shader (zero derivatives, highp-preferred
+ * with mod-128 hashing, 60 FPS on budget Mali-G57 GPUs):
  * - True convex-lens UV refraction & magnification with RGB chromatic prism dispersion.
- * - Fast 5-tap golden-angle Vogel-disk condensation fog blur wiped crystal-clear behind drops.
- * - Continuous nested-sine stick-slip gravity drops with refracting micro-beads along the wake.
+ * - Per-pixel dithered 8-tap golden-angle Vogel-disk condensation bokeh wiped crystal-clear
+ *   along meandering wet trails (zero concentric ring banding, zero extra texture taps).
+ * - Cut-proof serpentine meandering stick-slip gravity drops with speed-reactive teardrop
+ *   elongation, world-anchored pinch-off micro-beads, and subtle wet-wake film sheen.
  * - Preset-driven physical wind slant, streak elongation, micro-mist density, and glass tint.
  * - Upper-left glass specular highlight, bottom internal caustic bounce, and dark meniscus rim.
  *
@@ -111,138 +113,175 @@ class RainGlassGlEffect : GlEffect {
                 "uniform float uStreakBoost;\n" +
                 "uniform float uMicroBoost;\n" +
                 "uniform vec3 uFogTint;\n" +
-                // fp16 mediump-safe hash: mod(p, 128.0) prevents Inf/NaN overflow during long playback
-                "float hash21(vec2 p) {\n" +
+                "#define TAU 6.28318531\n" +
+                "vec3 hash32(vec2 p) {\n" +
                 "  p = mod(p, 128.0);\n" +
-                "  p = fract(p * vec2(123.34, 456.21));\n" +
-                "  p += dot(p, p + 45.32);\n" +
-                "  return fract(p.x * p.y);\n" +
+                "  vec3 p3 = fract(vec3(p.x, p.y, p.x) * vec3(0.1031, 0.1030, 0.0973));\n" +
+                "  p3 += dot(p3, p3.yxz + 33.33);\n" +
+                "  return fract((p3.xxy + p3.yzz) * p3.zyx);\n" +
                 "}\n" +
-                "vec3 sharp(vec2 uv) {\n" +
-                "  return texture2D(uTexSampler, clamp(uv, 0.001, 0.999)).rgb;\n" +
+                "vec2 toScreen(vec2 g, float A, float W) {\n" +
+                "  return vec2(A * (g.x - W * (g.y - 0.5)), g.y);\n" +
                 "}\n" +
-                // Fast 5-tap golden-angle Vogel-disk condensation blur (60 FPS on Mali-G57)
-                "vec3 fogged(vec2 uv, float radius) {\n" +
-                "  vec3 acc = vec3(0.0);\n" +
-                "  for (int i = 0; i < 5; i++) {\n" +
-                "    float fi = float(i);\n" +
-                "    float ang = fi * 2.39996 + 0.45;\n" +
-                "    float r = sqrt((fi + 0.5) / 5.0) * radius;\n" +
-                "    vec2 off = vec2(cos(ang) * uAspect, sin(ang)) * r;\n" +
-                "    acc += sharp(uv + off);\n" +
+                "vec3 texel(vec2 st) {\n" +
+                "  return texture2D(uTexSampler, clamp(st, 0.001, 0.999)).rgb;\n" +
+                "}\n" +
+                "void pick(inout vec3 best, vec2 q, float amp) {\n" +
+                "  float m = (1.0 - smoothstep(0.82, 1.0, length(q))) * amp;\n" +
+                "  if (m > best.z) best = vec3(q, m);\n" +
+                "}\n" +
+                "void slideLayer(vec2 g, float W, float cw, float ch, float baseR, float sizeK,\n" +
+                "                float seed, float prob, inout vec3 best, inout float clearMask, inout float wakeMask) {\n" +
+                "  float col = floor(g.x / cw);\n" +
+                "  float lx = (fract(g.x / cw) - 0.5) * cw;\n" +
+                "  vec3 hc = hash32(vec2(col + seed, 91.0));\n" +
+                "  float rate = max(uFallSpeed, 0.0) * (0.68 + 0.52 * hc.x);\n" +
+                "  float v = g.y / ch + mod(uTimeSec * rate, 128.0) + hc.y * 31.0;\n" +
+                "  float rowId = mod(floor(v), 128.0);\n" +
+                "  float ly = fract(v) - 0.5;\n" +
+                "  vec2 id = vec2(col + seed, rowId);\n" +
+                "  vec3 h = hash32(id);\n" +
+                "  if (h.x >= prob) return;\n" +
+                "  float k = hash32(id.yx + 47.0).x;\n" +
+                "  float rad = min(baseR * (0.82 + 0.36 * k) * sizeK, 0.99 * min(cw * 0.30, ch * 0.20));\n" +
+                "  float ph = TAU * (fract(uTimeSec * rate * 0.5) + h.y);\n" +
+                "  float yc = (h.z - 0.5) * 0.14 + 0.14 * sin(ph + sin(ph));\n" +
+                "  float jx = (h.y - 0.5) * 0.16 * cw;\n" +
+                "  float wAmp = 0.06 * cw;\n" +
+                "  float wPh = TAU * hc.z;\n" +
+                "  float wr = rowId + 0.5 + ly;\n" +
+                "  float wrc = rowId + 0.5 + yc;\n" +
+                "  float spd = clamp(uFallSpeed * 0.4, 0.0, 1.0);\n" +
+                "  float elong = mix(1.06, 1.20, spd);\n" +
+                "  float neckTaper = mix(0.08, 0.18, spd);\n" +
+                "  float dy = (ly - yc) * ch;\n" +
+                "  float dx = lx - jx - wAmp * sin(TAU * 0.75 * wrc + wPh);\n" +
+                "  vec2 q = vec2(dx - W * dy, dy) / rad;\n" +
+                "  q.y /= elong;\n" +
+                "  q.x /= 1.0 - neckTaper * clamp(q.y, 0.0, 1.0);\n" +
+                "  pick(best, q, 1.0);\n" +
+                "  clearMask = max(clearMask, 1.0 - smoothstep(0.80, 1.10, length(q)));\n" +
+                "  float t = ly - yc;\n" +
+                "  float len = min(0.36 * uStreakBoost, 0.47 - yc);\n" +
+                "  float pathX = lx - jx - wAmp * sin(TAU * 0.75 * wr + wPh);\n" +
+                "  float wake = smoothstep(0.0, rad / ch, t)\n" +
+                "             * (1.0 - smoothstep(0.35 * len, len, t))\n" +
+                "             * (1.0 - smoothstep(0.42, 0.95, abs(pathX) / rad));\n" +
+                "  clearMask = max(clearMask, wake);\n" +
+                "  wakeMask = max(wakeMask, wake);\n" +
+                "  float bi = floor(wr * 7.0);\n" +
+                "  vec3 hb = hash32(vec2(bi + seed * 3.0, col + seed));\n" +
+                "  float bwr = (bi + 0.5 + (hb.y - 0.5) * 0.34) / 7.0;\n" +
+                "  float tc = bwr - wrc;\n" +
+                "  float ry0 = elong * rad / ch;\n" +
+                "  float amp = smoothstep(ry0, ry0 + 0.06, tc) * (1.0 - smoothstep(0.55 * len, len, tc));\n" +
+                "  if (hb.z < 0.75 && amp > 0.0) {\n" +
+                "    float br = rad * (0.16 + 0.10 * hb.x);\n" +
+                "    float bdy = (wr - bwr) * ch;\n" +
+                "    float bdx = lx - jx - wAmp * sin(TAU * 0.75 * bwr + wPh) - (hb.x - 0.5) * 0.42 * rad;\n" +
+                "    pick(best, vec2(bdx - W * bdy, bdy) / br, amp);\n" +
                 "  }\n" +
-                "  return acc * 0.2;\n" +
                 "}\n" +
-                // Static micro-condensation beads with slight gravity sag & outward sphere normals
-                "vec4 microLayer(vec2 uv) {\n" +
-                "  float invAspect = 1.0 / max(uAspect, 0.001);\n" +
-                "  vec2 grid = uv * vec2(56.0 * invAspect, 56.0);\n" +
-                "  vec2 cell = floor(grid);\n" +
-                "  vec2 f = fract(grid) - 0.5;\n" +
-                "  float h1 = hash21(cell);\n" +
-                "  float h2 = hash21(cell + 17.3);\n" +
-                "  vec2 jitter = (vec2(h1, h2) - 0.5) * 0.58;\n" +
-                "  float rad = (0.09 + 0.18 * h1 * h1) * uDropSize;\n" +
-                "  vec2 p = f - jitter;\n" +
-                "  p.y *= 0.86;\n" +
-                "  float d = length(p) / max(rad, 0.02);\n" +
-                "  float activeChance = clamp(uDensity * 0.85 * uMicroBoost, 0.0, 0.98);\n" +
-                "  float mask = smoothstep(1.0, 0.68, d) * step(h2, activeChance);\n" +
-                "  float nz = sqrt(max(0.0, 1.0 - min(d * d, 1.0)));\n" +
-                "  vec2 grad = (p / max(rad, 0.02)) * mask;\n" +
-                "  return vec4(mask * nz * 0.42, grad.x, grad.y, 0.0);\n" +
-                "}\n" +
-                // Aspect-corrected staggered multi-cell teardrop layer with stick-slip, wind & trail beads
-                "vec4 slideLayer(vec2 uv, float t, vec2 cellScale, float seed) {\n" +
-                "  float invAspect = 1.0 / max(uAspect, 0.001);\n" +
-                "  vec2 st = uv * vec2(cellScale.x * invAspect, cellScale.y);\n" +
-                "  float colId = floor(st.x);\n" +
-                "  float colHash = hash21(vec2(colId, seed));\n" +
-                "  float speed = (0.14 + 0.24 * colHash) * uFallSpeed;\n" +
-                "  float scroll = t * speed + colHash * 9.73;\n" +
-                "  vec2 cell = vec2(colId, floor(st.y + scroll));\n" +
-                "  float h = hash21(cell + seed * 3.1);\n" +
-                "  float h2 = hash21(cell + seed * 11.7 + 5.3);\n" +
-                "  float isActive = step(h, uDensity);\n" +
-                "  vec2 gv = vec2(fract(st.x) - 0.5, fract(st.y + scroll) - 0.5);\n" +
-                "  float yWorld = st.y;\n" +
-                "  float wiggle = sin(yWorld * 2.4 + colHash * 6.28318) * 0.18 + sin(yWorld * 6.3 + seed) * 0.05;\n" +
-                "  float dropX = clamp(wiggle * (0.45 + 0.55 * h2), -0.24, 0.24);\n" +
-                "  // Continuous nested-sine stick-slip wave kept strictly inside cell bounds (zero seam clipping)\n" +
-                "  float w = mod(scroll * 2.8 + h2 * 6.28318, 6.28318);\n" +
-                "  float dropY = -0.18 * sin(w + 0.55 * sin(w + 0.35 * sin(w)));\n" +
-                "  vec2 dp = gv - vec2(dropX, dropY);\n" +
-                "  float size = min((0.12 + 0.09 * h2) * uDropSize, 0.21);\n" +
-                "  float tailStretch = clamp(0.76 / max(uStreakBoost, 0.55), 0.62, 0.86);\n" +
-                "  float yStretch = dp.y > 0.0 ? tailStretch : 0.92;\n" +
-                "  vec2 shaped = vec2(dp.x / max(size, 0.02), (dp.y * yStretch) / max(size, 0.02));\n" +
-                "  float r = length(shaped);\n" +
-                "  float dropMask = smoothstep(1.0, 0.62, r) * isActive;\n" +
-                "  float dropNz = sqrt(max(0.0, 1.0 - min(r * r, 1.0)));\n" +
-                "  vec2 dropGrad = shaped * dropMask;\n" +
-                "  // Physical refracting micro-beads left along the S-curve trail above the drop\n" +
-                "  float trailY = fract(st.y * 5.0 + colHash * 3.7) - 0.5;\n" +
-                "  vec2 beadPos = vec2((gv.x - dropX) / max(size * 0.44, 0.015), trailY / 0.34);\n" +
-                "  float beadR = length(beadPos);\n" +
-                "  float aboveDrop = smoothstep(dropY, dropY + 0.06, gv.y);\n" +
-                "  float trailDecay = 1.25 / max(uStreakBoost, 0.40);\n" +
-                "  float fadeTrail = clamp(1.0 - (gv.y - dropY) * trailDecay, 0.0, 1.0) * aboveDrop;\n" +
-                "  float beadMask = smoothstep(1.0, 0.55, beadR) * fadeTrail * isActive * 0.75;\n" +
-                "  float beadNz = sqrt(max(0.0, 1.0 - min(beadR * beadR, 1.0)));\n" +
-                "  vec2 beadGrad = beadPos * beadMask * 0.65;\n" +
-                "  // Wiped clear fog wake behind the sliding drop\n" +
-                "  float wakeWidth = smoothstep(size * 1.12, size * 0.25, abs(gv.x - dropX));\n" +
-                "  float wake = wakeWidth * fadeTrail * isActive;\n" +
-                "  float height = dropMask * dropNz + beadMask * beadNz * 0.55;\n" +
-                "  vec2 grad = dropGrad + beadGrad;\n" +
-                "  return vec4(height, grad.x, grad.y, clamp(wake + beadMask, 0.0, 1.0));\n" +
+                "void staticLayer(vec2 g, float W, float cs, float seed, float prob, float baseR,\n" +
+                "                 float sizeK, float keep, inout vec3 best) {\n" +
+                "  float col = floor(g.x / cs);\n" +
+                "  float v = g.y / cs + hash32(vec2(col + seed, 17.0)).x;\n" +
+                "  vec2 f = vec2(fract(g.x / cs), fract(v));\n" +
+                "  vec2 id = vec2(col + seed, floor(v));\n" +
+                "  vec3 h = hash32(id);\n" +
+                "  if (h.x >= prob) return;\n" +
+                "  vec3 k = hash32(id.yx + 63.0);\n" +
+                "  float w = TAU * (60.0 + floor(k.x * 40.0)) / 512.0;\n" +
+                "  float breathe = 1.0 + 0.04 * sin(mod(uTimeSec, 512.0) * w + TAU * k.y);\n" +
+                "  float r = min(baseR * (0.65 + 0.68 * h.y) * sizeK * breathe, 0.40);\n" +
+                "  float sx = sqrt(1.0 + W * W);\n" +
+                "  vec2 ext = vec2(r * sx, r);\n" +
+                "  vec2 c = clamp(vec2(h.z, k.z), ext, 1.0 - ext);\n" +
+                "  vec2 d = f - c;\n" +
+                "  pick(best, vec2(d.x - W * d.y, d.y) / r, keep);\n" +
+                "  if (k.x < 0.55) {\n" +
+                "    float r2 = r * 0.5;\n" +
+                "    float a = TAU * k.y;\n" +
+                "    vec2 ext2 = vec2(r2 * sx, r2);\n" +
+                "    vec2 c2 = clamp(c + (r + r2) * 1.05 * vec2(cos(a), sin(a)), ext2, 1.0 - ext2);\n" +
+                "    vec2 d2 = f - c2;\n" +
+                "    pick(best, vec2(d2.x - W * d2.y, d2.y) / r2, keep);\n" +
+                "  }\n" +
                 "}\n" +
                 "void main() {\n" +
                 "  vec2 uv = vTexCoord;\n" +
                 "  if (uEnabled < 0.5 || (uDensity <= 0.001 && uFogBlur <= 0.001)) {\n" +
-                "    gl_FragColor = vec4(sharp(uv), 1.0);\n" +
+                "    gl_FragColor = texture2D(uTexSampler, uv);\n" +
                 "    return;\n" +
                 "  }\n" +
-                "  float t = uTimeSec;\n" +
-                "  vec2 uvRain = vec2(uv.x + (uv.y - 0.5) * uWindSlant, uv.y);\n" +
-                "  vec4 micro = microLayer(uv);\n" +
-                "  vec4 slideA = slideLayer(uvRain, t, vec2(11.0, 4.5), 3.7);\n" +
-                "  vec4 slideB = slideLayer(uvRain + vec2(0.37, 0.19), t * 0.82, vec2(19.0, 7.5), 9.1);\n" +
-                "  float height = micro.x + slideA.x + slideB.x;\n" +
-                "  vec2 grad = micro.yz + slideA.yz + slideB.yz;\n" +
-                "  float trail = clamp(slideA.w + slideB.w, 0.0, 1.0);\n" +
-                "  vec3 n = normalize(vec3(grad * 0.78, 1.0));\n" +
-                "  float dropMask = clamp(height * 2.45, 0.0, 1.0);\n" +
-                "  float clearMask = clamp(max(dropMask, trail), 0.0, 1.0);\n" +
-                "  float fogRadius = uFogBlur * 0.014 * (1.0 - clearMask);\n" +
-                "  vec3 base = vec3(0.0);\n" +
-                "  if (dropMask < 0.995) {\n" +
-                "    base = fogRadius > 0.0004 ? fogged(uv, fogRadius) : sharp(uv);\n" +
+                "  float A = max(uAspect, 0.001);\n" +
+                "  float W = uWindSlant;\n" +
+                "  vec2 g = vec2(uv.x / A + W * (uv.y - 0.5), uv.y);\n" +
+                "  vec3 LUMA = vec3(0.299, 0.587, 0.114);\n" +
+                "  vec4 baseTex = texture2D(uTexSampler, clamp(uv, 0.001, 0.999));\n" +
+                "  vec3 colSharp = baseTex.rgb;\n" +
+                "  vec3 best = vec3(0.0);\n" +
+                "  float clearMask = 0.0;\n" +
+                "  float wakeMask = 0.0;\n" +
+                "  if (uDensity > 0.001) {\n" +
+                "    float dens = clamp(uDensity, 0.0, 1.0);\n" +
+                "    float DS = clamp(uDropSize, 0.5, 2.0);\n" +
+                "    float sizeK = mix(0.62, 1.35, (DS - 0.5) / 1.5);\n" +
+                "    slideLayer(g, W, 0.092, 0.240, 0.0220, sizeK, 3.0, dens * 0.80, best, clearMask, wakeMask);\n" +
+                "    slideLayer(g, W, 0.056, 0.165, 0.0128, sizeK, 41.0, dens * 0.65, best, clearMask, wakeMask);\n" +
+                "    float keep = 1.0 - clamp(clearMask * 1.55, 0.0, 1.0);\n" +
+                "    staticLayer(g, W, 0.045, 11.0, dens * 0.55, 0.23, sizeK, keep, best);\n" +
+                "    staticLayer(g, W, 0.0215, 73.0, clamp(dens * uMicroBoost * 0.30, 0.0, 0.75), 0.21, sizeK, keep, best);\n" +
                 "  }\n" +
-                "  vec3 c = base;\n" +
-                "  // Convex-lens refraction + RGB chromatic dispersion (sampled only inside active drops)\n" +
-                "  if (dropMask > 0.01) {\n" +
-                "    vec2 refractOffset = vec2(n.x * uAspect, n.y) * uRefraction * (1.0 + height * 0.55);\n" +
-                "    vec2 refractedUv = clamp(uv - refractOffset, 0.001, 0.999);\n" +
-                "    float disp = 0.0024 * (uRefraction / 0.075);\n" +
-                "    vec3 refracted;\n" +
-                "    refracted.r = sharp(refractedUv + vec2(disp, 0.0)).r;\n" +
-                "    refracted.g = sharp(refractedUv).g;\n" +
-                "    refracted.b = sharp(refractedUv - vec2(disp, 0.0)).b;\n" +
-                "    c = dropMask >= 0.995 ? refracted : mix(base, refracted, dropMask);\n" +
+                "  float dm = best.z;\n" +
+                "  vec3 col = colSharp;\n" +
+                "  if (uFogBlur > 0.004 && dm < 0.99) {\n" +
+                "    float radius = (0.003 + 0.014 * uFogBlur) * (1.0 - clearMask * 0.92);\n" +
+                "    if (radius > 0.0005) {\n" +
+                "      float w0 = 1.0 + 0.9 * dot(colSharp, LUMA);\n" +
+                "      vec3 acc = colSharp * w0;\n" +
+                "      float wsum = w0;\n" +
+                "      float ang = TAU * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n" +
+                "      vec2 dir = vec2(cos(ang), sin(ang));\n" +
+                "      for (int i = 0; i < 8; i++) {\n" +
+                "        dir = vec2(dir.x * -0.73736888 - dir.y * 0.67549029, dir.x * 0.67549029 + dir.y * -0.73736888);\n" +
+                "        vec2 o = dir * sqrt((float(i) + 0.5) / 8.0) * radius;\n" +
+                "        vec3 s = texel(uv + vec2(o.x * A, o.y));\n" +
+                "        float wt = 1.0 + 0.9 * dot(s, LUMA);\n" +
+                "        acc += s * wt;\n" +
+                "        wsum += wt;\n" +
+                "      }\n" +
+                "      col = acc / max(wsum, 1e-4);\n" +
+                "      vec3 haze = uFogTint * mix(dot(col, LUMA), 0.72, 0.45);\n" +
+                "      col = mix(col, haze, 0.22 * uFogBlur * (1.0 - clearMask));\n" +
+                "    }\n" +
                 "  }\n" +
-                "  if (trail > 0.01 && dropMask < 0.99 && fogRadius > 0.0004) {\n" +
-                "    c = mix(c, sharp(uv), trail * (1.0 - dropMask) * 0.84);\n" +
+                "  if (wakeMask > 0.02 && dm < 0.85) {\n" +
+                "    float lumaTrail = dot(col, LUMA);\n" +
+                "    col += vec3(0.026, 0.030, 0.036) * wakeMask * (1.0 - dm) * uGloss * smoothstep(0.15, 0.85, lumaTrail);\n" +
                 "  }\n" +
-                "  // Upper-left glass specular + bottom internal caustic bounce + dark meniscus rim\n" +
-                "  vec3 lightDir = normalize(vec3(-0.45, 0.55, 0.72));\n" +
-                "  float spec = pow(max(dot(n, lightDir), 0.0), 32.0) * uGloss * dropMask;\n" +
-                "  float caustic = smoothstep(0.15, 0.75, -n.y) * smoothstep(0.08, 0.45, height) * uGloss * 0.24 * dropMask;\n" +
-                "  float rim = smoothstep(0.04, 0.18, height) * (1.0 - smoothstep(0.18, 0.48, height));\n" +
-                "  c *= 1.0 - rim * 0.28 * dropMask;\n" +
-                "  c += vec3(spec) + vec3(caustic * 0.95, caustic * 0.98, caustic);\n" +
-                "  c = mix(c, c * uFogTint, uFogBlur * (1.0 - clearMask) * 0.58);\n" +
-                "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);\n" +
+                "  if (dm > 0.02) {\n" +
+                "    vec2 q = best.xy;\n" +
+                "    float d = clamp(length(q), 0.0, 1.0);\n" +
+                "    vec3 N = normalize(vec3(q, sqrt(max(1.0 - d * d, 0.04))));\n" +
+                "    vec2 o = -clamp(N.xy * (uRefraction * 2.05), -0.30, 0.30);\n" +
+                "    vec2 og = vec2(o.x + W * o.y, o.y);\n" +
+                "    vec3 water;\n" +
+                "    water.r = texel(toScreen(g + og * 0.94, A, W)).r;\n" +
+                "    water.g = texel(toScreen(g + og, A, W)).g;\n" +
+                "    water.b = texel(toScreen(g + og * 1.06, A, W)).b;\n" +
+                "    water *= 1.05;\n" +
+                "    float lowerArc = smoothstep(0.32, 0.88, d) * clamp(0.42 - 0.92 * q.y, 0.0, 1.0);\n" +
+                "    float lumaW = dot(water, LUMA);\n" +
+                "    water += (water * 0.42 + vec3(0.06, 0.07, 0.08)) * lowerArc * uGloss * (0.45 + 0.55 * smoothstep(0.15, 0.85, lumaW));\n" +
+                "    float rimShadow = smoothstep(0.74, 0.97, d) * (1.0 - 0.45 * lowerArc);\n" +
+                "    water *= 1.0 - 0.16 * rimShadow;\n" +
+                "    float nl = max(dot(N, normalize(vec3(-0.38105, 0.55153, 0.74203))), 0.0);\n" +
+                "    water += (0.14 * pow(nl, 10.0) + 0.68 * pow(nl, 44.0)) * uGloss;\n" +
+                "    water += pow(max(1.0 - N.z, 0.0), 2.7) * 0.16 * uGloss * mix(vec3(1.0), uFogTint, 0.35);\n" +
+                "    col = mix(col, water, dm);\n" +
+                "  }\n" +
+                "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), baseTex.a);\n" +
                 "}\n"
 
         val FRAGMENT_UNIFORMS: Set<String> = setOf(

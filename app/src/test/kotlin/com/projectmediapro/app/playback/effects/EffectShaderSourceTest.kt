@@ -66,23 +66,28 @@ class EffectShaderSourceTest {
     }
 
     @Test
-    fun `rain glass implements convex refraction dispersion specular caustics 5-tap fog and preset physics`() {
+    fun `rain glass implements v5 crystal front-of-glass refraction dispersion specular caustics 8-tap IGN fog and meandering physics`() {
         val src = RainGlassGlEffect.FRAGMENT_SHADER
-        assertTrue("no analytic normal", src.contains("normalize(vec3(grad"))
-        assertTrue("no refraction offset clamp", src.contains("clamp(uv - refractOffset, 0.001, 0.999)"))
-        assertTrue("no chromatic dispersion", src.contains("refracted.r") && src.contains("refracted.b"))
-        assertTrue("no specular highlight", src.contains("32.0"))
-        assertTrue("no bottom caustic glow", src.contains("caustic"))
-        assertTrue("no Vogel disk bokeh", src.contains("2.39996"))
-        assertTrue("fog loop must stay at 5 taps for budget GPUs", src.contains("for (int i = 0; i < 5; i++)"))
-        assertTrue("no conditional refraction guard", src.contains("if (dropMask > 0.01)"))
+        assertTrue("no analytic normal", src.contains("normalize(vec3(q"))
+        assertTrue("no screen-space refraction mapping", src.contains("toScreen(g + og"))
+        assertTrue("no chromatic dispersion", src.contains("water.r") && src.contains("water.b"))
+        assertTrue("no specular highlight", src.contains("pow(nl, 44.0)"))
+        assertTrue("no bottom caustic arc", src.contains("lowerArc"))
+        assertTrue("fog loop must stay at 8 taps for budget GPUs", src.contains("for (int i = 0; i < 8; i++)"))
+        assertTrue("no conditional refraction guard", src.contains("if (dm > 0.02)"))
         assertTrue("no preset wind slant", src.contains("uWindSlant"))
         assertTrue("no preset streak boost", src.contains("uStreakBoost"))
         assertTrue("no preset micro boost", src.contains("uMicroBoost"))
         assertTrue("no preset fog tint", src.contains("uFogTint"))
         assertTrue("no fp16 mod-128 hash guard", src.contains("mod(p, 128.0)"))
-        assertTrue("no aspect-ratio inverse scaling", src.contains("1.0 / max(uAspect, 0.001)"))
+        assertTrue("no aspect-ratio scaling", src.contains("max(uAspect, 0.001)"))
         assertTrue("wall-clock risk: shader must only use uTimeSec", !src.contains("uWallTime"))
+        assertTrue("v5 missing serpentine lateral wobble", src.contains("wAmp * sin(TAU * 0.75 * wrc + wPh)"))
+        assertTrue("v5 missing speed-reactive teardrop elongation", src.contains("float elong = mix(1.06, 1.20, spd)"))
+        assertTrue("v5 missing wet-wake sheen mask", src.contains("wakeMask"))
+        assertTrue("v5 missing Interleaved Gradient Noise Vogel bokeh dithering", src.contains("52.9829189 * fract(dot(gl_FragCoord.xy"))
+        assertTrue("v5 micro-mist must scale smoothly with density", src.contains("dens * uMicroBoost * 0.30"))
+        assertTrue("v5 must preserve input alpha", src.contains("baseTex.a"))
     }
 
     @Test
@@ -107,5 +112,26 @@ class EffectShaderSourceTest {
         assertTrue(src.contains("uScrimAlpha"))
         assertTrue(src.contains("uFlash"))
         assertTrue(src.contains("glitchOff"))
+    }
+
+    @Test
+    fun `optical flow shaders are GLES2 safe with uniform parity and occlusion fallback`() {
+        assertGles2Safe(
+            OpticalFlowGlEffect.COPY_FRAGMENT_SHADER,
+            OpticalFlowGlEffect.COPY_FRAGMENT_UNIFORMS,
+            "OpticalFlowCopy",
+        )
+        assertGles2Safe(
+            OpticalFlowGlEffect.FRAGMENT_SHADER,
+            OpticalFlowGlEffect.FRAGMENT_UNIFORMS,
+            "OpticalFlow",
+        )
+        val src = OpticalFlowGlEffect.FRAGMENT_SHADER
+        assertTrue("must use 8-direction coarse search", src.contains("for (int i = 0; i < 8; i++)"))
+        assertTrue("must use 4-direction fine search", src.contains("for (int j = 0; j < 4; j++)"))
+        assertTrue("must use highp UV precision when supported", src.contains("GL_FRAGMENT_PRECISION_HIGH"))
+        assertTrue("must refine sub-pixel flow via damped Lucas-Kanade", src.contains("lkDelta"))
+        assertTrue("must blend back to linear cross-fade on occlusion", src.contains("mix(rawBlend, warped, conf)"))
+        assertTrue("must not use GLSL ES 3.00 array constructors", !src.contains("vec2[]("))
     }
 }
