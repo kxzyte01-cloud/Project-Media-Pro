@@ -39,6 +39,8 @@ import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
+import com.projectmediapro.app.playback.effects.OpticalFlowGlEffect
+import com.projectmediapro.app.playback.effects.OpticalFlowMath
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.BeatEffectKind
@@ -415,6 +417,15 @@ class Media3VideoExporter(
                         if (clip.flipVertical) -1f else 1f,
                     )
                     .build(),
+            )
+        }
+
+        if (OpticalFlowMath.shouldEnableForClip(project.opticalFlowEnabled, clip.isStillImage, speed, clip.speedRamp)) {
+            videoEffects.add(
+                OpticalFlowGlEffect(
+                    targetFps = spec.frameRate,
+                    maxWorkingDimension = maxOf(spec.width, spec.height),
+                ),
             )
         }
 

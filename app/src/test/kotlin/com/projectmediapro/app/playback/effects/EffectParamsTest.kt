@@ -1,6 +1,7 @@
 package com.projectmediapro.app.playback.effects
 
 import com.projectmediapro.core.model.RainGlassPreset
+import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.app.playback.PingPongSelector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -135,5 +136,55 @@ class EffectParamsTest {
             assertEquals(index, selector.frontIndex)
         }
         assertEquals(listOf(0, 1, 0, 1, 0, 1), drawn)
+    }
+
+    @Test
+    fun `optical flow math computes bounded subframes monotonic timestamps and clip gating`() {
+        val interval60 = OpticalFlowMath.targetFrameIntervalUs(60)
+        assertEquals(16_666L, interval60)
+        // Native 60fps or minor jitter stays 1 (no synthetic frame)
+        assertEquals(1, OpticalFlowMath.computeSubframeCount(16_667L, interval60))
+        assertEquals(1, OpticalFlowMath.computeSubframeCount(24_000L, interval60))
+        // 0.5x slow-mo of 30fps (66.7ms delta) at 60fps target -> 4 total steps (3 synthetic + 1 real)
+        assertEquals(4, OpticalFlowMath.computeSubframeCount(66_667L, interval60))
+        // Extreme 0.1x slow-mo is capped at MAX_SUBFRAMES_CAP (4) for 4 GB RAM / GPU budget
+        assertEquals(OpticalFlowMath.MAX_SUBFRAMES_CAP, OpticalFlowMath.computeSubframeCount(300_000L, interval60))
+        // Discontinuities (> 500ms), zero, or negative deltas skip interpolation
+        assertEquals(1, OpticalFlowMath.computeSubframeCount(600_000L, interval60))
+        assertEquals(1, OpticalFlowMath.computeSubframeCount(0L, interval60))
+        assertEquals(1, OpticalFlowMath.computeSubframeCount(-5_000L, interval60))
+
+        // Monotonic integer microsecond timestamps
+        val prev = 1_000_000L
+        val curr = 1_066_667L
+        val pts1 = OpticalFlowMath.interpolatedPtsUs(prev, curr, 1, 4)
+        val pts2 = OpticalFlowMath.interpolatedPtsUs(prev, curr, 2, 4)
+        val pts3 = OpticalFlowMath.interpolatedPtsUs(prev, curr, 3, 4)
+        val pts4 = OpticalFlowMath.interpolatedPtsUs(prev, curr, 4, 4)
+        assertTrue(prev < pts1 && pts1 < pts2 && pts2 < pts3 && pts3 < pts4)
+        assertEquals(curr, pts4)
+        assertEquals(0.25f, OpticalFlowMath.interpolationAlpha(1, 4), 0.0001f)
+        assertEquals(1f, OpticalFlowMath.interpolationAlpha(4, 4), 0.0001f)
+
+        // Activation gating
+        assertTrue(OpticalFlowMath.shouldEnableForClip(true, false, 0.5f, SpeedRampPreset.NONE))
+        assertTrue(OpticalFlowMath.shouldEnableForClip(true, false, 1.0f, SpeedRampPreset.HERO))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(false, false, 0.5f, SpeedRampPreset.NONE))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, true, 0.5f, SpeedRampPreset.NONE))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, false, 1.0f, SpeedRampPreset.NONE))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, false, 2.0f, SpeedRampPreset.NONE))
+        // Boundary & non-finite speed guards
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, false, 0.99f, SpeedRampPreset.NONE))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, false, 0f, SpeedRampPreset.NONE))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, false, -0.5f, SpeedRampPreset.NONE))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, false, Float.NaN, SpeedRampPreset.NONE))
+        assertTrue(!OpticalFlowMath.shouldEnableForClip(true, false, Float.NEGATIVE_INFINITY, SpeedRampPreset.NONE))
+        // Clamped targetFps / maxSubframes / signed Long overflow / 4K working-dimension downscale
+        assertEquals(1_000_000L / 24L, OpticalFlowMath.targetFrameIntervalUs(0))
+        assertEquals(1_000_000L / 120L, OpticalFlowMath.targetFrameIntervalUs(240))
+        assertEquals(1, OpticalFlowMath.computeSubframeCount(66_667L, interval60, maxSubframes = 0))
+        assertEquals(Long.MAX_VALUE, OpticalFlowMath.interpolatedPtsUs(-10L, Long.MAX_VALUE, 1, 4))
+        assertEquals(1920 to 1080, OpticalFlowMath.computeWorkingDimensions(3840, 2160, 1920))
+        assertEquals(720 to 1280, OpticalFlowMath.computeWorkingDimensions(1080, 1920, 1280))
     }
 }
