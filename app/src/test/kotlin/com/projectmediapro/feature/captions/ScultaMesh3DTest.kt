@@ -15,6 +15,8 @@ class ScultaMesh3DTest {
             "cassetteShell" to ScultaMeshAssets.cassetteShell,
             "cassetteReel" to ScultaMeshAssets.cassetteReel,
             "splitFlapModule" to ScultaMeshAssets.splitFlapModule,
+            "analogTapeReel" to ScultaMeshAssets.analogTapeReel,
+            "transitSignGantry" to ScultaMeshAssets.transitSignGantry,
         )
         for ((name, mesh) in meshes) {
             assertTrue("$name vertexCount >= 3", mesh.vertexCount >= 3)

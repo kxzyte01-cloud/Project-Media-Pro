@@ -12,13 +12,14 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Three Sculta-powered 3D-animated kinetic lyric templates built from strictly watertight
+ * Four Sculta-powered 3D-animated kinetic lyric templates built from strictly watertight
  * (`WT=ok NM=0`) polyhedral meshes projected in real time onto [Canvas] via [ScultaMesh3DRenderer]:
  * 1. [VinylTurntable3DTemplate] - Tilted 3D LP platter spinning at 33.3 RPM with warm sleeve type.
  * 2. [ChromeMonolith3DTemplate] - Orbiting chamfered chrome aperture slab with parallax typography.
  * 3. [ClockworkGear3DTemplate]  - Dual counter-rotating meshed 3D involute spur gears with escapement ticks.
+ * 4. [AnalogTape3DTemplate]     - 1/4-inch open-reel studio spool with wow/flutter & warm halation lyrics.
  *
- * All three templates are zero-allocation on steady-state frames, 100% deterministic from media
+ * All four templates are zero-allocation on steady-state frames, 100% deterministic from media
  * time, and render identically in live Compose preview, style picker cards, and Media3 MP4 export.
  */
 
@@ -537,5 +538,258 @@ class ClockworkGear3DTemplate : BaseLyricTemplate() {
             metaPaint,
         )
         return true
+    }
+}
+
+
+// =================================================================================================
+// 4. ANALOG TAPE 3D — 1/4-inch open-reel studio tape spool with wow/flutter & warm halation lyrics
+// =================================================================================================
+class AnalogTape3DTemplate : BaseLyricTemplate() {
+
+    private val meshRenderer = ScultaMesh3DRenderer()
+    private val sansMed = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val monoNorm = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+
+    private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = sansMed
+        textAlign = Paint.Align.LEFT
+        letterSpacing = 0.03f
+    }
+    private val halationPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = sansMed
+        textAlign = Paint.Align.LEFT
+        letterSpacing = 0.03f
+    }
+    private val shadowTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = sansMed
+        textAlign = Paint.Align.LEFT
+        letterSpacing = 0.03f
+    }
+    private val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = monoNorm
+        textAlign = Paint.Align.CENTER
+        letterSpacing = 0.08f
+    }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val spoolMaterial = ScultaMaterialStyle(
+        baseArgb = 0xFFD6CFC2.toInt(),
+        accentArgb = 0xFFFF7A45.toInt(),
+        metallic = 0.72f,
+        roughness = 0.24f,
+        edgeAlpha = 0.14f,
+    )
+
+    private var wordsText = Array(24) { "" }
+    private var wordWidths = FloatArray(24)
+    private var tapeCounters = Array(24) { "" }
+    private var nWords = 0
+
+    private fun buildLayout(line: CaptionLine) {
+        val count = line.words.size
+        if (count > wordsText.size) {
+            wordsText = Array(count) { "" }
+            wordWidths = FloatArray(count)
+            tapeCounters = Array(count) { "" }
+        }
+        nWords = count
+        for (i in 0 until nWords) {
+            wordsText[i] = line.words[i].text
+            tapeCounters[i] = String.format(Locale.US, "15 IPS // REEL %02d", (i + 1) % 100)
+        }
+    }
+
+    fun draw(
+        canvas: Canvas,
+        widthPx: Int,
+        heightPx: Int,
+        positionMs: Long,
+        beatGlow: Float,
+        line: CaptionLine?,
+        playbackSpeed: Float = 1f,
+        pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
+    ): Boolean {
+        if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
+        val resized = ensureViewport(widthPx, heightPx)
+        val sp = SyncMath.speed(playbackSpeed)
+        val beat = SyncMath.clamp01(beatGlow)
+        val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
+        if (fade <= 0.001f) return false
+        if (lineChanged(line) || resized) buildLayout(line)
+        if (nWords == 0) return false
+
+        var activeIdx = 0
+        for (i in 0 until nWords) {
+            if (positionMs >= line.words[i].startMs) activeIdx = i
+        }
+        val activeWord = line.words[activeIdx]
+        val entryDur = SyncMath.entryMs(SyncMath.wordDur(activeWord), pacingMode, sp)
+        val rawT = SyncMath.clamp01((positionMs - activeWord.startMs) / max(1f, entryDur))
+        val snapT = SyncMath.easeOutCubic(rawT)
+        val effSec = SyncMath.effSec(positionMs, sp)
+        val lineP = SyncMath.lineProgress(positionMs, line)
+
+
+
+        // Sub-1.5px vertical & subtle horizontal analog tape-tracking jitter on word change
+        val jitterEnv = (1f - rawT).coerceIn(0f, 1f)
+        val jitterSeed = line.startMs + activeIdx * 73L
+        val jitterX = (HashRand.f01(jitterSeed) - 0.5f) * 1.4f * u * jitterEnv
+        val jitterY = (HashRand.f01(jitterSeed + 19L) - 0.5f) * 2.6f * u * jitterEnv
+
+        // Lyric baseline positioned cleanly in lower-center so the 3D open-reel spool commands upper stage
+        val textCenterY = (vh * 0.73f + jitterY).coerceIn(vh * 0.52f, max(vh * 0.52f, vh - 34f * u))
+
+        // Sculta 3D 1/4-inch open-reel studio spool with analog wow/flutter spin + word-change pitch tick
+        val rawSpoolScale = min(vw * 0.25f, vh * 0.19f) * (1f + beat * 0.045f)
+        val maxSpoolScale = ((textCenterY - 38f * u) / 2.05f).coerceAtLeast(1f)
+        val spoolScale = min(rawSpoolScale, maxSpoolScale)
+        val spoolCx = vw * 0.5f + jitterX * 0.6f
+        val spoolCy = (textCenterY - 34f * u - spoolScale * 1.05f).coerceAtLeast(spoolScale * 1.02f)
+
+        // Warm analog halation aura behind the spool
+        glowPaint.color = alphaOf(0xFFFF7A45.toInt(), (0.14f + beat * 0.10f) * fade)
+        canvas.drawCircle(spoolCx, spoolCy, spoolScale * 1.12f, glowPaint)
+        glowPaint.color = alphaOf(0xFF1A0E05.toInt(), 0.30f * fade)
+        canvas.drawOval(
+            spoolCx - spoolScale * 0.90f,
+            spoolCy + spoolScale * 0.44f,
+            spoolCx + spoolScale * 0.90f,
+            spoolCy + spoolScale * 0.68f,
+            glowPaint,
+        )
+
+        // Analog transport wow & flutter speed modulation + subtle capstan tilt
+        val wowFlutter = sin(effSec * 2.7f) * 0.22f + sin(effSec * 6.3f) * 0.045f
+        val spoolSpinRad = effSec * 2.15f + wowFlutter
+        val trackTick = sin(rawT * PI.toFloat()) * 0.14f
+        spoolMaterial.rimIntensity = 0.46f + beat * 0.26f
+        spoolMaterial.overallAlpha = 0.96f * fade
+        spoolMaterial.lightYawRad = 0.45f + sin(effSec * 0.85f) * 0.32f
+        spoolMaterial.lightPitchRad = 0.68f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.analogTapeReel,
+            cx = spoolCx,
+            cy = spoolCy,
+            scalePx = spoolScale,
+            yawRad = sin(effSec * 0.60f) * 0.30f,
+            pitchRad = -0.58f + trackTick + beat * 0.05f,
+            rollRad = spoolSpinRad,
+            material = spoolMaterial,
+            cameraZ = 4.2f,
+            edgeStrokePx = 0.75f * u,
+        )
+
+        // Tape transport status micro-label directly beneath spool
+        metaPaint.textSize = 9.5f * u
+        metaPaint.color = alphaOf(0xFFFFB38A.toInt(), 0.78f * fade)
+        canvas.drawText(tapeCounters[activeIdx], vw * 0.5f, textCenterY - 22f * u, metaPaint)
+
+        // Warm film-cream horizontal lyric strip with orange halation bloom on active word
+        val maxStripW = max(48f * u, vw * 0.88f)
+        val baseTextSize = (min(vw, vh) * 0.060f).coerceIn(14f * u, 30f * u)
+        wordPaint.textSize = baseTextSize
+        val spaceW = baseTextSize * 0.32f
+
+        for (i in 0 until nWords) {
+            wordWidths[i] = wordPaint.measureText(wordsText[i])
+        }
+        var winStart = activeIdx
+        var winEnd = activeIdx
+        var usedW = wordWidths[activeIdx]
+        while (true) {
+            var expanded = false
+            if (winStart > 0 && usedW + spaceW + wordWidths[winStart - 1] <= maxStripW) {
+                winStart--
+                usedW += spaceW + wordWidths[winStart]
+                expanded = true
+            }
+            if (winEnd + 1 < nWords && usedW + spaceW + wordWidths[winEnd + 1] <= maxStripW) {
+                winEnd++
+                usedW += spaceW + wordWidths[winEnd]
+                expanded = true
+            }
+            if (!expanded) break
+        }
+        if (winStart == winEnd && wordWidths[activeIdx] > maxStripW) {
+            val fitted = TextFit.fit(wordPaint, wordsText[activeIdx], maxStripW, baseTextSize)
+            wordPaint.textSize = fitted
+            wordWidths[activeIdx] = wordPaint.measureText(wordsText[activeIdx])
+            usedW = wordWidths[activeIdx]
+        }
+
+        val activeTextSize = wordPaint.textSize
+        halationPaint.textSize = activeTextSize
+        shadowTextPaint.textSize = activeTextSize
+        val baselineY = textCenterY + activeTextSize * 0.34f
+        var cursorX = (vw - usedW) * 0.5f + jitterX
+
+        for (i in winStart..winEnd) {
+            val wText = wordsText[i]
+            val wWidth = wordWidths[i]
+            val isActive = i == activeIdx
+            val isPast = i < activeIdx
+
+            if (isActive) {
+                val popScale = SyncMath.lerp(0.97f, 1.10f + beat * 0.03f, snapT)
+                val cx = cursorX + wWidth * 0.5f
+                canvas.save()
+                canvas.translate(cx, textCenterY)
+                canvas.scale(popScale, popScale)
+                canvas.translate(-cx, -textCenterY)
+
+                // Dark warm drop shadow + orange film halation offsets
+                shadowTextPaint.color = alphaOf(0xFF1A0E05.toInt(), 0.62f * fade)
+                canvas.drawText(wText, cursorX, baselineY + activeTextSize * 0.045f, shadowTextPaint)
+
+                halationPaint.color = alphaOf(0xFFFF7A45.toInt(), (0.44f + beat * 0.22f) * fade)
+                val haloOff = 1.6f * u
+                canvas.drawText(wText, cursorX - haloOff, baselineY, halationPaint)
+                canvas.drawText(wText, cursorX + haloOff, baselineY, halationPaint)
+
+                wordPaint.color = alphaOf(0xFFFFF7E6.toInt(), 0.99f * fade)
+                canvas.drawText(wText, cursorX, baselineY, wordPaint)
+                canvas.restore()
+            } else {
+                val alpha = (if (isPast) 0.88f else 0.46f) * fade
+                shadowTextPaint.color = alphaOf(0xFF1A0E05.toInt(), 0.48f * alpha)
+                canvas.drawText(wText, cursorX, baselineY + activeTextSize * 0.035f, shadowTextPaint)
+                wordPaint.color = alphaOf(if (isPast) 0xFFFFF7E6.toInt() else 0xFFFFB38A.toInt(), alpha)
+                canvas.drawText(wText, cursorX, baselineY, wordPaint)
+            }
+            cursorX += wWidth + spaceW
+        }
+
+        // Minimal magnetic tape progress bar below lyrics
+        val railW = min(vw * 0.56f, 220f * u)
+        val railLeft = (vw - railW) * 0.5f
+        val railTop = textCenterY + activeTextSize * 0.68f
+        if (railTop + 3f * u < vh - 4f * u) {
+            railPaint.color = alphaOf(0xFFFFF7E6.toInt(), 0.18f * fade)
+            canvas.drawRect(railLeft, railTop, railLeft + railW, railTop + 2.5f * u, railPaint)
+            railPaint.color = alphaOf(0xFFFF7A45.toInt(), (0.86f + beat * 0.14f) * fade)
+            canvas.drawRect(railLeft, railTop, railLeft + railW * lineP, railTop + 2.5f * u, railPaint)
+        }
+
+        return true
+    }
+
+    override fun release() {
+        nWords = 0
+        if (wordsText.size > 24) {
+            wordsText = Array(24) { "" }
+            wordWidths = FloatArray(24)
+            tapeCounters = Array(24) { "" }
+        } else {
+            wordsText.fill("")
+            tapeCounters.fill("")
+        }
+        resetBaseState()
     }
 }

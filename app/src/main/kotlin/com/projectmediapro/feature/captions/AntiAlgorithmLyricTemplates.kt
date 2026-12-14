@@ -1285,14 +1285,36 @@ class TransitLedStripTemplate : BaseLyricTemplate() {
         letterSpacing = 0.04f
     }
 
+    private val meshRenderer = ScultaMesh3DRenderer()
+    private val localGantryMaterial = ScultaMaterialStyle(
+        baseArgb = 0xFF1F242D.toInt(),
+        accentArgb = 0xFF10B981.toInt(),
+        metallic = 0.68f,
+        roughness = 0.26f,
+        edgeAlpha = 0.24f,
+    )
+    private val expressGantryMaterial = ScultaMaterialStyle(
+        baseArgb = 0xFF1F242D.toInt(),
+        accentArgb = 0xFFEF4444.toInt(),
+        metallic = 0.68f,
+        roughness = 0.26f,
+        edgeAlpha = 0.24f,
+    )
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
     private val bezelRect = RectF()
     private val pillRect = RectF()
-    private val wordsRaw = Array(24) { "" }
-    private val nextClipped = Array(24) { "TERMINUS" }
+    private var wordsRaw = Array(24) { "" }
+    private var nextClipped = Array(24) { "TERMINUS" }
     private var nWords = 0
 
     private fun buildLayout(line: CaptionLine) {
-        nWords = min(24, line.words.size)
+        val count = line.words.size
+        if (count > wordsRaw.size) {
+            wordsRaw = Array(count) { "" }
+            nextClipped = Array(count) { "TERMINUS" }
+        }
+        nWords = count
         for (i in 0 until nWords) {
             wordsRaw[i] = line.words[i].text
         }
@@ -1340,10 +1362,47 @@ class TransitLedStripTemplate : BaseLyricTemplate() {
         val lineColor = if (isExpress) 0xFFEF4444.toInt() else 0xFF10B981.toInt()
         val lineCode = if (isExpress) "E2" else "M1"
 
+        val effSec = SyncMath.effSec(positionMs, sp)
         val bezelW = min(vw * 0.90f, 356f * u)
         val bezelH = 88f * u
         val bezelLeft = (vw - bezelW) * 0.5f
-        val bezelTop = vh * 0.74f - bezelH * 0.5f
+        val bezelTop = (vh * 0.74f - bezelH * 0.5f).coerceIn(12f * u, max(12f * u, vh - bezelH - 8f * u))
+
+        // Sculta 3D overhead subway gantry sign with train-arrival pendulum sway & station braking pitch
+        val rawGantryScale = min(vw * 0.24f, vh * 0.14f) * (1f + beat * 0.03f)
+        val maxGantryScale = ((bezelTop - 10f * u) / 1.50f).coerceAtLeast(1f)
+        val gantryScale = min(rawGantryScale, maxGantryScale)
+        val brakeImpulse = sin(snapT * PI.toFloat()) * (1f - snapT * 0.35f)
+        val gantryCx = vw * 0.5f + sin(effSec * 0.90f) * 3.5f * u
+        val gantryCy = (bezelTop - 4f * u - gantryScale * 0.76f).coerceAtLeast(gantryScale * 0.70f)
+
+        shadowPaint.color = alphaOf(0xFF09090B.toInt(), 0.28f * fade)
+        canvas.drawOval(
+            gantryCx - gantryScale * 0.94f,
+            gantryCy + gantryScale * 0.24f,
+            gantryCx + gantryScale * 0.94f,
+            gantryCy + gantryScale * 0.48f,
+            shadowPaint,
+        )
+
+        val gantryMat = if (isExpress) expressGantryMaterial else localGantryMaterial
+        gantryMat.rimIntensity = 0.44f + beat * 0.24f + brakeImpulse * 0.16f
+        gantryMat.overallAlpha = 0.96f * fade
+        gantryMat.lightYawRad = 0.32f + sin(effSec * 0.75f) * 0.34f
+        gantryMat.lightPitchRad = 0.70f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.transitSignGantry,
+            cx = gantryCx,
+            cy = gantryCy,
+            scalePx = gantryScale,
+            yawRad = sin(effSec * 0.65f) * 0.26f,
+            pitchRad = -0.22f + brakeImpulse * 0.42f + beat * 0.04f,
+            rollRad = sin(effSec * 1.25f) * 0.06f + (1f - snapT) * 0.05f,
+            material = gantryMat,
+            cameraZ = 4.2f,
+            edgeStrokePx = 0.85f * u,
+        )
 
         // Obsidian aluminum transit sign bezel
         bezelRect.set(bezelLeft, bezelTop, bezelLeft + bezelW, bezelTop + bezelH)
@@ -1429,6 +1488,14 @@ class TransitLedStripTemplate : BaseLyricTemplate() {
     }
 
     override fun release() {
+        nWords = 0
+        if (wordsRaw.size > 24) {
+            wordsRaw = Array(24) { "" }
+            nextClipped = Array(24) { "TERMINUS" }
+        } else {
+            wordsRaw.fill("")
+            nextClipped.fill("TERMINUS")
+        }
         resetBaseState()
     }
 }

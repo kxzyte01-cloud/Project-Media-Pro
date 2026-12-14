@@ -176,6 +176,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customVinylTurntable3D: VinylTurntable3DTemplate? = null
     private var customChromeMonolith3D: ChromeMonolith3DTemplate? = null
     private var customClockworkGear3D: ClockworkGear3DTemplate? = null
+    private var customAnalogTape3D: AnalogTape3DTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
     private var cachedPreparedLine: CaptionLine? = null
@@ -268,6 +269,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customVinylTurntable3D?.release(); customVinylTurntable3D = null
             customChromeMonolith3D?.release(); customChromeMonolith3D = null
             customClockworkGear3D?.release(); customClockworkGear3D = null
+            customAnalogTape3D?.release(); customAnalogTape3D = null
             singScrollRenderer?.release(); singScrollRenderer = null
             cachedLayoutPrimary = null
             cachedLayoutSecondary = null
@@ -1326,7 +1328,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.TRANSIT_LED_STRIP,
         CaptionTemplateId.VINYL_TURNTABLE_3D,
         CaptionTemplateId.CHROME_MONOLITH_3D,
-        CaptionTemplateId.CLOCKWORK_GEAR_3D -> true
+        CaptionTemplateId.CLOCKWORK_GEAR_3D,
+        CaptionTemplateId.ANALOG_TAPE -> true
         else -> false
     }
 
@@ -1432,6 +1435,10 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
         CaptionTemplateId.CLOCKWORK_GEAR_3D -> {
             val t = customClockworkGear3D ?: ClockworkGear3DTemplate().also { customClockworkGear3D = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.ANALOG_TAPE -> {
+            val t = customAnalogTape3D ?: AnalogTape3DTemplate().also { customAnalogTape3D = it }
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
         }
         else -> false
