@@ -11,11 +11,9 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.projectmediapro.app.playback.dsp.AudioDspChain
 import com.projectmediapro.app.playback.dsp.AudioDspConfig
-import com.projectmediapro.app.playback.dsp.SoftKneeLimiter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 
 /**
@@ -166,62 +164,6 @@ class LiveAudioEnhanceProcessor(
         const val SEEK_RESYNC_THRESHOLD_MS: Long = 500L
         const val SEEK_BACKWARD_TOLERANCE_MS: Long = 80L
     }
-}
-
-
-/**
- * Boost + soft-knee limiter only. Used on pooled PiP preview players and other secondary
- * sources so a 4x boost can never hard-clip, sharing the exact limiter math with export.
- */
-@androidx.annotation.OptIn(UnstableApi::class)
-class SoftClipAudioProcessor : BaseAudioProcessor() {
-
-
-    @Volatile
-    private var boost: Float = 1f
-
-
-    fun updateBoost(value: Float) {
-        boost = PlaybackSanitize.boost(value)
-    }
-
-
-    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
-            inputAudioFormat.sampleRate <= 0 ||
-            inputAudioFormat.channelCount <= 0
-        ) {
-            return AudioProcessor.AudioFormat.NOT_SET
-        }
-        return inputAudioFormat
-    }
-
-
-    override fun queueInput(inputBuffer: ByteBuffer) {
-        val remaining = inputBuffer.remaining()
-        if (remaining <= 0) return
-        inputBuffer.order(ByteOrder.nativeOrder())
-        val gain = boost
-        if (gain <= 1.001f) {
-            val out = replaceOutputBuffer(remaining)
-            out.put(inputBuffer)
-            out.flip()
-            return
-        }
-        val out = replaceOutputBuffer(remaining).order(ByteOrder.nativeOrder())
-        while (inputBuffer.remaining() >= 2) {
-            val x = inputBuffer.short.toFloat() / 32768f
-            val y = SoftKneeLimiter.process(x * gain)
-            out.putShort((y * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
-        }
-        out.flip()
-    }
-
-
-    override fun onFlush() = Unit
-
-
-    override fun onReset() = Unit
 }
 
 

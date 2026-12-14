@@ -121,10 +121,8 @@ fun EditorPreviewStage(
 ) {
     val project = loaded.project
     val captionRenderer = remember { CaptionCanvasRenderer() }
-    DisposableEffect(engine, captionRenderer) {
-        engine.setCaptionFrameSource(captionRenderer)
+    DisposableEffect(captionRenderer) {
         onDispose {
-            engine.setCaptionFrameSource(null)
             captionRenderer.release()
         }
     }
@@ -132,7 +130,6 @@ fun EditorPreviewStage(
         captionRenderer.updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
         captionRenderer.updateDanceSettings(project.lyricDanceSettings)
         captionRenderer.updateDocument(loaded.captionDocument)
-        engine.invalidateCaptionOverlay()
     }
     val totalMs = remember(project) {
         TimelineSanitizer.latestClipEndMs(project.tracks).coerceAtLeast(project.durationMs)

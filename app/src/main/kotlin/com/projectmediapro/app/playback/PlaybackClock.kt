@@ -71,7 +71,6 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
     }
 
 
-    fun entryByPlayerIndex(playerIndex: Int): Entry? = byPlayerIndex[playerIndex]
 
 
     fun timelineToSource(timelineMs: Long): VideoSeekTarget? {

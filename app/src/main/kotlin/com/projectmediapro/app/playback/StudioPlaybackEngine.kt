@@ -15,18 +15,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.OverlayEffect
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
-import com.google.common.collect.ImmutableList
 import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassParams
-import com.projectmediapro.app.playback.effects.RainLayerOrder
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
@@ -56,8 +53,6 @@ class StudioPlaybackEngine(
     private val videoProcessor = LiveAudioEnhanceProcessor()
     private val gradeEffect = LiveColorGradeGlEffect()
     private val rainEffect = RainGlassGlEffect()
-    private val captionOverlay = MutableBitmapOverlay()
-    private val captionPump = CaptionOverlayPump(captionOverlay)
 
 
     val videoPlayer: ExoPlayer = ExoPlayer.Builder(
@@ -98,8 +93,6 @@ class StudioPlaybackEngine(
     val diagnostic: kotlinx.coroutines.flow.StateFlow<PlaybackDiagnostic?> = _diagnostic
     private val _auditionClipId = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val auditionClipId: kotlinx.coroutines.flow.StateFlow<String?> = _auditionClipId
-    private val _isCaptionMountedInGl = kotlinx.coroutines.flow.MutableStateFlow(false)
-    val isCaptionMountedInGl: kotlinx.coroutines.flow.StateFlow<Boolean> = _isCaptionMountedInGl
 
 
     private var timeline = PlaybackTimeline()
@@ -107,12 +100,9 @@ class StudioPlaybackEngine(
     private var lastVideoKey: List<Any?> = emptyList()
     private val lastLaneKeys = HashMap<AudioLaneKind, List<Any?>>()
     private var beatFxProvider: (Long) -> BeatFxSnapshot = { BeatFxSnapshot() }
-    private var captionSource: CaptionFrameSource? = null
     private var hasActiveBeatFx = false
-    private var currentRainOrder = RainLayerOrder.BEHIND_LYRICS
     private var mountedGrade = false
     private var mountedRain = false
-    private var mountedOverLyrics = false
     private var hasEverMountedEffects = false
     private var lastSegmentIndex = -1
     private var lastVideoDspConfig: AudioDspConfig? = null
@@ -134,7 +124,6 @@ class StudioPlaybackEngine(
     private var pendingSeekDeadlineMs: Long = 0L
     private var lifecycleObserver: LifecycleEventObserver? = null
     private var observedLifecycle: Lifecycle? = null
-    private var unregisterCacheTrimmer: (() -> Unit)? = null
 
 
     private val tickRunnable = Runnable {
@@ -152,8 +141,8 @@ class StudioPlaybackEngine(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 val master = masterPlayer()
+                if (master !== videoPlayer) return
                 val bufferingWithIntent = transportPlaying &&
-                    master != null &&
                     master.playWhenReady &&
                     master.playbackState == Player.STATE_BUFFERING
                 _isPlaying.value = playing || bufferingWithIntent
@@ -186,15 +175,6 @@ class StudioPlaybackEngine(
                 scheduleTick()
             }
 
-
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0 && mountedOverLyrics) {
-                    pumpCaptions(_playheadMs.value)
-                    if (!_isPlaying.value) {
-                        seekInternal(_playheadMs.value, isScrubbing = false)
-                    }
-                }
-            }
         })
         auditionPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -203,7 +183,7 @@ class StudioPlaybackEngine(
 
 
             override fun onPlayerError(error: PlaybackException) {
-                reportError("Audition", error, fatal = false)
+                reportError("Audition", error, fatal = true)
                 stopAudition()
             }
         })
@@ -230,9 +210,6 @@ class StudioPlaybackEngine(
             scheduleTick()
         }
         rebuildVideoEffects(force = false)
-        unregisterCacheTrimmer = registerCacheTrimmer?.invoke {
-            captionPump.let { if (!it.isAttached) it.detach() }
-        }
     }
 
 
@@ -257,36 +234,17 @@ class StudioPlaybackEngine(
 
 
     fun setHasActiveBeatFx(active: Boolean) {
+        if (released) return
         if (hasActiveBeatFx == active) return
         hasActiveBeatFx = active
         rebuildVideoEffects(force = false)
     }
 
 
-    fun setCaptionFrameSource(source: CaptionFrameSource?) {
-        captionSource = source
-        rebuildVideoEffects(force = false)
-        if (source == null) {
-            captionPump.detach()
-        } else {
-            pumpCaptions(_playheadMs.value)
-        }
-    }
-
 
     fun stillImagePathFor(clipId: String): String? =
         timeline.videoSegments.firstOrNull { it.clipId == clipId && it.isStillImage }?.path
 
-
-    fun invalidateCaptionOverlay() {
-        if (released) return
-        if (mountedOverLyrics) {
-            pumpCaptions(_playheadMs.value)
-            if (!_isPlaying.value && clock.playableCount > 0) {
-                seekInternal(_playheadMs.value, isScrubbing = false)
-            }
-        }
-    }
 
 
     fun submitTimeline(next: PlaybackTimeline) {
@@ -332,9 +290,6 @@ class StudioPlaybackEngine(
         lastVideoDspConfig = null
         val activeEntryAtPreserve = clock.activeAt(preserveMs)
         val activeAtPreserve = activeEntryAtPreserve?.segment
-        if (activeAtPreserve != null) {
-            currentRainOrder = activeAtPreserve.rain.layerOrder
-        }
         val resolvedGradeAtPreserve = if (activeEntryAtPreserve != null && activeAtPreserve != null) {
             val posInClip = (preserveMs - activeEntryAtPreserve.timelineStartMs).coerceIn(0L, activeEntryAtPreserve.timelineDurationMs)
             resolveGradeWithTransition(activeAtPreserve, posInClip, activeEntryAtPreserve.timelineDurationMs)
@@ -382,6 +337,7 @@ class StudioPlaybackEngine(
 
 
     fun pause() {
+        if (released) return
         resumeAfterTransientLoss = false
         pauseInternal(abandonFocus = true)
     }
@@ -407,6 +363,7 @@ class StudioPlaybackEngine(
 
 
     fun stepFrames(frames: Int) {
+        if (released) return
         pause()
         val delta = PlaybackClock.frameStepMs(timeline.frameRate, frames)
         seekInternal(_playheadMs.value + delta, isScrubbing = false)
@@ -434,6 +391,7 @@ class StudioPlaybackEngine(
         if (!clip.isPlayable) return false
         pause()
         if (!focus.request()) return false
+        retryCounts.remove("Audition")
         val auditionSpeed = PlaybackSanitize.speed(clip.playbackSpeed)
         auditionProcessor.update(clip.audio.copy(clipDurationMs = clip.timelineDurationMs))
         auditionProcessor.updateSpeed(auditionSpeed)
@@ -461,11 +419,13 @@ class StudioPlaybackEngine(
 
 
     fun stopAudition() {
+        if (released) return
         if (_auditionClipId.value == null) return
         auditionPlayer.playWhenReady = false
         auditionPlayer.stop()
         auditionPlayer.clearMediaItems()
         _auditionClipId.value = null
+        if (!transportPlaying && !resumeAfterTransientLoss) focus.abandon()
     }
 
 
@@ -480,22 +440,22 @@ class StudioPlaybackEngine(
     fun release() {
         if (released) return
         released = true
+        transportPlaying = false
+        tickScheduled = false
+        _isPlaying.value = false
+        _auditionClipId.value = null
         resumeAfterTransientLoss = false
-        unregisterCacheTrimmer?.invoke()
-        unregisterCacheTrimmer = null
         handler.removeCallbacks(tickRunnable)
         observedLifecycle?.let { life -> lifecycleObserver?.let { life.removeObserver(it) } }
         observedLifecycle = null
         lifecycleObserver = null
         focus.setCallback(null)
         focus.abandon()
-        captionSource = null
         for (lane in lanes.values) lane.release()
         lanes.clear()
         pipPool.release()
         auditionPlayer.release()
         videoPlayer.release()
-        captionPump.release()
     }
 
 
@@ -626,23 +586,15 @@ class StudioPlaybackEngine(
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity || it.hasTransitions }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         // GPU RainGlassGlEffect renders optical refraction + 5-tap fog directly on video (60 FPS).
-        val wantOver = false
         val wantGrade = anyGrade
         val wantRain = anyRain
-        if (!force &&
-            wantGrade == mountedGrade &&
-            wantRain == mountedRain &&
-            wantOver == mountedOverLyrics
-        ) {
+        if (!force && wantGrade == mountedGrade && wantRain == mountedRain) {
             return false
         }
         mountedGrade = wantGrade
         mountedRain = wantRain
-        mountedOverLyrics = wantOver
-        _isCaptionMountedInGl.value = wantOver
         val effects = buildList {
             if (wantGrade) add(gradeEffect)
-            if (wantOver) add(OverlayEffect(ImmutableList.of(captionOverlay)))
             if (wantRain) add(rainEffect)
         }
         if (effects.isNotEmpty() || hasEverMountedEffects) {
@@ -687,7 +639,6 @@ class StudioPlaybackEngine(
             lane.sync(t, playing, duckGainFor(lane, t), monitor)
         }
         syncPips(t, playing, monitor)
-        pumpCaptions(t)
         if (_isPlaying.value) scheduleTick()
     }
 
@@ -740,10 +691,6 @@ class StudioPlaybackEngine(
         rainEffect.update(segment.rain)
         lastAppliedGrade = effectiveGrade
         lastAppliedRain = segment.rain
-        if (segment.rain.layerOrder != currentRainOrder) {
-            currentRainOrder = segment.rain.layerOrder
-            rebuildVideoEffects(force = false)
-        }
     }
 
 
@@ -791,15 +738,6 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun pumpCaptions(timelineMs: Long) {
-        val source = captionSource ?: return
-        if (!mountedOverLyrics) return
-        val size = videoPlayer.videoSize
-        if (size.width <= 0 || size.height <= 0) return
-        captionPump.attach(source, size.width, size.height)
-        captionPump.pump(timelineMs)
-    }
-
 
     private fun reportError(label: String, error: PlaybackException, fatal: Boolean): Boolean {
         val retries = retryCounts[label] ?: 0
@@ -820,7 +758,6 @@ class StudioPlaybackEngine(
                 label.startsWith("PiP ") -> {
                     pipPool.playerFor(label.removePrefix("PiP "))?.prepare()
                 }
-                label == "Audition" -> Unit
                 else -> masterPlayer()?.prepare()
             }
             scheduleTick()

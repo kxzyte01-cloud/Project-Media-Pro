@@ -88,8 +88,10 @@ import kotlin.coroutines.resumeWithException
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class Media3VideoExporter(
-    private val context: Context,
+    context: Context,
 ) : VideoExporter {
+
+    private val appContext = context.applicationContext
 
     override suspend fun export(
         project: Project,
@@ -100,10 +102,10 @@ class Media3VideoExporter(
     ) {
         val (srcW, srcH) = probeFirstVideoDimensions(project, mediaStorage)
         val spec = ExportResolutionPlanner.plan(project, srcW, srcH)
-        val silentGapFile = File(outputFile.parentFile ?: context.cacheDir, "silence_gap_${System.nanoTime()}.wav")
+        val silentGapFile = File(outputFile.parentFile ?: appContext.cacheDir, "silence_gap_${System.nanoTime()}.wav")
         try {
+            val (primaryComposition, primaryCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument)
             try {
-                val (primaryComposition, primaryCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument)
                 try {
                     runTransformer(
                         composition = primaryComposition,
@@ -182,8 +184,13 @@ class Media3VideoExporter(
         var hasAudioLessVideoItem = false
         var hasAudioBearingVideoItem = false
         for (clip in project.videoClips()) {
-            val file = mediaStorage.resolve(clip.mediaUri) ?: continue
-            if (!file.exists() || file.length() <= 0L) continue
+            val file = mediaStorage.resolve(clip.mediaUri)
+            if (file == null || !file.exists() || file.length() <= 0L) {
+                throw VideoExportException(
+                    reason = VideoExportException.Reason.FAILED,
+                    message = "Missing video or image file for clip ${clip.id}.",
+                )
+            }
             val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip)
             if (clipDurMs <= 0L) continue
             if (clip.isStillImage || clip.muted || !hasAudioTrack(file)) {
@@ -694,7 +701,7 @@ class Media3VideoExporter(
             val progressHolder = ProgressHolder()
             val finished = AtomicBoolean(false)
 
-            val encoderFactory = DefaultEncoderFactory.Builder(context.applicationContext)
+            val encoderFactory = DefaultEncoderFactory.Builder(appContext)
                 .setRequestedVideoEncoderSettings(
                     VideoEncoderSettings.Builder()
                         .setBitrate(spec.videoBitrateBps)
@@ -732,7 +739,7 @@ class Media3VideoExporter(
                 }
             }
 
-            val transformer = Transformer.Builder(context.applicationContext)
+            val transformer = Transformer.Builder(appContext)
                 .setVideoMimeType(videoMimeType)
                 .setAudioMimeType(spec.audioMimeType)
                 .setEncoderFactory(encoderFactory)

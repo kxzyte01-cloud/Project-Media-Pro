@@ -383,17 +383,22 @@ class ExportOverlayCompositor(
             canvas.rotate(resolved.rotationDegrees, cx, cy)
         }
         if (cornerPx > 0.5f) {
+            canvas.save()
             val clipPath = Path().apply { addRoundRect(dst, cornerPx, cornerPx, Path.Direction.CW) }
             canvas.clipPath(clipPath)
+            canvas.drawBitmap(bmp, null, dst, imagePaint)
+            canvas.restore()
+        } else {
+            canvas.drawBitmap(bmp, null, dst, imagePaint)
         }
-        canvas.drawBitmap(bmp, null, dst, imagePaint)
         val borderPx = (style?.borderWidthFraction ?: 0f) * min(targetW, targetH)
         if (borderPx > 0.5f && style != null) {
+            val borderArgb = style.borderColorArgb.toInt()
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.style = Paint.Style.STROKE
                 strokeWidth = borderPx
-                color = style.borderColorArgb.toInt()
-                alpha = (combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
+                color = borderArgb
+                alpha = ((Color.alpha(borderArgb) / 255f) * combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
             }
             if (cornerPx > 0.5f) {
                 canvas.drawRoundRect(dst, cornerPx, cornerPx, borderPaint)
@@ -447,8 +452,9 @@ class ExportOverlayCompositor(
         clipTextPaint.typeface = resolvedTypeface
         clipTextPaint.textSize = textSizePx
         clipTextPaint.letterSpacing = style?.letterSpacingEm ?: 0f
-        clipTextPaint.color = style?.textColorArgb?.toInt() ?: Color.WHITE
-        clipTextPaint.alpha = alphaInt
+        val textArgb = style?.textColorArgb?.toInt() ?: Color.WHITE
+        clipTextPaint.color = textArgb
+        clipTextPaint.alpha = ((Color.alpha(textArgb) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
 
         val maxLayoutW = (safeW * clip.overlayWidthFraction.coerceIn(0.25f, 0.95f)).roundToInt().coerceAtLeast(64)
         val layout = StaticLayout.Builder.obtain(content, 0, content.length, clipTextPaint, maxLayoutW)
@@ -476,7 +482,15 @@ class ExportOverlayCompositor(
                 color = style.backgroundColorArgb.toInt()
                 alpha = ((Color.alpha(style.backgroundColorArgb.toInt()) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
             }
-            val bgRect = RectF(left - padX, top - padY, left + maxLayoutW + padX, top + layout.height + padY)
+            var minLineLeft = Float.POSITIVE_INFINITY
+            var maxLineRight = Float.NEGATIVE_INFINITY
+            for (i in 0 until layout.lineCount) {
+                minLineLeft = min(minLineLeft, layout.getLineLeft(i))
+                maxLineRight = max(maxLineRight, layout.getLineRight(i))
+            }
+            val contentLeft = if (minLineLeft.isFinite()) left + minLineLeft else left
+            val contentRight = if (maxLineRight.isFinite()) left + maxLineRight else left + maxLayoutW
+            val bgRect = RectF(contentLeft - padX, top - padY, contentRight + padX, top + layout.height + padY)
             canvas.drawRoundRect(bgRect, 8f * scaleFactor, 8f * scaleFactor, bgPaint)
         }
 
@@ -502,8 +516,9 @@ class ExportOverlayCompositor(
                 this.style = Paint.Style.STROKE
                 strokeWidth = strokePx
                 strokeJoin = Paint.Join.ROUND
-                color = style.strokeColorArgb.toInt()
-                alpha = alphaInt
+                val strokeArgb = style.strokeColorArgb.toInt()
+                color = strokeArgb
+                alpha = ((Color.alpha(strokeArgb) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
             }
             val strokeLayout = StaticLayout.Builder.obtain(content, 0, content.length, strokePaint, maxLayoutW)
                 .setAlignment(layoutAlign)

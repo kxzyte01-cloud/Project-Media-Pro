@@ -38,7 +38,6 @@ object PlaybackSanitize {
         if (value.isFinite()) value.coerceIn(1f, 120f) else 30f
 
 
-    fun nonNegativeMs(value: Long): Long = value.coerceAtLeast(0L)
 
 
     fun saturatingAdd(a: Long, b: Long): Long {
@@ -189,7 +188,6 @@ data class PlaybackTimeline(
     fun videoStructuralKey(): List<Any?> = videoSegments.map { it.structuralKey() }
 
 
-    fun pipsStructuralKey(): List<Any?> = pips.map { it.structuralKey() }
 
 
     val hasAnyPlayableContent: Boolean

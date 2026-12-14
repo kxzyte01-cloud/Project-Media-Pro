@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.feature.captions.CaptionDocument
@@ -72,9 +73,11 @@ fun buildExportFileName(projectTitle: String, epochMs: Long): String {
  * would throw `FileUriExposedException`), plus direct SAF URI copy.
  */
 class AndroidExportSaver(
-    private val context: Context,
+    context: Context,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) : ExportSaver {
+
+    private val appContext = context.applicationContext
 
     override fun saveToGallery(sourceFile: File, projectTitle: String): SavedExport {
         if (!sourceFile.exists() || sourceFile.length() <= 0L) {
@@ -92,7 +95,7 @@ class AndroidExportSaver(
             throw IOException("Export source file is missing or empty")
         }
         val parsedUri = Uri.parse(destinationUri)
-        val out = context.contentResolver.openOutputStream(parsedUri, "wt")
+        val out = appContext.contentResolver.openOutputStream(parsedUri, "wt")
             ?: throw IOException("Could not open SAF destination URI")
         out.use { outputStream ->
             FileInputStream(sourceFile).use { inputStream ->
@@ -101,21 +104,16 @@ class AndroidExportSaver(
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveViaScopedMediaStore(sourceFile: File, displayName: String): SavedExport {
-        val resolver = context.contentResolver
+        val resolver = appContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ProjectMediaPro")
-                put(MediaStore.Video.Media.IS_PENDING, 1)
-            }
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ProjectMediaPro")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
         }
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        } else {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        }
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val itemUri = resolver.insert(collection, values)
             ?: throw IOException("Failed to create MediaStore video entry")
         try {
@@ -126,13 +124,11 @@ class AndroidExportSaver(
                     inputStream.copyTo(outputStream, bufferSize = 64 * 1024)
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val publish = ContentValues().apply {
-                    put(MediaStore.Video.Media.IS_PENDING, 0)
-                }
-                if (resolver.update(itemUri, publish, null, null) <= 0) {
-                    throw IOException("Failed to publish exported video")
-                }
+            val publish = ContentValues().apply {
+                put(MediaStore.Video.Media.IS_PENDING, 0)
+            }
+            if (resolver.update(itemUri, publish, null, null) <= 0) {
+                throw IOException("Failed to publish exported video")
             }
             return SavedExport(contentUri = itemUri.toString(), displayName = displayName)
         } catch (cancelled: CancellationException) {
@@ -145,7 +141,7 @@ class AndroidExportSaver(
     }
 
     private fun saveViaLegacyMoviesDir(sourceFile: File, displayName: String): SavedExport {
-        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+        val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: appContext.filesDir
         val targetDir = File(baseDir, "ProjectMediaPro").apply { mkdirs() }
         val targetFile = File(targetDir, displayName)
         try {

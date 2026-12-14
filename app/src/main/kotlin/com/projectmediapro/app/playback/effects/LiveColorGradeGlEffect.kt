@@ -101,7 +101,9 @@ class LiveColorGradeGlEffect(
             glProgram.setFloatUniform("uFlash", fx.flashAlpha)
             glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
             glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
-            glProgram.setFloatUniform("uTimeSec", RainGlassTimeline.shaderTimeSeconds(presentationTimeUs))
+            val glitchPeriodSec = (2.0 * Math.PI) / 40.0
+            val wrappedTimeSec = (((presentationTimeUs.toDouble() / 1_000_000.0) % glitchPeriodSec) + glitchPeriodSec) % glitchPeriodSec
+            glProgram.setFloatUniform("uTimeSec", wrappedTimeSec.toFloat())
             glProgram.bindAttributesAndUniforms()
             GlUtil.clearFocusedBuffers()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -157,13 +159,22 @@ class LiveColorGradeGlEffect(
                 "uniform float uGlitch;\n" +
                 "uniform float uGlow;\n" +
                 "uniform float uTimeSec;\n" +
-                "vec3 sampleGrade(vec2 uv) {\n" +
-                "  vec3 c = texture2D(uTexSampler, clamp(uv, 0.001, 0.999)).rgb;\n" +
+                "vec3 applyLookGrade(vec3 c) {\n" +
                 "  c = c * uGain + uLift;\n" +
                 "  float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
                 "  c = mix(vec3(luma), c, uLookSat);\n" +
                 "  c = (c - 0.5) * uLookContrast + 0.5;\n" +
                 "  return c;\n" +
+                "}\n" +
+                "vec3 sampleBlurred(vec2 uv) {\n" +
+                "  if (uBlurIntensity <= 0.001) return applyLookGrade(texture2D(uTexSampler, clamp(uv, 0.001, 0.999)).rgb);\n" +
+                "  vec3 b = vec3(0.0);\n" +
+                "  b += texture2D(uTexSampler, clamp(uv - 2.0 * uBlurVec, 0.001, 0.999)).rgb * 0.15;\n" +
+                "  b += texture2D(uTexSampler, clamp(uv - uBlurVec, 0.001, 0.999)).rgb * 0.20;\n" +
+                "  b += texture2D(uTexSampler, clamp(uv, 0.001, 0.999)).rgb * 0.30;\n" +
+                "  b += texture2D(uTexSampler, clamp(uv + uBlurVec, 0.001, 0.999)).rgb * 0.20;\n" +
+                "  b += texture2D(uTexSampler, clamp(uv + 2.0 * uBlurVec, 0.001, 0.999)).rgb * 0.15;\n" +
+                "  return applyLookGrade(b);\n" +
                 "}\n" +
                 "void main() {\n" +
                 "  vec2 uv = (vTexCoord - vec2(0.5) - uTransOffset) / max(uTransScale, 0.001) + vec2(0.5);\n" +
@@ -171,18 +182,11 @@ class LiveColorGradeGlEffect(
                 "  vec2 glitchOff = vec2(sin(uv.y * 90.0 + uTimeSec * 40.0) * uGlitch * 0.012, 0.0);\n" +
                 "  vec3 c;\n" +
                 "  if (uGlitch > 0.001) {\n" +
-                "    c.r = sampleGrade(uv + glitchOff).r;\n" +
-                "    c.g = sampleGrade(uv).g;\n" +
-                "    c.b = sampleGrade(uv - glitchOff).b;\n" +
-                "  } else if (uBlurIntensity > 0.001) {\n" +
-                "    c = vec3(0.0);\n" +
-                "    c += sampleGrade(uv - 2.0 * uBlurVec) * 0.15;\n" +
-                "    c += sampleGrade(uv - uBlurVec) * 0.20;\n" +
-                "    c += sampleGrade(uv) * 0.30;\n" +
-                "    c += sampleGrade(uv + uBlurVec) * 0.20;\n" +
-                "    c += sampleGrade(uv + 2.0 * uBlurVec) * 0.15;\n" +
+                "    c.r = sampleBlurred(uv + glitchOff).r;\n" +
+                "    c.g = sampleBlurred(uv).g;\n" +
+                "    c.b = sampleBlurred(uv - glitchOff).b;\n" +
                 "  } else {\n" +
-                "    c = sampleGrade(uv);\n" +
+                "    c = sampleBlurred(uv);\n" +
                 "  }\n" +
                 "  c += uBrightness * 0.35;\n" +
                 "  c = (c - 0.5) * (1.0 + uContrast) + 0.5;\n" +

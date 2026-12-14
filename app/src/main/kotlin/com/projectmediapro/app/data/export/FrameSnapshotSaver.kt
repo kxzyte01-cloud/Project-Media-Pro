@@ -4,10 +4,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -49,13 +51,15 @@ class AndroidFrameSnapshotSaver(
 
     override suspend fun savePngToGallery(sourcePng: File, projectTitle: String): String =
         withContext(ioDispatcher) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                throw IOException("Saving snapshots directly to Gallery requires Android 10 or newer")
-            }
             if (!sourcePng.isFile || sourcePng.length() <= 0L) {
                 throw IOException("Snapshot PNG file is missing or empty")
             }
-            insertAndCopyPng(sourcePng, buildSnapshotFileName(projectTitle, clockMs()))
+            val fileName = buildSnapshotFileName(projectTitle, clockMs())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                insertAndCopyPng(sourcePng, fileName)
+            } else {
+                saveViaLegacyPicturesDir(sourcePng, fileName)
+            }
         }
 
     override suspend fun savePngToUri(sourcePng: File, destinationUri: String) {
@@ -64,7 +68,7 @@ class AndroidFrameSnapshotSaver(
                 throw IOException("Snapshot PNG file is missing or empty")
             }
             try {
-                copyPngToUri(sourcePng, Uri.parse(destinationUri))
+                copyPngToUri(sourcePng, Uri.parse(destinationUri), mode = "wt")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: IOException) {
@@ -87,7 +91,7 @@ class AndroidFrameSnapshotSaver(
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("Could not create gallery entry for snapshot")
         try {
-            copyPngToUri(source, uri)
+            copyPngToUri(source, uri, mode = "w")
             val publish = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
             val updated = resolver.update(uri, publish, null, null)
             if (updated <= 0) throw IOException("Could not publish snapshot to gallery")
@@ -104,8 +108,38 @@ class AndroidFrameSnapshotSaver(
         }
     }
 
-    private suspend fun copyPngToUri(source: File, uri: Uri) {
-        val outStream = appContext.contentResolver.openOutputStream(uri)
+    private suspend fun saveViaLegacyPicturesDir(source: File, fileName: String): String {
+        val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: appContext.filesDir
+        val dir = File(baseDir, "ProjectMediaPro").apply { mkdirs() }
+        val target = File(dir, fileName)
+        try {
+            FileOutputStream(target).use { out ->
+                FileInputStream(source).use { input ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        out.write(buf, 0, read)
+                    }
+                    out.flush()
+                }
+            }
+            return target.absolutePath
+        } catch (cancelled: CancellationException) {
+            runCatching { if (target.exists()) target.delete() }
+            throw cancelled
+        } catch (error: IOException) {
+            runCatching { if (target.exists()) target.delete() }
+            throw error
+        } catch (error: Exception) {
+            runCatching { if (target.exists()) target.delete() }
+            throw IOException("Could not save snapshot to pictures directory", error)
+        }
+    }
+
+    private suspend fun copyPngToUri(source: File, uri: Uri, mode: String = "w") {
+        val outStream = appContext.contentResolver.openOutputStream(uri, mode)
             ?: throw IOException("Could not open destination for snapshot")
         outStream.use { out ->
             FileInputStream(source).use { input ->

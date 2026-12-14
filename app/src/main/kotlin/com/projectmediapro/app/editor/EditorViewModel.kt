@@ -18,7 +18,6 @@ import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.app.data.template.ProjectTemplateSaver
 import com.projectmediapro.app.data.template.TemplateRepository
-import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.feature.captions.CaptionRepository
@@ -110,10 +109,6 @@ class EditorViewModel(
         if (!alreadySynced) {
             store.loadedOrNull?.let { playback.syncFromState(it) }
         }
-    }
-
-    fun setCaptionFrameSource(source: CaptionFrameSource?) {
-        playback.setCaptionFrameSource(source)
     }
 
     fun clearError() {

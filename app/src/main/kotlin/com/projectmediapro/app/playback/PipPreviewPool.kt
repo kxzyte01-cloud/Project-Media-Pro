@@ -2,7 +2,6 @@ package com.projectmediapro.app.playback
 
 
 import android.content.Context
-import android.view.TextureView
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -11,8 +10,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.projectmediapro.app.playback.effects.ChromaKeyGlEffect
 import java.io.File
 import kotlin.math.abs
@@ -37,7 +34,6 @@ class PipPreviewPool(
         val clipId: String,
         val player: ExoPlayer,
         val chroma: ChromaKeyGlEffect,
-        val limiter: SoftClipAudioProcessor,
         var structuralKey: List<Any?>,
         var lastUsedMs: Long,
         var lastSeekAtMs: Long,
@@ -136,9 +132,8 @@ class PipPreviewPool(
 
 
     private fun createEntry(clip: PlaybackPipClip, key: List<Any?>, now: Long): Entry {
-        val limiter = SoftClipAudioProcessor()
         val chroma = ChromaKeyGlEffect().also { it.update(clip.chroma) }
-        val player = ExoPlayer.Builder(context, buildLiveAudioRenderersFactory(context, limiter))
+        val player = ExoPlayer.Builder(context)
             .build()
             .apply {
                 playWhenReady = false
@@ -168,7 +163,7 @@ class PipPreviewPool(
             .build()
         player.setMediaItem(item)
         player.prepare()
-        return Entry(clip.clipId, player, chroma, limiter, key, now, now)
+        return Entry(clip.clipId, player, chroma, key, now, now)
     }
 
 
@@ -176,13 +171,5 @@ class PipPreviewPool(
         const val SEEK_DRIFT_THRESHOLD_MS: Long = 300L
         const val SEEK_MIN_INTERVAL_MS: Long = 120L
 
-
-        /** Binds a pooled player to a translucent TextureView-backed PlayerView (alpha keying). */
-        fun bindSurface(playerView: PlayerView, player: ExoPlayer?) {
-            playerView.useController = false
-            playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
-            playerView.player = player
-            (playerView.videoSurfaceView as? TextureView)?.isOpaque = false
-        }
     }
 }

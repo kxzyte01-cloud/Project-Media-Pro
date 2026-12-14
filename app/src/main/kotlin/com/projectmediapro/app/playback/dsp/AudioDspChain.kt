@@ -170,11 +170,16 @@ class AudioDspChain(
 
     fun reset() {
         for (stage in eqStages) stage.reset()
-        for (stage in sweepStages) stage.reset()
+        for (stage in sweepStages.indices) {
+            sweepStages[stage].retune(
+                Biquad.lowPass(sampleRate, DspMuffledSweep.OPEN_CUTOFF_HZ, Biquad.BUTTERWORTH_Q4[stage]),
+            )
+            sweepStages[stage].reset()
+        }
         gateEnv = 0f; gateGain = 1f; gateHoldSamples = 0
         duckGain = config.duckTargetGain.coerceIn(0f, 1f)
         tunedSweepCutoff = DspMuffledSweep.OPEN_CUTOFF_HZ
-        framesSinceTune = 0
+        framesSinceTune = 64
     }
 
 

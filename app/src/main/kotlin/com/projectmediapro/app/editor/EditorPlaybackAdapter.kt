@@ -3,7 +3,6 @@ package com.projectmediapro.app.editor
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import com.projectmediapro.app.playback.AudioLaneKind
-import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.app.playback.PlaybackAudioClip
 import com.projectmediapro.app.playback.PlaybackDiagnostic
 import com.projectmediapro.app.playback.PlaybackLane
@@ -25,6 +24,7 @@ import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioEqPreset
 import com.projectmediapro.core.model.AudioLane
 import com.projectmediapro.core.model.BeatEffectEvaluator
+import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipVisualEffects
@@ -305,7 +305,6 @@ class EditorPlaybackCoordinator {
 
     private var engine: StudioPlaybackEngine? = null
     private var lastLoaded: EditorUiState.Loaded? = null
-    private var captionSource: CaptionFrameSource? = null
 
     private val fallbackPlayhead = MutableStateFlow(0L)
     private val fallbackPlaying = MutableStateFlow(false)
@@ -330,7 +329,6 @@ class EditorPlaybackCoordinator {
         engine?.release()
         engine = playbackEngine
         lifecycle?.let { playbackEngine.attachLifecycle(it) }
-        captionSource?.let { playbackEngine.setCaptionFrameSource(it) }
         lastLoaded?.let { syncFromState(it) }
     }
 
@@ -338,12 +336,6 @@ class EditorPlaybackCoordinator {
         if (engine === playbackEngine) {
             engine = null
         }
-    }
-
-    fun setCaptionFrameSource(source: CaptionFrameSource?) {
-        captionSource = source
-        val active = engine?.takeIf { !it.isReleased } ?: return
-        active.setCaptionFrameSource(source)
     }
 
     fun syncFromState(loaded: EditorUiState.Loaded) {
@@ -356,7 +348,10 @@ class EditorPlaybackCoordinator {
             captionDocument = loaded.captionDocument,
         )
         val projectSnapshot = loaded.project
-        activeEngine.setHasActiveBeatFx(projectSnapshot.beatMarkers.isNotEmpty())
+        activeEngine.setHasActiveBeatFx(
+            projectSnapshot.beatMarkers.isNotEmpty() &&
+                (projectSnapshot.soundReactiveEnabled || projectSnapshot.beatMarkers.any { it.effect != BeatEffectKind.NONE }),
+        )
         activeEngine.setBeatFxProvider { timeMs ->
             EditorPlaybackMapper.evaluateBeatFx(projectSnapshot, timeMs)
         }

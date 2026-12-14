@@ -1,8 +1,6 @@
 #include <jni.h>
 #include <atomic>
 #include <cstring>
-#include <string>
-#include <vector>
 #include "whisper.h"
 
 
