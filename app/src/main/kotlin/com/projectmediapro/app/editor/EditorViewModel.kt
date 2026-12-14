@@ -176,6 +176,8 @@ class EditorViewModel(
             EditorEvent.OpenChromaKey -> openClipDialog(TrackType.OVERLAY) { EditorDialog.ChromaKey(it) }
             EditorEvent.OpenExportQuality -> openGlobalDialog(EditorDialog.ExportQuality)
             EditorEvent.DismissDialog -> {
+                silenceRecomputeJob?.cancel()
+                silenceRecomputeJob = null
                 mediaCoordinator.cancelSilenceScan()
                 store.updateLoaded { it.copy(activeDialog = null) }
             }

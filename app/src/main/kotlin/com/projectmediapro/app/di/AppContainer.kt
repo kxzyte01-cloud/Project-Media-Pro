@@ -72,7 +72,7 @@ class AppContainer(appContext: Context) {
         rootDirectory = File(context.filesDir, "media"),
     )
     val fontsDirectory: File = File(context.filesDir, "fonts")
-    val customFontStorage: CustomFontStorage = CustomFontStorage(fontsDirectory = fontsDirectory)
+    val customFontStorage: CustomFontStorage by lazy { CustomFontStorage(fontsDirectory = fontsDirectory) }
 
 
     val videoImporter: VideoImporter = AndroidVideoImporter(context = context, storage = mediaStorage)
@@ -126,19 +126,19 @@ class AppContainer(appContext: Context) {
         mediaStorage = mediaStorage,
         onProjectDeleted = { projectId -> captionRepository.deleteCaptions(projectId) },
         onProjectDuplicated = { sourceProjectId, targetProjectId ->
-            captionRepository.loadCaptions(sourceProjectId)?.let { document ->
-                captionRepository.saveCaptions(document.copy(projectId = targetProjectId))
-            }
+            captionBackupBridge.copyCaptions(sourceProjectId, targetProjectId)
         },
     )
 
 
-    val portableProjectBackupCodec: PortableProjectBackupCodec = PortableProjectBackupCodec(
-        projectRepository = projectRepository,
-        mediaStorage = mediaStorage,
-        fontsDirectory = fontsDirectory,
-        captionBridge = captionBackupBridge,
-    )
+    val portableProjectBackupCodec: PortableProjectBackupCodec by lazy {
+        PortableProjectBackupCodec(
+            projectRepository = projectRepository,
+            mediaStorage = mediaStorage,
+            fontsDirectory = fontsDirectory,
+            captionBridge = captionBackupBridge,
+        )
+    }
 
 
     val templateMediaStorage: ProjectMediaStorage = ProjectMediaStorage(

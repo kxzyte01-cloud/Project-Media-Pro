@@ -198,7 +198,7 @@ class PortableProjectBackupCodec(
                     val remaining = BackupArchiveIo.MAX_BACKUP_BYTES - totalBytes
                     when {
                         name == ProjectBackupManifest.MANIFEST_ENTRY -> {
-                            val bytes = BackupArchiveIo.readBounded(zip, BackupArchiveIo.MAX_JSON_BYTES)
+                            val bytes = BackupArchiveIo.readBounded(zip, minOf(BackupArchiveIo.MAX_JSON_BYTES, remaining))
                             totalBytes += bytes.size
                             manifest = manifestJson.decodeFromString(
                                 ProjectBackupManifest.serializer(),
@@ -206,12 +206,12 @@ class PortableProjectBackupCodec(
                             )
                         }
                         name == ProjectBackupManifest.PROJECT_JSON_ENTRY -> {
-                            val bytes = BackupArchiveIo.readBounded(zip, BackupArchiveIo.MAX_JSON_BYTES)
+                            val bytes = BackupArchiveIo.readBounded(zip, minOf(BackupArchiveIo.MAX_JSON_BYTES, remaining))
                             totalBytes += bytes.size
                             projectJson = bytes.toString(Charsets.UTF_8)
                         }
                         name == ProjectBackupManifest.CAPTION_JSON_ENTRY -> {
-                            val bytes = BackupArchiveIo.readBounded(zip, BackupArchiveIo.MAX_JSON_BYTES)
+                            val bytes = BackupArchiveIo.readBounded(zip, minOf(BackupArchiveIo.MAX_JSON_BYTES, remaining))
                             totalBytes += bytes.size
                             captionJson = bytes.toString(Charsets.UTF_8)
                         }

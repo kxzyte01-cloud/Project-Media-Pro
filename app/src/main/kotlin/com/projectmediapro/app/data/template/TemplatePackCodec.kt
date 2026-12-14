@@ -113,6 +113,9 @@ object TemplatePackCodec {
                     }
                     when {
                         entryName == TEMPLATE_JSON_ENTRY -> {
+                            if (parsedTemplate != null) {
+                                throw IOException("Duplicate $TEMPLATE_JSON_ENTRY entry in template pack")
+                            }
                             val bytes = BackupArchiveIo.readBounded(
                                 zipIn,
                                 minOf(MAX_JSON_BYTES, MAX_PACK_BYTES - totalBytes),

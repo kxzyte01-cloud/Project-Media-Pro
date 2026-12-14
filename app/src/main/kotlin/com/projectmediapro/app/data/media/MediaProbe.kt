@@ -6,7 +6,6 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import java.io.File
 import java.io.IOException
-import kotlin.math.roundToInt
 
 
 /**
@@ -24,7 +23,6 @@ internal object MediaProbe {
         val durationMs: Long,
         val sampleRateHz: Int,
         val channelCount: Int,
-        val mimeType: String,
     )
 
 
@@ -80,7 +78,6 @@ internal object MediaProbe {
                     durationMs = durationMs,
                     sampleRateHz = format.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE),
                     channelCount = format.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1),
-                    mimeType = mime,
                 )
             }
             return null
@@ -131,44 +128,6 @@ internal object MediaProbe {
         }
     }
 
-
-    fun hasAudioTrack(file: File): Boolean {
-        val extractor = MediaExtractor()
-        return try {
-            extractor.setDataSource(file.absolutePath)
-            (0 until extractor.trackCount).any { index ->
-                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            }
-        } catch (ignored: IOException) {
-            false
-        } catch (ignored: RuntimeException) {
-            false
-        } finally {
-            runCatching { extractor.release() }
-        }
-    }
-
-
-    /** True when the container exposes a video track (used to reject audio-only "video" imports). */
-    fun hasVideoTrack(file: File): Boolean {
-        val extractor = MediaExtractor()
-        return try {
-            extractor.setDataSource(file.absolutePath)
-            (0 until extractor.trackCount).any { index ->
-                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-            }
-        } catch (ignored: IOException) {
-            false
-        } catch (ignored: RuntimeException) {
-            false
-        } finally {
-            runCatching { extractor.release() }
-        }
-    }
-
-
-    fun estimateFrameRate(rawFrameRate: Float): Int =
-        if (rawFrameRate > 0f) rawFrameRate.roundToInt().coerceIn(1, 240) else DEFAULT_FRAME_RATE.roundToInt()
 
 
     private fun extractorTrackDurationMs(file: File, mimePrefix: String): Long {

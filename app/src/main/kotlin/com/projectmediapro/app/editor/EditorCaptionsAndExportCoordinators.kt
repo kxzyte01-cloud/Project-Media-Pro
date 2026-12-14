@@ -12,6 +12,7 @@ import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.SpectralAudioEngine
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
@@ -363,7 +364,9 @@ class EditorCaptionsAndBeatsCoordinator(
             val speed = TimelineSanitizer.effectiveSpeed(activeSource).coerceAtLeast(0.1f)
             val hasRamp = activeSource.speedRamp != SpeedRampPreset.NONE
             val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(activeSource).coerceAtLeast(1L)
-            if (trimStartUs > 0L || shiftUs > 0L || speed != 1.0f || hasRamp) {
+            val sourceDurationUs = TimelineSanitizer.effectiveSourceDurationMs(activeSource) * 1_000L
+            val hasRightTrim = trimEndUs > trimStartUs && sourceDurationUs > 0L && trimEndUs < sourceDurationUs
+            if (trimStartUs > 0L || hasRightTrim || shiftUs > 0L || speed != 1.0f || hasRamp) {
                 fun mapSourceUs(srcUs: Long): Long {
                     val relUs = (srcUs - trimStartUs).coerceAtLeast(0L)
                     return if (hasRamp) {
@@ -385,7 +388,10 @@ class EditorCaptionsAndBeatsCoordinator(
                     val start = mapSourceUs(line.startTimeUs.coerceAtLeast(trimStartUs))
                     val end = mapSourceUs(line.endTimeUs.coerceAtMost(if (trimEndUs > trimStartUs) trimEndUs else line.endTimeUs))
                         .coerceAtLeast(start + 120_000L)
-                    val mappedWords = line.words.map { w ->
+                    val mappedWords = line.words.mapNotNull { w ->
+                        if (trimEndUs > trimStartUs && (w.endUs <= trimStartUs || w.startUs >= trimEndUs)) {
+                            return@mapNotNull null
+                        }
                         val ws = mapSourceUs(w.startUs.coerceAtLeast(trimStartUs))
                         val we = mapSourceUs(w.endUs.coerceAtMost(if (trimEndUs > trimStartUs) trimEndUs else w.endUs))
                             .coerceAtLeast(ws + 40_000L)
@@ -407,31 +413,51 @@ class EditorCaptionsAndBeatsCoordinator(
         } else {
             rawParsed
         }
-        withContext(ioDispatcher) { captionRepository.saveCaptions(parsed) }
-        store.updateLoaded { it.copy(captionDocument = parsed, error = null) }
+        try {
+            withContext(ioDispatcher) { captionRepository.saveCaptions(parsed) }
+            store.updateLoaded { it.copy(captionDocument = parsed, error = null) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
+        }
     }
 
     suspend fun clearCaptions() {
         val loaded = store.loadedOrNull ?: return
-        withContext(ioDispatcher) { captionRepository.deleteCaptions(loaded.project.id) }
-        store.updateLoaded { it.copy(captionDocument = null, error = null) }
+        try {
+            withContext(ioDispatcher) { captionRepository.deleteCaptions(loaded.project.id) }
+            store.updateLoaded { it.copy(captionDocument = null, error = null) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
+        }
     }
 
     suspend fun autoDetectBeats() {
-        val loaded = store.loadedOrNull ?: return
-        if (loaded.isBusy) return
-        val sourceClip = loaded.project.audioClips().firstOrNull()
-            ?: loaded.project.videoClips().firstOrNull { !it.isStillImage }
-            ?: run {
+        var claimedProject: Project? = null
+        store.updateLoaded { current ->
+            if (current.isBusy) {
+                claimedProject = null
+                current
+            } else {
+                claimedProject = current.project
+                current.copy(isDetectingBeats = true, error = null)
+            }
+        }
+        val projectSnapshot = claimedProject ?: return
+        try {
+            val sourceClip = projectSnapshot.audioClips().firstOrNull()
+                ?: projectSnapshot.videoClips().firstOrNull { !it.isStillImage }
+                ?: run {
+                    store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
+                    return
+                }
+            val mediaFile = mediaStorage.resolve(sourceClip.mediaUri) ?: run {
                 store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
                 return
             }
-        val mediaFile = mediaStorage.resolve(sourceClip.mediaUri) ?: run {
-            store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
-            return
-        }
-        store.updateLoaded { it.copy(isDetectingBeats = true, error = null) }
-        try {
             val pcm = withContext(ioDispatcher) {
                 pcmAudioExtractor.extractMono16k(
                     mediaFile = mediaFile,
@@ -452,21 +478,19 @@ class EditorCaptionsAndBeatsCoordinator(
                 )
             }
             currentCoroutineContext().ensureActive()
-            store.updateLoaded { it.copy(isDetectingBeats = false) }
             if (markers.isEmpty()) {
                 store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
                 return
             }
-            store.transition(keepActiveDialog = true, undoable = true) { project ->
+            store.transition(keepActiveDialog = true, undoable = true, allowBusy = true) { project ->
                 BeatSyncEngine.replaceMarkers(project, markers)
             }
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(isDetectingBeats = false) }
             throw cancelled
         } catch (ignored: Exception) {
-            store.updateLoaded {
-                it.copy(isDetectingBeats = false, error = EditorError.BEATS_DETECT_FAILED)
-            }
+            store.updateLoaded { it.copy(error = EditorError.BEATS_DETECT_FAILED) }
+        } finally {
+            store.updateLoaded { it.copy(isDetectingBeats = false) }
         }
     }
 
@@ -609,6 +633,10 @@ class EditorExportCoordinator(
             )
         }
         val freshLoaded = store.loadedOrNull ?: return
+        if (freshLoaded.missingMediaCount > 0) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_FAILED) }
+            return
+        }
         if (destinationUri == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             emitEffect(
                 EditorEffect.RequestExportDocument(

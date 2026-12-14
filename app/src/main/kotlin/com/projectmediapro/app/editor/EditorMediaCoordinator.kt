@@ -32,6 +32,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,11 +65,12 @@ class EditorMediaCoordinator(
 
     suspend fun importVideo(sourceUri: String?) {
         if (sourceUri.isNullOrBlank()) return
-        val loaded = store.loadedOrNull ?: return
-        if (loaded.isBusy) return
-        store.updateLoaded { it.copy(importingTrack = TrackType.VIDEO, error = null) }
+        val projectId = claimImportSlot(TrackType.VIDEO) ?: return
+        var importedPath: String? = null
+        var committed = false
         try {
-            val imported = videoImporter.importVideo(loaded.project.id, sourceUri)
+            val imported = videoImporter.importVideo(projectId, sourceUri)
+            importedPath = imported.relativePath
             val newClipId = idProvider()
             val newTrackId = idProvider()
             val clip = Clip(
@@ -83,41 +85,56 @@ class EditorMediaCoordinator(
                 isVideo = !imported.isStillImage,
                 isStillImage = imported.isStillImage,
             )
-            store.updateLoaded { it.copy(importingTrack = null) }
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
                 resetHistoryOnSave = true,
+                allowBusy = true,
             ) { project ->
                 VideoTrackEngine.appendClip(project, clip, newTrackId)
             }
-            if (outcome == EditorEditOutcome.FAILED) {
-                mediaStorage.deleteClipFile(imported.relativePath)
-            }
+            committed = outcome == EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(importingTrack = null) }
             throw cancelled
         } catch (failure: VideoImportException) {
             store.updateLoaded {
-                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.VIDEO))
+                it.copy(error = mapImportError(failure.reason, TrackType.VIDEO))
             }
         } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+            store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
+        } finally {
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
+            store.updateLoaded { it.copy(importingTrack = null) }
         }
+    }
+
+    private fun claimImportSlot(trackType: TrackType): String? {
+        var claimedProjectId: String? = null
+        store.updateLoaded { current ->
+            if (current.isBusy) {
+                claimedProjectId = null
+                current
+            } else {
+                claimedProjectId = current.project.id
+                current.copy(importingTrack = trackType, error = null)
+            }
+        }
+        return claimedProjectId
     }
 
     suspend fun importAudio(sourceUri: String?, startTimeMs: Long = 0L) {
         if (sourceUri.isNullOrBlank()) return
-        val loaded = store.loadedOrNull ?: return
-        if (loaded.isBusy) return
-        store.updateLoaded { it.copy(importingTrack = TrackType.AUDIO, error = null) }
+        val projectId = claimImportSlot(TrackType.AUDIO) ?: return
+        var importedPath: String? = null
+        var committed = false
         try {
-            val imported = audioImporter.importAudio(loaded.project.id, sourceUri)
+            val imported = audioImporter.importAudio(projectId, sourceUri)
+            importedPath = imported.relativePath
             val newClipId = idProvider()
             val newTrackId = idProvider()
-            store.updateLoaded { it.copy(importingTrack = null) }
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
                 resetHistoryOnSave = true,
+                allowBusy = true,
             ) { project ->
                 AudioTrackEngine.addMusicClip(
                     project = project,
@@ -128,34 +145,35 @@ class EditorMediaCoordinator(
                     startTimeMs = startTimeMs.coerceAtLeast(0L),
                 )
             }
-            if (outcome == EditorEditOutcome.FAILED) {
-                mediaStorage.deleteClipFile(imported.relativePath)
-            }
+            committed = outcome == EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(importingTrack = null) }
             throw cancelled
         } catch (failure: VideoImportException) {
             store.updateLoaded {
-                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.AUDIO))
+                it.copy(error = mapImportError(failure.reason, TrackType.AUDIO))
             }
         } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+            store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
+        } finally {
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
+            store.updateLoaded { it.copy(importingTrack = null) }
         }
     }
 
     suspend fun importOverlay(sourceUri: String?) {
         if (sourceUri.isNullOrBlank()) return
-        val loaded = store.loadedOrNull ?: return
-        if (loaded.isBusy) return
-        store.updateLoaded { it.copy(importingTrack = TrackType.OVERLAY, error = null) }
+        val projectId = claimImportSlot(TrackType.OVERLAY) ?: return
+        var importedPath: String? = null
+        var committed = false
         try {
-            val imported = overlayImporter.importOverlay(loaded.project.id, sourceUri)
+            val imported = overlayImporter.importOverlay(projectId, sourceUri)
+            importedPath = imported.relativePath
             val newClipId = idProvider()
             val newTrackId = idProvider()
-            store.updateLoaded { it.copy(importingTrack = null) }
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
                 resetHistoryOnSave = true,
+                allowBusy = true,
             ) { project ->
                 if (imported.isVideo) {
                     OverlayTrackEngine.addVideoPipClip(
@@ -174,54 +192,69 @@ class EditorMediaCoordinator(
                     )
                 }
             }
-            if (outcome == EditorEditOutcome.FAILED) {
-                mediaStorage.deleteClipFile(imported.relativePath)
-            }
+            committed = outcome == EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(importingTrack = null) }
             throw cancelled
         } catch (failure: VideoImportException) {
             store.updateLoaded {
-                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.OVERLAY))
+                it.copy(error = mapImportError(failure.reason, TrackType.OVERLAY))
             }
         } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+            store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
+        } finally {
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
+            store.updateLoaded { it.copy(importingTrack = null) }
         }
     }
 
     suspend fun replaceSelectedClip(sourceUri: String?) {
         if (sourceUri.isNullOrBlank()) return
-        val loaded = store.loadedOrNull ?: return
-        val selected = loaded.selectedLocation() ?: return
-        if (selected.trackType != TrackType.VIDEO || loaded.isBusy) return
-        store.updateLoaded { it.copy(importingTrack = TrackType.VIDEO, error = null) }
+        var claimedProjectId: String? = null
+        var targetClipId: String? = null
+        store.updateLoaded { current ->
+            val sel = current.selectedLocation()
+            if (current.isBusy || sel == null || sel.trackType != TrackType.VIDEO) {
+                claimedProjectId = null
+                targetClipId = null
+                current
+            } else {
+                claimedProjectId = current.project.id
+                targetClipId = sel.clip.id
+                current.copy(importingTrack = TrackType.VIDEO, error = null)
+            }
+        }
+        val projectId = claimedProjectId ?: return
+        val clipId = targetClipId ?: return
+        var importedPath: String? = null
+        var committed = false
         try {
-            val imported = videoImporter.importVideo(loaded.project.id, sourceUri)
-            store.updateLoaded { it.copy(importingTrack = null) }
+            val imported = videoImporter.importVideo(projectId, sourceUri)
+            importedPath = imported.relativePath
             val outcome = store.transition(
-                preferredSelectedClipId = selected.clip.id,
+                preferredSelectedClipId = clipId,
                 resetHistoryOnSave = true,
+                allowBusy = true,
             ) { project ->
                 VideoTrackEngine.replaceClipMedia(
                     project = project,
-                    clipId = selected.clip.id,
+                    clipId = clipId,
                     newMediaUri = imported.relativePath,
                     newDurationMs = imported.durationMs,
                     isStillImage = imported.isStillImage,
                 ).takeIf { it != project }
             }
-            if (outcome == EditorEditOutcome.FAILED) {
-                mediaStorage.deleteClipFile(imported.relativePath)
-            }
+            committed = outcome == EditorEditOutcome.APPLIED
         } catch (cancelled: CancellationException) {
-            store.updateLoaded { it.copy(importingTrack = null) }
             throw cancelled
         } catch (failure: VideoImportException) {
             store.updateLoaded {
-                it.copy(importingTrack = null, error = mapImportError(failure.reason, TrackType.VIDEO))
+                it.copy(error = mapImportError(failure.reason, TrackType.VIDEO))
             }
         } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(importingTrack = null, error = EditorError.IMPORT_FAILED) }
+            store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
+        } finally {
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
+            store.updateLoaded { it.copy(importingTrack = null) }
         }
     }
 
@@ -238,13 +271,20 @@ class EditorMediaCoordinator(
             trimEndMs = durationMs,
             sourceDurationMs = durationMs,
         )
-        store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
-            AudioTrackEngine.addPositionedClip(project, clip, newTrackId, AudioLane.VOICEOVER)
+        var committed = false
+        try {
+            val outcome = store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+                AudioTrackEngine.addPositionedClip(project, clip, newTrackId, AudioLane.VOICEOVER)
+            }
+            committed = outcome == EditorEditOutcome.APPLIED
+        } finally {
+            if (!committed) withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(relativePath) }
         }
     }
 
     suspend fun applyFreezeFrame(sourceTimeMs: Long, durationMs: Long) {
         val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
         val selected = loaded.selectedLocation() ?: return
         if (selected.trackType != TrackType.VIDEO || selected.clip.isStillImage) return
         val videoFile = mediaStorage.resolve(selected.clip.mediaUri) ?: run {
@@ -277,6 +317,7 @@ class EditorMediaCoordinator(
 
     suspend fun extractAudioFromSelected() {
         val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
         val selected = loaded.selectedLocation() ?: return
         if (selected.trackType != TrackType.VIDEO || selected.clip.isStillImage) return
         val videoFile = mediaStorage.resolve(selected.clip.mediaUri) ?: run {

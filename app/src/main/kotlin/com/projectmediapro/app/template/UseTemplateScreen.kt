@@ -52,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.data.media.VideoImportException
 import com.projectmediapro.app.data.template.TemplateProjectCreator
+import com.projectmediapro.app.data.template.TemplateSlotImportException
 import com.projectmediapro.app.data.template.TemplateRepository
 import com.projectmediapro.core.model.StarterTemplates
 import com.projectmediapro.core.model.Template
@@ -159,6 +161,16 @@ class UseTemplateViewModel(
             } catch (cancelled: CancellationException) {
                 _uiState.update { it.copy(isBuilding = false) }
                 throw cancelled
+            } catch (slotErr: TemplateSlotImportException) {
+                val msg = when (slotErr.reason) {
+                    VideoImportException.Reason.NO_SPACE -> "Not enough free storage to import media for this template."
+                    VideoImportException.Reason.NOT_A_VIDEO -> "Selected file format is not supported for this template slot."
+                    VideoImportException.Reason.UNREADABLE -> "Could not read one of the selected media files."
+                    VideoImportException.Reason.FAILED -> "Could not import media for this template."
+                }
+                _uiState.update {
+                    it.copy(isBuilding = false, errorMessage = msg)
+                }
             } catch (ignored: Exception) {
                 _uiState.update {
                     it.copy(

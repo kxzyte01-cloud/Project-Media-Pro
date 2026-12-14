@@ -44,7 +44,7 @@ internal fun <T> copyValidatedMediaFromContentUri(
     }
 
     val resolvedMimeType = when {
-        reportedMime == null || reportedMime == OCTET_STREAM -> {
+        reportedMime.isNullOrEmpty() || reportedMime == OCTET_STREAM -> {
             val ext = queryDisplayName(resolver, uri).substringAfterLast('.', "").lowercase(Locale.US)
             sniffMime(ext)
         }
@@ -55,6 +55,9 @@ internal fun <T> copyValidatedMediaFromContentUri(
 
     val sourceSizeBytes = queryKnownSize(resolver, uri)
     if (sourceSizeBytes != null && sourceSizeBytes >= 0L) {
+        if (sourceSizeBytes > MAX_IMPORT_BYTES) {
+            throw VideoImportException(Reason.NO_SPACE)
+        }
         val availableForFile = (storage.availableBytes() - HEADROOM_BYTES).coerceAtLeast(0L)
         if (sourceSizeBytes > availableForFile) {
             throw VideoImportException(Reason.NO_SPACE)
@@ -89,9 +92,12 @@ internal fun <T> copyValidatedMediaFromContentUri(
                     onChunk = {
                         checkActive()
                         val copiedBytes = partFile.length()
+                        if (copiedBytes > MAX_IMPORT_BYTES) {
+                            throw VideoImportException(Reason.NO_SPACE)
+                        }
                         if (copiedBytes >= nextSpaceCheckBytes) {
                             nextSpaceCheckBytes = copiedBytes + 4L * 1024L * 1024L
-                            if (copiedBytes > MAX_IMPORT_BYTES || storage.availableBytes() < HEADROOM_BYTES) {
+                            if (storage.availableBytes() < HEADROOM_BYTES) {
                                 throw VideoImportException(Reason.NO_SPACE)
                             }
                         }
@@ -113,6 +119,7 @@ internal fun <T> copyValidatedMediaFromContentUri(
 
         checkActive()
         val validated = validateFile(finalFile)
+        checkActive()
         completed = true
         return relativePath to validated
     } finally {

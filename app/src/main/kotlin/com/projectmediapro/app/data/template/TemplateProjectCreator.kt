@@ -54,23 +54,25 @@ class TemplateProjectCreator(
         val created = projectRepository.createProject(projectTitle)
         try {
             val resolvedMedia = mutableMapOf<String, ResolvedTemplateMedia>()
+            val copiedByFilledUri = mutableMapOf<String, String>()
             for (slot in template.slots) {
                 val pickedUri = pickedUrisBySlotId[slot.id]
                 val filledUri = slot.filledMediaUri
                 if (pickedUri != null) {
                     resolvedMedia[slot.id] = importPickedSlot(created.id, slot.requiredType, pickedUri)
                 } else if (filledUri != null) {
-                    val copiedPath = copyLockedTemplateFile(created.id, slot.requiredType, filledUri)
-                    if (copiedPath != null) {
-                        val isFilledStill = slot.requiredType == TrackType.VIDEO &&
-                            imageMimeFromExtension(copiedPath.substringAfterLast('.', "")) != null
-                        resolvedMedia[slot.id] = ResolvedTemplateMedia(
-                            relativePath = copiedPath,
-                            durationMs = slot.durationMs,
-                            isVideo = if (isFilledStill) false else slot.isVideo,
-                            isStillImage = isFilledStill,
-                        )
-                    }
+                    val copiedPath = copiedByFilledUri[filledUri]
+                        ?: copyLockedTemplateFile(created.id, slot.requiredType, filledUri)
+                            ?.also { copiedByFilledUri[filledUri] = it }
+                        ?: throw IOException("Missing template media file for slot ${slot.id}")
+                    val isFilledStill = slot.requiredType == TrackType.VIDEO &&
+                        imageMimeFromExtension(copiedPath.substringAfterLast('.', "")) != null
+                    resolvedMedia[slot.id] = ResolvedTemplateMedia(
+                        relativePath = copiedPath,
+                        durationMs = slot.durationMs,
+                        isVideo = if (isFilledStill) false else slot.isVideo,
+                        isStillImage = isFilledStill,
+                    )
                 }
             }
             val assembled = TemplateApplier.buildProjectFromTemplate(

@@ -635,13 +635,20 @@ class EditorTimelineCoordinator(
             TimelineSanitizer.scaledDurationMs(nextSourceSpan, speed)
         }.coerceAtLeast(MIN_TRIM_SLICE_MS)
 
+        val clampedFadeIn = clip.fadeInMs.coerceIn(0L, nextDuration)
+        val clampedFadeOut = clip.fadeOutMs.coerceIn(0L, (nextDuration - clampedFadeIn).coerceAtLeast(0L))
         val updatedClip = clip.copy(
             startTimeMs = if (trimLeft) timelinePositionMs else clipStart,
             trimStartMs = nextTrimStart,
             trimEndMs = nextTrimEnd,
             durationMs = nextDuration,
+            fadeInMs = clampedFadeIn,
+            fadeOutMs = clampedFadeOut,
         )
-        val nextClips = track.clips.toMutableList().apply { set(clipIdx, updatedClip) }
+        val nextClips = track.clips.toMutableList().apply {
+            set(clipIdx, updatedClip)
+            if (trimLeft) sortBy { it.startTimeMs }
+        }
         val nextTracks = project.tracks.toMutableList().apply { set(trackIdx, track.copy(clips = nextClips)) }
         return project.copy(
             tracks = nextTracks,
@@ -695,7 +702,10 @@ class EditorTimelineCoordinator(
                 trimStartMs = nextTrimStart,
                 trimEndMs = nextTrimEnd,
             )
-            val nextClips = track.clips.toMutableList().apply { set(clipIdx, updatedClip) }
+            val nextClips = track.clips.toMutableList().apply {
+                set(clipIdx, updatedClip)
+                if (trimLeft) sortBy { it.startTimeMs }
+            }
             val nextTracks = project.tracks.toMutableList().apply { set(trackIdx, track.copy(clips = nextClips)) }
             return project.copy(
                 tracks = nextTracks,

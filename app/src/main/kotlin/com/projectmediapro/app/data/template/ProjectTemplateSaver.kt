@@ -42,10 +42,12 @@ class ProjectTemplateSaver(
         val created = templateRepository.createTemplate(cleanName)
         try {
             val lockedPaths = mutableMapOf<String, String>()
+            val copiedBySourceUri = mutableMapOf<String, String>()
             val allMediaClips = project.videoClips() + project.audioClips() + project.overlayClips()
             for (clip in allMediaClips) {
                 if (clip.id in replaceableClipIds || clip.mediaUri.isBlank()) continue
-                val copied = copyLockedProjectFile(created.id, clip.mediaUri)
+                val copied = copiedBySourceUri[clip.mediaUri]
+                    ?: copyLockedProjectFile(created.id, clip.mediaUri)?.also { copiedBySourceUri[clip.mediaUri] = it }
                 if (copied != null) lockedPaths[clip.id] = copied
             }
             val serializedStyle = captionDocument?.style?.let { style ->

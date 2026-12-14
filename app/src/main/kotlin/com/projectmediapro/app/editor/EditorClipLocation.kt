@@ -23,8 +23,8 @@ internal data class ClipLocation(
     val isText: Boolean get() = trackType == TrackType.TEXT
     val isFreeTimed: Boolean get() = isOverlay || isText
     val clipNumber: Int get() = indexInTrack + 1
-    val canMoveEarlier: Boolean get() = !isFreeTimed && indexInTrack > 0
-    val canMoveLater: Boolean get() = !isFreeTimed && indexInTrack in 0 until trackClips.lastIndex
+    val canMoveEarlier: Boolean get() = if (isAudio) clip.startTimeMs > 0L else !isFreeTimed && indexInTrack > 0
+    val canMoveLater: Boolean get() = if (isAudio) true else !isFreeTimed && indexInTrack in 0 until trackClips.lastIndex
 }
 
 

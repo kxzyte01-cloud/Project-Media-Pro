@@ -8,6 +8,7 @@ import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.core.model.videoClips
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -121,11 +122,12 @@ class EditorProjectStore(
         keepActiveDialog: Boolean = false,
         undoable: Boolean = false,
         resetHistoryOnSave: Boolean = false,
+        allowBusy: Boolean = false,
         onSaveFailure: () -> Unit = {},
         prepareTarget: (Project) -> Project?,
     ): EditorEditOutcome = changeMutex.withLock {
         val latest = loadedOrNull ?: return@withLock EditorEditOutcome.FAILED
-        if (latest.isBusy) return@withLock EditorEditOutcome.FAILED
+        if (!allowBusy && latest.isBusy) return@withLock EditorEditOutcome.FAILED
         val previousProject = latest.project
         val targetProject = prepareTarget(previousProject)
         if (targetProject == null) {
@@ -145,33 +147,36 @@ class EditorProjectStore(
             _uiState.update { state -> (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex) }
             return@withLock EditorEditOutcome.FAILED
         }
-        when {
-            resetHistoryOnSave -> history.reset(targetProject)
-            undoable -> history.pushState(targetProject)
-        }
-        val remappedCaptions = latest.captionDocument?.let { doc ->
-            remapCaptionDocumentForTimelineChange(previousProject, targetProject, doc)
-        }
-        if (remappedCaptions != null) {
-            try {
-                withContext(ioDispatcher) { captions.save(remappedCaptions) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (ignored: Exception) {
-                // Project edit is committed; remap persistence retried on next caption edit.
+        withContext(NonCancellable) {
+            when {
+                resetHistoryOnSave -> history.reset(targetProject)
+                undoable -> history.pushState(targetProject)
             }
-        }
-        val index = withContext(ioDispatcher) { media.index(targetProject) }
-        _uiState.update { state ->
-            val base = state as? EditorUiState.Loaded ?: latest
-            base.synced(
-                previousProject = previousProject,
-                targetProject = targetProject,
-                preferredSelectedId = preferredSelectedClipId ?: base.selectedClipId,
-                keepActiveDialog = keepActiveDialog,
-                index = index,
-                remappedCaptions = remappedCaptions,
-            )
+            val remappedCaptions = latest.captionDocument?.let { doc ->
+                remapCaptionDocumentForTimelineChange(previousProject, targetProject, doc)
+            }
+            if (remappedCaptions != null) {
+                runCatching { withContext(ioDispatcher) { captions.save(remappedCaptions) } }
+            }
+            val index = runCatching { withContext(ioDispatcher) { media.index(targetProject) } }
+                .getOrElse {
+                    EditorMediaIndex(
+                        clipFilePaths = latest.clipFilePaths,
+                        overlayFilePaths = latest.overlayFilePaths,
+                        missingClipIds = List(latest.missingMediaCount) { "" },
+                    )
+                }
+            _uiState.update { state ->
+                val base = state as? EditorUiState.Loaded ?: latest
+                base.synced(
+                    previousProject = previousProject,
+                    targetProject = targetProject,
+                    preferredSelectedId = preferredSelectedClipId ?: base.selectedClipId,
+                    keepActiveDialog = keepActiveDialog,
+                    index = index,
+                    remappedCaptions = remappedCaptions,
+                )
+            }
         }
         EditorEditOutcome.APPLIED
     }

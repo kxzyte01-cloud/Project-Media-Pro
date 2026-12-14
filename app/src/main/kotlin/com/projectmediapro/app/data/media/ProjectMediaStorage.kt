@@ -103,7 +103,9 @@ class ProjectMediaStorage(
             if (!targetDir.exists() && !targetDir.mkdirs() && !targetDir.isDirectory) {
                 throw IOException("Could not create target media directory: ${targetDir.name}")
             }
-            for (child in sourceDir.listFiles().orEmpty()) {
+            val children = sourceDir.listFiles()
+                ?: throw IOException("Could not list source media directory for $sourceProjectId")
+            for (child in children) {
                 if (!child.isFile) continue
                 child.copyTo(File(targetDir, child.name), overwrite = true)
             }
