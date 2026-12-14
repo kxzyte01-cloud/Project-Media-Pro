@@ -106,6 +106,8 @@ jobs:
       - name: Commit and push unpacked files
         id: commit
         shell: bash
+        env:
+          TARGET_BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           git config user.name "Patch Unpacker Bot"
@@ -118,7 +120,7 @@ jobs:
           fi
           COUNT=$(git diff --cached --name-only | wc -l | tr -d ' ')
           git commit -m "Apply patch ZIP ($COUNT files updated)"
-          git push origin "HEAD:${{ github.ref_name }}"
+          git push origin "HEAD:${TARGET_BRANCH}"
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
