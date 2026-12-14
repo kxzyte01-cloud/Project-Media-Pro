@@ -17,6 +17,10 @@ NETWORK_PATTERNS = [
     ("HttpsURLConnection", re.compile(r"\bHttpsURLConnection\b")),
     ("URL.openConnection", re.compile(r"\.openConnection\s*\(")),
     ("URL.openStream", re.compile(r"\.openStream\s*\(")),
+    ("URLConnection", re.compile(r"\bURLConnection\b")),
+    ("JavaNetURL", re.compile(r"\bjava\.net\.URL\b")),
+    ("JavaNetWildcardImport", re.compile(r"\bimport\s+java\.net\.\*")),
+    ("URL.readTextOrBytes", re.compile(r"\bURL\s*\([^)]*\)\s*\.\s*read(?:Text|Bytes)\s*\(")),
     ("OkHttp", re.compile(r"\b(OkHttpClient|okhttp3)\b")),
     ("Retrofit", re.compile(r"\b(Retrofit|retrofit2)\b")),
     ("KtorClient", re.compile(r"\bio\.ktor\.client\b")),
@@ -35,6 +39,25 @@ BUILD_DEPENDENCY_PATTERNS = [
     ("volley", re.compile(r"com\.android\.volley", re.IGNORECASE)),
     ("firebase-analytics", re.compile(r"firebase-analytics|firebase-crashlytics", re.IGNORECASE)),
 ]
+
+
+_COMMENT_OR_STRING_RE = re.compile(
+    r'"""[\s\S]*?"""'
+    r'|"(?:\\.|[^"\\])*"'
+    r"|'(?:\\.|[^'\\])*'"
+    r"|/\*[\s\S]*?\*/"
+    r"|//[^\n]*",
+)
+
+
+def _strip_comments_preserve_lines(source: str) -> str:
+    """Replace // and /* ... */ comments with spaces while keeping line numbers and string literals intact."""
+    def _replace(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if tok.startswith("//") or tok.startswith("/*"):
+            return "".join("\n" if ch == "\n" else " " for ch in tok)
+        return tok
+    return _COMMENT_OR_STRING_RE.sub(_replace, source)
 
 
 def scan_repo(repo_root: Path) -> tuple[list[str], int]:
@@ -58,9 +81,10 @@ def scan_repo(repo_root: Path) -> tuple[list[str], int]:
             if rel in ALLOWED_FILES:
                 continue
             text = file_path.read_text(encoding="utf-8", errors="replace")
-            for lineno, line in enumerate(text.splitlines(), start=1):
+            cleaned = _strip_comments_preserve_lines(text)
+            for lineno, line in enumerate(cleaned.splitlines(), start=1):
                 stripped = line.strip()
-                if stripped.startswith("//") or stripped.startswith("*"):
+                if not stripped:
                     continue
                 for label, pattern in NETWORK_PATTERNS:
                     if pattern.search(line):
@@ -96,6 +120,10 @@ def run_self_test() -> None:
         found_m3, _ = scan_repo(root)
         if not found_m3:
             raise AssertionError("Self-test failed: unapproved DefaultHttpDataSource was not detected!")
+        bad.write_text("/* block comment\n*/ val c = java.net.URL(\"https://example.com\").readText()\n", encoding="utf-8")
+        found_comment_bypass, _ = scan_repo(root)
+        if not found_comment_bypass:
+            raise AssertionError("Self-test failed: closing-comment / URL.readText() bypass was not detected!")
         bad.unlink()
         allowed = root / "app/src/main/kotlin/com/projectmediapro/feature/captions/OnnxModelManager.kt"
         allowed.parent.mkdir(parents=True, exist_ok=True)

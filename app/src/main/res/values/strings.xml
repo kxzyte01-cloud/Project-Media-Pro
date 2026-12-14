@@ -31,7 +31,7 @@
     <string name="editor_save_template_replaceable">Replaceable</string>
     <string name="editor_save_template_locked">Locked</string>
     <string name="editor_save_template_confirm">Save template</string>
-    <string name="editor_save_template_saved">Saved template "%1$s"</string>
+    <string name="editor_save_template_saved">Saved template \"%1$s\"</string>
     <string name="editor_save_template_dismiss">Dismiss</string>
     <string name="cd_templates_menu">Custom template actions</string>
     <string name="editor_menu_save_as_template">Save as custom template</string>
@@ -39,7 +39,7 @@
     <string name="editor_apply_style_title">Apply template style</string>
     <string name="editor_apply_style_subtitle">Transfers LUTs, transitions, speed ramps, Audio Studio, overlay styles, and lyric style onto your current timeline. Timeline edits are undoable; caption style saves separately.</string>
     <string name="editor_apply_style_empty">Save a custom template first to reuse its style on other projects.</string>
-    <string name="editor_apply_style_applied">Applied style from "%1$s"</string>
+    <string name="editor_apply_style_applied">Applied style from \"%1$s\"</string>
     <string name="use_template_pick_all_videos">Pick all videos at once (%1$d)</string>
     <string name="templates_filter_all">All</string>
     <string name="templates_filter_mine">My Templates</string>
@@ -63,7 +63,7 @@
     <string name="editor_remix_rhythm_desc">Snappy rhythmic trims (2.4s max), dynamic Whip/Zoom cuts, speed ramps, and Bass Boost.</string>
     <string name="editor_remix_minimal_title">Minimal Cut</string>
     <string name="editor_remix_minimal_desc">Clean long shots with subtle Fade Film grade, zero heavy transitions, and Vocal Clarity.</string>
-    <string name="editor_remix_created">Created remix draft "%1$s"</string>
+    <string name="editor_remix_created">Created remix draft \"%1$s\"</string>
     <string name="editor_remix_open">Open</string>
     <string name="editor_missing_media_banner">%1$d clip(s) have missing or empty media files.</string>
     <string name="editor_missing_media_cleanup">Clean up</string>
@@ -106,7 +106,7 @@
     <string name="home_cancel">Cancel</string>
     <string name="home_project_edited">Edited %1$s</string>
     <string name="home_delete_title">Delete project?</string>
-    <string name="home_delete_message">"%1$s" will be permanently deleted from this device.</string>
+    <string name="home_delete_message">\"%1$s\" will be permanently deleted from this device.</string>
     <string name="home_delete_confirm">Delete</string>
 
     <!-- Editor screen -->
@@ -268,7 +268,7 @@
     <string name="templates_default_name">Template %1$d</string>
     <string name="templates_slot_summary">%1$d video · %2$d overlay · %3$d audio</string>
     <string name="templates_delete_title">Delete template?</string>
-    <string name="templates_delete_message">"%1$s" will be permanently deleted from this device.</string>
+    <string name="templates_delete_message">\"%1$s\" will be permanently deleted from this device.</string>
     <string name="templates_loading_title">Opening template</string>
     <string name="templates_not_found_title">Template not found</string>
     <string name="templates_error_title">Could not open template</string>
@@ -313,7 +313,7 @@
     <string name="settings_about_app_name_label">Application</string>
     <string name="settings_about_version_label">Version</string>
     <string name="settings_about_license_label">License</string>
-    <string name="settings_about_license_value">Apache License 2.0</string>
+    <string name="settings_about_license_value">GNU General Public License v3.0 (GPL-3.0)</string>
     <string name="error_captions_failed">Could not process captions. Check the clip audio or subtitle file.</string>
     <string name="error_captions_truncated">Timeline exceeds 20 minutes; captions were generated for the first 20 minutes.</string>
     <string name="error_captions_placeholder_fallback">Whisper model not active — timing markers were placed instead. Download a Whisper model in Settings or use Sync Script for real words.</string>

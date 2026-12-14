@@ -3,7 +3,7 @@
     <string name="editor_studio_dock_news">News</string>
     <string name="news_sheet_title">News &amp; Broadcast Studio</string>
     <string name="cd_close_news_sheet">Close news studio</string>
-    <string name="news_section_templates">Choose Effect (10)</string>
+    <string name="news_section_templates">Choose Effect (%1$d)</string>
     <string name="news_section_presets">Channel Brand Presets</string>
     <string name="news_section_quick_fill">Quick-Fill Details</string>
     <string name="news_section_theme">Theme</string>
@@ -23,6 +23,10 @@
     <string name="news_tpl_source_hud">Source &amp; Archive HUD</string>
     <string name="news_tpl_speaker_l3">Speaker Lower-Third</string>
     <string name="news_tpl_stat_proof">3s Stat Proof Card</string>
+    <string name="news_tpl_dual_box_split">Dual-Box Split</string>
+    <string name="news_tpl_article_push_in_25d">2.5D Article Push-In</string>
+    <string name="news_tpl_timeline_scrubber">Timeline Scrubber</string>
+    <string name="news_tpl_l_bar_studio_frame">L-Bar Studio Frame</string>
     <string name="news_theme_broadcast_red">Broadcast Red</string>
     <string name="news_theme_cream_paper">Cream Paper</string>
     <string name="news_theme_dark_noir">Dark Noir</string>

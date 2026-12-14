@@ -3,7 +3,7 @@
     <!-- Compose renders the application UI; this platform theme supplies the Activity window base. -->
     <style name="Theme.ProjectMediaPro" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#6750A4</item>
+        <item name="android:colorAccent">#2563EB</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>
