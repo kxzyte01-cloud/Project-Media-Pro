@@ -17,6 +17,7 @@ class ScultaMesh3DTest {
             "splitFlapModule" to ScultaMeshAssets.splitFlapModule,
             "analogTapeReel" to ScultaMeshAssets.analogTapeReel,
             "transitSignGantry" to ScultaMeshAssets.transitSignGantry,
+            "matteWindowFrame" to ScultaMeshAssets.matteWindowFrame,
         )
         for ((name, mesh) in meshes) {
             assertTrue("$name vertexCount >= 3", mesh.vertexCount >= 3)
