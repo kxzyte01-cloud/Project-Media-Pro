@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -84,12 +85,16 @@ sealed interface HomeEvent {
     data class RenameProject(val projectId: String, val newTitle: String) : HomeEvent
     data class DuplicateProject(val projectId: String) : HomeEvent
     data class DeleteProject(val projectId: String) : HomeEvent
+    data class RecoverDraft(val project: Project) : HomeEvent
+    data class DiscardDraft(val projectId: String) : HomeEvent
     data object DismissError : HomeEvent
 }
 
 data class HomeUiState(
     val projects: List<Project> = emptyList(),
     val unsupportedSchemaCount: Int = 0,
+    val recoverableDrafts: List<Project> = emptyList(),
+    val isMutatingDraft: Boolean = false,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
 )
@@ -122,15 +127,17 @@ class HomeViewModel(
 
     private suspend fun refreshInternal() {
         try {
-            val (list, unsupportedCount) = withContext(ioDispatcher) {
+            val (list, unsupportedCount, drafts) = withContext(ioDispatcher) {
                 val projects = projectRepository.listProjects().sortedByDescending { it.updatedAt }
                 val unsupported = projectRepository.listUnsupportedSchemaVersions().size
-                projects to unsupported
+                val recoverable = projectRepository.listRecoverableDrafts()
+                Triple(projects, unsupported, recoverable)
             }
             _uiState.update {
                 it.copy(
                     projects = list,
                     unsupportedSchemaCount = unsupportedCount,
+                    recoverableDrafts = drafts,
                     isLoading = false,
                     errorMessage = null,
                 )
@@ -148,6 +155,8 @@ class HomeViewModel(
             is HomeEvent.RenameProject -> renameProject(event.projectId, event.newTitle)
             is HomeEvent.DuplicateProject -> duplicateProject(event.projectId)
             is HomeEvent.DeleteProject -> deleteProject(event.projectId)
+            is HomeEvent.RecoverDraft -> recoverDraft(event.project)
+            is HomeEvent.DiscardDraft -> discardDraft(event.projectId)
             HomeEvent.DismissError -> _uiState.update { it.copy(errorMessage = null) }
         }
     }
@@ -217,6 +226,50 @@ class HomeViewModel(
             } catch (ignored: Exception) {
                 refreshInternal()
                 _uiState.update { it.copy(errorMessage = "Could not delete project.") }
+            }
+        }
+    }
+
+    private fun recoverDraft(draft: Project) {
+        if (_uiState.value.isMutatingDraft) return
+        refreshJob?.cancel()
+        _uiState.update { it.copy(isMutatingDraft = true) }
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    projectRepository.saveProject(draft)
+                    projectRepository.clearDraft(draft.id)
+                }
+                refreshInternal()
+                _effects.send(HomeEffect.OpenProject(draft.id))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
+                refreshInternal()
+                _uiState.update { it.copy(errorMessage = "Could not recover draft.") }
+            } finally {
+                _uiState.update { it.copy(isMutatingDraft = false) }
+            }
+        }
+    }
+
+    private fun discardDraft(projectId: String) {
+        if (_uiState.value.isMutatingDraft) return
+        refreshJob?.cancel()
+        _uiState.update { it.copy(isMutatingDraft = true) }
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    projectRepository.clearDraft(projectId)
+                }
+                refreshInternal()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
+                refreshInternal()
+                _uiState.update { it.copy(errorMessage = "Could not discard draft.") }
+            } finally {
+                _uiState.update { it.copy(isMutatingDraft = false) }
             }
         }
     }
@@ -332,6 +385,75 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
+                }
+            }
+            val latestDraft = uiState.recoverableDrafts.firstOrNull()
+            if (!uiState.isLoading && latestDraft != null) {
+                val extraCount = uiState.recoverableDrafts.size - 1
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Restore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (extraCount > 0) {
+                                        "Unsaved draft found (+$extraCount more)"
+                                    } else {
+                                        "Unsaved draft found"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = latestDraft.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                enabled = !uiState.isMutatingDraft,
+                                onClick = { onEvent(HomeEvent.DiscardDraft(latestDraft.id)) },
+                            ) {
+                                Text("Discard")
+                            }
+                            Button(
+                                enabled = !uiState.isMutatingDraft,
+                                onClick = { onEvent(HomeEvent.RecoverDraft(latestDraft)) },
+                            ) {
+                                Text("Recover")
+                            }
+                        }
+                    }
                 }
             }
             Box(

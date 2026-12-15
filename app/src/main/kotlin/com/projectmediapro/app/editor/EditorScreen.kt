@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
 import android.view.WindowManager
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -176,7 +178,9 @@ fun EditorScreen(
             coroutineScope.launch {
                 val srtText = withContext(Dispatchers.IO) {
                     runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            readBoundedUtf8Text(input)
+                        }
                     }.getOrNull()
                 }
                 if (!srtText.isNullOrBlank()) {
@@ -572,4 +576,24 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext?.findActivity()
     else -> null
+}
+
+private const val MAX_CAPTION_IMPORT_BYTES = 2 * 1024 * 1024
+
+private fun readBoundedUtf8Text(
+    input: InputStream,
+    maxBytes: Int = MAX_CAPTION_IMPORT_BYTES,
+): String? {
+    val buffer = ByteArray(8 * 1024)
+    val output = ByteArrayOutputStream()
+    var totalRead = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        if (read == 0) continue
+        totalRead += read
+        if (totalRead > maxBytes) return null
+        output.write(buffer, 0, read)
+    }
+    return String(output.toByteArray(), Charsets.UTF_8)
 }

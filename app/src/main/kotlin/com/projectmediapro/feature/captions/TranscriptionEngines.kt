@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -219,7 +220,16 @@ private data class TimedSegment(val text: String, val startMs: Long, val endMs: 
 
 class WhisperTranscriptionEngine(
     private val modelManager: WhisperModelManager,
-    private val fallbackEngine: TranscriptionEngine
+    private val fallbackEngine: TranscriptionEngine,
+    private val nativeTranscriber: (modelPath: String, samplesFloat: FloatArray, onProgress: ((Int) -> Unit)?) -> List<WhisperSegment>? = { modelPath, samplesFloat, onProgress ->
+        WhisperNativeBridge.transcribePcm16k(
+            modelPath = modelPath,
+            samplesFloat = samplesFloat,
+            onProgress = onProgress,
+        )
+    },
+    private val requestAbort: () -> Unit = { WhisperNativeBridge.requestAbort() },
+    private val nativeTimeoutMsProvider: (audioDurationMs: Long) -> Long = ::defaultNativeTimeoutMs,
 ) : TranscriptionEngine {
 
     override suspend fun transcribe(
@@ -345,31 +355,45 @@ class WhisperTranscriptionEngine(
         onProgress: ((Int) -> Unit)?,
     ): List<TimedSegment> {
         val samples = VocalPreFilter.prepareForWhisper(compactPcm)
+        val audioDurationMs = (compactPcm.size.toLong() * 1_000L) / ENGINE_SAMPLE_RATE_HZ
+        val timeoutMs = nativeTimeoutMsProvider(audioDurationMs).coerceAtLeast(1L)
+        val timedOut = AtomicBoolean(false)
         val raw = coroutineScope {
-            val completedNormally = AtomicBoolean(false)
+            val finished = AtomicBoolean(false)
+            val abortTriggered = AtomicBoolean(false)
+            val triggerAbortOnce = {
+                if (abortTriggered.compareAndSet(false, true)) {
+                    requestAbort()
+                }
+            }
             val abortWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     awaitCancellation()
                 } finally {
-                    if (!completedNormally.get()) {
-                        WhisperNativeBridge.requestAbort()
+                    if (!finished.get()) {
+                        triggerAbortOnce()
                     }
+                }
+            }
+            val timeoutWatcher = launch {
+                delay(timeoutMs)
+                if (finished.compareAndSet(false, true)) {
+                    timedOut.set(true)
+                    triggerAbortOnce()
                 }
             }
             try {
                 runInterruptible(Dispatchers.IO) {
-                    WhisperNativeBridge.transcribePcm16k(
-                        modelPath = modelPath,
-                        samplesFloat = samples,
-                        onProgress = onProgress,
-                    )
+                    nativeTranscriber(modelPath, samples, onProgress)
                 }
             } finally {
-                completedNormally.set(true)
+                finished.compareAndSet(false, true)
+                timeoutWatcher.cancel()
                 abortWatcher.cancel()
             }
         }
         currentCoroutineContext().ensureActive()
+        if (timedOut.get()) return emptyList()
         return raw?.map { TimedSegment(it.text, it.startMs, it.endMs) }.orEmpty()
     }
 
@@ -387,10 +411,20 @@ class WhisperTranscriptionEngine(
         return false
     }
 
-    private companion object {
-        val BRACKET_TAGS = Regex("""\[[^\]]*\]|<\|[^|]*\|>""")
-        val WHITESPACE = Regex("\\s+")
-        val HALLUCINATION_PHRASES = listOf(
+    internal companion object {
+        const val MIN_NATIVE_TIMEOUT_MS = 90_000L
+        const val MAX_NATIVE_TIMEOUT_MS = 10L * 60_000L
+        const val REALTIME_TIMEOUT_MULTIPLIER = 6L
+
+        fun defaultNativeTimeoutMs(audioDurationMs: Long): Long {
+            val maxUnscaled = MAX_NATIVE_TIMEOUT_MS / REALTIME_TIMEOUT_MULTIPLIER
+            val safeDuration = audioDurationMs.coerceIn(0L, maxUnscaled)
+            return max(MIN_NATIVE_TIMEOUT_MS, safeDuration * REALTIME_TIMEOUT_MULTIPLIER)
+        }
+
+        private val BRACKET_TAGS = Regex("""\[[^\]]*\]|<\|[^|]*\|>""")
+        private val WHITESPACE = Regex("\\s+")
+        private val HALLUCINATION_PHRASES = listOf(
             "thanks for watching",
             "thank you for watching",
             "please subscribe",
