@@ -74,7 +74,8 @@ object LyricsPresetRegistry {
         CaptionTemplateId.CASSETTE_JCARD,
         CaptionTemplateId.SING_SCROLL,
         CaptionTemplateId.VINYL_TURNTABLE_3D,
-        CaptionTemplateId.CHROME_MONOLITH_3D -> musicSlow
+        CaptionTemplateId.CHROME_MONOLITH_3D,
+        CaptionTemplateId.REFRACT_GLASS_LYRIC -> musicSlow
         else -> speech
     }
 

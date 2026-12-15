@@ -177,6 +177,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customChromeMonolith3D: ChromeMonolith3DTemplate? = null
     private var customClockworkGear3D: ClockworkGear3DTemplate? = null
     private var customAnalogTape3D: AnalogTape3DTemplate? = null
+    private var customSpeechCadenceEssay: SpeechCadenceEssayTemplate? = null
+    private var customRefractGlassLyric: RefractGlassLyricTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
     private var cachedPreparedLine: CaptionLine? = null
@@ -270,6 +272,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customChromeMonolith3D?.release(); customChromeMonolith3D = null
             customClockworkGear3D?.release(); customClockworkGear3D = null
             customAnalogTape3D?.release(); customAnalogTape3D = null
+            customSpeechCadenceEssay?.release(); customSpeechCadenceEssay = null
+            customRefractGlassLyric?.release(); customRefractGlassLyric = null
             singScrollRenderer?.release(); singScrollRenderer = null
             cachedLayoutPrimary = null
             cachedLayoutSecondary = null
@@ -385,6 +389,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 localMs = localMs,
                 beatGlow = beatGlow,
                 line = preparedLine,
+                style = style,
                 playbackSpeed = resolvedSpeed,
                 pacingMode = pacingMode,
             )
@@ -1329,6 +1334,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.VINYL_TURNTABLE_3D,
         CaptionTemplateId.CHROME_MONOLITH_3D,
         CaptionTemplateId.CLOCKWORK_GEAR_3D,
+        CaptionTemplateId.SPEECH_CADENCE_ESSAY,
+        CaptionTemplateId.REFRACT_GLASS_LYRIC,
         CaptionTemplateId.ANALOG_TAPE -> true
         else -> false
     }
@@ -1354,6 +1361,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         localMs: Long,
         beatGlow: Float,
         line: CaptionLine,
+        style: CaptionStyle,
         playbackSpeed: Float,
         pacingMode: LyricsPacingMode,
     ): Boolean = when (templateId) {
@@ -1440,6 +1448,14 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.ANALOG_TAPE -> {
             val t = customAnalogTape3D ?: AnalogTape3DTemplate().also { customAnalogTape3D = it }
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.SPEECH_CADENCE_ESSAY -> {
+            val t = customSpeechCadenceEssay ?: SpeechCadenceEssayTemplate().also { customSpeechCadenceEssay = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.REFRACT_GLASS_LYRIC -> {
+            val t = customRefractGlassLyric ?: RefractGlassLyricTemplate().also { customRefractGlassLyric = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
         }
         else -> false
     }

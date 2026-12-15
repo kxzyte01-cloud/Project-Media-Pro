@@ -34,7 +34,9 @@ internal object KineticLyricTemplatesB {
         singScroll(),
         vinylTurntable3D(),
         chromeMonolith3D(),
-        clockworkGear3D()
+        clockworkGear3D(),
+        speechCadenceEssay(),
+        refractGlassLyric()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -696,9 +698,43 @@ internal object KineticLyricTemplatesB {
         entranceCurve = KineticCurve.BACK,
         fxMask = KineticFx.maskOf(KineticFx.HARD_SHADOW, KineticFx.MOTION_ECHO)
     )
+
+    private fun speechCadenceEssay() = KineticTemplateSpec(
+        id = CaptionTemplateId.SPEECH_CADENCE_ESSAY,
+        displayName = "Speech Cadence Essay",
+        font = KineticFont.SERIF,
+        sizeFraction = 0.056f,
+        letterSpacingEm = 0.015f,
+        signaturePrimaryArgb = 0xFFFFFBF5L,
+        signatureAccentArgb = 0xFFF59E0BL,
+        entranceMs = 165f,
+        exitMs = 132f,
+        activePop = 1.14f,
+        upcomingAlpha = 0.45f,
+        pastAlpha = 0.86f,
+        entranceCurve = KineticCurve.SMOOTH,
+        fxMask = KineticFx.maskOf(KineticFx.HARD_SHADOW)
+    )
+
+    private fun refractGlassLyric() = KineticTemplateSpec(
+        id = CaptionTemplateId.REFRACT_GLASS_LYRIC,
+        displayName = "Refract Glass Lyric",
+        font = KineticFont.SANS_MEDIUM,
+        sizeFraction = 0.048f,
+        letterSpacingEm = 0.02f,
+        signaturePrimaryArgb = 0xFFFFFFFFL,
+        signatureAccentArgb = 0xFF67E8F9L,
+        entranceMs = 168f,
+        exitMs = 135f,
+        activePop = 1.12f,
+        upcomingAlpha = 0.52f,
+        pastAlpha = 0.85f,
+        entranceCurve = KineticCurve.SMOOTH,
+        fxMask = KineticFx.maskOf(KineticFx.GLASS, KineticFx.GRADIENT_FILL)
+    )
 }
 
-/** Registry of all 41 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 43 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL

@@ -47,7 +47,9 @@ enum class CaptionTemplateId {
     SING_SCROLL,
     VINYL_TURNTABLE_3D,
     CHROME_MONOLITH_3D,
-    CLOCKWORK_GEAR_3D
+    CLOCKWORK_GEAR_3D,
+    SPEECH_CADENCE_ESSAY,
+    REFRACT_GLASS_LYRIC
 }
 
 @Serializable
@@ -261,6 +263,14 @@ object CaptionPresets {
         CaptionTemplateId.CLOCKWORK_GEAR_3D -> CaptionStyle(
             templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFBEBL,
             accentColorArgb = 0xFFF59E0BL, yFraction = 0.50f, uppercase = true
+        )
+        CaptionTemplateId.SPEECH_CADENCE_ESSAY -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFBF5L,
+            accentColorArgb = 0xFFF59E0BL, yFraction = 0.76f
+        )
+        CaptionTemplateId.REFRACT_GLASS_LYRIC -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFFFFL,
+            accentColorArgb = 0xFF67E8F9L, yFraction = 0.78f
         )
     }
 }
