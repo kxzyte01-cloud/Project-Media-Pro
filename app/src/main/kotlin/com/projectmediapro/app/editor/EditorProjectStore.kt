@@ -7,10 +7,11 @@ import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.core.model.videoClips
+import com.projectmediapro.feature.captions.CaptionDocument
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,14 +25,22 @@ import kotlinx.coroutines.withContext
 enum class EditorEditOutcome { APPLIED, NO_CHANGE, FAILED }
 
 
+/** Paired project + caption snapshot tracked on the unified undo/redo stack. */
+private data class EditorHistorySnapshot(
+    val project: Project,
+    val captionDocument: CaptionDocument?,
+)
+
+
 /**
  * Single source of truth for structural editor state. Every persisted mutation runs under
  * [changeMutex] and re-reads the latest state inside the lock, so no edit is ever applied
  * against a snapshot captured before a suspension point. All disk work (persistence save,
  * media health indexing, caption load/save) runs on [ioDispatcher] — never on Main.
  *
- * Undo/redo history is confined to the mutex. Export preferences are intentionally not
- * undoable: [stepHistory] re-applies the current preferences onto any restored state.
+ * Undo/redo history is confined to the mutex and tracks both [Project] and [CaptionDocument].
+ * Export preferences are intentionally not undoable: [stepHistory] re-applies the current
+ * preferences onto any restored state.
  */
 class EditorProjectStore(
     private val persistence: EditorProjectPersistence,
@@ -44,7 +53,12 @@ class EditorProjectStore(
 
 
     private val changeMutex = Mutex()
-    private var history = UndoRedoManager(Project(id = "", title = ""))
+    private var history = UndoRedoManager(
+        EditorHistorySnapshot(
+            project = Project(id = "", title = ""),
+            captionDocument = null,
+        ),
+    )
 
 
     val loadedOrNull: EditorUiState.Loaded?
@@ -83,7 +97,6 @@ class EditorProjectStore(
                 _uiState.value = EditorUiState.NotFound
                 return@withLock
             }
-            history = UndoRedoManager(project)
             val savedCaptions = try {
                 withContext(ioDispatcher) { captions.load(projectId) }
             } catch (cancelled: CancellationException) {
@@ -91,6 +104,12 @@ class EditorProjectStore(
             } catch (ignored: Exception) {
                 null
             }
+            history = UndoRedoManager(
+                EditorHistorySnapshot(
+                    project = project,
+                    captionDocument = savedCaptions,
+                ),
+            )
             val index = withContext(ioDispatcher) { media.index(project) }
             _uiState.value = EditorUiState.Loaded(
                 project = project,
@@ -148,12 +167,13 @@ class EditorProjectStore(
             return@withLock EditorEditOutcome.FAILED
         }
         withContext(NonCancellable) {
-            when {
-                resetHistoryOnSave -> history.reset(targetProject)
-                undoable -> history.pushState(targetProject)
-            }
             val remappedCaptions = latest.captionDocument?.let { doc ->
                 remapCaptionDocumentForTimelineChange(previousProject, targetProject, doc)
+            }
+            val finalCaptions = remappedCaptions ?: latest.captionDocument
+            when {
+                resetHistoryOnSave -> history.reset(EditorHistorySnapshot(targetProject, finalCaptions))
+                undoable -> history.pushState(EditorHistorySnapshot(targetProject, finalCaptions))
             }
             if (remappedCaptions != null) {
                 runCatching { withContext(ioDispatcher) { captions.save(remappedCaptions) } }
@@ -174,7 +194,7 @@ class EditorProjectStore(
                     preferredSelectedId = preferredSelectedClipId ?: base.selectedClipId,
                     keepActiveDialog = keepActiveDialog,
                     index = index,
-                    remappedCaptions = remappedCaptions,
+                    resolvedCaptions = finalCaptions,
                 )
             }
         }
@@ -183,25 +203,197 @@ class EditorProjectStore(
 
 
     /**
-     * Undo ([forward] = false) or redo ([forward] = true). Export preferences are carried
-     * over onto the restored state, and a failed save rolls the history stack back so the
-     * in-memory history never diverges from disk.
+     * Persists a caption document change (generation, import, edit, or clear) under
+     * [changeMutex] and records it on the unified undo/redo stack so caption edits undo
+     * and redo seamlessly alongside timeline edits.
      */
-    suspend fun stepHistory(forward: Boolean): EditorEditOutcome = transition(
-        preferredSelectedClipId = null,
-        onSaveFailure = {
-            if (forward) history.undo() else history.redo()
-        },
-        prepareTarget = { previous ->
-            val stepped = if (forward) history.redo() else history.undo()
-            stepped?.copy(
-                exportQuality = previous.exportQuality,
-                exportFrameRate = previous.exportFrameRate,
-                exportBitrate = previous.exportBitrate,
-                opticalFlowEnabled = previous.opticalFlowEnabled,
-            )
-        },
+    suspend fun commitCaptions(
+        targetCaptions: CaptionDocument?,
+        undoable: Boolean = true,
+        allowBusy: Boolean = false,
+        shouldCommit: () -> Boolean = { true },
+        extraUpdate: (EditorUiState.Loaded) -> EditorUiState.Loaded = { it },
+    ): EditorEditOutcome = transformCaptions(
+        undoable = undoable,
+        allowBusy = allowBusy,
+        shouldCommit = shouldCommit,
+        extraUpdate = extraUpdate,
+        prepareTarget = { _, _ -> targetCaptions },
     )
+
+
+    /**
+     * Evaluates [prepareTarget] against the latest [Project] and [CaptionDocument] inside
+     * [changeMutex], preventing stale-snapshot overwrites between concurrent caption jobs
+     * (e.g. transcription finishing while a style edit is queued).
+     */
+    suspend fun transformCaptions(
+        undoable: Boolean = true,
+        allowBusy: Boolean = false,
+        shouldCommit: () -> Boolean = { true },
+        extraUpdate: (EditorUiState.Loaded) -> EditorUiState.Loaded = { it },
+        prepareTarget: (Project, CaptionDocument?) -> CaptionDocument?,
+    ): EditorEditOutcome = changeMutex.withLock {
+        val latest = loadedOrNull ?: return@withLock EditorEditOutcome.FAILED
+        if (!shouldCommit()) return@withLock EditorEditOutcome.NO_CHANGE
+        if (!allowBusy && latest.isBusy) return@withLock EditorEditOutcome.FAILED
+        val targetCaptions = prepareTarget(latest.project, latest.captionDocument)
+        if (targetCaptions == latest.captionDocument) {
+            _uiState.update { state -> (state as? EditorUiState.Loaded)?.let(extraUpdate) ?: state }
+            return@withLock EditorEditOutcome.NO_CHANGE
+        }
+        try {
+            withContext(ioDispatcher) {
+                if (targetCaptions != null) {
+                    captions.save(targetCaptions)
+                } else {
+                    captions.delete(latest.project.id)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ignored: Exception) {
+            _uiState.update { state ->
+                (state as? EditorUiState.Loaded)?.copy(error = EditorError.CAPTIONS_FAILED) ?: state
+            }
+            return@withLock EditorEditOutcome.FAILED
+        }
+        withContext(NonCancellable) {
+            if (undoable) {
+                history.pushState(EditorHistorySnapshot(latest.project, targetCaptions))
+            }
+            _uiState.update { state ->
+                val base = state as? EditorUiState.Loaded ?: latest
+                extraUpdate(base).copy(
+                    captionDocument = targetCaptions,
+                    canUndo = history.canUndo,
+                    canRedo = history.canRedo,
+                    error = null,
+                )
+            }
+        }
+        EditorEditOutcome.APPLIED
+    }
+
+
+    /**
+     * Undo ([forward] = false) or redo ([forward] = true) across both timeline and caption
+     * history. Export preferences are carried over onto the restored project, and any save
+     * failure rolls back the history stack (and project disk state if needed) so memory
+     * never diverges from disk.
+     */
+    suspend fun stepHistory(forward: Boolean): EditorEditOutcome = changeMutex.withLock {
+        val latest = loadedOrNull ?: return@withLock EditorEditOutcome.FAILED
+        if (latest.isBusy) return@withLock EditorEditOutcome.FAILED
+        val previousProject = latest.project
+        val previousCaptions = latest.captionDocument
+        val stepped = (if (forward) history.redo() else history.undo())
+            ?: return@withLock EditorEditOutcome.NO_CHANGE
+        val targetProject = stepped.project.copy(
+            exportQuality = previousProject.exportQuality,
+            exportFrameRate = previousProject.exportFrameRate,
+            exportBitrate = previousProject.exportBitrate,
+            opticalFlowEnabled = previousProject.opticalFlowEnabled,
+        )
+        val targetCaptions = stepped.captionDocument
+        val projectChanged = targetProject != previousProject
+        val captionsChanged = targetCaptions != previousCaptions
+
+        var projectSaved = false
+        var captionsSaved = false
+        try {
+            if (projectChanged) {
+                withContext(ioDispatcher) {
+                    persistence.save(targetProject)
+                    projectSaved = true
+                }
+            }
+            if (captionsChanged) {
+                withContext(ioDispatcher) {
+                    if (targetCaptions != null) {
+                        captions.save(targetCaptions)
+                    } else {
+                        captions.delete(previousProject.id)
+                    }
+                    captionsSaved = true
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            if (forward) history.undo() else history.redo()
+            if (projectSaved || captionsSaved) {
+                withContext(NonCancellable) {
+                    if (projectSaved) {
+                        runCatching { withContext(ioDispatcher) { persistence.save(previousProject) } }
+                    }
+                    if (captionsSaved) {
+                        runCatching {
+                            withContext(ioDispatcher) {
+                                if (previousCaptions != null) {
+                                    captions.save(previousCaptions)
+                                } else {
+                                    captions.delete(previousProject.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            throw cancelled
+        } catch (ignored: Exception) {
+            if (forward) history.undo() else history.redo()
+            if (projectSaved) {
+                withContext(NonCancellable) {
+                    runCatching { withContext(ioDispatcher) { persistence.save(previousProject) } }
+                }
+            }
+            val fallbackIndex = EditorMediaIndex(
+                clipFilePaths = latest.clipFilePaths,
+                overlayFilePaths = latest.overlayFilePaths,
+                missingClipIds = List(latest.missingMediaCount) { "" },
+            )
+            val rollbackIndex = if (projectChanged) {
+                runCatching { withContext(ioDispatcher) { media.index(previousProject) } }
+                    .getOrElse { fallbackIndex }
+            } else {
+                fallbackIndex
+            }
+            _uiState.update { state ->
+                (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex)
+            }
+            return@withLock EditorEditOutcome.FAILED
+        }
+
+        withContext(NonCancellable) {
+            val index = if (projectChanged) {
+                runCatching { withContext(ioDispatcher) { media.index(targetProject) } }
+                    .getOrElse {
+                        EditorMediaIndex(
+                            clipFilePaths = latest.clipFilePaths,
+                            overlayFilePaths = latest.overlayFilePaths,
+                            missingClipIds = List(latest.missingMediaCount) { "" },
+                        )
+                    }
+            } else {
+                EditorMediaIndex(
+                    clipFilePaths = latest.clipFilePaths,
+                    overlayFilePaths = latest.overlayFilePaths,
+                    missingClipIds = List(latest.missingMediaCount) { "" },
+                )
+            }
+            _uiState.update { state ->
+                val base = state as? EditorUiState.Loaded ?: latest
+                base.synced(
+                    previousProject = previousProject,
+                    targetProject = targetProject,
+                    preferredSelectedId = base.selectedClipId,
+                    keepActiveDialog = false,
+                    index = index,
+                    resolvedCaptions = targetCaptions,
+                )
+            }
+        }
+        EditorEditOutcome.APPLIED
+    }
 
 
     /** Recomputes the health-checked media index off the main thread (missing-media cleanup). */
@@ -215,7 +407,7 @@ class EditorProjectStore(
         preferredSelectedId: String?,
         keepActiveDialog: Boolean,
         index: EditorMediaIndex,
-        remappedCaptions: com.projectmediapro.feature.captions.CaptionDocument?,
+        resolvedCaptions: CaptionDocument?,
     ): EditorUiState.Loaded = copy(
         project = targetProject,
         overlayFilePaths = index.overlayFilePaths,
@@ -230,7 +422,7 @@ class EditorProjectStore(
         missingMediaCount = index.missingClipIds.size,
         activeDialog = if (keepActiveDialog) activeDialog else null,
         importingTrack = null,
-        captionDocument = remappedCaptions ?: captionDocument,
+        captionDocument = resolvedCaptions,
         detectedBeatBpm = if (targetProject.beatMarkers != previousProject.beatMarkers) null else detectedBeatBpm,
         error = null,
     )

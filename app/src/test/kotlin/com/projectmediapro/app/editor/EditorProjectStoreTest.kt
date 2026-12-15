@@ -53,9 +53,22 @@ class EditorProjectStoreTest {
 
     private class FakeCaptions : EditorCaptionStore {
         var document: CaptionDocument? = null
+        var failNextWrite: Boolean = false
         override suspend fun load(projectId: String): CaptionDocument? = document
-        override suspend fun save(document: CaptionDocument) { this.document = document }
-        override suspend fun delete(projectId: String) { document = null }
+        override suspend fun save(document: CaptionDocument) {
+            if (failNextWrite) {
+                failNextWrite = false
+                throw IOException("caption save failed")
+            }
+            this.document = document
+        }
+        override suspend fun delete(projectId: String) {
+            if (failNextWrite) {
+                failNextWrite = false
+                throw IOException("caption delete failed")
+            }
+            document = null
+        }
     }
 
 
@@ -235,5 +248,53 @@ class EditorProjectStoreTest {
         assertFalse(loaded.canUndo)
         assertFalse(loaded.canRedo)
         assertEquals(2, loaded.project.videoClips().size)
+    }
+
+
+    @Test
+    fun `caption commits participate in undo and redo including clear and rollback`() = runTest {
+        val persistence = FakePersistence(projectWithVideo())
+        val captions = FakeCaptions()
+        val store = store(persistence, captions, UnconfinedTestDispatcher(testScheduler))
+        store.load("p1")
+
+        val doc1 = CaptionDocument(
+            projectId = "p1",
+            rawWords = emptyList(),
+            lines = emptyList(),
+            globalOffsetUs = 0L,
+        )
+        val doc2 = doc1.copy(globalOffsetUs = 500_000L)
+
+        assertEquals(EditorEditOutcome.APPLIED, store.commitCaptions(doc1))
+        assertEquals(doc1, captions.document)
+        assertTrue(requireNotNull(store.loadedOrNull).canUndo)
+
+        assertEquals(EditorEditOutcome.APPLIED, store.commitCaptions(doc2))
+        assertEquals(doc2, captions.document)
+
+        // Undo doc2 -> doc1
+        assertEquals(EditorEditOutcome.APPLIED, store.stepHistory(forward = false))
+        assertEquals(doc1, requireNotNull(store.loadedOrNull).captionDocument)
+        assertEquals(doc1, captions.document)
+        assertTrue(requireNotNull(store.loadedOrNull).canRedo)
+
+        // Undo doc1 -> null (deletes caption file)
+        assertEquals(EditorEditOutcome.APPLIED, store.stepHistory(forward = false))
+        assertNull(requireNotNull(store.loadedOrNull).captionDocument)
+        assertNull(captions.document)
+        assertFalse(requireNotNull(store.loadedOrNull).canUndo)
+
+        // Redo failure rolls back history without diverging from disk
+        captions.failNextWrite = true
+        assertEquals(EditorEditOutcome.FAILED, store.stepHistory(forward = true))
+        assertNull(requireNotNull(store.loadedOrNull).captionDocument)
+        assertEquals(EditorError.SAVE_FAILED, requireNotNull(store.loadedOrNull).error)
+        assertTrue(requireNotNull(store.loadedOrNull).canRedo)
+
+        // Retry redo succeeds -> restores doc1
+        assertEquals(EditorEditOutcome.APPLIED, store.stepHistory(forward = true))
+        assertEquals(doc1, requireNotNull(store.loadedOrNull).captionDocument)
+        assertEquals(doc1, captions.document)
     }
 }

@@ -59,6 +59,7 @@ import kotlinx.coroutines.withContext
 class EditorCaptionsAndBeatsCoordinator(
     private val store: EditorProjectStore,
     private val mediaStorage: ProjectMediaStorage,
+    @Suppress("UNUSED_PRIVATE_PROPERTY")
     private val captionRepository: CaptionRepository,
     private val pcmAudioExtractor: PcmAudioExtractor,
     private val transcriptionEngine: TranscriptionEngine,
@@ -246,16 +247,27 @@ class EditorCaptionsAndBeatsCoordinator(
                 return
             }
             store.updateLoaded { it.copy(captionProgressStage = CaptionProgressStage.SYNCING_TIMELINE) }
-            withContext(ioDispatcher) { captionRepository.saveCaptions(generated) }
-            if (activeCaptionRunId.get() != runId) return
-            store.updateLoaded {
-                it.copy(
-                    captionDocument = generated,
-                    isTranscribingCaptions = false,
-                    captionProgressStage = CaptionProgressStage.IDLE,
-                captionProgressPercent = 0,
-                    error = null,
-                )
+            val commitOutcome = store.commitCaptions(
+                targetCaptions = generated,
+                undoable = true,
+                allowBusy = true,
+                shouldCommit = { activeCaptionRunId.get() == runId },
+                extraUpdate = {
+                    it.copy(
+                        isTranscribingCaptions = false,
+                        captionProgressStage = CaptionProgressStage.IDLE,
+                        captionProgressPercent = 0,
+                    )
+                },
+            )
+            if (commitOutcome == EditorEditOutcome.FAILED && activeCaptionRunId.get() == runId) {
+                store.updateLoaded {
+                    it.copy(
+                        isTranscribingCaptions = false,
+                        captionProgressStage = CaptionProgressStage.IDLE,
+                        captionProgressPercent = 0,
+                    )
+                }
             }
         } catch (cancelled: CancellationException) {
             if (activeCaptionRunId.get() == runId) {
@@ -340,6 +352,7 @@ class EditorCaptionsAndBeatsCoordinator(
 
     suspend fun importSrtCaptions(srtText: String) {
         val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
         val existingStyle = loaded.captionDocument?.style ?: CaptionStyle()
         val rawParsed = if (LrcCaptionCodec.looksLikeLrc(srtText)) {
             LrcCaptionCodec.decode(
@@ -416,26 +429,11 @@ class EditorCaptionsAndBeatsCoordinator(
         } else {
             rawParsed
         }
-        try {
-            withContext(ioDispatcher) { captionRepository.saveCaptions(parsed) }
-            store.updateLoaded { it.copy(captionDocument = parsed, error = null) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
-        }
+        store.commitCaptions(targetCaptions = parsed, undoable = true)
     }
 
     suspend fun clearCaptions() {
-        val loaded = store.loadedOrNull ?: return
-        try {
-            withContext(ioDispatcher) { captionRepository.deleteCaptions(loaded.project.id) }
-            store.updateLoaded { it.copy(captionDocument = null, error = null) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
-        }
+        store.commitCaptions(targetCaptions = null, undoable = true)
     }
 
     fun updateBeatDetectionOptions(
@@ -568,21 +566,14 @@ class EditorCaptionsAndBeatsCoordinator(
     }
 
     private suspend fun updateCaptionDocument(transform: (CaptionDocument) -> CaptionDocument) {
-        val loaded = store.loadedOrNull ?: return
-        val current = loaded.captionDocument ?: CaptionDocument(
-            projectId = loaded.project.id,
-            rawWords = emptyList(),
-            lines = emptyList(),
-        )
-        val updated = transform(current)
-        if (updated == current) return
-        try {
-            withContext(ioDispatcher) { captionRepository.saveCaptions(updated) }
-            store.updateLoaded { it.copy(captionDocument = updated, error = null) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (ignored: Exception) {
-            store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
+        store.transformCaptions(undoable = true) { project, existing ->
+            val current = existing ?: CaptionDocument(
+                projectId = project.id,
+                rawWords = emptyList(),
+                lines = emptyList(),
+            )
+            val updated = transform(current)
+            if (updated == current) existing else updated
         }
     }
 
