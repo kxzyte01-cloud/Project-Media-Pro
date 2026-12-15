@@ -48,6 +48,25 @@ class FileProjectRepository(
         }
     }
 
+    override suspend fun listUnsupportedSchemaVersions(): List<Int> = runOnIo {
+        mutex.withLock {
+            if (!directory.isDirectory) return@withLock emptyList()
+            val files = directory.listFiles() ?: return@withLock emptyList()
+            val unsupported = mutableListOf<Int>()
+            for (file in files) {
+                if (!file.isFile || !file.name.endsWith(FILE_SUFFIX)) continue
+                val fileId = file.name.removeSuffix(FILE_SUFFIX)
+                if (!isValidId(fileId)) continue
+                val raw = AtomicFileStore.readUtf8OrNull(file) ?: continue
+                val version = ProjectSerializer.peekSchemaVersion(raw) ?: continue
+                if (!isSupportedSchema(version)) {
+                    unsupported.add(version)
+                }
+            }
+            unsupported.sorted()
+        }
+    }
+
     override suspend fun getProject(id: String): Project? {
         if (!isValidId(id)) return null
         return runOnIo {

@@ -68,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.remember
@@ -337,6 +338,41 @@ fun EditorExportOverlay(
     onDismissDone: () -> Unit,
 ) {
     val scrimInteraction = remember { MutableInteractionSource() }
+    var showCancelConfirm by remember { mutableStateOf(false) }
+    val isRunning = loaded.export is ExportUiState.Running
+    LaunchedEffect(isRunning) {
+        if (!isRunning) showCancelConfirm = false
+    }
+    BackHandler(enabled = isRunning) {
+        showCancelConfirm = true
+    }
+    BackHandler(enabled = loaded.export is ExportUiState.Done) {
+        onDismissDone()
+    }
+
+    if (showCancelConfirm && isRunning) {
+        AlertDialog(
+            onDismissRequest = { showCancelConfirm = false },
+            title = { Text("Cancel export?") },
+            text = { Text("Your export is still running. Canceling now will discard partial progress.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCancelConfirm = false
+                        onCancel()
+                    },
+                ) {
+                    Text("Cancel Export", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelConfirm = false }) {
+                    Text("Keep Exporting")
+                }
+            },
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()

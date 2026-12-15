@@ -83,6 +83,7 @@ import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.StudioLook
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
+import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.KeyframeInterpolator
@@ -388,17 +389,20 @@ private fun PreviewDynamicLayers(
                 scaleY = beatScale
             },
     ) {
-        val visibleOverlays = remember(project, playheadMs) {
-            project.overlayClips().filter { clip ->
+        val overlayWindows = remember(project) {
+            project.overlayClips().mapNotNull { clip ->
                 val start = clip.startTimeMs.coerceAtLeast(0L)
-                val end = start + TimelineSanitizer.effectiveDurationMs(clip)
-                end > start && playheadMs >= start && playheadMs < end
+                val dur = TimelineSanitizer.effectiveDurationMs(clip)
+                val end = start + dur
+                if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
             }
         }
-        for (overlay in visibleOverlays) {
+        for (window in overlayWindows) {
+            if (playheadMs < window.startMs || playheadMs >= window.endMs) continue
+            val overlay = window.clip
             key(overlay.id) {
-                val startMs = overlay.startTimeMs.coerceAtLeast(0L)
-                val durMs = TimelineSanitizer.effectiveDurationMs(overlay).coerceAtLeast(1L)
+                val startMs = window.startMs
+                val durMs = window.durationMs
                 val localOffsetMs = (playheadMs - startMs).coerceIn(0L, durMs)
                 val resolved = KeyframeInterpolator.evaluateAtTime(
                     baseCenterX = overlay.overlayCenterX,
@@ -494,17 +498,20 @@ private fun PreviewDynamicLayers(
             }
         }
 
-        val visibleText = remember(project, playheadMs) {
-            project.textClips().filter { clip ->
+        val textWindows = remember(project) {
+            project.textClips().mapNotNull { clip ->
                 val start = clip.startTimeMs.coerceAtLeast(0L)
-                val end = start + TimelineSanitizer.effectiveDurationMs(clip)
-                end > start && playheadMs >= start && playheadMs < end
+                val dur = TimelineSanitizer.effectiveDurationMs(clip)
+                val end = start + dur
+                if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
             }
         }
-        for (textClip in visibleText) {
+        for (window in textWindows) {
+            if (playheadMs < window.startMs || playheadMs >= window.endMs) continue
+            val textClip = window.clip
             key(textClip.id) {
-                val startMs = textClip.startTimeMs.coerceAtLeast(0L)
-                val durMs = TimelineSanitizer.effectiveDurationMs(textClip).coerceAtLeast(1L)
+                val startMs = window.startMs
+                val durMs = window.durationMs
                 val localOffsetMs = (playheadMs - startMs).coerceIn(0L, durMs)
                 val resolved = KeyframeInterpolator.evaluateAtTime(
                     baseCenterX = textClip.overlayCenterX,
@@ -1005,3 +1012,10 @@ private fun applyExifOrientation(path: String, bitmap: Bitmap): Bitmap {
         transformed
     }.getOrDefault(bitmap)
 }
+
+private data class PreviewClipWindow(
+    val clip: Clip,
+    val startMs: Long,
+    val endMs: Long,
+    val durationMs: Long,
+)

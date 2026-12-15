@@ -1,6 +1,10 @@
 package com.projectmediapro.app.editor
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -212,6 +216,16 @@ fun EditorScreen(
                 is EditorEffect.RequestSrtExport -> Unit
                 EditorEffect.RequestCustomFontImport -> Unit
             }
+        }
+    }
+
+    // Keep the screen awake while an export is actively encoding so Android Doze cannot freeze it.
+    val isExportRunning = loadedState?.export is ExportUiState.Running
+    DisposableEffect(isExportRunning, context) {
+        val window = if (isExportRunning) context.findActivity()?.window else null
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -552,4 +566,10 @@ private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.SNAPSHOT_FAILED -> "Could not save frame snapshot."
     EditorError.VOICEOVER_PERMISSION_DENIED -> "Microphone permission is required for voiceover."
     EditorError.VOICEOVER_FAILED -> "Voiceover recording failed."
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext?.findActivity()
+    else -> null
 }

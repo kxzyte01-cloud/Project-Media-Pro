@@ -1,6 +1,8 @@
 package com.projectmediapro.core.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,5 +28,24 @@ class ProjectSerializerTest {
         assertEquals(RainGlassPreset.MIDNIGHT_RAIN, requireNotNull(fx.rainGlass).preset)
         val template = Template(id = "tpl", name = "Clean Name", slots = listOf(Slot(id = "s1", label = "VO", requiredType = TrackType.AUDIO, audioLane = AudioLane.SFX, startTimeMs = 12_000L)))
         assertEquals(AudioLane.SFX, TemplateSerializer.deserialize(TemplateSerializer.serialize(template)).slots.single().audioLane)
+    }
+
+    @Test fun futureSchemaVersionThrowsTypedExceptionAndPeekDetectsVersion() {
+        // Even without v1 required fields (id/title/tracks), schemaVersion=2 must fail with UnsupportedSchemaVersionException.
+        val futureJson = """{"schemaVersion":2,"unknownFutureField":true}"""
+        assertEquals(2, ProjectSerializer.peekSchemaVersion(futureJson))
+        assertNull(ProjectSerializer.peekSchemaVersion("not-valid-json"))
+        val ex = assertThrows(UnsupportedSchemaVersionException::class.java) {
+            ProjectSerializer.deserialize(futureJson)
+        }
+        assertEquals(2, ex.version)
+    }
+
+    @Test fun unknownKeysInCurrentSchemaRoundTripSafely() {
+        val forwardCompatJson = """{"id":"p-compat","title":"Compat","schemaVersion":1,"futureOptionalFlag":true,"tracks":[]}"""
+        val restored = ProjectSerializer.deserialize(forwardCompatJson)
+        assertEquals("p-compat", restored.id)
+        assertEquals("Compat", restored.title)
+        assertEquals(Project.CURRENT_SCHEMA_VERSION, restored.schemaVersion)
     }
 }

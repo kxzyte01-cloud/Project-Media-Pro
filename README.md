@@ -35,7 +35,7 @@ Everything happens locally. If you turn on Airplane Mode and walk into a bunker,
   <br /><br />
   <img src="assets/brand/pmp_feature_lyrics_ai.svg" alt="Two-Mode Offline Captions and Lyrics AI" width="100%" />
   <br /><br />
-  <img src="assets/brand/pmp_feature_shaders.svg" alt="31 Kinetic Lyric Engines and OpenGL ES Shaders" width="100%" />
+  <img src="assets/brand/pmp_feature_shaders.svg" alt="41 Kinetic Lyric Engines and OpenGL ES Shaders" width="100%" />
 </div>
 
 ---
@@ -45,10 +45,10 @@ Everything happens locally. If you turn on Airplane Mode and walk into a bunker,
 | Subsystem | Codename | What It Actually Does |
 | :--- | :--- | :--- |
 | **Multi-Track Deck** | `TIMELINE_CORE` | Center-locked playhead, trim, split, copy, freeze-frame, snapshots, PiP overlays, chroma key, and microsecond-precision speed ramps. |
-| **Typography Reactor** | `31_KINETIC_ENGINES` | **31 lyric & caption engines** — 20 kinetic studio styles + 11 art-directed cinematic rigs (3D follow-cam IDE terminals, crimson duotone cutouts, editorial collage, grunge flash, misty Tetris stacks, RGB monitor walls, matte windows, and a 28×20 fisheye dome with backlit rain). |
+| **Typography Reactor** | `41_KINETIC_ENGINES` | **41 lyric & caption engines** — 20 kinetic studio styles + 21 art-directed & 3D cinematic rigs (Apple Music Sing Scroll, 3D follow-cam IDE terminals, crimson duotone cutouts, editorial collage, grunge flash, misty Tetris stacks, transparent RGB monitor walls, Sculta 3D hardware rigs including cassette J-cards, split-flap boards, analog tape reels, transit LED gantries, matte windows, vinyl turntables, chrome monoliths, clockwork gears, and a 28×20 fisheye dome with backlit rain). |
 | **Temporal Lock** | `SYNC_COUPLED_CLOCK` | Animations never drift when you shift timing (`±50ms` / `±0.5s` instant sync over `±10s`), change clip speed, or switch cadence (**Melodic / Speech / Fast**). Preview and export render the exact same frame. |
 | **Offline Ear** | `TWO_MODE_LOCAL_AI` | On-device **Captions Mode** (`whisper.cpp v1.7.5` with anti-hallucination filtering) + **Lyrics Mode** (`sherpa-onnx` vocal isolation, Silero-VAD solo masking, forced alignment, and multilingual CTC), plus instant `.lrc` (including enhanced `<mm:ss.xx>` word tags) and `.srt` import. |
-| **Optics & Atmosphere** | `GL_SHADER_PIPE` | OpenGL ES color grading LUTs, beat-reactive FX, and refractive Raindrop Glass rendered behind or over typography via double-buffered Media3 overlays. |
+| **Optics & Atmosphere** | `GL_SHADER_PIPE` | OpenGL ES color grading LUTs, beat-reactive FX, GPU optical-flow slow-mo, and refractive Raindrop Glass rendered behind or over typography via double-buffered Media3 overlays. |
 | **Acoustic Rig** | `AUDIO_DSP_CHAIN` | Live biquad EQ presets, muffled sweep envelopes, soft-knee limiter, silence-cut scanner, voiceover recording, and speed-ramped onset beat detection. |
 
 ---
@@ -82,7 +82,7 @@ RULE 04 :: FREE FOREVER            -> Copyleft under GPL-3.0. Paywall it and you
 Native offline ML (`whisper.cpp v1.7.5` + `sherpa-onnx v2.0.2`, `arm64-v8a` only) is fetched via the pinned bootstrap script before building. Running `./gradlew assembleDebug` without running the bootstrap script first builds a reduced stub APK without native Whisper or `sherpa-onnx`.
 
 ```bash
-git clone -b kxzyte01-cloud-mode-rebuilt https://github.com/kxzyte01-cloud/Project-Media-Pro.git
+git clone -b Project-Media-Pro---Application-Code https://github.com/kxzyte01-cloud/Project-Media-Pro.git
 cd Project-Media-Pro
 bash scripts/fetch_native_deps.sh
 ./gradlew assembleDebug

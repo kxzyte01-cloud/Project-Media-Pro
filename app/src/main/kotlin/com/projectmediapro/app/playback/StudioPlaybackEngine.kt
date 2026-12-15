@@ -108,6 +108,7 @@ class StudioPlaybackEngine(
     private var lastVideoDspConfig: AudioDspConfig? = null
     private var lastAppliedGrade: ColorGradeParams? = null
     private var lastAppliedRain: RainGlassParams? = null
+    private var lastAppliedBeatFx: BeatFxSnapshot? = null
     private val activePipIdsScratch = HashSet<String>(4)
     private var lastVideoSpeed = 1f
     private var lastSpeedChangeAtMs = 0L
@@ -230,6 +231,7 @@ class StudioPlaybackEngine(
 
     fun setBeatFxProvider(provider: (Long) -> BeatFxSnapshot) {
         beatFxProvider = provider
+        lastAppliedBeatFx = null
     }
 
 
@@ -288,6 +290,7 @@ class StudioPlaybackEngine(
         }
         lastSegmentIndex = -1
         lastVideoDspConfig = null
+        lastAppliedBeatFx = null
         val activeEntryAtPreserve = clock.activeAt(preserveMs)
         val activeAtPreserve = activeEntryAtPreserve?.segment
         val resolvedGradeAtPreserve = if (activeEntryAtPreserve != null && activeAtPreserve != null) {
@@ -653,14 +656,16 @@ class StudioPlaybackEngine(
         }
         val posInClip = (timelineMs - entry.timelineStartMs).coerceIn(0L, entry.timelineDurationMs)
         videoProcessor.updatePositionMs(posInClip)
-        val desiredDsp = if (segment.isStillImage) {
-            AudioDspConfig()
-        } else {
-            segment.audio.copy(clipDurationMs = entry.timelineDurationMs)
-        }
-        if (desiredDsp != lastVideoDspConfig) {
-            lastVideoDspConfig = desiredDsp
-            videoProcessor.update(desiredDsp)
+        if (segmentChanged || lastVideoDspConfig == null) {
+            val desiredDsp = if (segment.isStillImage) {
+                AudioDspConfig()
+            } else {
+                segment.audio.copy(clipDurationMs = entry.timelineDurationMs)
+            }
+            if (desiredDsp != lastVideoDspConfig) {
+                lastVideoDspConfig = desiredDsp
+                videoProcessor.update(desiredDsp)
+            }
         }
         val sourcePos = clock.toSourcePosition(entry, posInClip)
         val targetSpeed = when {
@@ -686,11 +691,19 @@ class StudioPlaybackEngine(
             lastSpeedChangeAtMs = now
         }
         val effectiveGrade = resolveGradeWithTransition(segment, posInClip, entry.timelineDurationMs)
-        gradeEffect.update(effectiveGrade)
-        gradeEffect.updateBeat(beatFxProvider(timelineMs))
-        rainEffect.update(segment.rain)
-        lastAppliedGrade = effectiveGrade
-        lastAppliedRain = segment.rain
+        if (effectiveGrade != lastAppliedGrade) {
+            gradeEffect.update(effectiveGrade)
+            lastAppliedGrade = effectiveGrade
+        }
+        val beatFx = beatFxProvider(timelineMs)
+        if (beatFx != lastAppliedBeatFx) {
+            gradeEffect.updateBeat(beatFx)
+            lastAppliedBeatFx = beatFx
+        }
+        if (segment.rain != lastAppliedRain) {
+            rainEffect.update(segment.rain)
+            lastAppliedRain = segment.rain
+        }
     }
 
 

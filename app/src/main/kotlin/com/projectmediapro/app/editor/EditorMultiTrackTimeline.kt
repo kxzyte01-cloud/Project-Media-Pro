@@ -654,6 +654,7 @@ private fun CenterFixedPlayheadBeam(headerWidth: Dp) {
             .padding(start = headerWidth)
             .clipToBounds(),
     ) {
+        val capPath = remember { Path() }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val x = size.width / 2f
             val capHeight = 16.dp.toPx()
@@ -672,14 +673,13 @@ private fun CenterFixedPlayheadBeam(headerWidth: Dp) {
                 end = Offset(x, size.height),
                 strokeWidth = 2.dp.toPx(),
             )
-            val capPath = Path().apply {
-                moveTo(x - capHalfW, 1.dp.toPx())
-                lineTo(x + capHalfW, 1.dp.toPx())
-                lineTo(x + capHalfW, capHeight * 0.62f)
-                lineTo(x, capHeight)
-                lineTo(x - capHalfW, capHeight * 0.62f)
-                close()
-            }
+            capPath.rewind()
+            capPath.moveTo(x - capHalfW, 1.dp.toPx())
+            capPath.lineTo(x + capHalfW, 1.dp.toPx())
+            capPath.lineTo(x + capHalfW, capHeight * 0.62f)
+            capPath.lineTo(x, capHeight)
+            capPath.lineTo(x - capHalfW, capHeight * 0.62f)
+            capPath.close()
             drawPath(path = capPath, color = beamColor)
         }
     }

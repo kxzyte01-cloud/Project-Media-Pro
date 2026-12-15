@@ -19,4 +19,5 @@ interface ProjectRepository {
     suspend fun clearDraft(projectId: String) {}
     suspend fun recoveryCandidate(projectId: String): Project? = null
     suspend fun listRecoverableDrafts(): List<Project> = emptyList()
+    suspend fun listUnsupportedSchemaVersions(): List<Int> = emptyList()
 }

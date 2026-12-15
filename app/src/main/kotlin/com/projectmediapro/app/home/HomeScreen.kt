@@ -89,6 +89,7 @@ sealed interface HomeEvent {
 
 data class HomeUiState(
     val projects: List<Project> = emptyList(),
+    val unsupportedSchemaCount: Int = 0,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
 )
@@ -121,10 +122,19 @@ class HomeViewModel(
 
     private suspend fun refreshInternal() {
         try {
-            val list = withContext(ioDispatcher) {
-                projectRepository.listProjects().sortedByDescending { it.updatedAt }
+            val (list, unsupportedCount) = withContext(ioDispatcher) {
+                val projects = projectRepository.listProjects().sortedByDescending { it.updatedAt }
+                val unsupported = projectRepository.listUnsupportedSchemaVersions().size
+                projects to unsupported
             }
-            _uiState.update { it.copy(projects = list, isLoading = false, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    projects = list,
+                    unsupportedSchemaCount = unsupportedCount,
+                    isLoading = false,
+                    errorMessage = null,
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (ignored: Exception) {
@@ -303,11 +313,32 @@ fun HomeScreen(
             )
         },
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            if (!uiState.isLoading && uiState.unsupportedSchemaCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "${uiState.unsupportedSchemaCount} project(s) use an unsupported schema version and were skipped.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
             if (uiState.isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
@@ -365,6 +396,7 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
             }
         }
     }
