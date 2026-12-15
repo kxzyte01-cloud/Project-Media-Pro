@@ -65,6 +65,7 @@ import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.feature.captions.LyricTempoResolver
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.MotionBlurConfig
 import com.projectmediapro.core.model.RainGlassConfig
@@ -719,6 +720,10 @@ internal fun ClipEffectsSheet(
     var rainLayer by remember(clip.id) { mutableStateOf(initRain.layer) }
 
     var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
+    var transitionIn by remember(clip.id) { mutableStateOf(init.transitionIn) }
+    var fadeInMs by remember(clip.id) { mutableFloatStateOf(init.fadeInMs.toFloat()) }
+    var transitionOut by remember(clip.id) { mutableStateOf(init.transitionOut) }
+    var fadeOutMs by remember(clip.id) { mutableFloatStateOf(init.fadeOutMs.toFloat()) }
 
     fun applyRainPreset(preset: RainGlassPreset) {
         val cfg = RainGlassConfig.forPreset(preset = preset, enabled = rainEnabled, layer = rainLayer)
@@ -737,6 +742,10 @@ internal fun ClipEffectsSheet(
         contrast = contrast,
         saturation = saturation,
         warmth = warmth,
+        transitionIn = transitionIn,
+        fadeInMs = if (transitionIn == ClipTransition.NONE) 0L else fadeInMs.roundToInt().toLong(),
+        transitionOut = transitionOut,
+        fadeOutMs = if (transitionOut == ClipTransition.NONE) 0L else fadeOutMs.roundToInt().toLong(),
         rainGlass = RainGlassConfig(
             enabled = rainEnabled,
             preset = rainPreset,
@@ -782,6 +791,106 @@ internal fun ClipEffectsSheet(
         LabeledSlider("Saturation", "${saturation.roundToInt()}%", saturation, -100f..100f) { saturation = it }
         LabeledSlider("Warmth", "${(warmth * 100).roundToInt()}%", warmth, -0.5f..0.5f) { warmth = it }
         LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f) { blurIntensity = it }
+
+        Text("Transition In", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = ClipTransition.entries, key = { "in_${it.name}" }) { trans ->
+                FilterChip(
+                    selected = transitionIn == trans,
+                    onClick = {
+                        transitionIn = trans
+                        fadeInMs = when (trans) {
+                            ClipTransition.NONE -> 0f
+                            ClipTransition.MORPH_CUT -> if (fadeInMs > 0f) {
+                                fadeInMs.coerceIn(
+                                    ClipVisualEffects.MIN_MORPH_CUT_MS.toFloat(),
+                                    ClipVisualEffects.MAX_MORPH_CUT_MS.toFloat(),
+                                )
+                            } else {
+                                ClipVisualEffects.DEFAULT_MORPH_CUT_MS.toFloat()
+                            }
+                            else -> if (fadeInMs <= 0f) {
+                                ClipVisualEffects.DEFAULT_FADE_MS.toFloat()
+                            } else {
+                                fadeInMs.coerceIn(
+                                    ClipVisualEffects.MIN_FADE_MS.toFloat(),
+                                    ClipVisualEffects.MAX_FADE_MS.toFloat(),
+                                )
+                            }
+                        }
+                    },
+                    label = { Text(formatTransitionLabel(trans)) },
+                )
+            }
+        }
+        if (transitionIn != ClipTransition.NONE) {
+            val minMs = if (transitionIn == ClipTransition.MORPH_CUT) ClipVisualEffects.MIN_MORPH_CUT_MS else ClipVisualEffects.MIN_FADE_MS
+            val maxMs = if (transitionIn == ClipTransition.MORPH_CUT) ClipVisualEffects.MAX_MORPH_CUT_MS else ClipVisualEffects.MAX_FADE_MS
+            val clampedInMs = fadeInMs.coerceIn(minMs.toFloat(), maxMs.toFloat())
+            if (transitionIn == ClipTransition.MORPH_CUT) {
+                Text(
+                    text = "Seamless optical-flow warp + smooth audio seam at the cut.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LabeledSlider(
+                label = "In Duration",
+                valueText = "${clampedInMs.roundToInt()} ms",
+                value = clampedInMs,
+                range = minMs.toFloat()..maxMs.toFloat(),
+            ) { fadeInMs = it }
+        }
+
+        Text("Transition Out", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = ClipTransition.entries, key = { "out_${it.name}" }) { trans ->
+                FilterChip(
+                    selected = transitionOut == trans,
+                    onClick = {
+                        transitionOut = trans
+                        fadeOutMs = when (trans) {
+                            ClipTransition.NONE -> 0f
+                            ClipTransition.MORPH_CUT -> if (fadeOutMs > 0f) {
+                                fadeOutMs.coerceIn(
+                                    ClipVisualEffects.MIN_MORPH_CUT_MS.toFloat(),
+                                    ClipVisualEffects.MAX_MORPH_CUT_MS.toFloat(),
+                                )
+                            } else {
+                                ClipVisualEffects.DEFAULT_MORPH_CUT_MS.toFloat()
+                            }
+                            else -> if (fadeOutMs <= 0f) {
+                                ClipVisualEffects.DEFAULT_FADE_MS.toFloat()
+                            } else {
+                                fadeOutMs.coerceIn(
+                                    ClipVisualEffects.MIN_FADE_MS.toFloat(),
+                                    ClipVisualEffects.MAX_FADE_MS.toFloat(),
+                                )
+                            }
+                        }
+                    },
+                    label = { Text(formatTransitionLabel(trans)) },
+                )
+            }
+        }
+        if (transitionOut != ClipTransition.NONE) {
+            val minMs = if (transitionOut == ClipTransition.MORPH_CUT) ClipVisualEffects.MIN_MORPH_CUT_MS else ClipVisualEffects.MIN_FADE_MS
+            val maxMs = if (transitionOut == ClipTransition.MORPH_CUT) ClipVisualEffects.MAX_MORPH_CUT_MS else ClipVisualEffects.MAX_FADE_MS
+            val clampedOutMs = fadeOutMs.coerceIn(minMs.toFloat(), maxMs.toFloat())
+            if (transitionOut == ClipTransition.MORPH_CUT) {
+                Text(
+                    text = "Seamless optical-flow warp + smooth audio seam at the cut.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LabeledSlider(
+                label = "Out Duration",
+                valueText = "${clampedOutMs.roundToInt()} ms",
+                value = clampedOutMs,
+                range = minMs.toFloat()..maxMs.toFloat(),
+            ) { fadeOutMs = it }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -914,4 +1023,16 @@ private fun beatEffectLabel(kind: BeatEffectKind): String = when (kind) {
     BeatEffectKind.FLASH -> "Flash"
     BeatEffectKind.SHAKE -> "Shake"
     BeatEffectKind.GLITCH -> "Glitch"
+}
+
+private fun formatTransitionLabel(transition: ClipTransition): String = when (transition) {
+    ClipTransition.NONE -> "None"
+    ClipTransition.FADE_BLACK -> "Fade Black"
+    ClipTransition.FADE_WHITE -> "Fade White"
+    ClipTransition.ZOOM_IN -> "Zoom In"
+    ClipTransition.ZOOM_OUT -> "Zoom Out"
+    ClipTransition.WHIP_LEFT -> "Whip Left"
+    ClipTransition.WHIP_RIGHT -> "Whip Right"
+    ClipTransition.SLIDE_UP -> "Slide Up"
+    ClipTransition.MORPH_CUT -> "Morph Cut"
 }

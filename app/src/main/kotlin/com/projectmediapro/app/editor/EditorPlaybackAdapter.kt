@@ -17,6 +17,8 @@ import com.projectmediapro.app.playback.dsp.DspSweepMode
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.ChromaKeyParams
 import com.projectmediapro.app.playback.effects.ColorGradeParams
+import com.projectmediapro.app.playback.effects.MorphCutClipSpan
+import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.RainLayerOrder
 import com.projectmediapro.app.playback.effects.StudioLook
@@ -61,11 +63,30 @@ object EditorPlaybackMapper {
         overlayFilePaths: Map<String, String>,
         captionDocument: CaptionDocument?,
     ): PlaybackTimeline {
-        val videoSegments = project.videoClips().map { clip ->
+        val rawVideoClips = project.videoClips()
+        val videoSpans = ArrayList<MorphCutClipSpan>(rawVideoClips.size)
+        var spanCursorMs = 0L
+        for (clip in rawVideoClips) {
+            val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+            videoSpans.add(MorphCutClipSpan(clip.id, spanCursorMs, durMs, clip.visualEffects))
+            spanCursorMs += durMs.coerceAtLeast(0L)
+        }
+        val videoSegments = rawVideoClips.mapIndexed { idx, clip ->
             val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
             val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
             val sourceDuration = TimelineSanitizer.effectiveSourceDurationMs(clip)
             val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+            val morphIn = idx > 0 && MorphCutMath.junctionDurationMs(videoSpans[idx - 1], videoSpans[idx]) > 0L
+            val morphOut = idx + 1 < videoSpans.size && MorphCutMath.junctionDurationMs(videoSpans[idx], videoSpans[idx + 1]) > 0L
+            val baseAudio = toAudioDspConfig(clip, durMs)
+            val seamAudio = if (morphIn || morphOut) {
+                baseAudio.copy(
+                    fadeInMs = MorphCutMath.effectiveAudioSeamFadeMs(baseAudio.fadeInMs, morphIn, durMs),
+                    fadeOutMs = MorphCutMath.effectiveAudioSeamFadeMs(baseAudio.fadeOutMs, morphOut, durMs),
+                )
+            } else {
+                baseAudio
+            }
             PlaybackVideoSegment(
                 clipId = clip.id,
                 path = clipFilePaths[clip.id].orEmpty(),
@@ -76,7 +97,7 @@ object EditorPlaybackMapper {
                 stillDurationMs = if (clip.isStillImage) durMs else 0L,
                 playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
                 speedRamp = clip.speedRamp,
-                audio = toAudioDspConfig(clip, durMs),
+                audio = seamAudio,
                 grade = toColorGradeParams(clip.visualEffects),
                 rain = toRainGlassParams(clip.visualEffects?.rainGlass),
                 visualEffects = clip.visualEffects,

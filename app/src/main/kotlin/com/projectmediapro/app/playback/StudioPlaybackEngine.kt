@@ -22,6 +22,10 @@ import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
+import com.projectmediapro.app.playback.effects.MorphCutClipSpan
+import com.projectmediapro.app.playback.effects.MorphCutGlEffect
+import com.projectmediapro.app.playback.effects.MorphCutLiveState
+import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
@@ -51,6 +55,7 @@ class StudioPlaybackEngine(
 
 
     private val videoProcessor = LiveAudioEnhanceProcessor()
+    private val morphCutEffect = MorphCutGlEffect()
     private val gradeEffect = LiveColorGradeGlEffect()
     private val rainEffect = RainGlassGlEffect()
 
@@ -101,11 +106,14 @@ class StudioPlaybackEngine(
     private val lastLaneKeys = HashMap<AudioLaneKind, List<Any?>>()
     private var beatFxProvider: (Long) -> BeatFxSnapshot = { BeatFxSnapshot() }
     private var hasActiveBeatFx = false
+    private var mountedMorphCut = false
     private var mountedGrade = false
     private var mountedRain = false
+    private var morphCutSpans: List<MorphCutClipSpan> = emptyList()
     private var hasEverMountedEffects = false
     private var lastSegmentIndex = -1
     private var lastVideoDspConfig: AudioDspConfig? = null
+    private var lastAppliedMorphCut: MorphCutLiveState? = null
     private var lastAppliedGrade: ColorGradeParams? = null
     private var lastAppliedRain: RainGlassParams? = null
     private var lastAppliedBeatFx: BeatFxSnapshot? = null
@@ -254,6 +262,15 @@ class StudioPlaybackEngine(
         val preserveMs = _playheadMs.value
         timeline = next
         clock = PlaybackClock(next.videoSegments)
+        morphCutSpans = clock.entries.map { e ->
+            MorphCutClipSpan(
+                clipId = e.segment.clipId,
+                startMs = e.timelineStartMs,
+                durationMs = e.timelineDurationMs,
+                visualEffects = e.segment.visualEffects,
+            )
+        }
+        lastAppliedMorphCut = null
         val videoKey = next.videoStructuralKey()
         val videoChanged = videoKey != lastVideoKey
         if (videoChanged) {
@@ -540,6 +557,7 @@ class StudioPlaybackEngine(
         if (target != null && target.playerIndex < videoPlayer.mediaItemCount) {
             videoPlayer.seekTo(target.playerIndex, target.sourcePositionMs)
         }
+        lastAppliedMorphCut = null
         for (lane in lanes.values) lane.seekToTimeline(clamped)
         _playheadMs.value = clamped
         tick()
@@ -586,17 +604,25 @@ class StudioPlaybackEngine(
 
 
     private fun rebuildVideoEffects(force: Boolean): Boolean {
+        val anyMorphCut = MorphCutMath.buildExportWindows(morphCutSpans).isNotEmpty()
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity || it.hasTransitions }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         // GPU RainGlassGlEffect renders optical refraction + 5-tap fog directly on video (60 FPS).
+        val wantMorphCut = anyMorphCut
         val wantGrade = anyGrade
         val wantRain = anyRain
-        if (!force && wantGrade == mountedGrade && wantRain == mountedRain) {
+        if (!force && wantMorphCut == mountedMorphCut && wantGrade == mountedGrade && wantRain == mountedRain) {
             return false
+        }
+        mountedMorphCut = wantMorphCut
+        if (!wantMorphCut) {
+            morphCutEffect.updateLiveState(MorphCutLiveState())
+            lastAppliedMorphCut = null
         }
         mountedGrade = wantGrade
         mountedRain = wantRain
         val effects = buildList {
+            if (wantMorphCut) add(morphCutEffect)
             if (wantGrade) add(gradeEffect)
             if (wantRain) add(rainEffect)
         }
@@ -699,6 +725,13 @@ class StudioPlaybackEngine(
         if (beatFx != lastAppliedBeatFx) {
             gradeEffect.updateBeat(beatFx)
             lastAppliedBeatFx = beatFx
+        }
+        if (mountedMorphCut) {
+            val morphState = MorphCutMath.evaluateLiveAt(entry.index, posInClip, morphCutSpans)
+            if (morphState != lastAppliedMorphCut) {
+                morphCutEffect.updateLiveState(morphState)
+                lastAppliedMorphCut = morphState
+            }
         }
         if (segment.rain != lastAppliedRain) {
             rainEffect.update(segment.rain)

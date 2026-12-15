@@ -70,6 +70,9 @@ data class PlaybackVideoSegment(
     val hasTransitions: Boolean
         get() = visualEffects?.hasFades == true
 
+    val hasMorphCut: Boolean
+        get() = visualEffects?.hasMorphCut == true
+
     val sourceSpanMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(0L)
 

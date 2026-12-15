@@ -33,6 +33,7 @@ enum class ClipTransition {
     WHIP_LEFT,
     WHIP_RIGHT,
     SLIDE_UP,
+    MORPH_CUT,
 }
 
 @Serializable
@@ -187,6 +188,10 @@ data class ClipVisualEffects(
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
             (transitionOut != ClipTransition.NONE && fadeOutMs > 0L)
 
+    val hasMorphCut: Boolean
+        get() = (transitionIn == ClipTransition.MORPH_CUT && fadeInMs > 0L) ||
+            (transitionOut == ClipTransition.MORPH_CUT && fadeOutMs > 0L)
+
     val hasRainGlass: Boolean
         get() = rainGlass?.enabled == true
 
@@ -209,8 +214,16 @@ data class ClipVisualEffects(
         } else {
             MAX_FADE_MS
         }
-        val cleanInMs = if (transitionIn == ClipTransition.NONE) 0L else fadeInMs.coerceIn(0L, maxFadeMs)
-        val cleanOutMs = if (transitionOut == ClipTransition.NONE) 0L else fadeOutMs.coerceIn(0L, maxFadeMs)
+        val cleanInMs = when (transitionIn) {
+            ClipTransition.NONE -> 0L
+            ClipTransition.MORPH_CUT -> fadeInMs.coerceIn(0L, minOf(MAX_MORPH_CUT_MS, maxFadeMs))
+            else -> fadeInMs.coerceIn(0L, maxFadeMs)
+        }
+        val cleanOutMs = when (transitionOut) {
+            ClipTransition.NONE -> 0L
+            ClipTransition.MORPH_CUT -> fadeOutMs.coerceIn(0L, minOf(MAX_MORPH_CUT_MS, maxFadeMs))
+            else -> fadeOutMs.coerceIn(0L, maxFadeMs)
+        }
         val cleanRain = rainGlass?.sanitized()?.takeUnless { it.isIdentity }
         val cleanBlur = motionBlur?.sanitized()?.takeUnless { it.isIdentity }
         return copy(
@@ -303,6 +316,8 @@ data class ClipVisualEffects(
                 translationYFraction = -0.32f * eased * dir,
                 scrimAlpha = (eased * 0.35f).coerceIn(0f, 0.4f),
             )
+            // Morph Cut is rendered by MorphCutGlEffect (optical-flow pixel warp), never via color-grade scrim/zoom.
+            ClipTransition.MORPH_CUT -> ClipTransitionTransform.IDENTITY
         }
     }
 
@@ -319,6 +334,11 @@ data class ClipVisualEffects(
         const val MIN_FADE_MS: Long = 100L
         const val DEFAULT_FADE_MS: Long = 600L
         const val MAX_FADE_MS: Long = 3_000L
+
+        const val MIN_MORPH_CUT_MS: Long = 80L
+        const val DEFAULT_MORPH_CUT_MS: Long = 180L
+        const val MAX_MORPH_CUT_MS: Long = 350L
+        const val MORPH_AUDIO_SEAM_MS: Long = 45L
 
         private fun clampFloat(value: Float, min: Float, max: Float): Float =
             if (value.isNaN() || value.isInfinite()) 0f else value.coerceIn(min, max)

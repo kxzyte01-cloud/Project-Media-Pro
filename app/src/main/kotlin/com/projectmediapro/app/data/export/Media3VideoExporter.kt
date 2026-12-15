@@ -39,6 +39,9 @@ import com.projectmediapro.app.playback.LiveAudioEnhanceProcessor
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
+import com.projectmediapro.app.playback.effects.MorphCutClipSpan
+import com.projectmediapro.app.playback.effects.MorphCutGlEffect
+import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.effects.OpticalFlowGlEffect
 import com.projectmediapro.app.playback.effects.OpticalFlowMath
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
@@ -180,11 +183,9 @@ class Media3VideoExporter(
         val hasBeatFx = project.beatMarkers.isNotEmpty() &&
             (project.soundReactiveEnabled || project.beatMarkers.any { it.effect != BeatEffectKind.NONE })
 
-        val videoItems = mutableListOf<EditedMediaItem>()
-        val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
-        var videoCursorMs = 0L
-        var hasAudioLessVideoItem = false
-        var hasAudioBearingVideoItem = false
+        val resolvedVideoEntries = mutableListOf<Triple<Clip, File, Long>>()
+        val exportSpans = mutableListOf<MorphCutClipSpan>()
+        var spanCursorMs = 0L
         for (clip in project.videoClips()) {
             val file = mediaStorage.resolve(clip.mediaUri)
             if (file == null || !file.exists() || file.length() <= 0L) {
@@ -195,11 +196,26 @@ class Media3VideoExporter(
             }
             val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip)
             if (clipDurMs <= 0L) continue
+            resolvedVideoEntries.add(Triple(clip, file, clipDurMs))
+            exportSpans.add(MorphCutClipSpan(clip.id, spanCursorMs, clipDurMs, clip.visualEffects))
+            spanCursorMs += clipDurMs
+        }
+        val morphCutWindows = MorphCutMath.buildExportWindows(exportSpans)
+
+        val videoItems = mutableListOf<EditedMediaItem>()
+        val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
+        var videoCursorMs = 0L
+        var hasAudioLessVideoItem = false
+        var hasAudioBearingVideoItem = false
+        for (idx in resolvedVideoEntries.indices) {
+            val (clip, file, clipDurMs) = resolvedVideoEntries[idx]
             if (clip.isStillImage || clip.muted || !hasAudioTrack(file)) {
                 hasAudioLessVideoItem = true
             } else {
                 hasAudioBearingVideoItem = true
             }
+            val morphIn = idx > 0 && MorphCutMath.junctionDurationMs(exportSpans[idx - 1], exportSpans[idx]) > 0L
+            val morphOut = idx + 1 < exportSpans.size && MorphCutMath.junctionDurationMs(exportSpans[idx], exportSpans[idx + 1]) > 0L
             videoItems.add(
                 buildVideoEditedItem(
                     project = project,
@@ -209,6 +225,8 @@ class Media3VideoExporter(
                     clipTimelineStartMs = videoCursorMs,
                     hasBeatFx = hasBeatFx,
                     duckGainAtTimelineMs = duckGainAtTimelineMs,
+                    morphAudioSeamIn = morphIn,
+                    morphAudioSeamOut = morphOut,
                 ),
             )
             exportVideoIntervals.add(Triple(videoCursorMs, videoCursorMs + clipDurMs, clip))
@@ -301,6 +319,15 @@ class Media3VideoExporter(
         if (hasOverlays || hasGlVideoEffects || project.canvasBackground != CanvasBackground.BLACK) {
             compositionBuilder.setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
         }
+        val compositionVideoEffects = mutableListOf<Effect>()
+        if (morphCutWindows.isNotEmpty()) {
+            compositionVideoEffects.add(
+                MorphCutGlEffect(
+                    exportWindows = morphCutWindows,
+                    maxWorkingDimension = maxOf(spec.width, spec.height),
+                ),
+            )
+        }
         var activeCompositor: ExportOverlayCompositor? = null
         if (hasOverlays) {
             val hasOverLyricsRain = captionDocument != null && project.videoClips().any {
@@ -345,9 +372,10 @@ class Media3VideoExporter(
                 onHostRelease = { exportRendererRef?.release() },
             )
             activeCompositor = compositor
-            compositionBuilder.setEffects(
-                Effects(emptyList(), listOf(OverlayEffect(ImmutableList.of<TextureOverlay>(compositor)))),
-            )
+            compositionVideoEffects.add(OverlayEffect(ImmutableList.of<TextureOverlay>(compositor)))
+        }
+        if (compositionVideoEffects.isNotEmpty()) {
+            compositionBuilder.setEffects(Effects(emptyList(), compositionVideoEffects))
         }
         return compositionBuilder.build() to activeCompositor
     }
@@ -360,6 +388,8 @@ class Media3VideoExporter(
         clipTimelineStartMs: Long,
         hasBeatFx: Boolean,
         duckGainAtTimelineMs: ((Long) -> Float)?,
+        morphAudioSeamIn: Boolean = false,
+        morphAudioSeamOut: Boolean = false,
     ): EditedMediaItem {
         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
         val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
@@ -486,11 +516,20 @@ class Media3VideoExporter(
         }
 
         if (!clip.isStillImage && !clip.muted) {
+            val baseDsp = EditorPlaybackMapper.toAudioDspConfig(clip, durMs)
+            val effectiveDsp = if (morphAudioSeamIn || morphAudioSeamOut) {
+                baseDsp.copy(
+                    fadeInMs = MorphCutMath.effectiveAudioSeamFadeMs(baseDsp.fadeInMs, morphAudioSeamIn, durMs),
+                    fadeOutMs = MorphCutMath.effectiveAudioSeamFadeMs(baseDsp.fadeOutMs, morphAudioSeamOut, durMs),
+                )
+            } else {
+                baseDsp
+            }
             val dsp = LiveAudioEnhanceProcessor(
                 clipTimelineStartMs = clipTimelineStartMs,
                 duckGainAtTimelineMs = duckGainAtTimelineMs,
             ).apply {
-                update(EditorPlaybackMapper.toAudioDspConfig(clip, durMs))
+                update(effectiveDsp)
             }
             audioProcessors.add(dsp)
         }

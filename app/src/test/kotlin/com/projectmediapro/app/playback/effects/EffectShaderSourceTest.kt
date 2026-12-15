@@ -134,4 +134,26 @@ class EffectShaderSourceTest {
         assertTrue("must blend back to linear cross-fade on occlusion", src.contains("mix(rawBlend, warped, conf)"))
         assertTrue("must not use GLSL ES 3.00 array constructors", !src.contains("vec2[]("))
     }
+
+    @Test
+    fun `morph cut shaders are GLES2 safe with uniform parity exposure match and occlusion fallback`() {
+        assertGles2Safe(
+            MorphCutGlEffect.COPY_FRAGMENT_SHADER,
+            MorphCutGlEffect.COPY_FRAGMENT_UNIFORMS,
+            "MorphCutCopy",
+        )
+        assertGles2Safe(
+            MorphCutGlEffect.FRAGMENT_SHADER,
+            MorphCutGlEffect.FRAGMENT_UNIFORMS,
+            "MorphCut",
+        )
+        val src = MorphCutGlEffect.FRAGMENT_SHADER
+        assertTrue("must use 8-direction coarse search", src.contains("for (int i = 0; i < 8; i++)"))
+        assertTrue("must use 4-direction fine search", src.contains("for (int j = 0; j < 4; j++)"))
+        assertTrue("must use highp UV precision when supported", src.contains("GL_FRAGMENT_PRECISION_HIGH"))
+        assertTrue("must refine sub-pixel flow via damped Lucas-Kanade", src.contains("lkDelta"))
+        assertTrue("must support boundary exposure normalization", src.contains("uExposureMatch"))
+        assertTrue("must blend back to linear cross-fade on occlusion or scene cut", src.contains("mix(rawBlend, warped, conf)"))
+        assertTrue("must not use GLSL ES 3.00 array constructors", !src.contains("vec2[]("))
+    }
 }
