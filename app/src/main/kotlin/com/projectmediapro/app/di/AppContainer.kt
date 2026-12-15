@@ -41,6 +41,7 @@ import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.FileCaptionRepository
 import com.projectmediapro.feature.captions.MediaCodecPcmAudioExtractor
+import com.projectmediapro.feature.captions.MediaCodecStereoPcmAudioExtractor
 import com.projectmediapro.feature.captions.OfflineHeuristicTranscriptionEngine
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.TranscriptionEngine
@@ -182,12 +183,16 @@ class AppContainer(appContext: Context) {
     val cacheSpaceProvider: () -> Long = { usableBytesNear(exportTempDirectory) }
 
 
-    val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor()
+    val pcmSpoolDirectory: File = File(context.cacheDir, "pcm_spool")
+    val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory)
     val modelsDirectory: File = File(context.filesDir, "whisper_models")
     val whisperModelManager: WhisperModelManager = WhisperModelManager(modelsDirectory = modelsDirectory)
     val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
     val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory)
-    val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine = LyricsIsolationAndAlignEngine()
+    val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine = LyricsIsolationAndAlignEngine(
+        stereoExtractor = MediaCodecStereoPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory),
+        monoExtractor = pcmAudioExtractor,
+    )
     val transcriptionEngine: TranscriptionEngine = WhisperTranscriptionEngine(
         modelManager = whisperModelManager,
         fallbackEngine = OfflineHeuristicTranscriptionEngine(),

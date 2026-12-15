@@ -4,7 +4,11 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import java.io.Closeable
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -94,30 +98,44 @@ object StereoPcmResampler {
 }
 
 /**
- * Chunked accumulator avoiding 2x array-doubling spikes on 4 GB RAM devices (realme C53).
- * Releases each chunk immediately as it flattens into the final planar stereo arrays.
+ * Chunked stereo accumulator with optional disk spooling to eliminate the 1.5x-2x flatten
+ * heap spike on 4 GB RAM devices (realme C53). Releases each chunk/spool file as it flattens
+ * into the final planar stereo arrays.
  */
-private class StereoFloatAccumulator(private val maxFrames: Int) {
+internal class StereoFloatAccumulator(
+    private val maxFrames: Int,
+    private val spoolDirectory: File? = null,
+    private val inMemoryThresholdFrames: Int = DEFAULT_SPOOL_THRESHOLD_FRAMES,
+) : Closeable {
+    private val chunkCapacity = min(maxFrames, CHUNK_SIZE).coerceAtLeast(1)
     private val leftChunks = ArrayList<FloatArray>()
     private val rightChunks = ArrayList<FloatArray>()
-    private var activeLeft = FloatArray(CHUNK_SIZE)
-    private var activeRight = FloatArray(CHUNK_SIZE)
+    private var activeLeft = FloatArray(chunkCapacity)
+    private var activeRight = FloatArray(chunkCapacity)
     private var activeOffset = 0
+    private var spooledFrames = 0
+    private var leftSpoolFile: File? = null
+    private var rightSpoolFile: File? = null
+    private var leftSpoolOut: FileOutputStream? = null
+    private var rightSpoolOut: FileOutputStream? = null
+    private var spoolFailed = false
+    private var closed = false
 
     var size: Int = 0
         private set
 
     val isFull: Boolean
-        get() = size >= maxFrames
+        get() = closed || size >= maxFrames
 
     fun add(l: Float, r: Float) {
-        if (size >= maxFrames) return
-        if (activeOffset == CHUNK_SIZE) {
+        if (closed || size >= maxFrames) return
+        if (activeOffset == activeLeft.size) {
             leftChunks.add(activeLeft)
             rightChunks.add(activeRight)
-            activeLeft = FloatArray(CHUNK_SIZE)
-            activeRight = FloatArray(CHUNK_SIZE)
+            activeLeft = FloatArray(chunkCapacity)
+            activeRight = FloatArray(chunkCapacity)
             activeOffset = 0
+            maybeSpoolChunksToDisk()
         }
         activeLeft[activeOffset] = if (l.isFinite()) l.coerceIn(-1f, 1f) else 0f
         activeRight[activeOffset] = if (r.isFinite()) r.coerceIn(-1f, 1f) else 0f
@@ -126,41 +144,190 @@ private class StereoFloatAccumulator(private val maxFrames: Int) {
     }
 
     fun toStereoBuffer(sampleRateHz: Int): StereoAudioBuffer {
-        if (size == 0) return StereoAudioBuffer.EMPTY
-        val outLeft = FloatArray(size)
-        var pos = 0
-        for (i in leftChunks.indices) {
-            val chunk = leftChunks[i]
-            System.arraycopy(chunk, 0, outLeft, pos, chunk.size)
-            pos += chunk.size
-            leftChunks[i] = EMPTY_FLOAT
-        }
-        if (activeOffset > 0) {
-            System.arraycopy(activeLeft, 0, outLeft, pos, activeOffset)
-        }
-        leftChunks.clear()
-        activeLeft = EMPTY_FLOAT
+        try {
+            if (closed || size == 0) return StereoAudioBuffer.EMPTY
+            closeSpoolWritersQuietly()
+            val outLeft = FloatArray(size)
+            var pos = 0
+            val lFile = leftSpoolFile
+            if (lFile != null && spooledFrames > 0) {
+                pos = readSpooledFloats(lFile, outLeft, spooledFrames)
+                lFile.delete()
+                leftSpoolFile = null
+            }
+            for (i in leftChunks.indices) {
+                val chunk = leftChunks[i]
+                System.arraycopy(chunk, 0, outLeft, pos, chunk.size)
+                pos += chunk.size
+                leftChunks[i] = EMPTY_FLOAT
+            }
+            if (activeOffset > 0) {
+                System.arraycopy(activeLeft, 0, outLeft, pos, activeOffset)
+            }
+            leftChunks.clear()
+            activeLeft = EMPTY_FLOAT
 
-        val outRight = FloatArray(size)
-        pos = 0
-        for (i in rightChunks.indices) {
-            val chunk = rightChunks[i]
-            System.arraycopy(chunk, 0, outRight, pos, chunk.size)
-            pos += chunk.size
-            rightChunks[i] = EMPTY_FLOAT
+            val outRight = FloatArray(size)
+            pos = 0
+            val rFile = rightSpoolFile
+            if (rFile != null && spooledFrames > 0) {
+                pos = readSpooledFloats(rFile, outRight, spooledFrames)
+                rFile.delete()
+                rightSpoolFile = null
+            }
+            for (i in rightChunks.indices) {
+                val chunk = rightChunks[i]
+                System.arraycopy(chunk, 0, outRight, pos, chunk.size)
+                pos += chunk.size
+                rightChunks[i] = EMPTY_FLOAT
+            }
+            if (activeOffset > 0) {
+                System.arraycopy(activeRight, 0, outRight, pos, activeOffset)
+            }
+            return StereoAudioBuffer(outLeft, outRight, sampleRateHz)
+        } finally {
+            close()
         }
-        if (activeOffset > 0) {
-            System.arraycopy(activeRight, 0, outRight, pos, activeOffset)
-        }
-        rightChunks.clear()
-        activeRight = EMPTY_FLOAT
-
-        return StereoAudioBuffer(outLeft, outRight, sampleRateHz)
     }
 
-    private companion object {
+    override fun close() {
+        closed = true
+        closeSpoolWritersQuietly()
+        leftSpoolFile?.let { if (it.exists()) it.delete() }
+        leftSpoolFile = null
+        rightSpoolFile?.let { if (it.exists()) it.delete() }
+        rightSpoolFile = null
+        leftChunks.clear()
+        rightChunks.clear()
+        activeLeft = EMPTY_FLOAT
+        activeRight = EMPTY_FLOAT
+        activeOffset = 0
+        spooledFrames = 0
+        size = 0
+    }
+
+    private fun closeSpoolWritersQuietly() {
+        val lWriter = leftSpoolOut
+        leftSpoolOut = null
+        if (lWriter != null) {
+            try {
+                lWriter.close()
+            } catch (_: IOException) {
+                // Best-effort close.
+            }
+        }
+        val rWriter = rightSpoolOut
+        rightSpoolOut = null
+        if (rWriter != null) {
+            try {
+                rWriter.close()
+            } catch (_: IOException) {
+                // Best-effort close.
+            }
+        }
+    }
+
+    private fun maybeSpoolChunksToDisk() {
+        if (spoolDirectory == null || spoolFailed) return
+        if (spooledFrames == 0 && size < inMemoryThresholdFrames) return
+        if (leftChunks.isEmpty()) return
+        try {
+            ensureSpoolWriters(spoolDirectory)
+            val lWriter = leftSpoolOut ?: return
+            val rWriter = rightSpoolOut ?: return
+            val byteBuf = ByteBuffer.allocate(chunkCapacity * 4).order(ByteOrder.LITTLE_ENDIAN)
+            var flushedCount = 0
+            try {
+                for (i in leftChunks.indices) {
+                    val lChunk = leftChunks[i]
+                    val rChunk = rightChunks[i]
+                    byteBuf.clear()
+                    byteBuf.asFloatBuffer().put(lChunk)
+                    lWriter.write(byteBuf.array(), 0, lChunk.size * 4)
+                    byteBuf.clear()
+                    byteBuf.asFloatBuffer().put(rChunk)
+                    rWriter.write(byteBuf.array(), 0, rChunk.size * 4)
+                    spooledFrames += lChunk.size
+                    flushedCount++
+                }
+            } finally {
+                if (flushedCount == leftChunks.size) {
+                    leftChunks.clear()
+                    rightChunks.clear()
+                } else if (flushedCount > 0) {
+                    leftChunks.subList(0, flushedCount).clear()
+                    rightChunks.subList(0, flushedCount).clear()
+                }
+            }
+        } catch (_: IOException) {
+            // Disk full or unavailable: close writers and keep remaining chunks in memory.
+            spoolFailed = true
+            closeSpoolWritersQuietly()
+        }
+    }
+
+    private fun ensureSpoolWriters(dir: File) {
+        if (leftSpoolOut != null && rightSpoolOut != null) return
+        if (!dir.exists()) dir.mkdirs()
+        sweepStaleSpoolFiles(dir, "pmp_stereo_")
+        var lFile: File? = null
+        var rFile: File? = null
+        var lOut: FileOutputStream? = null
+        var rOut: FileOutputStream? = null
+        try {
+            lFile = File.createTempFile("pmp_stereo_l_", ".pcm", dir)
+            rFile = File.createTempFile("pmp_stereo_r_", ".pcm", dir)
+            lOut = FileOutputStream(lFile)
+            rOut = FileOutputStream(rFile)
+            leftSpoolFile = lFile
+            rightSpoolFile = rFile
+            leftSpoolOut = lOut
+            rightSpoolOut = rOut
+        } catch (t: Throwable) {
+            try { lOut?.close() } catch (_: IOException) {}
+            try { rOut?.close() } catch (_: IOException) {}
+            lFile?.let { if (it.exists()) it.delete() }
+            rFile?.let { if (it.exists()) it.delete() }
+            throw t
+        }
+    }
+
+    private fun readSpooledFloats(file: File, dest: FloatArray, frameCount: Int): Int {
+        var pos = 0
+        val ioFloats = min(CHUNK_SIZE, frameCount).coerceAtLeast(1)
+        val rawBytes = ByteArray(ioFloats * 4)
+        val byteBuf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val floatBuf = byteBuf.asFloatBuffer()
+        DataInputStream(FileInputStream(file)).use { input ->
+            while (pos < frameCount) {
+                val batch = min(ioFloats, frameCount - pos)
+                input.readFully(rawBytes, 0, batch * 4)
+                floatBuf.clear()
+                floatBuf.get(dest, pos, batch)
+                pos += batch
+            }
+        }
+        return pos
+    }
+
+    private fun sweepStaleSpoolFiles(dir: File, prefix: String) {
+        val cutoffMs = System.currentTimeMillis() - STALE_SPOOL_AGE_MS
+        dir.listFiles()?.forEach { candidate ->
+            if (candidate.isFile &&
+                candidate.name.startsWith(prefix) &&
+                candidate.name.endsWith(".pcm") &&
+                candidate.lastModified() in 1L until cutoffMs
+            ) {
+                candidate.delete()
+            }
+        }
+    }
+
+    internal companion object {
         const val CHUNK_SIZE = 65_536
-        val EMPTY_FLOAT = FloatArray(0)
+        const val DEFAULT_SPOOL_THRESHOLD_FRAMES = 524_288 // ~4 MB stereo float32
+        private const val STALE_SPOOL_AGE_MS = 60L * 60_000L
+        private val EMPTY_FLOAT = FloatArray(0)
     }
 }
 
@@ -208,7 +375,9 @@ private class StereoLinearResampler(
  * for native Spleeter 2-stems vocal separation. Capped at 5 minutes (~105 MB) to stay safely
  * within standard ART heap limits on 4 GB RAM devices (realme C53).
  */
-class MediaCodecStereoPcmAudioExtractor : StereoPcmAudioExtractor {
+class MediaCodecStereoPcmAudioExtractor(
+    private val spoolDirectory: File? = null,
+) : StereoPcmAudioExtractor {
 
     override fun extractStereo44k(
         mediaFile: File,
@@ -220,50 +389,55 @@ class MediaCodecStereoPcmAudioExtractor : StereoPcmAudioExtractor {
         val startUs = max(0L, trimStartMs) * 1000L
         val endUs = if (trimEndMs > 0L) trimEndMs * 1000L else Long.MAX_VALUE
 
-        val accumulator = StereoFloatAccumulator(MAX_OUTPUT_FRAMES)
-        val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
-        try {
-            extractor.setDataSource(mediaFile.absolutePath)
-            val trackIndex = findAudioTrack(extractor)
-            if (trackIndex >= 0) {
-                val format = extractor.getTrackFormat(trackIndex)
-                val mime = format.getString(MediaFormat.KEY_MIME)
-                if (mime != null) {
-                    extractor.selectTrack(trackIndex)
-                    if (startUs > 0L) {
-                        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        return StereoFloatAccumulator(MAX_OUTPUT_FRAMES, spoolDirectory = spoolDirectory).use { accumulator ->
+            val extractor = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                extractor.setDataSource(mediaFile.absolutePath)
+                val trackIndex = findAudioTrack(extractor)
+                if (trackIndex >= 0) {
+                    val format = extractor.getTrackFormat(trackIndex)
+                    val mime = format.getString(MediaFormat.KEY_MIME)
+                    if (mime != null) {
+                        extractor.selectTrack(trackIndex)
+                        if (startUs > 0L) {
+                            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                        }
+                        val created = MediaCodec.createDecoderByType(mime)
+                        codec = created
+                        created.configure(format, null, null, 0)
+                        created.start()
+                        runDecodeLoop(extractor, created, format, startUs, endUs, accumulator)
                     }
-                    val created = MediaCodec.createDecoderByType(mime)
-                    codec = created
-                    created.configure(format, null, null, 0)
-                    created.start()
-                    runDecodeLoop(extractor, created, format, startUs, endUs, accumulator)
                 }
+            } catch (_: IOException) {
+                // Return partial PCM decoded so far.
+            } catch (_: IllegalArgumentException) {
+                // Unsupported container/codec parameters.
+            } catch (_: IllegalStateException) {
+                // Codec failure mid-stream.
+            } finally {
+                val activeCodec = codec
+                if (activeCodec != null) {
+                    try {
+                        activeCodec.stop()
+                    } catch (_: IllegalStateException) {
+                        // Already stopped or never started.
+                    }
+                    try {
+                        activeCodec.release()
+                    } catch (_: IllegalStateException) {
+                        // Already released.
+                    }
+                }
+                extractor.release()
             }
-        } catch (_: IOException) {
-            // Return partial PCM decoded so far.
-        } catch (_: IllegalArgumentException) {
-            // Unsupported container/codec parameters.
-        } catch (_: IllegalStateException) {
-            // Codec failure mid-stream.
-        } finally {
-            val activeCodec = codec
-            if (activeCodec != null) {
-                try {
-                    activeCodec.stop()
-                } catch (_: IllegalStateException) {
-                    // Already stopped or never started.
-                }
-                try {
-                    activeCodec.release()
-                } catch (_: IllegalStateException) {
-                    // Already released.
-                }
+            try {
+                accumulator.toStereoBuffer(StereoLinearResampler.TARGET_STEREO_RATE_HZ)
+            } catch (_: IOException) {
+                StereoAudioBuffer.EMPTY
             }
-            extractor.release()
         }
-        return accumulator.toStereoBuffer(StereoLinearResampler.TARGET_STEREO_RATE_HZ)
     }
 
     private fun findAudioTrack(extractor: MediaExtractor): Int {

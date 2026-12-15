@@ -4,7 +4,11 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import java.io.Closeable
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -17,26 +21,180 @@ interface PcmAudioExtractor {
     fun extractMono16k(mediaFile: File, trimStartMs: Long, trimEndMs: Long): ShortArray
 }
 
-internal class ShortAccumulator(private val maxSamples: Int) {
-    private var data = ShortArray(min(maxSamples, 65_536).coerceAtLeast(1))
+/**
+ * Chunked mono PCM accumulator with optional disk spooling to eliminate 2x array-doubling
+ * and flatten heap spikes on 4 GB RAM devices (realme C53).
+ */
+internal class ShortAccumulator(
+    private val maxSamples: Int,
+    private val spoolDirectory: File? = null,
+    private val inMemoryThresholdSamples: Int = DEFAULT_SPOOL_THRESHOLD_SAMPLES,
+) : Closeable {
+    private val chunkCapacity = min(maxSamples, CHUNK_SIZE).coerceAtLeast(1)
+    private val chunks = ArrayList<ShortArray>()
+    private var activeChunk = ShortArray(chunkCapacity)
+    private var activeOffset = 0
+    private var spooledSamples = 0
+    private var spoolFile: File? = null
+    private var spoolOut: FileOutputStream? = null
+    private var spoolFailed = false
+    private var closed = false
 
     var size: Int = 0
         private set
 
     val isFull: Boolean
-        get() = size >= maxSamples
+        get() = closed || size >= maxSamples
 
     fun add(value: Short) {
-        if (size >= maxSamples) return
-        if (size == data.size) {
-            val target = min(maxSamples.toLong(), data.size * 2L).toInt()
-            data = data.copyOf(max(target, data.size + 1))
+        if (closed || size >= maxSamples) return
+        if (activeOffset == activeChunk.size) {
+            chunks.add(activeChunk)
+            activeChunk = ShortArray(chunkCapacity)
+            activeOffset = 0
+            maybeSpoolChunksToDisk()
         }
-        data[size] = value
+        activeChunk[activeOffset] = value
+        activeOffset++
         size++
     }
 
-    fun toShortArray(): ShortArray = data.copyOf(size)
+    fun toShortArray(): ShortArray {
+        try {
+            if (closed || size == 0) return ShortArray(0)
+            closeSpoolWriterQuietly()
+            val out = ShortArray(size)
+            var pos = 0
+            val diskFile = spoolFile
+            if (diskFile != null && spooledSamples > 0) {
+                pos = readSpooledShorts(diskFile, out, spooledSamples)
+            }
+            for (i in chunks.indices) {
+                val chunk = chunks[i]
+                System.arraycopy(chunk, 0, out, pos, chunk.size)
+                pos += chunk.size
+                chunks[i] = EMPTY_SHORT
+            }
+            if (activeOffset > 0) {
+                System.arraycopy(activeChunk, 0, out, pos, activeOffset)
+            }
+            return out
+        } finally {
+            close()
+        }
+    }
+
+    override fun close() {
+        closed = true
+        closeSpoolWriterQuietly()
+        val diskFile = spoolFile
+        spoolFile = null
+        if (diskFile != null && diskFile.exists()) {
+            diskFile.delete()
+        }
+        chunks.clear()
+        activeChunk = EMPTY_SHORT
+        activeOffset = 0
+        spooledSamples = 0
+        size = 0
+    }
+
+    private fun closeSpoolWriterQuietly() {
+        val writer = spoolOut ?: return
+        spoolOut = null
+        try {
+            writer.close()
+        } catch (_: IOException) {
+            // Best-effort stream close.
+        }
+    }
+
+    private fun maybeSpoolChunksToDisk() {
+        if (spoolDirectory == null || spoolFailed) return
+        if (spooledSamples == 0 && size < inMemoryThresholdSamples) return
+        if (chunks.isEmpty()) return
+        try {
+            val writer = ensureSpoolWriter(spoolDirectory)
+            val byteBuf = ByteBuffer.allocate(chunkCapacity * 2).order(ByteOrder.LITTLE_ENDIAN)
+            var flushedCount = 0
+            try {
+                for (i in chunks.indices) {
+                    val chunk = chunks[i]
+                    byteBuf.clear()
+                    byteBuf.asShortBuffer().put(chunk)
+                    writer.write(byteBuf.array(), 0, chunk.size * 2)
+                    spooledSamples += chunk.size
+                    flushedCount++
+                }
+            } finally {
+                if (flushedCount == chunks.size) {
+                    chunks.clear()
+                } else if (flushedCount > 0) {
+                    chunks.subList(0, flushedCount).clear()
+                }
+            }
+        } catch (_: IOException) {
+            // Disk full or unavailable: close writer and keep remaining chunks in memory.
+            spoolFailed = true
+            closeSpoolWriterQuietly()
+        }
+    }
+
+    private fun ensureSpoolWriter(dir: File): FileOutputStream {
+        spoolOut?.let { return it }
+        if (!dir.exists()) dir.mkdirs()
+        sweepStaleSpoolFiles(dir, "pmp_mono_")
+        var createdFile: File? = null
+        try {
+            val file = File.createTempFile("pmp_mono_", ".pcm", dir)
+            createdFile = file
+            val out = FileOutputStream(file)
+            spoolFile = file
+            spoolOut = out
+            return out
+        } catch (t: Throwable) {
+            createdFile?.let { if (it.exists()) it.delete() }
+            throw t
+        }
+    }
+
+    private fun readSpooledShorts(file: File, dest: ShortArray, sampleCount: Int): Int {
+        var pos = 0
+        val ioShorts = min(CHUNK_SIZE, sampleCount).coerceAtLeast(1)
+        val rawBytes = ByteArray(ioShorts * 2)
+        val byteBuf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val shortBuf = byteBuf.asShortBuffer()
+        DataInputStream(FileInputStream(file)).use { input ->
+            while (pos < sampleCount) {
+                val batch = min(ioShorts, sampleCount - pos)
+                input.readFully(rawBytes, 0, batch * 2)
+                shortBuf.clear()
+                shortBuf.get(dest, pos, batch)
+                pos += batch
+            }
+        }
+        return pos
+    }
+
+    private fun sweepStaleSpoolFiles(dir: File, prefix: String) {
+        val cutoffMs = System.currentTimeMillis() - STALE_SPOOL_AGE_MS
+        dir.listFiles()?.forEach { candidate ->
+            if (candidate.isFile &&
+                candidate.name.startsWith(prefix) &&
+                candidate.name.endsWith(".pcm") &&
+                candidate.lastModified() in 1L until cutoffMs
+            ) {
+                candidate.delete()
+            }
+        }
+    }
+
+    internal companion object {
+        const val CHUNK_SIZE = 65_536
+        const val DEFAULT_SPOOL_THRESHOLD_SAMPLES = 2_097_152 // ~4 MB mono int16
+        private const val STALE_SPOOL_AGE_MS = 60L * 60_000L
+        private val EMPTY_SHORT = ShortArray(0)
+    }
 }
 
 internal class LinearResampler(val sourceRate: Int) {
@@ -78,57 +236,64 @@ internal class LinearResampler(val sourceRate: Int) {
     }
 }
 
-class MediaCodecPcmAudioExtractor : PcmAudioExtractor {
+class MediaCodecPcmAudioExtractor(
+    private val spoolDirectory: File? = null,
+) : PcmAudioExtractor {
 
     override fun extractMono16k(mediaFile: File, trimStartMs: Long, trimEndMs: Long): ShortArray {
         if (!mediaFile.isFile) return ShortArray(0)
         val startUs = max(0L, trimStartMs) * 1000L
         val endUs = if (trimEndMs > 0L && trimEndMs > trimStartMs) trimEndMs * 1000L else Long.MAX_VALUE
 
-        val accumulator = ShortAccumulator(MAX_OUTPUT_SAMPLES)
-        val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
-        try {
-            extractor.setDataSource(mediaFile.absolutePath)
-            val trackIndex = findAudioTrack(extractor)
-            if (trackIndex >= 0) {
-                val format = extractor.getTrackFormat(trackIndex)
-                val mime: String? = format.getString(MediaFormat.KEY_MIME)
-                if (mime != null) {
-                    extractor.selectTrack(trackIndex)
-                    if (startUs > 0L) {
-                        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        return ShortAccumulator(MAX_OUTPUT_SAMPLES, spoolDirectory = spoolDirectory).use { accumulator ->
+            val extractor = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                extractor.setDataSource(mediaFile.absolutePath)
+                val trackIndex = findAudioTrack(extractor)
+                if (trackIndex >= 0) {
+                    val format = extractor.getTrackFormat(trackIndex)
+                    val mime: String? = format.getString(MediaFormat.KEY_MIME)
+                    if (mime != null) {
+                        extractor.selectTrack(trackIndex)
+                        if (startUs > 0L) {
+                            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                        }
+                        val created = MediaCodec.createDecoderByType(mime)
+                        codec = created
+                        created.configure(format, null, null, 0)
+                        created.start()
+                        runDecodeLoop(extractor, created, format, startUs, endUs, accumulator)
                     }
-                    val created = MediaCodec.createDecoderByType(mime)
-                    codec = created
-                    created.configure(format, null, null, 0)
-                    created.start()
-                    runDecodeLoop(extractor, created, format, startUs, endUs, accumulator)
                 }
+            } catch (e: IOException) {
+                // Unreadable or truncated media: return whatever PCM was decoded so far.
+            } catch (e: IllegalArgumentException) {
+                // Unsupported container or codec parameters: return whatever PCM was decoded so far.
+            } catch (e: IllegalStateException) {
+                // Codec failure mid-stream (includes MediaCodec.CodecException): keep partial PCM.
+            } finally {
+                val activeCodec = codec
+                if (activeCodec != null) {
+                    try {
+                        activeCodec.stop()
+                    } catch (e: IllegalStateException) {
+                        // Codec was never started or already stopped.
+                    }
+                    try {
+                        activeCodec.release()
+                    } catch (e: IllegalStateException) {
+                        // Already released.
+                    }
+                }
+                extractor.release()
             }
-        } catch (e: IOException) {
-            // Unreadable or truncated media: return whatever PCM was decoded so far.
-        } catch (e: IllegalArgumentException) {
-            // Unsupported container or codec parameters: return whatever was decoded so far.
-        } catch (e: IllegalStateException) {
-            // Codec failure mid-stream (includes MediaCodec.CodecException): keep partial PCM.
-        } finally {
-            val activeCodec = codec
-            if (activeCodec != null) {
-                try {
-                    activeCodec.stop()
-                } catch (e: IllegalStateException) {
-                    // Codec was never started or already stopped.
-                }
-                try {
-                    activeCodec.release()
-                } catch (e: IllegalStateException) {
-                    // Already released.
-                }
+            try {
+                accumulator.toShortArray()
+            } catch (_: IOException) {
+                ShortArray(0)
             }
-            extractor.release()
         }
-        return accumulator.toShortArray()
     }
 
     private fun findAudioTrack(extractor: MediaExtractor): Int {

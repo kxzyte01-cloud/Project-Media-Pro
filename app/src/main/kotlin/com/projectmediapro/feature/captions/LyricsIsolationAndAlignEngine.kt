@@ -112,19 +112,68 @@ class LyricsIsolationAndAlignEngine(
             )
         }
 
-        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.EXTRACTING_AUDIO, 5, "Decoding stereo audio"))
-        coroutineContext.ensureActive()
-        val stereo = runInterruptible(Dispatchers.IO) {
-            stereoExtractor.extractStereo44k(mediaFile, trimStartMs, trimEndMs)
+        val (mono16k, usedVocalSeparation) = extractAndDownmixStereoFile(
+            mediaFile = mediaFile,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            config = config,
+            modelPaths = modelPaths,
+            onProgress = onProgress,
+        )
+        if (mono16k.isEmpty()) {
+            return LyricsEngineResult(
+                document = CaptionDocument(projectId = projectId, style = existingStyle),
+                usedVocalSeparation = false,
+                usedSileroVad = false,
+                alignmentMethod = "empty_audio",
+                maskedSoloRatio = 0f,
+            )
         }
-        return processStereoBuffer(
+        return processMono16kBuffer(
             projectId = projectId,
-            stereo = stereo,
+            mono16k = mono16k,
+            usedVocalSeparation = usedVocalSeparation,
             existingStyle = existingStyle,
             config = config,
             modelPaths = modelPaths,
             onProgress = onProgress,
         )
+    }
+
+    private suspend fun extractAndDownmixStereoFile(
+        mediaFile: File,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        config: LyricsEngineConfig,
+        modelPaths: SherpaModelPaths,
+        onProgress: ((LyricsEngineProgress) -> Unit)?,
+    ): Pair<FloatArray, Boolean> {
+        onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.EXTRACTING_AUDIO, 5, "Decoding stereo audio"))
+        coroutineContext.ensureActive()
+        val stereo = runInterruptible(Dispatchers.IO) {
+            stereoExtractor.extractStereo44k(mediaFile, trimStartMs, trimEndMs)
+        }
+        if (stereo.isEmpty) return FloatArray(0) to false
+        return withContext(Dispatchers.Default) {
+            var workingStereo = stereo
+            var usedVocalSeparation = false
+            val spleeterDir = modelPaths.spleeterDir
+            if (config.mode != LyricsPipelineMode.CAPTIONS_SPEECH && spleeterDir != null && spleeterDir.isDirectory) {
+                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ISOLATING_VOCALS, 20, "Isolating vocals"))
+                coroutineContext.ensureActive()
+                val separated = sherpaBackend.separateVocals(stereo, spleeterDir)
+                if (separated != null && !separated.isEmpty) {
+                    workingStereo = separated
+                    usedVocalSeparation = true
+                }
+            }
+            val mono16k = StereoPcmResampler.downmixToMono16k(
+                left = workingStereo.left,
+                right = workingStereo.right,
+                sourceSampleRateHz = workingStereo.sampleRateHz,
+            )
+            mono16k to usedVocalSeparation
+        }
     }
 
     suspend fun processStereoBuffer(
