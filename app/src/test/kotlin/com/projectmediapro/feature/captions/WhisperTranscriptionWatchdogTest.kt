@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -184,7 +185,7 @@ class WhisperTranscriptionWatchdogTest {
             nativeTimeoutMsProvider = { 60_000L },
         )
 
-        val job = async {
+        val job = async(Dispatchers.Default) {
             engine.transcribe(projectId = "proj_cancel", pcm16k = ShortArray(16_000) { 1_000 })
         }
         assertTrue(nativeStarted.await(5, TimeUnit.SECONDS))
