@@ -179,6 +179,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customAnalogTape3D: AnalogTape3DTemplate? = null
     private var customSpeechCadenceEssay: SpeechCadenceEssayTemplate? = null
     private var customRefractGlassLyric: RefractGlassLyricTemplate? = null
+    private var customWireDeskDispatch: WireDeskDispatchTemplate? = null
+    private var customKineticRedactReveal: KineticRedactRevealTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
     private var cachedPreparedLine: CaptionLine? = null
@@ -274,6 +276,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customAnalogTape3D?.release(); customAnalogTape3D = null
             customSpeechCadenceEssay?.release(); customSpeechCadenceEssay = null
             customRefractGlassLyric?.release(); customRefractGlassLyric = null
+            customWireDeskDispatch?.release(); customWireDeskDispatch = null
+            customKineticRedactReveal?.release(); customKineticRedactReveal = null
             singScrollRenderer?.release(); singScrollRenderer = null
             cachedLayoutPrimary = null
             cachedLayoutSecondary = null
@@ -1336,6 +1340,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.CLOCKWORK_GEAR_3D,
         CaptionTemplateId.SPEECH_CADENCE_ESSAY,
         CaptionTemplateId.REFRACT_GLASS_LYRIC,
+        CaptionTemplateId.WIRE_DESK_DISPATCH,
+        CaptionTemplateId.KINETIC_REDACT_REVEAL,
         CaptionTemplateId.ANALOG_TAPE -> true
         else -> false
     }
@@ -1455,6 +1461,14 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
         CaptionTemplateId.REFRACT_GLASS_LYRIC -> {
             val t = customRefractGlassLyric ?: RefractGlassLyricTemplate().also { customRefractGlassLyric = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.WIRE_DESK_DISPATCH -> {
+            val t = customWireDeskDispatch ?: WireDeskDispatchTemplate().also { customWireDeskDispatch = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.KINETIC_REDACT_REVEAL -> {
+            val t = customKineticRedactReveal ?: KineticRedactRevealTemplate().also { customKineticRedactReveal = it }
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
         }
         else -> false

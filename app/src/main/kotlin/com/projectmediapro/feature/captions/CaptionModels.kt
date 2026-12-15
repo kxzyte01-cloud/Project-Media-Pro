@@ -49,7 +49,9 @@ enum class CaptionTemplateId {
     CHROME_MONOLITH_3D,
     CLOCKWORK_GEAR_3D,
     SPEECH_CADENCE_ESSAY,
-    REFRACT_GLASS_LYRIC
+    REFRACT_GLASS_LYRIC,
+    WIRE_DESK_DISPATCH,
+    KINETIC_REDACT_REVEAL
 }
 
 @Serializable
@@ -271,6 +273,14 @@ object CaptionPresets {
         CaptionTemplateId.REFRACT_GLASS_LYRIC -> CaptionStyle(
             templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFFFFL,
             accentColorArgb = 0xFF67E8F9L, yFraction = 0.78f
+        )
+        CaptionTemplateId.WIRE_DESK_DISPATCH -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF8FAFCL,
+            accentColorArgb = 0xFFF97316L, yFraction = 0.80f
+        )
+        CaptionTemplateId.KINETIC_REDACT_REVEAL -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF1F5F9L,
+            accentColorArgb = 0xFFEAB308L, yFraction = 0.74f, uppercase = true
         )
     }
 }

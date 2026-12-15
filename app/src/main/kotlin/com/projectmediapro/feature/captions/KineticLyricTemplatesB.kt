@@ -36,7 +36,9 @@ internal object KineticLyricTemplatesB {
         chromeMonolith3D(),
         clockworkGear3D(),
         speechCadenceEssay(),
-        refractGlassLyric()
+        refractGlassLyric(),
+        wireDeskDispatch(),
+        kineticRedactReveal()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -732,9 +734,44 @@ internal object KineticLyricTemplatesB {
         entranceCurve = KineticCurve.SMOOTH,
         fxMask = KineticFx.maskOf(KineticFx.GLASS, KineticFx.GRADIENT_FILL)
     )
+
+    private fun wireDeskDispatch() = KineticTemplateSpec(
+        id = CaptionTemplateId.WIRE_DESK_DISPATCH,
+        displayName = "Wire Desk Dispatch",
+        font = KineticFont.SANS_BOLD,
+        sizeFraction = 0.050f,
+        letterSpacingEm = 0.018f,
+        signaturePrimaryArgb = 0xFFF8FAFCL,
+        signatureAccentArgb = 0xFFF97316L,
+        entranceMs = 164f,
+        exitMs = 134f,
+        activePop = 1.13f,
+        upcomingAlpha = 0.48f,
+        pastAlpha = 0.88f,
+        entranceCurve = KineticCurve.SMOOTH,
+        fxMask = KineticFx.maskOf(KineticFx.SWEEP, KineticFx.HARD_SHADOW)
+    )
+
+    private fun kineticRedactReveal() = KineticTemplateSpec(
+        id = CaptionTemplateId.KINETIC_REDACT_REVEAL,
+        displayName = "Kinetic Redact Reveal",
+        font = KineticFont.CONDENSED_BOLD,
+        sizeFraction = 0.055f,
+        letterSpacingEm = 0.035f,
+        forceUppercase = true,
+        signaturePrimaryArgb = 0xFFF1F5F9L,
+        signatureAccentArgb = 0xFFEAB308L,
+        entranceMs = 162f,
+        exitMs = 132f,
+        activePop = 1.15f,
+        upcomingAlpha = 0.46f,
+        pastAlpha = 0.90f,
+        entranceCurve = KineticCurve.POP,
+        fxMask = KineticFx.maskOf(KineticFx.HARD_SHADOW, KineticFx.SWEEP)
+    )
 }
 
-/** Registry of all 43 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 45 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL
