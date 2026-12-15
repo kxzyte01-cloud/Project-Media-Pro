@@ -159,8 +159,7 @@ class ExportForegroundService : Service() {
                 }
                 val percent = intent.getIntExtra(EXTRA_PROGRESS, 0).coerceIn(0, 99)
                 ensureChannel()
-                val nm = getSystemService(NotificationManager::class.java)
-                nm?.notify(NOTIFICATION_ID, buildNotification(percent))
+                startAsForeground(buildNotification(percent))
             }
             else -> {
                 val percent = intent?.getIntExtra(EXTRA_PROGRESS, 0)?.coerceIn(0, 99) ?: 0
