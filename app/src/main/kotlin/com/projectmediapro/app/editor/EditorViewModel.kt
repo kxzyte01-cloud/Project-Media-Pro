@@ -16,6 +16,8 @@ import com.projectmediapro.app.data.media.VideoAudioExtractor
 import com.projectmediapro.app.data.media.VideoImporter
 import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.app.data.project.ProjectRepository
+import com.projectmediapro.app.export.ExportForegroundController
+import com.projectmediapro.app.export.NoOpExportForegroundController
 import com.projectmediapro.app.data.template.ProjectTemplateSaver
 import com.projectmediapro.app.data.template.TemplateRepository
 import com.projectmediapro.app.playback.StudioPlaybackEngine
@@ -520,6 +522,7 @@ class EditorViewModel(
             newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
             onnxModelManager: OnnxModelManager? = null,
             lyricsEngine: LyricsIsolationAndAlignEngine? = null,
+            exportForegroundController: ExportForegroundController = NoOpExportForegroundController,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -565,6 +568,7 @@ class EditorViewModel(
                     tempDirectory = tempDirectory,
                     emitEffect = { effectChannel.send(it) },
                     ioDispatcher = ioDispatcher,
+                    foregroundController = exportForegroundController,
                 )
                 return EditorViewModel(
                     projectId = projectId,

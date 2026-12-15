@@ -6,6 +6,8 @@ import com.projectmediapro.app.data.export.VideoExportException
 import com.projectmediapro.app.data.export.VideoExporter
 import com.projectmediapro.app.data.export.buildExportFileName
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.export.ExportForegroundController
+import com.projectmediapro.app.export.NoOpExportForegroundController
 import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatSensitivity
@@ -695,6 +697,7 @@ class EditorExportCoordinator(
     private val idProvider: () -> String = { UUID.randomUUID().toString() },
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val nanoClock: () -> Long = System::nanoTime,
+    private val foregroundController: ExportForegroundController = NoOpExportForegroundController,
 ) {
     private var exportJob: Job? = null
     private val activeExportRunId = AtomicLong(0L)
@@ -775,6 +778,7 @@ class EditorExportCoordinator(
         if (!claimed) return
         val runId = activeExportRunId.incrementAndGet()
         val outputFile = File(tempDirectory, "export_${idProvider()}.mp4")
+        foregroundController.start()
         try {
             withContext(ioDispatcher) {
                 outputFile.parentFile?.mkdirs()
@@ -785,6 +789,8 @@ class EditorExportCoordinator(
                     captionDocument = freshLoaded.captionDocument,
                     onProgress = { percent ->
                         if (activeExportRunId.get() != runId) return@export
+                        val clamped = percent.coerceIn(0, 99)
+                        foregroundController.updateProgress(clamped)
                         val elapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
                         store.updateLoaded { state ->
                             if (state.export is ExportUiState.Running && activeExportRunId.get() == runId) {
@@ -844,6 +850,9 @@ class EditorExportCoordinator(
                 }
             }
         } finally {
+            if (activeExportRunId.get() == runId) {
+                foregroundController.stop()
+            }
             runCatching { if (outputFile.exists()) outputFile.delete() }
         }
     }

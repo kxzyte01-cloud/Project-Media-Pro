@@ -245,6 +245,7 @@ fun AppNavHost(
                     newVoiceoverRecorder = container::newVoiceoverRecorder,
                     onnxModelManager = container.onnxModelManager,
                     lyricsEngine = container.lyricsIsolationAndAlignEngine,
+                    exportForegroundController = container.exportForegroundController,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()

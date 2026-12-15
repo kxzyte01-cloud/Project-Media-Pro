@@ -586,4 +586,10 @@
     <string name="editor_captions_stage_syncing">Syncing captions to timeline…</string>
     <string name="editor_captions_stage_preparing">Preparing captions…</string>
     <string name="editor_captions_progress_elapsed">%1$d%% • %2$s</string>
+
+    <!-- Wave 3D (W3-5): Export Foreground Service -->
+    <string name="export_fgs_channel_name">Video Export</string>
+    <string name="export_fgs_channel_desc">Shows progress while exporting video in the background.</string>
+    <string name="export_fgs_title">Exporting video</string>
+    <string name="export_fgs_progress">%1$d%% complete</string>
 </resources>

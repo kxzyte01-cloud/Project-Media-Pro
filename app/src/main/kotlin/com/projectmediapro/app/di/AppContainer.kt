@@ -32,6 +32,8 @@ import com.projectmediapro.app.data.template.FileTemplateRepository
 import com.projectmediapro.app.data.template.ProjectTemplateSaver
 import com.projectmediapro.app.data.template.TemplateProjectCreator
 import com.projectmediapro.app.data.template.TemplateRepository
+import com.projectmediapro.app.export.AndroidExportForegroundController
+import com.projectmediapro.app.export.ExportForegroundController
 import com.projectmediapro.app.settings.AppStorageInspector
 import com.projectmediapro.app.settings.DataStoreThemePreferencesStore
 import com.projectmediapro.app.settings.PrivacyPolicyDataSource
@@ -178,6 +180,7 @@ class AppContainer(appContext: Context) {
     val freezeFrameExtractor: FreezeFrameExtractor = AndroidFreezeFrameExtractor()
     val videoAudioExtractor: VideoAudioExtractor = AndroidVideoAudioExtractor()
     val exportSaver: ExportSaver = AndroidExportSaver(context = context)
+    val exportForegroundController: ExportForegroundController = AndroidExportForegroundController(context = context)
     val frameSnapshotSaver: FrameSnapshotSaver = AndroidFrameSnapshotSaver(context = context)
     val exportTempDirectory: File = File(context.cacheDir, "exports")
     val cacheSpaceProvider: () -> Long = { usableBytesNear(exportTempDirectory) }
