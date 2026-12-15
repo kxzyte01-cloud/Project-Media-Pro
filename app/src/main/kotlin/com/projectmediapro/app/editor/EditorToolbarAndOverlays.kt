@@ -74,12 +74,19 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.projectmediapro.app.R
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeLargeStyle
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TrackType
@@ -247,14 +254,18 @@ fun EditorBottomToolbar(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !loaded.isBusy, onClick = item.onClick)
+                        .clickable(
+                            enabled = !loaded.isBusy,
+                            role = Role.Button,
+                            onClick = item.onClick,
+                        )
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         imageVector = item.icon,
-                        contentDescription = item.label,
+                        contentDescription = null,
                         tint = item.tint ?: MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp),
                     )
@@ -297,13 +308,14 @@ fun MissingMediaBanner(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "$missingCount missing media clip(s)",
+                    text = stringResource(R.string.editor_missing_media_banner, missingCount),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             TextButton(onClick = onRemoveMissing) {
-                Text("Clean Up", color = Color(0xFFFB7185))
+                Text(stringResource(R.string.editor_missing_media_cleanup), color = Color(0xFFFB7185))
             }
         }
     }
@@ -316,16 +328,16 @@ fun ConfirmRemoveClipDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete Clip?") },
-        text = { Text("This removes the selected clip from the timeline. You can undo right after.") },
+        title = { Text(stringResource(R.string.editor_delete_clip_title)) },
+        text = { Text(stringResource(R.string.editor_delete_clip_message)) },
         confirmButton = {
             Button(onClick = onConfirm) {
-                Text("Delete")
+                Text(stringResource(R.string.home_delete_confirm))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.home_cancel))
             }
         },
     )
@@ -353,8 +365,8 @@ fun EditorExportOverlay(
     if (showCancelConfirm && isRunning) {
         AlertDialog(
             onDismissRequest = { showCancelConfirm = false },
-            title = { Text("Cancel export?") },
-            text = { Text("Your export is still running. Canceling now will discard partial progress.") },
+            title = { Text(stringResource(R.string.editor_export_cancel_title)) },
+            text = { Text(stringResource(R.string.editor_export_cancel_message)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -362,12 +374,12 @@ fun EditorExportOverlay(
                         onCancel()
                     },
                 ) {
-                    Text("Cancel Export", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.editor_export_cancel_confirm), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCancelConfirm = false }) {
-                    Text("Keep Exporting")
+                    Text(stringResource(R.string.editor_export_keep_exporting))
                 }
             },
         )
@@ -397,7 +409,7 @@ fun EditorExportOverlay(
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Exporting ${exportState.percent}%",
+                            text = stringResource(R.string.editor_exporting, exportState.percent),
                             style = MediaProTimecodeLargeStyle,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -408,37 +420,45 @@ fun EditorExportOverlay(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Elapsed: ${TimeFormat.standard(loaded.exportElapsedMs)}",
+                            text = stringResource(R.string.editor_export_stopwatch_elapsed, TimeFormat.standard(loaded.exportElapsedMs)),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         OutlinedButton(onClick = onCancel) {
-                            Text("Cancel Export")
+                            Text(stringResource(R.string.editor_export_cancel_confirm))
                         }
                     }
                     is ExportUiState.Done -> {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Export complete",
+                            contentDescription = null,
                             tint = Color(0xFF34D399),
                             modifier = Modifier.size(48.dp),
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = if (exportState.savedToGallery) "Saved to Gallery" else "Export Complete",
+                            text = if (exportState.savedToGallery) {
+                                stringResource(R.string.editor_export_saved_gallery)
+                            } else {
+                                stringResource(R.string.editor_export_complete_title)
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.semantics {
+                                heading()
+                                liveRegion = LiveRegionMode.Polite
+                            },
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Finished in ${TimeFormat.standard(loaded.exportElapsedMs)}",
+                            text = stringResource(R.string.editor_export_finished_in, TimeFormat.standard(loaded.exportElapsedMs)),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(onClick = onDismissDone, modifier = Modifier.fillMaxWidth()) {
-                            Text("Done")
+                            Text(stringResource(R.string.editor_export_done_button))
                         }
                     }
                 }
@@ -468,10 +488,10 @@ fun EditorCaptionLoadingOverlay(
         }
     }
     val stageLabel = when (stage) {
-        CaptionProgressStage.EXTRACTING_AUDIO -> "Extracting audio track…"
-        CaptionProgressStage.TRANSCRIBING -> "Transcribing with offline Whisper…"
-        CaptionProgressStage.SYNCING_TIMELINE -> "Syncing captions to timeline…"
-        CaptionProgressStage.IDLE -> "Preparing captions…"
+        CaptionProgressStage.EXTRACTING_AUDIO -> stringResource(R.string.editor_captions_stage_extracting)
+        CaptionProgressStage.TRANSCRIBING -> stringResource(R.string.editor_captions_stage_transcribing)
+        CaptionProgressStage.SYNCING_TIMELINE -> stringResource(R.string.editor_captions_stage_syncing)
+        CaptionProgressStage.IDLE -> stringResource(R.string.editor_captions_stage_preparing)
     }
 
     Box(
@@ -505,15 +525,17 @@ fun EditorCaptionLoadingOverlay(
                     strokeWidth = 3.5.dp,
                 )
                 Text(
-                    text = "Generating Captions",
+                    text = stringResource(R.string.editor_captions_generating_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = stageLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 if (stage == CaptionProgressStage.TRANSCRIBING && progressPercent > 0) {
                     LinearProgressIndicator(
@@ -521,7 +543,7 @@ fun EditorCaptionLoadingOverlay(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "$progressPercent%  •  ${TimeFormat.standard(elapsedMs)}",
+                        text = stringResource(R.string.editor_captions_progress_elapsed, progressPercent, TimeFormat.standard(elapsedMs)),
                         style = MediaProTimecodeLargeStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -538,7 +560,7 @@ fun EditorCaptionLoadingOverlay(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.home_cancel))
                 }
             }
         }

@@ -56,6 +56,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
+import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import kotlinx.coroutines.Dispatchers
@@ -287,7 +293,7 @@ fun EditorScreen(
                 }
                 EditorUiState.NotFound, EditorUiState.Error -> {
                     EditorFallbackMessage(
-                        title = if (uiState == EditorUiState.NotFound) "Project not found" else "Could not open project",
+                        title = if (uiState == EditorUiState.NotFound) stringResource(R.string.editor_not_found_title) else stringResource(R.string.editor_error_title),
                         onNavigateBack = onNavigateBack,
                     )
                 }
@@ -324,6 +330,9 @@ fun EditorScreen(
                                 onDragDeltaPx = { dy ->
                                     val deltaFraction = -dy / totalHeightPx
                                     timelineFraction = (timelineFraction + deltaFraction).coerceIn(0.28f, 0.66f)
+                                },
+                                onStepFraction = { delta ->
+                                    timelineFraction = (timelineFraction + delta).coerceIn(0.28f, 0.66f)
                                 },
                             )
 
@@ -447,13 +456,13 @@ private fun EditorTopAppBar(
             IconButton(onClick = onNavigateBack) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = stringResource(R.string.cd_navigate_back),
                 )
             }
         },
         title = {
             Text(
-                text = loaded?.project?.title ?: "Editor",
+                text = loaded?.project?.title ?: stringResource(R.string.editor_title_fallback),
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -464,13 +473,13 @@ private fun EditorTopAppBar(
                 IconButton(onClick = onUndo, enabled = loaded.canUndo && !loaded.isBusy) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = "Undo",
+                        contentDescription = stringResource(R.string.cd_undo),
                     )
                 }
                 IconButton(onClick = onRedo, enabled = loaded.canRedo && !loaded.isBusy) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Redo,
-                        contentDescription = "Redo",
+                        contentDescription = stringResource(R.string.cd_redo),
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -487,7 +496,7 @@ private fun EditorTopAppBar(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Export", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.editor_export_confirm), style = MaterialTheme.typography.labelLarge)
                 }
             }
         },
@@ -497,13 +506,31 @@ private fun EditorTopAppBar(
 @Composable
 private fun TimelineResizeHandle(
     onDragDeltaPx: (Float) -> Unit,
+    onStepFraction: (Float) -> Unit,
 ) {
     val currentOnDragDeltaPx by rememberUpdatedState(onDragDeltaPx)
+    val currentOnStepFraction by rememberUpdatedState(onStepFraction)
+    val resizeCd = stringResource(R.string.cd_timeline_resize_handle)
+    val expandTimelineLabel = stringResource(R.string.cd_timeline_expand_action)
+    val expandPreviewLabel = stringResource(R.string.cd_preview_expand_action)
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
+            .semantics {
+                contentDescription = resizeCd
+                customActions = listOf(
+                    CustomAccessibilityAction(expandTimelineLabel) {
+                        currentOnStepFraction(0.08f)
+                        true
+                    },
+                    CustomAccessibilityAction(expandPreviewLabel) {
+                        currentOnStepFraction(-0.08f)
+                        true
+                    },
+                )
+            }
             .pointerInput(Unit) {
                 detectVerticalDragGestures { change, dragAmount ->
                     change.consume()
@@ -542,7 +569,7 @@ private fun EditorFallbackMessage(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Button(onClick = onNavigateBack) {
-            Text("Back to Projects")
+            Text(stringResource(R.string.editor_back_to_projects))
         }
     }
 }

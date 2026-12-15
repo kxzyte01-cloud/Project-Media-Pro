@@ -51,11 +51,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
@@ -336,7 +342,7 @@ fun HomeScreen(
                 ),
                 title = {
                     Text(
-                        text = "Project Media Pro",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
                     )
                 },
@@ -344,13 +350,13 @@ fun HomeScreen(
                     IconButton(onClick = onOpenTemplates) {
                         Icon(
                             imageVector = Icons.Rounded.DashboardCustomize,
-                            contentDescription = "Templates",
+                            contentDescription = stringResource(R.string.cd_open_templates),
                         )
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Settings",
+                            contentDescription = stringResource(R.string.cd_open_settings),
                         )
                     }
                 },
@@ -360,7 +366,7 @@ fun HomeScreen(
             ExtendedFloatingActionButton(
                 onClick = { showCreateDialog = true },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("New Project") },
+                text = { Text(stringResource(R.string.home_new_project)) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             )
@@ -380,10 +386,15 @@ fun HomeScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = "${uiState.unsupportedSchemaCount} project(s) use an unsupported schema version and were skipped.",
+                        text = stringResource(
+                            R.string.home_unsupported_schema_banner,
+                            uiState.unsupportedSchemaCount,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
@@ -414,12 +425,18 @@ fun HomeScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics(mergeDescendants = true) {
+                                        liveRegion = LiveRegionMode.Polite
+                                    },
+                            ) {
                                 Text(
                                     text = if (extraCount > 0) {
-                                        "Unsaved draft found (+$extraCount more)"
+                                        stringResource(R.string.home_draft_found_more, extraCount)
                                     } else {
-                                        "Unsaved draft found"
+                                        stringResource(R.string.home_draft_found_single)
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -444,13 +461,13 @@ fun HomeScreen(
                                 enabled = !uiState.isMutatingDraft,
                                 onClick = { onEvent(HomeEvent.DiscardDraft(latestDraft.id)) },
                             ) {
-                                Text("Discard")
+                                Text(stringResource(R.string.home_draft_discard))
                             }
                             Button(
                                 enabled = !uiState.isMutatingDraft,
                                 onClick = { onEvent(HomeEvent.RecoverDraft(latestDraft)) },
                             ) {
-                                Text("Recover")
+                                Text(stringResource(R.string.home_draft_recover))
                             }
                         }
                     }
@@ -482,23 +499,23 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "No projects yet",
+                        text = stringResource(R.string.home_empty_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "100% offline studio editor. Create a project or start from a template.",
+                        text = stringResource(R.string.home_empty_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = { showCreateDialog = true }) {
-                            Text("Create Project")
+                            Text(stringResource(R.string.home_empty_create_cta))
                         }
                         TextButton(onClick = onOpenTemplates) {
-                            Text("Browse Templates")
+                            Text(stringResource(R.string.home_empty_templates_cta))
                         }
                     }
                 }
@@ -527,12 +544,12 @@ fun HomeScreen(
         var draftTitle by rememberSaveable { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("New Project") },
+            title = { Text(stringResource(R.string.home_new_project)) },
             text = {
                 OutlinedTextField(
                     value = draftTitle,
                     onValueChange = { draftTitle = it },
-                    label = { Text("Project title") },
+                    label = { Text(stringResource(R.string.home_project_title_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -544,12 +561,12 @@ fun HomeScreen(
                         onEvent(HomeEvent.CreateProject(draftTitle))
                     },
                 ) {
-                    Text("Create")
+                    Text(stringResource(R.string.home_create_confirm))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.home_cancel))
                 }
             },
         )
@@ -559,12 +576,12 @@ fun HomeScreen(
         var nextTitle by rememberSaveable(renameTarget.id) { mutableStateOf(renameTarget.title) }
         AlertDialog(
             onDismissRequest = { renameTargetId = null },
-            title = { Text("Rename Project") },
+            title = { Text(stringResource(R.string.home_rename_title)) },
             text = {
                 OutlinedTextField(
                     value = nextTitle,
                     onValueChange = { nextTitle = it },
-                    label = { Text("Project title") },
+                    label = { Text(stringResource(R.string.home_project_title_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -577,12 +594,12 @@ fun HomeScreen(
                         renameTargetId = null
                     },
                 ) {
-                    Text("Save")
+                    Text(stringResource(R.string.home_rename_confirm))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { renameTargetId = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.home_cancel))
                 }
             },
         )
@@ -591,8 +608,8 @@ fun HomeScreen(
     if (deleteTarget != null) {
         AlertDialog(
             onDismissRequest = { deleteTargetId = null },
-            title = { Text("Delete \"${deleteTarget.title}\"?") },
-            text = { Text("This deletes the project and its private copied media files permanently.") },
+            title = { Text(stringResource(R.string.home_delete_title)) },
+            text = { Text(stringResource(R.string.home_delete_message, deleteTarget.title)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -600,12 +617,12 @@ fun HomeScreen(
                         deleteTargetId = null
                     },
                 ) {
-                    Text("Delete")
+                    Text(stringResource(R.string.home_delete_confirm))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTargetId = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.home_cancel))
                 }
             },
         )
@@ -622,13 +639,23 @@ private fun ProjectListCard(
 ) {
     val durMs = TimelineSanitizer.latestClipEndMs(project.tracks).coerceAtLeast(project.durationMs)
     val clipsCount = project.tracks.sumOf { it.clips.size }
+    val clipsLabel = when (clipsCount) {
+        0 -> stringResource(R.string.home_project_clip_count_zero)
+        1 -> stringResource(R.string.home_project_clip_count_one)
+        else -> stringResource(R.string.home_project_clip_count_many, clipsCount)
+    }
+    val openProjectLabel = stringResource(R.string.cd_open_project, project.title)
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(14.dp),
         tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(
+                role = Role.Button,
+                onClickLabel = openProjectLabel,
+                onClick = onClick,
+            ),
     ) {
         Row(
             modifier = Modifier
@@ -652,7 +679,7 @@ private fun ProjectListCard(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "$clipsCount clip(s) · ${project.canvasAspect.displayLabel}",
+                        text = stringResource(R.string.home_project_meta, clipsLabel, project.canvasAspect.displayLabel),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -660,15 +687,15 @@ private fun ProjectListCard(
             }
             Spacer(modifier = Modifier.width(6.dp))
             IconButton(onClick = onRename) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Rename project")
+                Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.cd_rename_project))
             }
             IconButton(onClick = onDuplicate) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate project")
+                Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.cd_duplicate_project))
             }
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Rounded.Delete,
-                    contentDescription = "Delete project",
+                    contentDescription = stringResource(R.string.cd_delete_project),
                     tint = MaterialTheme.colorScheme.error,
                 )
             }

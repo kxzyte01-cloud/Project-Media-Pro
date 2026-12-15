@@ -554,4 +554,36 @@
     <string name="editor_effects_motion_blur_montage">Montage</string>
     <string name="editor_effects_motion_blur_heavy">Heavy</string>
     <string name="editor_effects_motion_blur_value">Motion blur: %1$d%%</string>
+
+    <!-- Wave 3C: Accessibility & string externalization -->
+    <string name="cd_open_templates">Templates</string>
+    <string name="cd_open_project">Open %1$s</string>
+    <string name="cd_timeline_resize_handle">Resize preview and timeline</string>
+    <string name="cd_timeline_expand_action">Expand timeline</string>
+    <string name="cd_preview_expand_action">Expand preview</string>
+    <string name="home_unsupported_schema_banner">%1$d project(s) use an unsupported schema version and were skipped.</string>
+    <string name="home_draft_found_single">Unsaved draft found</string>
+    <string name="home_draft_found_more">Unsaved draft found (+%1$d more)</string>
+    <string name="home_draft_discard">Discard</string>
+    <string name="home_draft_recover">Recover</string>
+    <string name="home_empty_title">No projects yet</string>
+    <string name="home_empty_subtitle" formatted="false">100% offline studio editor. Create a project or start from a template.</string>
+    <string name="home_empty_create_cta">Create Project</string>
+    <string name="home_empty_templates_cta">Browse Templates</string>
+    <string name="home_project_meta">%1$s · %2$s</string>
+    <string name="editor_title_fallback">Editor</string>
+    <string name="editor_back_to_projects">Back to Projects</string>
+    <string name="editor_delete_clip_title">Delete Clip?</string>
+    <string name="editor_delete_clip_message">This removes the selected clip from the timeline. You can undo right after.</string>
+    <string name="editor_export_cancel_title">Cancel export?</string>
+    <string name="editor_export_cancel_message">Your export is still running. Canceling now will discard partial progress.</string>
+    <string name="editor_export_cancel_confirm">Cancel Export</string>
+    <string name="editor_export_keep_exporting">Keep Exporting</string>
+    <string name="editor_export_saved_gallery">Saved to Gallery</string>
+    <string name="editor_captions_generating_title">Generating Captions</string>
+    <string name="editor_captions_stage_extracting">Extracting audio track…</string>
+    <string name="editor_captions_stage_transcribing">Transcribing with offline Whisper…</string>
+    <string name="editor_captions_stage_syncing">Syncing captions to timeline…</string>
+    <string name="editor_captions_stage_preparing">Preparing captions…</string>
+    <string name="editor_captions_progress_elapsed">%1$d%% • %2$s</string>
 </resources>
