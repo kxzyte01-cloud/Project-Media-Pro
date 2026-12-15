@@ -59,6 +59,13 @@ jobs:
           set -euo pipefail
           python3 scripts/check_network_clients.py --self-test 2>&1 | tee build-reports/ci-logs/network_audit.log
 
+      - name: Static pre-push scanner (prepush_check.py)
+        id: prepush_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/prepush_check.py . --min-sdk 26 --allow-permissions 2>&1 | tee build-reports/ci-logs/prepush_check.log
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -124,20 +131,58 @@ jobs:
             jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' | sort >> "$REPORT_FILE"
 
             echo "" >> "$REPORT_FILE"
-            echo "=== Public Kotlin/JNI signatures (SourceSeparation, Vad, ForcedAlign, OfflineRecognizer) ===" >> "$REPORT_FILE"
-            TARGET_CLASSES=$(jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' | grep -E '(OfflineSourceSeparation|Vad|Align|Forced|OfflineRecognizer)' | grep -v '\$' | sed 's/\.class$//' | tr '/' '.' | sort -u || true)
-            if [ -n "$TARGET_CLASSES" ]; then
-              echo "Discovered target classes:" | tee -a "$REPORT_FILE"
-              echo "$TARGET_CLASSES" | tee -a "$REPORT_FILE"
-              echo "" >> "$REPORT_FILE"
-              while IFS= read -r cls; do
-                [ -z "$cls" ] && continue
-                javap -cp "$TMP_DIR/classes.jar" -public "$cls" >> "$REPORT_FILE" 2>&1 || true
-                echo "" >> "$REPORT_FILE"
-              done <<< "$TARGET_CLASSES"
-            else
-              echo "Warning: No matching target classes found in classes.jar" | tee -a "$REPORT_FILE"
-            fi
+            echo "=== Required ReflectiveSherpaBackend class & method gate (fail-closed) ===" | tee -a "$REPORT_FILE"
+            REQUIRED_CLASSES=(
+              "com.k2fsa.sherpa.onnx.SileroVadModelConfig"
+              "com.k2fsa.sherpa.onnx.VadModelConfig"
+              "com.k2fsa.sherpa.onnx.Vad"
+              "com.k2fsa.sherpa.onnx.ForcedAlignerConfig"
+              "com.k2fsa.sherpa.onnx.ForcedAligner"
+              "com.k2fsa.sherpa.onnx.OfflineModelConfig"
+              "com.k2fsa.sherpa.onnx.OfflineRecognizerConfig"
+              "com.k2fsa.sherpa.onnx.OfflineRecognizer"
+              "com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig"
+              "com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig"
+              "com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig"
+              "com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig"
+            )
+            JAR_ENTRIES=$(jar tf "$TMP_DIR/classes.jar")
+            for req_cls in "${REQUIRED_CLASSES[@]}"; do
+              req_entry="${req_cls//./\/}.class"
+              if ! grep -Fxq "$req_entry" <<< "$JAR_ENTRIES"; then
+                echo "FAIL: Required sherpa-onnx class missing from classes.jar: $req_cls" | tee -a "$REPORT_FILE"
+                exit 1
+              fi
+              SIG_OUT=$(javap -cp "$TMP_DIR/classes.jar" -public "$req_cls")
+              printf '%s\n\n' "$SIG_OUT" >> "$REPORT_FILE"
+              case "$req_cls" in
+                "com.k2fsa.sherpa.onnx.Vad")
+                  for m in acceptWaveform flush empty front pop release; do
+                    if ! grep -Eq "[[:space:]]${m}\(" <<< "$SIG_OUT"; then
+                      echo "FAIL: Missing required method $req_cls.$m(...)" | tee -a "$REPORT_FILE"
+                      exit 1
+                    fi
+                  done
+                  ;;
+                "com.k2fsa.sherpa.onnx.ForcedAligner")
+                  for m in createStream compute release; do
+                    if ! grep -Eq "[[:space:]]${m}\(" <<< "$SIG_OUT"; then
+                      echo "FAIL: Missing required method $req_cls.$m(...)" | tee -a "$REPORT_FILE"
+                      exit 1
+                    fi
+                  done
+                  ;;
+                "com.k2fsa.sherpa.onnx.OfflineRecognizer")
+                  for m in createStream decode getResult release; do
+                    if ! grep -Eq "[[:space:]]${m}\(" <<< "$SIG_OUT"; then
+                      echo "FAIL: Missing required method $req_cls.$m(...)" | tee -a "$REPORT_FILE"
+                      exit 1
+                    fi
+                  done
+                  ;;
+              esac
+              echo "PASS: Verified required sherpa-onnx class: $req_cls" | tee -a "$REPORT_FILE"
+            done
           } 2>&1 | tee build-reports/ci-logs/inspect_aar.log
 
       - name: Lint :core:model
@@ -214,12 +259,16 @@ jobs:
               echo "=== APK 16 KB ELF Gate: $apk ==="
               SO_COUNT=0
               FOUND_SHERPA_JNI=0
+              FOUND_WHISPER_JNI=0
               TOTAL_BYTES=0
               while IFS= read -r so_file; do
                 SO_COUNT=$((SO_COUNT + 1))
                 so_name=$(basename "$so_file")
                 if [ "$so_name" = "libsherpa-onnx-jni.so" ]; then
                   FOUND_SHERPA_JNI=1
+                fi
+                if [ "$so_name" = "libmediapro_whisper.so" ]; then
+                  FOUND_WHISPER_JNI=1
                 fi
                 so_bytes=$(stat -c%s "$so_file")
                 TOTAL_BYTES=$((TOTAL_BYTES + so_bytes))
@@ -246,6 +295,10 @@ jobs:
               fi
               if [ "$FOUND_SHERPA_JNI" -eq 0 ]; then
                 echo "Error: libsherpa-onnx-jni.so was not packaged in $apk"
+                exit 1
+              fi
+              if [ "$FOUND_WHISPER_JNI" -eq 0 ]; then
+                echo "Error: libmediapro_whisper.so was not packaged in $apk"
                 exit 1
               fi
             done
@@ -292,6 +345,7 @@ jobs:
         env:
           OUT_SECRETS: ${{ steps.secrets_guard.outcome }}
           OUT_NET: ${{ steps.network_audit.outcome }}
+          OUT_PREPUSH: ${{ steps.prepush_check.outcome }}
           OUT_DEPS: ${{ steps.native_deps.outcome }}
           OUT_AAR: ${{ steps.inspect_aar.outcome }}
           OUT_LINT_MODEL: ${{ steps.lint_model.outcome }}
@@ -312,6 +366,7 @@ jobs:
           steps = [
               ("Secrets guard", "OUT_SECRETS", "secrets_guard.log"),
               ("Network-client audit", "OUT_NET", "network_audit.log"),
+              ("Static pre-push scanner", "OUT_PREPUSH", "prepush_check.log"),
               ("Native deps (whisper + sherpa)", "OUT_DEPS", "native_deps.log"),
               ("Inspect sherpa AAR", "OUT_AAR", "inspect_aar.log"),
               ("Lint :core:model", "OUT_LINT_MODEL", "lint_model.log"),
@@ -339,7 +394,7 @@ jobs:
 
           if failed:
               err_re = re.compile(
-                  r"(^e: |^w: |FAILURE:|FAILED|Execution failed|Error:|FAIL:|Exception|AssertionError|What went wrong:|\* What went wrong|Lint found|Unexpected permission)",
+                  r"(^e: |^w: |\[ERROR\]|FAILURE:|FAILED|Execution failed|Error:|FAIL:|Exception|AssertionError|What went wrong:|\* What went wrong|Lint found|Unexpected permission)",
                   re.IGNORECASE,
               )
               for label, log_file in failed:
@@ -356,9 +411,9 @@ jobs:
                                   if not highlights or highlights[-1] != raw_lines[j]:
                                       highlights.append(raw_lines[j])
                       excerpt = highlights[-80:] if highlights else raw_lines[-80:]
-                      lines.append("```text")
+                      lines.append("````text")
                       lines.extend(excerpt)
-                      lines.append("```")
+                      lines.append("````")
                   else:
                       lines.append("_No log file captured for this step._")
           else:
