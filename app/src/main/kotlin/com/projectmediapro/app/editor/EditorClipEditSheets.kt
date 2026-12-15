@@ -1306,6 +1306,8 @@ private fun isArtDirectedCaptionTemplate(id: CaptionTemplateId): Boolean = when 
     CaptionTemplateId.REFRACT_GLASS_LYRIC,
     CaptionTemplateId.WIRE_DESK_DISPATCH,
     CaptionTemplateId.KINETIC_REDACT_REVEAL,
+    CaptionTemplateId.CHAPTER_INDEX_CARD,
+    CaptionTemplateId.PULSE_WAVE_LYRIC,
     CaptionTemplateId.ANALOG_TAPE -> true
     else -> false
 }

@@ -38,7 +38,9 @@ internal object KineticLyricTemplatesB {
         speechCadenceEssay(),
         refractGlassLyric(),
         wireDeskDispatch(),
-        kineticRedactReveal()
+        kineticRedactReveal(),
+        chapterIndexCard(),
+        pulseWaveLyric()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -769,9 +771,43 @@ internal object KineticLyricTemplatesB {
         entranceCurve = KineticCurve.POP,
         fxMask = KineticFx.maskOf(KineticFx.HARD_SHADOW, KineticFx.SWEEP)
     )
+
+    private fun chapterIndexCard() = KineticTemplateSpec(
+        id = CaptionTemplateId.CHAPTER_INDEX_CARD,
+        displayName = "Chapter Index Card",
+        font = KineticFont.SANS_LIGHT,
+        sizeFraction = 0.052f,
+        letterSpacingEm = 0.012f,
+        signaturePrimaryArgb = 0xFFFFFFFFL,
+        signatureAccentArgb = 0xFF38BDF8L,
+        entranceMs = 166f,
+        exitMs = 136f,
+        activePop = 1.13f,
+        upcomingAlpha = 0.47f,
+        pastAlpha = 0.89f,
+        entranceCurve = KineticCurve.CUBIC,
+        fxMask = KineticFx.maskOf(KineticFx.HARD_SHADOW, KineticFx.MARKER)
+    )
+
+    private fun pulseWaveLyric() = KineticTemplateSpec(
+        id = CaptionTemplateId.PULSE_WAVE_LYRIC,
+        displayName = "Pulse Wave Lyric",
+        font = KineticFont.ROUNDED_BOLD,
+        sizeFraction = 0.051f,
+        letterSpacingEm = 0.022f,
+        signaturePrimaryArgb = 0xFFF8FAFCL,
+        signatureAccentArgb = 0xFF34D399L,
+        entranceMs = 170f,
+        exitMs = 138f,
+        activePop = 1.14f,
+        upcomingAlpha = 0.50f,
+        pastAlpha = 0.87f,
+        entranceCurve = KineticCurve.SPRING,
+        fxMask = KineticFx.maskOf(KineticFx.WAVE, KineticFx.SINE_FLOAT)
+    )
 }
 
-/** Registry of all 45 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 47 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL

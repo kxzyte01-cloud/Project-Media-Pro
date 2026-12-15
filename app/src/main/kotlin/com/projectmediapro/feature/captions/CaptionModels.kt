@@ -51,7 +51,9 @@ enum class CaptionTemplateId {
     SPEECH_CADENCE_ESSAY,
     REFRACT_GLASS_LYRIC,
     WIRE_DESK_DISPATCH,
-    KINETIC_REDACT_REVEAL
+    KINETIC_REDACT_REVEAL,
+    CHAPTER_INDEX_CARD,
+    PULSE_WAVE_LYRIC
 }
 
 @Serializable
@@ -281,6 +283,14 @@ object CaptionPresets {
         CaptionTemplateId.KINETIC_REDACT_REVEAL -> CaptionStyle(
             templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF1F5F9L,
             accentColorArgb = 0xFFEAB308L, yFraction = 0.74f, uppercase = true
+        )
+        CaptionTemplateId.CHAPTER_INDEX_CARD -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFFFFFL,
+            accentColorArgb = 0xFF38BDF8L, yFraction = 0.76f
+        )
+        CaptionTemplateId.PULSE_WAVE_LYRIC -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF8FAFCL,
+            accentColorArgb = 0xFF34D399L, yFraction = 0.78f
         )
     }
 }

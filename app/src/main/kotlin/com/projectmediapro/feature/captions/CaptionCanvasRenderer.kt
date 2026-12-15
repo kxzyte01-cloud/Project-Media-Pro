@@ -181,6 +181,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customRefractGlassLyric: RefractGlassLyricTemplate? = null
     private var customWireDeskDispatch: WireDeskDispatchTemplate? = null
     private var customKineticRedactReveal: KineticRedactRevealTemplate? = null
+    private var customChapterIndexCard: ChapterIndexCardTemplate? = null
+    private var customPulseWaveLyric: PulseWaveLyricTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
     private var cachedPreparedLine: CaptionLine? = null
@@ -278,6 +280,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customRefractGlassLyric?.release(); customRefractGlassLyric = null
             customWireDeskDispatch?.release(); customWireDeskDispatch = null
             customKineticRedactReveal?.release(); customKineticRedactReveal = null
+            customChapterIndexCard?.release(); customChapterIndexCard = null
+            customPulseWaveLyric?.release(); customPulseWaveLyric = null
             singScrollRenderer?.release(); singScrollRenderer = null
             cachedLayoutPrimary = null
             cachedLayoutSecondary = null
@@ -1342,6 +1346,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.REFRACT_GLASS_LYRIC,
         CaptionTemplateId.WIRE_DESK_DISPATCH,
         CaptionTemplateId.KINETIC_REDACT_REVEAL,
+        CaptionTemplateId.CHAPTER_INDEX_CARD,
+        CaptionTemplateId.PULSE_WAVE_LYRIC,
         CaptionTemplateId.ANALOG_TAPE -> true
         else -> false
     }
@@ -1469,6 +1475,14 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
         CaptionTemplateId.KINETIC_REDACT_REVEAL -> {
             val t = customKineticRedactReveal ?: KineticRedactRevealTemplate().also { customKineticRedactReveal = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.CHAPTER_INDEX_CARD -> {
+            val t = customChapterIndexCard ?: ChapterIndexCardTemplate().also { customChapterIndexCard = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.PULSE_WAVE_LYRIC -> {
+            val t = customPulseWaveLyric ?: PulseWaveLyricTemplate().also { customPulseWaveLyric = it }
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
         }
         else -> false

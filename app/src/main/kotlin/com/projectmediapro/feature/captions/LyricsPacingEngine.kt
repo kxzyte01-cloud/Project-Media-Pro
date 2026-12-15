@@ -75,7 +75,8 @@ object LyricsPresetRegistry {
         CaptionTemplateId.SING_SCROLL,
         CaptionTemplateId.VINYL_TURNTABLE_3D,
         CaptionTemplateId.CHROME_MONOLITH_3D,
-        CaptionTemplateId.REFRACT_GLASS_LYRIC -> musicSlow
+        CaptionTemplateId.REFRACT_GLASS_LYRIC,
+        CaptionTemplateId.PULSE_WAVE_LYRIC -> musicSlow
         else -> speech
     }
 
