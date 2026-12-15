@@ -383,9 +383,16 @@ class WhisperTranscriptionEngine(
                 }
             }
             try {
-                runInterruptible(Dispatchers.IO) {
+                val segments = runInterruptible(Dispatchers.IO) {
                     nativeTranscriber(modelPath, samples, onProgress)
                 }
+                finished.compareAndSet(false, true)
+                segments
+            } catch (cancelled: CancellationException) {
+                if (finished.compareAndSet(false, true)) {
+                    triggerAbortOnce()
+                }
+                throw cancelled
             } finally {
                 finished.compareAndSet(false, true)
                 timeoutWatcher.cancel()

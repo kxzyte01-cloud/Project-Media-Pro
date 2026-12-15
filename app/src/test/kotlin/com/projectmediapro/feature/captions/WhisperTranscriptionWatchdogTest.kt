@@ -166,10 +166,14 @@ class WhisperTranscriptionWatchdogTest {
             fallbackEngine = fallback,
             nativeTranscriber = { _, _, _ ->
                 nativeStarted.countDown()
-                try {
-                    abortLatch.await(10, TimeUnit.SECONDS)
-                } catch (ignored: InterruptedException) {
-                    Thread.currentThread().interrupt()
+                val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (abortLatch.count > 0L && System.nanoTime() < deadlineNs) {
+                    try {
+                        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()).coerceAtLeast(1L)
+                        abortLatch.await(remainingMs, TimeUnit.MILLISECONDS)
+                    } catch (ignored: InterruptedException) {
+                        // Native whisper.cpp ignores JVM thread interrupts and exits on requestAbort().
+                    }
                 }
                 null
             },
