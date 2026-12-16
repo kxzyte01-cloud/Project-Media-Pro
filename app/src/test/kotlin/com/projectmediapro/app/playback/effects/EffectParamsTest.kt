@@ -1,5 +1,6 @@
 package com.projectmediapro.app.playback.effects
 
+import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.RainGlassPreset
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.app.playback.PingPongSelector
@@ -28,6 +29,40 @@ class EffectParamsTest {
         assertEquals(1f, p.fadeScrimAlpha)
         assertTrue(ColorGradeParams().isIdentity)
         assertTrue(!ColorGradeParams(look = StudioLook.NOIR).isIdentity)
+        assertTrue(!ColorGradeParams(transitionRadialBlur = 0.5f).isIdentity)
+        assertTrue(!ColorGradeParams(transitionLumaBurn = 0.5f).isIdentity)
+        assertTrue(!ColorGradeParams(transitionMirrorEdges = true).isIdentity)
+        val clamped = ColorGradeParams(
+            transitionRadialBlur = 4f,
+            transitionLumaBurn = Float.NaN,
+        ).sanitized()
+        assertEquals(1f, clamped.transitionRadialBlur)
+        assertEquals(0f, clamped.transitionLumaBurn)
+    }
+
+    @Test
+    fun `withTransition merges blur safely without NaN poisoning and preserves identity`() {
+        val base = ColorGradeParams(look = StudioLook.CINEMA, motionBlurIntensity = 0.25f, motionBlurAngleDegrees = 45f)
+        assertEquals(base, base.withTransition(ClipTransitionTransform.IDENTITY))
+
+        val nanBase = ColorGradeParams(motionBlurIntensity = Float.NaN, motionBlurAngleDegrees = Float.NaN)
+        val whip = ClipTransitionTransform(
+            scale = 1.1f,
+            translationXFraction = -0.35f,
+            blurIntensity = 0.9f,
+            blurAngleDegrees = 0f,
+            mirrorEdges = true,
+        )
+        val mergedFromNan = nanBase.withTransition(whip)
+        assertEquals(0.9f, mergedFromNan.motionBlurIntensity, 0.001f)
+        assertEquals(0f, mergedFromNan.motionBlurAngleDegrees, 0.001f)
+        assertTrue(mergedFromNan.transitionMirrorEdges)
+
+        val blended = base.withTransition(
+            ClipTransitionTransform(blurIntensity = 0.25f, blurAngleDegrees = 90f),
+        )
+        assertEquals(0.25f, blended.motionBlurIntensity, 0.001f)
+        assertEquals(67.5f, blended.motionBlurAngleDegrees, 0.5f)
     }
 
 

@@ -106,9 +106,15 @@ class EffectShaderSourceTest {
     }
 
     @Test
-    fun `grade shader implements motion blur scrim flash and glitch`() {
+    fun `grade shader implements motion blur radial blur luma burn edge mirror scrim flash and glitch`() {
         val src = LiveColorGradeGlEffect.FRAGMENT_SHADER
         assertTrue(src.contains("uBlurVec"))
+        assertTrue(src.contains("uRadialBlur"))
+        assertTrue(src.contains("uLumaBurn"))
+        assertTrue(src.contains("uEdgeMirror"))
+        assertTrue(src.contains("resolveUv("))
+        assertTrue(src.contains("sampleRadial("))
+        assertTrue(src.contains("burnMask"))
         assertTrue(src.contains("uScrimAlpha"))
         assertTrue(src.contains("uFlash"))
         assertTrue(src.contains("glitchOff"))

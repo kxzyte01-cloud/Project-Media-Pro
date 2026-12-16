@@ -85,6 +85,7 @@ import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
+import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.OverlayBlendMode
@@ -787,9 +788,15 @@ private fun MainStillImageLayer(
         buildStillColorFilter(gradeParams)
     }
     val hasGlOnlyFx = remember(gradeParams, activeClip.visualEffects) {
+        val fx = activeClip.visualEffects
+        val hasGpuTransition = fx != null && (
+            (fx.transitionIn !in setOf(ClipTransition.NONE, ClipTransition.FADE_BLACK, ClipTransition.FADE_WHITE) && fx.fadeInMs > 0L) ||
+                (fx.transitionOut !in setOf(ClipTransition.NONE, ClipTransition.FADE_BLACK, ClipTransition.FADE_WHITE) && fx.fadeOutMs > 0L)
+            )
         gradeParams.look != StudioLook.NONE ||
             gradeParams.motionBlurIntensity > 0f ||
-            activeClip.visualEffects?.rainGlass?.enabled == true
+            fx?.rainGlass?.enabled == true ||
+            hasGpuTransition
     }
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath, key2 = activeCrop) {
         value = if (imagePath.isNullOrBlank()) {
@@ -820,6 +827,13 @@ private fun MainStillImageLayer(
                         translationX = transitionTransform.translationXFraction * stageWidthPx
                         translationY = -transitionTransform.translationYFraction * stageHeightPx
                     },
+            )
+        }
+        if (transitionTransform.lumaBurn > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFFA640).copy(alpha = (transitionTransform.lumaBurn * 0.45f).coerceIn(0f, 0.55f))),
             )
         }
         if (transitionTransform.scrimAlpha > 0.001f) {

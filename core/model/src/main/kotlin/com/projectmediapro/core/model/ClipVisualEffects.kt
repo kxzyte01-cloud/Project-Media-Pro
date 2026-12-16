@@ -34,6 +34,7 @@ enum class ClipTransition {
     WHIP_RIGHT,
     SLIDE_UP,
     MORPH_CUT,
+    LUMA_BURN,
 }
 
 @Serializable
@@ -158,12 +159,21 @@ data class ClipTransitionTransform(
     val translationYFraction: Float = 0f,
     val scrimAlpha: Float = 0f,
     val scrimIsWhite: Boolean = false,
+    val blurIntensity: Float = 0f,
+    val blurAngleDegrees: Float = 0f,
+    val radialBlur: Float = 0f,
+    val lumaBurn: Float = 0f,
+    val mirrorEdges: Boolean = false,
 ) {
     val isIdentity: Boolean
         get() = scale == 1f &&
             translationXFraction == 0f &&
             translationYFraction == 0f &&
-            scrimAlpha <= 0.001f
+            scrimAlpha <= 0.001f &&
+            blurIntensity <= 0.001f &&
+            radialBlur <= 0.001f &&
+            lumaBurn <= 0.001f &&
+            !mirrorEdges
 
     companion object {
         val IDENTITY = ClipTransitionTransform()
@@ -295,29 +305,46 @@ data class ClipVisualEffects(
             ClipTransition.FADE_WHITE -> ClipTransitionTransform(scrimAlpha = eased, scrimIsWhite = true)
             ClipTransition.ZOOM_IN -> ClipTransitionTransform(
                 scale = 1f + 0.36f * eased,
-                scrimAlpha = (eased * 0.45f).coerceIn(0f, 0.5f),
+                scrimAlpha = (eased * 0.16f).coerceIn(0f, 0.25f),
+                radialBlur = (eased * 0.85f).coerceIn(0f, 1f),
             )
             ClipTransition.ZOOM_OUT -> ClipTransitionTransform(
                 scale = (1f - 0.24f * eased).coerceAtLeast(0.72f),
-                scrimAlpha = (eased * 0.50f).coerceIn(0f, 0.55f),
+                scrimAlpha = (eased * 0.18f).coerceIn(0f, 0.25f),
+                radialBlur = (eased * 0.85f).coerceIn(0f, 1f),
+                mirrorEdges = eased > 0.001f,
             )
             ClipTransition.WHIP_LEFT -> ClipTransitionTransform(
-                scale = 1f + 0.14f * eased,
+                scale = 1f + 0.10f * eased,
                 translationXFraction = -0.35f * eased * dir,
-                scrimAlpha = (eased * 0.35f).coerceIn(0f, 0.4f),
+                scrimAlpha = (eased * 0.14f).coerceIn(0f, 0.20f),
+                blurIntensity = (eased * 0.95f).coerceIn(0f, 1f),
+                blurAngleDegrees = 0f,
+                mirrorEdges = eased > 0.001f,
             )
             ClipTransition.WHIP_RIGHT -> ClipTransitionTransform(
-                scale = 1f + 0.14f * eased,
+                scale = 1f + 0.10f * eased,
                 translationXFraction = 0.35f * eased * dir,
-                scrimAlpha = (eased * 0.35f).coerceIn(0f, 0.4f),
+                scrimAlpha = (eased * 0.14f).coerceIn(0f, 0.20f),
+                blurIntensity = (eased * 0.95f).coerceIn(0f, 1f),
+                blurAngleDegrees = 0f,
+                mirrorEdges = eased > 0.001f,
             )
             ClipTransition.SLIDE_UP -> ClipTransitionTransform(
-                scale = 1f + 0.10f * eased,
+                scale = 1f + 0.08f * eased,
                 translationYFraction = -0.32f * eased * dir,
-                scrimAlpha = (eased * 0.35f).coerceIn(0f, 0.4f),
+                scrimAlpha = (eased * 0.14f).coerceIn(0f, 0.20f),
+                blurIntensity = (eased * 0.90f).coerceIn(0f, 1f),
+                blurAngleDegrees = 90f,
+                mirrorEdges = eased > 0.001f,
             )
             // Morph Cut is rendered by MorphCutGlEffect (optical-flow pixel warp), never via color-grade scrim/zoom.
             ClipTransition.MORPH_CUT -> ClipTransitionTransform.IDENTITY
+            ClipTransition.LUMA_BURN -> ClipTransitionTransform(
+                scrimAlpha = (eased * eased * 0.22f).coerceIn(0f, 0.25f),
+                scrimIsWhite = true,
+                lumaBurn = eased,
+            )
         }
     }
 

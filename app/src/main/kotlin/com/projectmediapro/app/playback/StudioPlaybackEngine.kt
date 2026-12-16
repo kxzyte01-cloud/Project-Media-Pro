@@ -748,14 +748,7 @@ class StudioPlaybackEngine(
         val effects = segment.visualEffects
         if (effects == null || !effects.hasFades) return segment.grade
         val trans = effects.transitionTransformAt(posInClipMs, clipDurationMs)
-        if (trans.isIdentity) return segment.grade
-        return segment.grade.copy(
-            fadeScrimAlpha = trans.scrimAlpha,
-            fadeScrimWhite = trans.scrimIsWhite,
-            transitionScale = trans.scale,
-            transitionOffsetX = trans.translationXFraction,
-            transitionOffsetY = trans.translationYFraction,
-        ).sanitized()
+        return segment.grade.withTransition(trans)
     }
 
 

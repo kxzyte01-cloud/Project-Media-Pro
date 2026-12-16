@@ -1035,4 +1035,5 @@ private fun formatTransitionLabel(transition: ClipTransition): String = when (tr
     ClipTransition.WHIP_RIGHT -> "Whip Right"
     ClipTransition.SLIDE_UP -> "Slide Up"
     ClipTransition.MORPH_CUT -> "Morph Cut"
+    ClipTransition.LUMA_BURN -> "Luma Burn"
 }

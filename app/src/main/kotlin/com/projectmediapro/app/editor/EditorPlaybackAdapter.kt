@@ -204,14 +204,7 @@ object EditorPlaybackMapper {
         val base = toColorGradeParams(effects)
         if (effects == null || !effects.hasFades) return base
         val trans = effects.transitionTransformAt(positionInClipMs, clipDurationMs)
-        if (trans.isIdentity) return base
-        return base.copy(
-            fadeScrimAlpha = trans.scrimAlpha,
-            fadeScrimWhite = trans.scrimIsWhite,
-            transitionScale = trans.scale,
-            transitionOffsetX = trans.translationXFraction,
-            transitionOffsetY = trans.translationYFraction,
-        ).sanitized()
+        return base.withTransition(trans)
     }
 
     fun toStudioLook(preset: VideoFilterPreset): StudioLook = when (preset) {

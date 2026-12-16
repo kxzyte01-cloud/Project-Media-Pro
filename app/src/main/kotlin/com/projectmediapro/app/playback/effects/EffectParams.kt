@@ -1,8 +1,12 @@
 package com.projectmediapro.app.playback.effects
 
+import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.RainGlassPreset
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 
 /** Clean, timeless studio look names (app-wide naming rule — no gimmicks). */
@@ -40,6 +44,9 @@ data class ColorGradeParams(
     val transitionScale: Float = 1f,
     val transitionOffsetX: Float = 0f,
     val transitionOffsetY: Float = 0f,
+    val transitionRadialBlur: Float = 0f,
+    val transitionLumaBurn: Float = 0f,
+    val transitionMirrorEdges: Boolean = false,
 ) {
     fun sanitized(): ColorGradeParams = copy(
         brightness = clampSigned(brightness),
@@ -56,7 +63,45 @@ data class ColorGradeParams(
         transitionScale = if (transitionScale.isFinite()) transitionScale.coerceIn(0.5f, 2.0f) else 1f,
         transitionOffsetX = clampSigned(transitionOffsetX),
         transitionOffsetY = clampSigned(transitionOffsetY),
+        transitionRadialBlur = clamp01(transitionRadialBlur),
+        transitionLumaBurn = clamp01(transitionLumaBurn),
     )
+
+    /** Applies an evaluated per-frame clip transition identically for preview and export. */
+    fun withTransition(trans: ClipTransitionTransform): ColorGradeParams {
+        if (trans.isIdentity) return this
+        val baseBlur = clamp01(motionBlurIntensity)
+        val transBlur = clamp01(trans.blurIntensity)
+        val baseAngle = if (motionBlurAngleDegrees.isFinite()) motionBlurAngleDegrees else 0f
+        val transAngle = if (trans.blurAngleDegrees.isFinite()) trans.blurAngleDegrees else 0f
+        val mergedAngle = when {
+            transBlur <= 0.001f -> baseAngle
+            baseBlur <= 0.001f -> transAngle
+            else -> {
+                val bRad = Math.toRadians(baseAngle.toDouble())
+                val tRad = Math.toRadians(transAngle.toDouble())
+                val vx = cos(bRad) * baseBlur + cos(tRad) * transBlur
+                val vy = sin(bRad) * baseBlur + sin(tRad) * transBlur
+                if (vx * vx + vy * vy > 1e-6) {
+                    Math.toDegrees(atan2(vy, vx)).toFloat()
+                } else {
+                    transAngle
+                }
+            }
+        }
+        return copy(
+            motionBlurIntensity = maxOf(baseBlur, transBlur),
+            motionBlurAngleDegrees = mergedAngle,
+            fadeScrimAlpha = trans.scrimAlpha,
+            fadeScrimWhite = trans.scrimIsWhite,
+            transitionScale = trans.scale,
+            transitionOffsetX = trans.translationXFraction,
+            transitionOffsetY = trans.translationYFraction,
+            transitionRadialBlur = trans.radialBlur,
+            transitionLumaBurn = trans.lumaBurn,
+            transitionMirrorEdges = trans.mirrorEdges,
+        ).sanitized()
+    }
 
 
     val isIdentity: Boolean
@@ -64,7 +109,8 @@ data class ColorGradeParams(
             sanitized().let {
                 it.brightness == 0f && it.contrast == 0f && it.saturation == 0f &&
                     it.warmth == 0f && it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
-                    it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f
+                    it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f &&
+                    it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges
             }
 
 

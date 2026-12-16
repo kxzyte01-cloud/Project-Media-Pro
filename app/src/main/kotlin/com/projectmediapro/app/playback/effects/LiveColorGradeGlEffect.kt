@@ -98,6 +98,9 @@ class LiveColorGradeGlEffect(
             glProgram.setFloatUniform("uScrimWhite", if (p.fadeScrimWhite) 1f else 0f)
             glProgram.setFloatUniform("uTransScale", p.transitionScale)
             glProgram.setFloatsUniform("uTransOffset", floatArrayOf(p.transitionOffsetX, p.transitionOffsetY))
+            glProgram.setFloatUniform("uRadialBlur", p.transitionRadialBlur)
+            glProgram.setFloatUniform("uLumaBurn", p.transitionLumaBurn)
+            glProgram.setFloatUniform("uEdgeMirror", if (p.transitionMirrorEdges) 1f else 0f)
             glProgram.setFloatUniform("uFlash", fx.flashAlpha)
             glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
             glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
@@ -155,10 +158,20 @@ class LiveColorGradeGlEffect(
                 "uniform float uScrimWhite;\n" +
                 "uniform float uTransScale;\n" +
                 "uniform vec2 uTransOffset;\n" +
+                "uniform float uRadialBlur;\n" +
+                "uniform float uLumaBurn;\n" +
+                "uniform float uEdgeMirror;\n" +
                 "uniform float uFlash;\n" +
                 "uniform float uGlitch;\n" +
                 "uniform float uGlow;\n" +
                 "uniform float uTimeSec;\n" +
+                "vec2 resolveUv(vec2 uv) {\n" +
+                "  if (uEdgeMirror > 0.5) {\n" +
+                "    vec2 m = abs(mod(uv + 1.0, 2.0) - 1.0);\n" +
+                "    return clamp(m, 0.001, 0.999);\n" +
+                "  }\n" +
+                "  return clamp(uv, 0.001, 0.999);\n" +
+                "}\n" +
                 "vec3 applyLookGrade(vec3 c) {\n" +
                 "  c = c * uGain + uLift;\n" +
                 "  float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
@@ -167,26 +180,46 @@ class LiveColorGradeGlEffect(
                 "  return c;\n" +
                 "}\n" +
                 "vec3 sampleBlurred(vec2 uv) {\n" +
-                "  if (uBlurIntensity <= 0.001) return applyLookGrade(texture2D(uTexSampler, clamp(uv, 0.001, 0.999)).rgb);\n" +
+                "  if (uBlurIntensity <= 0.001) return applyLookGrade(texture2D(uTexSampler, resolveUv(uv)).rgb);\n" +
                 "  vec3 b = vec3(0.0);\n" +
-                "  b += texture2D(uTexSampler, clamp(uv - 2.0 * uBlurVec, 0.001, 0.999)).rgb * 0.15;\n" +
-                "  b += texture2D(uTexSampler, clamp(uv - uBlurVec, 0.001, 0.999)).rgb * 0.20;\n" +
-                "  b += texture2D(uTexSampler, clamp(uv, 0.001, 0.999)).rgb * 0.30;\n" +
-                "  b += texture2D(uTexSampler, clamp(uv + uBlurVec, 0.001, 0.999)).rgb * 0.20;\n" +
-                "  b += texture2D(uTexSampler, clamp(uv + 2.0 * uBlurVec, 0.001, 0.999)).rgb * 0.15;\n" +
+                "  b += texture2D(uTexSampler, resolveUv(uv - 2.0 * uBlurVec)).rgb * 0.15;\n" +
+                "  b += texture2D(uTexSampler, resolveUv(uv - uBlurVec)).rgb * 0.20;\n" +
+                "  b += texture2D(uTexSampler, resolveUv(uv)).rgb * 0.30;\n" +
+                "  b += texture2D(uTexSampler, resolveUv(uv + uBlurVec)).rgb * 0.20;\n" +
+                "  b += texture2D(uTexSampler, resolveUv(uv + 2.0 * uBlurVec)).rgb * 0.15;\n" +
                 "  return applyLookGrade(b);\n" +
+                "}\n" +
+                "vec3 sampleRadial(vec2 uv) {\n" +
+                "  vec2 dir = (uv - vec2(0.5)) * (uRadialBlur * 0.045);\n" +
+                "  vec2 chroma = dir * 0.35;\n" +
+                "  vec3 acc = vec3(0.0);\n" +
+                "  acc += texture2D(uTexSampler, resolveUv(uv)).rgb * 0.30;\n" +
+                "  acc += texture2D(uTexSampler, resolveUv(uv - dir * 0.5)).rgb * 0.22;\n" +
+                "  acc += texture2D(uTexSampler, resolveUv(uv - dir)).rgb * 0.20;\n" +
+                "  acc += texture2D(uTexSampler, resolveUv(uv - dir * 1.5)).rgb * 0.16;\n" +
+                "  vec2 outerUv = uv - dir * 2.0;\n" +
+                "  vec3 outerCol;\n" +
+                "  outerCol.r = texture2D(uTexSampler, resolveUv(outerUv + chroma)).r;\n" +
+                "  outerCol.g = texture2D(uTexSampler, resolveUv(outerUv)).g;\n" +
+                "  outerCol.b = texture2D(uTexSampler, resolveUv(outerUv - chroma)).b;\n" +
+                "  acc += outerCol * 0.12;\n" +
+                "  return applyLookGrade(acc);\n" +
+                "}\n" +
+                "vec3 sampleScene(vec2 uv) {\n" +
+                "  if (uRadialBlur > 0.001) return sampleRadial(uv);\n" +
+                "  return sampleBlurred(uv);\n" +
                 "}\n" +
                 "void main() {\n" +
                 "  vec2 uv = (vTexCoord - vec2(0.5) - uTransOffset) / max(uTransScale, 0.001) + vec2(0.5);\n" +
-                "  float inBounds = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
+                "  float inBounds = (uEdgeMirror > 0.5) ? 1.0 : step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
                 "  vec2 glitchOff = vec2(sin(uv.y * 90.0 + uTimeSec * 40.0) * uGlitch * 0.012, 0.0);\n" +
-                "  vec3 c;\n" +
+                "  vec3 c = sampleScene(uv);\n" +
                 "  if (uGlitch > 0.001) {\n" +
-                "    c.r = sampleBlurred(uv + glitchOff).r;\n" +
-                "    c.g = sampleBlurred(uv).g;\n" +
-                "    c.b = sampleBlurred(uv - glitchOff).b;\n" +
-                "  } else {\n" +
-                "    c = sampleBlurred(uv);\n" +
+                "    float glitchMix = clamp(uGlitch * 1.4, 0.0, 1.0);\n" +
+                "    vec3 gR = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + glitchOff)).rgb);\n" +
+                "    vec3 gB = applyLookGrade(texture2D(uTexSampler, resolveUv(uv - glitchOff)).rgb);\n" +
+                "    c.r = mix(c.r, gR.r, glitchMix);\n" +
+                "    c.b = mix(c.b, gB.b, glitchMix);\n" +
                 "  }\n" +
                 "  c += uBrightness * 0.35;\n" +
                 "  c = (c - 0.5) * (1.0 + uContrast) + 0.5;\n" +
@@ -196,6 +229,15 @@ class LiveColorGradeGlEffect(
                 "  c.b -= uWarmth * 0.08;\n" +
                 "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
+                "  if (uLumaBurn > 0.001) {\n" +
+                "    float burnLuma = dot(clamp(c, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\n" +
+                "    float threshold = 1.0 - uLumaBurn * 1.15;\n" +
+                "    float burnMask = smoothstep(threshold - 0.25, threshold + 0.20, burnLuma);\n" +
+                "    float edgeGlow = burnMask * (1.0 - burnMask) * 4.0;\n" +
+                "    vec3 hotTint = mix(vec3(1.0, 0.58, 0.20), vec3(1.0, 0.96, 0.88), uLumaBurn);\n" +
+                "    c += vec3(1.0, 0.65, 0.25) * (edgeGlow * uLumaBurn * 0.55);\n" +
+                "    c = mix(c, hotTint, clamp(burnMask * uLumaBurn * 1.15, 0.0, 1.0));\n" +
+                "  }\n" +
                 "  c *= inBounds;\n" +
                 "  vec3 scrim = mix(vec3(0.0), vec3(1.0), uScrimWhite);\n" +
                 "  c = mix(c, scrim, clamp(uScrimAlpha, 0.0, 1.0));\n" +
@@ -206,7 +248,8 @@ class LiveColorGradeGlEffect(
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
             "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uBrightness",
             "uContrast", "uSaturation", "uWarmth", "uBlurVec", "uBlurIntensity",
-            "uScrimAlpha", "uScrimWhite", "uTransScale", "uTransOffset", "uFlash", "uGlitch", "uGlow", "uTimeSec",
+            "uScrimAlpha", "uScrimWhite", "uTransScale", "uTransOffset",
+            "uRadialBlur", "uLumaBurn", "uEdgeMirror", "uFlash", "uGlitch", "uGlow", "uTimeSec",
         )
     }
 }
