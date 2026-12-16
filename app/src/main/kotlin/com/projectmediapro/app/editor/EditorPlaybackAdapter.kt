@@ -29,6 +29,9 @@ import com.projectmediapro.core.model.BeatEffectEvaluator
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipAnimationConfig
+import com.projectmediapro.core.model.ClipAnimationEvaluator
+import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.MuffledSweepConfig
@@ -101,6 +104,7 @@ object EditorPlaybackMapper {
                 grade = toColorGradeParams(clip.visualEffects),
                 rain = toRainGlassParams(clip.visualEffects?.rainGlass),
                 visualEffects = clip.visualEffects,
+                animation = clip.animation,
             )
         }
 
@@ -206,11 +210,25 @@ object EditorPlaybackMapper {
         effects: ClipVisualEffects?,
         positionInClipMs: Long,
         clipDurationMs: Long,
+        animation: ClipAnimationConfig? = null,
     ): ColorGradeParams {
         val base = toColorGradeParams(effects)
-        if (effects == null || !effects.hasFades) return base
-        val trans = effects.transitionTransformAt(positionInClipMs, clipDurationMs)
-        return base.withTransition(trans)
+        val hasTrans = effects != null && effects.hasGradeTransitions
+        val hasAnim = animation != null && !animation.isIdentity
+        if (!hasTrans && !hasAnim) return base
+        val trans = if (effects != null && effects.hasGradeTransitions) {
+            effects.transitionTransformAt(positionInClipMs, clipDurationMs)
+        } else {
+            ClipTransitionTransform.IDENTITY
+        }
+        val animTrans = if (hasAnim) {
+            ClipAnimationEvaluator.toVideoTransitionTransform(
+                ClipAnimationEvaluator.evaluate(animation, positionInClipMs, clipDurationMs),
+            )
+        } else {
+            ClipTransitionTransform.IDENTITY
+        }
+        return base.withTransition(trans.combine(animTrans))
     }
 
     fun toStudioLook(preset: VideoFilterPreset): StudioLook = when (preset) {
@@ -323,6 +341,7 @@ object EditorPlaybackMapper {
 @androidx.annotation.OptIn(UnstableApi::class)
 class EditorPlaybackCoordinator {
 
+    @Volatile
     private var engine: StudioPlaybackEngine? = null
     private var lastLoaded: EditorUiState.Loaded? = null
 
@@ -413,6 +432,10 @@ class EditorPlaybackCoordinator {
 
     fun clearDiagnostic() {
         liveEngine()?.clearDiagnostic()
+    }
+
+    fun trimMemory() {
+        liveEngine()?.trimMemory()
     }
 
     fun toggleAuditionSelected(loaded: EditorUiState.Loaded) {

@@ -111,6 +111,7 @@ class LiveColorGradeGlEffect(
             glProgram.setFloatUniform("uScrimWhite", if (p.fadeScrimWhite) 1f else 0f)
             glProgram.setFloatUniform("uTransScale", p.transitionScale)
             glProgram.setFloatsUniform("uTransOffset", floatArrayOf(p.transitionOffsetX, p.transitionOffsetY))
+            glProgram.setFloatUniform("uTransRotRad", Math.toRadians(p.transitionRotationDegrees.toDouble()).toFloat())
             glProgram.setFloatUniform("uRadialBlur", p.transitionRadialBlur)
             glProgram.setFloatUniform("uLumaBurn", p.transitionLumaBurn)
             glProgram.setFloatUniform("uEdgeMirror", if (p.transitionMirrorEdges) 1f else 0f)
@@ -178,6 +179,7 @@ class LiveColorGradeGlEffect(
                 "uniform float uScrimWhite;\n" +
                 "uniform float uTransScale;\n" +
                 "uniform vec2 uTransOffset;\n" +
+                "uniform float uTransRotRad;\n" +
                 "uniform float uRadialBlur;\n" +
                 "uniform float uLumaBurn;\n" +
                 "uniform float uEdgeMirror;\n" +
@@ -231,7 +233,15 @@ class LiveColorGradeGlEffect(
                 "  return sampleBlurred(uv);\n" +
                 "}\n" +
                 "void main() {\n" +
-                "  vec2 uv = (vTexCoord - vec2(0.5) - uTransOffset) / max(uTransScale, 0.001) + vec2(0.5);\n" +
+                "  vec2 centered = (vTexCoord - vec2(0.5) - uTransOffset) / max(uTransScale, 0.001);\n" +
+                "  if (abs(uTransRotRad) > 0.0005) {\n" +
+                "    float rotAspect = uTexelSize.y / max(uTexelSize.x, 0.00001);\n" +
+                "    float cRot = cos(uTransRotRad);\n" +
+                "    float sRot = sin(uTransRotRad);\n" +
+                "    vec2 ap = vec2(centered.x * rotAspect, centered.y);\n" +
+                "    centered = vec2((ap.x * cRot - ap.y * sRot) / max(rotAspect, 0.001), ap.x * sRot + ap.y * cRot);\n" +
+                "  }\n" +
+                "  vec2 uv = centered + vec2(0.5);\n" +
                 "  float inBounds = (uEdgeMirror > 0.5) ? 1.0 : step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
                 "  vec2 glitchOff = vec2(sin(uv.y * 90.0 + uTimeSec * 40.0) * uGlitch * 0.012, 0.0);\n" +
                 "  vec3 c = sampleScene(uv);\n" +
@@ -294,7 +304,7 @@ class LiveColorGradeGlEffect(
             "uBrightness", "uContrast", "uSaturation", "uWarmth", "uTint",
             "uHighlights", "uShadows", "uVignette", "uSharpen", "uTexelSize",
             "uBlurVec", "uBlurIntensity", "uScrimAlpha", "uScrimWhite",
-            "uTransScale", "uTransOffset", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
+            "uTransScale", "uTransOffset", "uTransRotRad", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
             "uFlash", "uGlitch", "uGlow", "uTimeSec",
         )
     }

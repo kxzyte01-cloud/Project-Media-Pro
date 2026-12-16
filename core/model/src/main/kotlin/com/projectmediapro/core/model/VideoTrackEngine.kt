@@ -143,6 +143,8 @@ object VideoTrackEngine {
             val secondDurationMs = SpeedRampEvaluator.scaledDurationMs(secondSourceDurationMs, clip.playbackSpeed, clip.speedRamp)
             val firstFx = clip.visualEffects?.copy(transitionOut = ClipTransition.NONE, fadeOutMs = 0L)?.sanitized(firstDurationMs)?.takeUnless { it.isIdentity }
             val secondFx = clip.visualEffects?.copy(transitionIn = ClipTransition.NONE, fadeInMs = 0L)?.sanitized(secondDurationMs)?.takeUnless { it.isIdentity }
+            val firstAnim = clip.animation?.copy(outPreset = ClipOutAnimation.NONE)?.sanitized(firstDurationMs)?.takeUnless { it.isIdentity }
+            val secondAnim = clip.animation?.copy(inPreset = ClipInAnimation.NONE)?.sanitized(secondDurationMs)?.takeUnless { it.isIdentity }
             val firstPart = clip.copy(
                 durationMs = firstDurationMs,
                 trimStartMs = currentStartMs,
@@ -151,6 +153,7 @@ object VideoTrackEngine {
                 audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, firstDurationMs),
                 audioFadeOutMs = 0L,
                 visualEffects = firstFx,
+                animation = firstAnim,
             )
             val secondPart = clip.copy(
                 id = newClipId,
@@ -161,6 +164,7 @@ object VideoTrackEngine {
                 audioFadeInMs = 0L,
                 audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, secondDurationMs),
                 visualEffects = secondFx,
+                animation = secondAnim,
             )
             buildList(clips.size + 1) {
                 clips.forEachIndexed { index, existing ->

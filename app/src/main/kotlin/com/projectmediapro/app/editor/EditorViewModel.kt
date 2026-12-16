@@ -170,6 +170,9 @@ class EditorViewModel(
             EditorEvent.OpenKeyframes -> openClipDialog(TrackType.OVERLAY, TrackType.TEXT) {
                 EditorDialog.Keyframes(it)
             }
+            EditorEvent.OpenClipAnimation -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY, TrackType.TEXT) {
+                EditorDialog.ClipAnimation(it)
+            }
             EditorEvent.OpenCaptions -> openGlobalDialog(EditorDialog.Captions)
             EditorEvent.OpenNewsStudio -> openGlobalDialog(EditorDialog.NewsStudio)
             EditorEvent.OpenBeats -> openGlobalDialog(EditorDialog.Beats)
@@ -277,6 +280,9 @@ class EditorViewModel(
             }
             is EditorEvent.ApplyKeyframes -> launchSerial {
                 timelineCoordinator.applyKeyframes(event.keyframes)
+            }
+            is EditorEvent.ApplyClipAnimation -> launchSerial {
+                timelineCoordinator.applyClipAnimation(event.animation)
             }
             is EditorEvent.ApplyCanvas -> launchSerial {
                 timelineCoordinator.applyCanvas(event.aspect, event.background)

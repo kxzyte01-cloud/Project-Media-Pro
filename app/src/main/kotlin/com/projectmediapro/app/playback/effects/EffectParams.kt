@@ -50,6 +50,7 @@ data class ColorGradeParams(
     val transitionScale: Float = 1f,
     val transitionOffsetX: Float = 0f,
     val transitionOffsetY: Float = 0f,
+    val transitionRotationDegrees: Float = 0f,
     val transitionRadialBlur: Float = 0f,
     val transitionLumaBurn: Float = 0f,
     val transitionMirrorEdges: Boolean = false,
@@ -72,9 +73,10 @@ data class ColorGradeParams(
             0f
         },
         fadeScrimAlpha = clamp01(fadeScrimAlpha),
-        transitionScale = if (transitionScale.isFinite()) transitionScale.coerceIn(0.5f, 2.0f) else 1f,
+        transitionScale = if (transitionScale.isFinite()) transitionScale.coerceIn(0.35f, 2.0f) else 1f,
         transitionOffsetX = clampSigned(transitionOffsetX),
         transitionOffsetY = clampSigned(transitionOffsetY),
+        transitionRotationDegrees = if (transitionRotationDegrees.isFinite()) transitionRotationDegrees.coerceIn(-180f, 180f) else 0f,
         transitionRadialBlur = clamp01(transitionRadialBlur),
         transitionLumaBurn = clamp01(transitionLumaBurn),
     )
@@ -109,6 +111,7 @@ data class ColorGradeParams(
             transitionScale = trans.scale,
             transitionOffsetX = trans.translationXFraction,
             transitionOffsetY = trans.translationYFraction,
+            transitionRotationDegrees = trans.rotationDegrees,
             transitionRadialBlur = trans.radialBlur,
             transitionLumaBurn = trans.lumaBurn,
             transitionMirrorEdges = trans.mirrorEdges,
@@ -123,7 +126,7 @@ data class ColorGradeParams(
                 it.warmth == 0f && it.tint == 0f && it.highlights == 0f &&
                 it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
                 it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
-                it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f &&
+                it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f && it.transitionRotationDegrees == 0f &&
                 it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges
         }
 

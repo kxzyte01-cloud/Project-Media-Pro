@@ -601,4 +601,37 @@
     <string name="editor_import_progress_elapsed">%1$d%% · %2$s</string>
     <string name="cd_editor_import_progress">Import %1$d percent complete, elapsed %2$s</string>
     <string name="cd_editor_import_elapsed">Importing media, elapsed %1$s</string>
+
+    <!-- Wave 8A: In / Out / Loop Clip Animation Presets -->
+    <string name="editor_animation_title">Clip Animation</string>
+    <string name="editor_animation_preview_label">Preview</string>
+    <string name="editor_animation_tab_in">In</string>
+    <string name="editor_animation_tab_out">Out</string>
+    <string name="editor_animation_tab_loop">Loop</string>
+    <string name="editor_animation_tab_active">Active</string>
+    <string name="editor_animation_in_duration">In duration</string>
+    <string name="editor_animation_out_duration">Out duration</string>
+    <string name="editor_animation_loop_speed">Loop speed</string>
+    <string name="editor_animation_loop_intensity">Intensity</string>
+    <string name="editor_animation_clear">Clear All</string>
+    <string name="editor_animation_apply">Apply</string>
+    <string name="editor_anim_none">None</string>
+    <string name="editor_anim_in_fade">Fade In</string>
+    <string name="editor_anim_in_pop">Pop In</string>
+    <string name="editor_anim_in_slide_up">Slide Up</string>
+    <string name="editor_anim_in_slide_left">Slide Left</string>
+    <string name="editor_anim_in_zoom">Zoom In</string>
+    <string name="editor_anim_in_swing">Swing In</string>
+    <string name="editor_anim_out_fade">Fade Out</string>
+    <string name="editor_anim_out_pop">Pop Out</string>
+    <string name="editor_anim_out_slide_down">Slide Down</string>
+    <string name="editor_anim_out_slide_right">Slide Right</string>
+    <string name="editor_anim_out_zoom">Zoom Out</string>
+    <string name="editor_anim_out_swing">Swing Out</string>
+    <string name="editor_anim_loop_float">Float</string>
+    <string name="editor_anim_loop_pulse">Pulse</string>
+    <string name="editor_anim_loop_sway">Sway</string>
+    <string name="editor_anim_loop_shake">Shake</string>
+    <string name="editor_anim_loop_bounce">Bounce</string>
+    <string name="editor_anim_loop_ken_burns">Ken Burns</string>
 </resources>

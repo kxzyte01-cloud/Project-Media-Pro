@@ -11,9 +11,10 @@ object ClipTransformEngine {
             val trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip)
             val newDurationMs = SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, safeSpeed, speedRamp)
             val updatedEffects = clip.visualEffects?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
-            if (clip.playbackSpeed == safeSpeed && clip.speedRamp == speedRamp && clip.durationMs == newDurationMs && clip.visualEffects == updatedEffects) return@modifyClipTrack null
+            val updatedAnimation = clip.animation?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
+            if (clip.playbackSpeed == safeSpeed && clip.speedRamp == speedRamp && clip.durationMs == newDurationMs && clip.visualEffects == updatedEffects && clip.animation == updatedAnimation) return@modifyClipTrack null
             clips.toMutableList().apply {
-                set(clipIndex, clip.copy(playbackSpeed = safeSpeed, speedRamp = speedRamp, durationMs = newDurationMs, trimStartMs = trimStartMs, trimEndMs = trimEndMs, sourceDurationMs = sourceDurationMs, visualEffects = updatedEffects))
+                set(clipIndex, clip.copy(playbackSpeed = safeSpeed, speedRamp = speedRamp, durationMs = newDurationMs, trimStartMs = trimStartMs, trimEndMs = trimEndMs, sourceDurationMs = sourceDurationMs, visualEffects = updatedEffects, animation = updatedAnimation))
             }
         }
     }
@@ -51,6 +52,20 @@ object ClipTransformEngine {
             val normalized: ClipVisualEffects? = if (sanitized.isIdentity) null else sanitized
             if (clip.visualEffects == normalized) return@modifyClipTrack null
             clips.toMutableList().apply { set(clipIndex, clip.copy(visualEffects = normalized)) }
+        }
+
+    fun setAnimation(project: Project, clipId: String, animation: ClipAnimationConfig?): Project =
+        TrackMutations.modifyClipTrack(
+            project = project,
+            clipId = clipId,
+            trackFilter = { it == TrackType.VIDEO || it == TrackType.OVERLAY || it == TrackType.TEXT },
+        ) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            val normalized = animation
+                ?.sanitized(TimelineSanitizer.effectiveDurationMs(clip))
+                ?.takeUnless { it.isIdentity }
+            if (clip.animation == normalized) return@modifyClipTrack null
+            clips.toMutableList().apply { set(clipIndex, clip.copy(animation = normalized)) }
         }
 
     fun applyAudioMixToAll(project: Project, trackType: TrackType, volume: Float, audioBoost: Float = Clip.DEFAULT_AUDIO_BOOST, fadeInMs: Long = 0L, fadeOutMs: Long = 0L, audioEnhance: AudioEnhanceConfig? = null): Project {

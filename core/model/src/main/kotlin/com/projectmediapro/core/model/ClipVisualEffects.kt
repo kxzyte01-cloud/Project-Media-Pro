@@ -157,6 +157,7 @@ data class ClipTransitionTransform(
     val scale: Float = 1f,
     val translationXFraction: Float = 0f,
     val translationYFraction: Float = 0f,
+    val rotationDegrees: Float = 0f,
     val scrimAlpha: Float = 0f,
     val scrimIsWhite: Boolean = false,
     val blurIntensity: Float = 0f,
@@ -169,11 +170,33 @@ data class ClipTransitionTransform(
         get() = scale == 1f &&
             translationXFraction == 0f &&
             translationYFraction == 0f &&
+            kotlin.math.abs(rotationDegrees) <= 0.01f &&
             scrimAlpha <= 0.001f &&
             blurIntensity <= 0.001f &&
             radialBlur <= 0.001f &&
             lumaBurn <= 0.001f &&
             !mirrorEdges
+
+    fun combine(other: ClipTransitionTransform): ClipTransitionTransform {
+        if (other.isIdentity) return this
+        if (this.isIdentity) return other
+        val a1 = scrimAlpha.coerceIn(0f, 1f)
+        val a2 = other.scrimAlpha.coerceIn(0f, 1f)
+        val combinedAlpha = (1f - (1f - a1) * (1f - a2)).coerceIn(0f, 1f)
+        return ClipTransitionTransform(
+            scale = (scale * other.scale).coerceIn(0.35f, 2.0f),
+            translationXFraction = (translationXFraction + other.translationXFraction).coerceIn(-1f, 1f),
+            translationYFraction = (translationYFraction + other.translationYFraction).coerceIn(-1f, 1f),
+            rotationDegrees = (rotationDegrees + other.rotationDegrees).coerceIn(-180f, 180f),
+            scrimAlpha = combinedAlpha,
+            scrimIsWhite = if (a2 > a1) other.scrimIsWhite else scrimIsWhite,
+            blurIntensity = maxOf(blurIntensity, other.blurIntensity),
+            blurAngleDegrees = if (other.blurIntensity > blurIntensity) other.blurAngleDegrees else blurAngleDegrees,
+            radialBlur = maxOf(radialBlur, other.radialBlur),
+            lumaBurn = maxOf(lumaBurn, other.lumaBurn),
+            mirrorEdges = mirrorEdges || other.mirrorEdges,
+        )
+    }
 
     companion object {
         val IDENTITY = ClipTransitionTransform()
@@ -207,6 +230,11 @@ data class ClipVisualEffects(
     val hasMorphCut: Boolean
         get() = (transitionIn == ClipTransition.MORPH_CUT && fadeInMs > 0L) ||
             (transitionOut == ClipTransition.MORPH_CUT && fadeOutMs > 0L)
+
+    /** True when any transition requires the color/transform shader pass (excludes MORPH_CUT). */
+    val hasGradeTransitions: Boolean
+        get() = (transitionIn != ClipTransition.NONE && transitionIn != ClipTransition.MORPH_CUT && fadeInMs > 0L) ||
+            (transitionOut != ClipTransition.NONE && transitionOut != ClipTransition.MORPH_CUT && fadeOutMs > 0L)
 
     val hasRainGlass: Boolean
         get() = rainGlass?.enabled == true

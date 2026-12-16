@@ -115,6 +115,7 @@ fun EditorDialogHost(
         is EditorDialog.TextPosition -> dialog.clipId
         is EditorDialog.TextTiming -> dialog.clipId
         is EditorDialog.Keyframes -> dialog.clipId
+        is EditorDialog.ClipAnimation -> dialog.clipId
         is EditorDialog.SilenceCut -> dialog.clipId
         is EditorDialog.TextEdit -> dialog.clipId
         EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
@@ -247,6 +248,11 @@ fun EditorDialogHost(
             is EditorDialog.Keyframes -> KeyframesSheet(
                 clip = requireNotNull(resolvedClip),
                 playheadFlow = playheadFlow,
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.ClipAnimation -> ClipAnimationSheet(
+                clip = requireNotNull(resolvedClip),
                 onEvent = onEvent,
                 onDismiss = dismiss,
             )

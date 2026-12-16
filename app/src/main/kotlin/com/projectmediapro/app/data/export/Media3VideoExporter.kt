@@ -314,6 +314,7 @@ class Media3VideoExporter(
         val hasGlVideoEffects = hasBeatFx || project.videoClips().any { clip ->
             clip.visualEffects?.rainGlass?.enabled == true ||
                 clip.visualEffects?.hasFades == true ||
+                clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
         }
         if (hasOverlays || hasGlVideoEffects || project.canvasBackground != CanvasBackground.BLACK) {
@@ -464,8 +465,9 @@ class Media3VideoExporter(
         }
 
         val gradeParams = EditorPlaybackMapper.toColorGradeParams(clip.visualEffects)
-        val hasTransitions = clip.visualEffects?.hasFades == true
-        if (!gradeParams.isIdentity || hasBeatFx || hasTransitions) {
+        val hasTransitions = clip.visualEffects?.hasGradeTransitions == true
+        val hasAnimations = clip.hasActiveAnimation
+        if (!gradeParams.isIdentity || hasBeatFx || hasTransitions || hasAnimations) {
             val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
                 { ptsUs ->
                     val timelineMs = clipTimelineStartMs + (ptsUs / 1_000L).coerceAtLeast(0L)
@@ -474,11 +476,12 @@ class Media3VideoExporter(
             } else {
                 null
             }
-            val paramsProvider: ((Long) -> ColorGradeParams)? = if (hasTransitions) {
+            val paramsProvider: ((Long) -> ColorGradeParams)? = if (hasTransitions || hasAnimations) {
                 val clipEffects = clip.visualEffects
+                val clipAnim = clip.animation
                 { ptsUs ->
                     val posInClipMs = (ptsUs / 1_000L).coerceIn(0L, durMs)
-                    EditorPlaybackMapper.toColorGradeParamsAt(clipEffects, posInClipMs, durMs)
+                    EditorPlaybackMapper.toColorGradeParamsAt(clipEffects, posInClipMs, durMs, clipAnim)
                 }
             } else {
                 null

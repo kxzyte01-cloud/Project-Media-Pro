@@ -9,6 +9,7 @@ import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.ChromaKeyConfig
+import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
@@ -334,6 +335,15 @@ class EditorTimelineCoordinator(
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             val updated = ClipTransformEngine.setKeyframes(project, selected.clip.id, keyframes)
+            updated.takeIf { it != project }
+        }
+    }
+
+    suspend fun applyClipAnimation(animation: ClipAnimationConfig?): EditorEditOutcome {
+        val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
+        if (selected.trackType == TrackType.AUDIO) return EditorEditOutcome.NO_CHANGE
+        return store.transition(undoable = true) { project ->
+            val updated = ClipTransformEngine.setAnimation(project, selected.clip.id, animation)
             updated.takeIf { it != project }
         }
     }

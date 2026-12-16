@@ -29,6 +29,8 @@ import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
+import com.projectmediapro.core.model.ClipAnimationEvaluator
+import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import java.io.File
@@ -52,6 +54,7 @@ class StudioPlaybackEngine(
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private val focus = PlaybackFocusController(appContext)
+    private val memoryBudget = DeviceMemoryBudget.resolve(appContext)
 
 
     private val videoProcessor = LiveAudioEnhanceProcessor()
@@ -64,7 +67,12 @@ class StudioPlaybackEngine(
         appContext, buildLiveAudioRenderersFactory(appContext, videoProcessor),
     ).setLoadControl(
         DefaultLoadControl.Builder()
-            .setBufferDurationsMs(2_500, 15_000, 500, 1_000)
+            .setBufferDurationsMs(
+                memoryBudget.videoBufferMinMs,
+                memoryBudget.videoBufferMaxMs,
+                500,
+                1_000,
+            )
             .build(),
     ).build().apply {
         playWhenReady = false
@@ -75,17 +83,14 @@ class StudioPlaybackEngine(
     private val lanes = LinkedHashMap<AudioLaneKind, AudioLanePlayer>()
     private val pipPool = PipPreviewPool(
         context = appContext,
+        maxPlayers = memoryBudget.maxPipPlayers,
         nowMs = nowMs,
         onError = { id, error -> reportError("PiP $id", error, fatal = false) },
-        registerCacheTrimmer = registerCacheTrimmer,
+        registerCacheTrimmer = null,
     )
+    private var unregisterCacheTrimmer: (() -> Unit)? = null
     private val auditionProcessor = LiveAudioEnhanceProcessor()
-    private val auditionPlayer: ExoPlayer = ExoPlayer.Builder(
-        appContext, buildLiveAudioRenderersFactory(appContext, auditionProcessor),
-    ).build().apply {
-        playWhenReady = false
-        setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)
-    }
+    private var auditionPlayer: ExoPlayer? = null
 
 
     private val _playheadMs = kotlinx.coroutines.flow.MutableStateFlow(0L)
@@ -185,17 +190,8 @@ class StudioPlaybackEngine(
             }
 
         })
-        auditionPlayer.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) stopAudition()
-            }
-
-
-            override fun onPlayerError(error: PlaybackException) {
-                reportError("Audition", error, fatal = true)
-                stopAudition()
-            }
-        })
+        // auditionPlayer is allocated lazily on first audition() and released under memory pressure.
+        unregisterCacheTrimmer = registerCacheTrimmer?.invoke { trimMemory() }
         focus.setCallback { change ->
             when (change) {
                 PlaybackFocusController.FocusChange.LOSS -> {
@@ -416,7 +412,8 @@ class StudioPlaybackEngine(
         auditionProcessor.update(clip.audio.copy(clipDurationMs = clip.timelineDurationMs))
         auditionProcessor.updateSpeed(auditionSpeed)
         auditionProcessor.updatePositionMs(0L)
-        auditionPlayer.volume = if (_masterMuted.value) 0f else focusDuckGain
+        val player = ensureAuditionPlayer()
+        player.volume = if (_masterMuted.value) 0f else focusDuckGain
         val safeStart = clip.trimStartMs.coerceAtLeast(0L)
         val hasStartTrim = safeStart > 0L
         val hasEndTrim = clip.sourceDurationMs > 0L &&
@@ -429,10 +426,10 @@ class StudioPlaybackEngine(
             itemBuilder.setClippingConfiguration(clipBuilder.build())
         }
         val item = itemBuilder.build()
-        auditionPlayer.setMediaItem(item)
-        auditionPlayer.setPlaybackSpeed(PlaybackSanitize.speed(clip.playbackSpeed))
-        auditionPlayer.prepare()
-        auditionPlayer.playWhenReady = true
+        player.setMediaItem(item)
+        player.setPlaybackSpeed(PlaybackSanitize.speed(clip.playbackSpeed))
+        player.prepare()
+        player.playWhenReady = true
         _auditionClipId.value = clip.clipId
         return true
     }
@@ -441,11 +438,72 @@ class StudioPlaybackEngine(
     fun stopAudition() {
         if (released) return
         if (_auditionClipId.value == null) return
-        auditionPlayer.playWhenReady = false
-        auditionPlayer.stop()
-        auditionPlayer.clearMediaItems()
+        auditionPlayer?.let { player ->
+            player.playWhenReady = false
+            player.stop()
+            player.clearMediaItems()
+        }
         _auditionClipId.value = null
         if (!transportPlaying && !resumeAfterTransientLoss) focus.abandon()
+    }
+
+
+    private fun ensureAuditionPlayer(): ExoPlayer {
+        auditionPlayer?.let { return it }
+        return ExoPlayer.Builder(
+            appContext, buildLiveAudioRenderersFactory(appContext, auditionProcessor),
+        ).setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    memoryBudget.videoBufferMinMs,
+                    memoryBudget.videoBufferMaxMs,
+                    500,
+                    1_000,
+                )
+                .build(),
+        ).build().apply {
+            playWhenReady = false
+            setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)
+            addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) stopAudition()
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    reportError("Audition", error, fatal = true)
+                    stopAudition()
+                }
+            })
+        }.also { auditionPlayer = it }
+    }
+
+
+    /**
+     * Releases idle decoders and empty audio lane players under Android memory pressure.
+     * Safe to invoke from any thread; dispatches ExoPlayer calls to the main looper.
+     */
+    fun trimMemory() {
+        if (released) return
+        val action = Runnable {
+            if (released) return@Runnable
+            pipPool.releaseIdle()
+            if (_auditionClipId.value == null) {
+                auditionPlayer?.release()
+                auditionPlayer = null
+            }
+            val emptyKinds = lanes.entries
+                .filter { (_, lane) -> !lane.hasClips }
+                .map { it.key }
+            for (kind in emptyKinds) {
+                lanes.remove(kind)?.release()
+                lastLaneKeys.remove(kind)
+            }
+        }
+        if (Looper.myLooper() == handler.looper) {
+            action.run()
+        } else {
+            handler.post(action)
+        }
     }
 
 
@@ -473,8 +531,11 @@ class StudioPlaybackEngine(
         focus.abandon()
         for (lane in lanes.values) lane.release()
         lanes.clear()
+        unregisterCacheTrimmer?.invoke()
+        unregisterCacheTrimmer = null
         pipPool.release()
-        auditionPlayer.release()
+        auditionPlayer?.release()
+        auditionPlayer = null
         videoPlayer.release()
     }
 
@@ -662,7 +723,9 @@ class StudioPlaybackEngine(
         _playheadMs.value = t
         val monitor = if (_masterMuted.value) 0f else focusDuckGain
         if (videoPlayer.volume != monitor) videoPlayer.volume = monitor
-        if (auditionPlayer.volume != monitor) auditionPlayer.volume = monitor
+        auditionPlayer?.let { player ->
+            if (player.volume != monitor) player.volume = monitor
+        }
         applyVideoAt(t)
         for (lane in lanes.values) {
             lane.sync(t, playing, duckGainFor(lane, t), monitor)
@@ -746,9 +809,23 @@ class StudioPlaybackEngine(
         clipDurationMs: Long,
     ): ColorGradeParams {
         val effects = segment.visualEffects
-        if (effects == null || !effects.hasFades) return segment.grade
-        val trans = effects.transitionTransformAt(posInClipMs, clipDurationMs)
-        return segment.grade.withTransition(trans)
+        val anim = segment.animation
+        val hasTrans = effects != null && effects.hasGradeTransitions
+        val hasAnim = anim != null && !anim.isIdentity
+        if (!hasTrans && !hasAnim) return segment.grade
+        val trans = if (effects != null && effects.hasGradeTransitions) {
+            effects.transitionTransformAt(posInClipMs, clipDurationMs)
+        } else {
+            ClipTransitionTransform.IDENTITY
+        }
+        val animTrans = if (anim != null && !anim.isIdentity) {
+            ClipAnimationEvaluator.toVideoTransitionTransform(
+                ClipAnimationEvaluator.evaluate(anim, posInClipMs, clipDurationMs),
+            )
+        } else {
+            ClipTransitionTransform.IDENTITY
+        }
+        return segment.grade.withTransition(trans.combine(animTrans))
     }
 
 

@@ -22,6 +22,7 @@ import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipAnimationEvaluator
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayVisualStyle
@@ -356,12 +357,16 @@ class ExportOverlayCompositor(
         elapsedMs: Long,
         durationMs: Long,
     ) {
-        val resolved = KeyframeInterpolator.evaluateAtTime(
+        val baseResolved = KeyframeInterpolator.evaluateAtTime(
             baseCenterX = clip.overlayCenterX,
             baseCenterY = clip.overlayCenterY,
             keyframes = clip.keyframes,
             elapsedTime = elapsedMs,
             totalDuration = durationMs,
+        )
+        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+            base = baseResolved,
+            anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
         )
         val style = clip.overlayStyle?.sanitized()
         val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
@@ -371,8 +376,8 @@ class ExportOverlayCompositor(
         val targetW = safeW * widthFrac * resolved.scale
         val aspect = bmp.width.toFloat().coerceAtLeast(1f) / bmp.height.toFloat().coerceAtLeast(1f)
         val targetH = targetW / aspect
-        val cx = resolved.centerX.coerceIn(0f, 1f) * safeW
-        val cy = resolved.centerY.coerceIn(0f, 1f) * safeH
+        val cx = resolved.centerX.coerceIn(-0.5f, 1.5f) * safeW
+        val cy = resolved.centerY.coerceIn(-0.5f, 1.5f) * safeH
         val dst = RectF(cx - targetW / 2f, cy - targetH / 2f, cx + targetW / 2f, cy + targetH / 2f)
         val cornerPx = (style?.cornerRadiusFraction ?: 0f) * min(targetW, targetH) * 0.5f
 
@@ -417,12 +422,16 @@ class ExportOverlayCompositor(
         elapsedMs: Long,
         durationMs: Long,
     ) {
-        val resolved = KeyframeInterpolator.evaluateAtTime(
+        val baseResolved = KeyframeInterpolator.evaluateAtTime(
             baseCenterX = clip.overlayCenterX,
             baseCenterY = clip.overlayCenterY,
             keyframes = clip.keyframes,
             elapsedTime = elapsedMs,
             totalDuration = durationMs,
+        )
+        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+            base = baseResolved,
+            anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
         )
         if (resolved.opacity <= 0.005f) return
 
@@ -462,8 +471,8 @@ class ExportOverlayCompositor(
             .setIncludePad(false)
             .build()
 
-        val cx = resolved.centerX.coerceIn(0.05f, 0.95f) * safeW
-        val cy = resolved.centerY.coerceIn(0.05f, 0.95f) * safeH
+        val cx = resolved.centerX.coerceIn(-0.5f, 1.5f) * safeW
+        val cy = resolved.centerY.coerceIn(-0.5f, 1.5f) * safeH
         val left = cx - maxLayoutW / 2f
         val top = cy - layout.height / 2f
 

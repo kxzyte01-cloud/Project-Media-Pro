@@ -218,11 +218,19 @@ object TimelineRangeSlicer {
             }
         }
 
+        val slicedAnimation = clip.animation?.let { anim ->
+            anim.copy(
+                inPreset = if (clippedStart) ClipInAnimation.NONE else anim.inPreset,
+                outPreset = if (clippedEnd) ClipOutAnimation.NONE else anim.outPreset,
+            ).sanitized(overlapDurMs).takeUnless { it.isIdentity }
+        }
+
         if (clip.isStillImage || clip.mediaUri.isBlank()) {
             return clip.copy(
                 startTimeMs = newStartTimeMs,
                 durationMs = overlapDurMs,
                 visualEffects = slicedEffects,
+                animation = slicedAnimation,
                 keyframes = slicedKeyframes,
                 audioFadeInMs = if (clippedStart) 0L else clip.audioFadeInMs.coerceAtMost(overlapDurMs / 2L),
                 audioFadeOutMs = if (clippedEnd) 0L else clip.audioFadeOutMs.coerceAtMost(overlapDurMs / 2L),
@@ -266,6 +274,7 @@ object TimelineRangeSlicer {
             playbackSpeed = effectiveSpeed,
             speedRamp = if (flattenRamp) SpeedRampPreset.NONE else clip.speedRamp,
             visualEffects = slicedEffects,
+            animation = slicedAnimation,
             keyframes = slicedKeyframes,
             audioFadeInMs = if (clippedStart) 0L else clip.audioFadeInMs.coerceAtMost(overlapDurMs / 2L),
             audioFadeOutMs = if (clippedEnd) 0L else clip.audioFadeOutMs.coerceAtMost(overlapDurMs / 2L),

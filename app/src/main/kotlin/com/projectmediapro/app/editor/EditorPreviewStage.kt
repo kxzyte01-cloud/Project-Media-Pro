@@ -87,6 +87,7 @@ import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipTransitionTransform
+import com.projectmediapro.core.model.ClipAnimationEvaluator
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayVisualStyle
@@ -405,12 +406,16 @@ private fun PreviewDynamicLayers(
                 val startMs = window.startMs
                 val durMs = window.durationMs
                 val localOffsetMs = (playheadMs - startMs).coerceIn(0L, durMs)
-                val resolved = KeyframeInterpolator.evaluateAtTime(
+                val baseResolved = KeyframeInterpolator.evaluateAtTime(
                     baseCenterX = overlay.overlayCenterX,
                     baseCenterY = overlay.overlayCenterY,
                     keyframes = overlay.keyframes,
                     elapsedTime = localOffsetMs,
                     totalDuration = durMs,
+                )
+                val resolved = ClipAnimationEvaluator.combineWithOverlay(
+                    base = baseResolved,
+                    anim = ClipAnimationEvaluator.evaluate(overlay.animation, localOffsetMs, durMs),
                 )
                 val style = overlay.overlayStyle?.sanitized()
                 val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
@@ -514,19 +519,23 @@ private fun PreviewDynamicLayers(
                 val startMs = window.startMs
                 val durMs = window.durationMs
                 val localOffsetMs = (playheadMs - startMs).coerceIn(0L, durMs)
-                val resolved = KeyframeInterpolator.evaluateAtTime(
+                val baseResolved = KeyframeInterpolator.evaluateAtTime(
                     baseCenterX = textClip.overlayCenterX,
                     baseCenterY = textClip.overlayCenterY,
                     keyframes = textClip.keyframes,
                     elapsedTime = localOffsetMs,
                     totalDuration = durMs,
                 )
+                val resolved = ClipAnimationEvaluator.combineWithOverlay(
+                    base = baseResolved,
+                    anim = ClipAnimationEvaluator.evaluate(textClip.animation, localOffsetMs, durMs),
+                )
                 if (resolved.opacity > 0.005f) {
                     val density = LocalDensity.current
                     val widthFrac = textClip.overlayWidthFraction.coerceIn(0.25f, 0.95f)
                     val boxW = stageMaxWidth * widthFrac
-                    val clampedX = resolved.centerX.coerceIn(0.05f, 0.95f)
-                    val clampedY = resolved.centerY.coerceIn(0.05f, 0.95f)
+                    val clampedX = resolved.centerX.coerceIn(-0.5f, 1.5f)
+                    val clampedY = resolved.centerY.coerceIn(-0.5f, 1.5f)
                     val offsetXPx = ((clampedX - 0.5f) * stageWidthPx).roundToInt()
                     val offsetYPx = ((clampedY - 0.5f) * stageHeightPx).roundToInt()
                     val isSelected = textClip.id == loaded.selectedClipId
@@ -776,11 +785,15 @@ private fun MainStillImageLayer(
     val clipDurMs = TimelineSanitizer.effectiveDurationMs(activeClip).coerceAtLeast(1L)
     val posInClipMs = (playheadMs - clipStartMs).coerceIn(0L, clipDurMs)
     val activeFx = activeClip.visualEffects
-    val transitionTransform = if (activeFx?.hasFades == true) {
+    val baseTransitionTransform = if (activeFx?.hasGradeTransitions == true) {
         activeFx.transitionTransformAt(posInClipMs, clipDurMs)
     } else {
         ClipTransitionTransform.IDENTITY
     }
+    val stillAnimTransform = ClipAnimationEvaluator.evaluate(activeClip.animation, posInClipMs, clipDurMs)
+    val transitionTransform = baseTransitionTransform.combine(
+        ClipAnimationEvaluator.toVideoTransitionTransform(stillAnimTransform),
+    )
     val gradeParams = remember(activeClip.visualEffects) {
         EditorPlaybackMapper.toColorGradeParams(activeClip.visualEffects)
     }
@@ -825,7 +838,7 @@ private fun MainStillImageLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        rotationZ = activeClip.rotationDegrees.toFloat()
+                        rotationZ = activeClip.rotationDegrees.toFloat() + transitionTransform.rotationDegrees
                         scaleX = (if (activeClip.flipHorizontal) -1f else 1f) * transitionTransform.scale
                         scaleY = (if (activeClip.flipVertical) -1f else 1f) * transitionTransform.scale
                         translationX = transitionTransform.translationXFraction * stageWidthPx
