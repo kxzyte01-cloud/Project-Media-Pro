@@ -96,11 +96,13 @@ object KeyframeInterpolator {
         elapsedTime: Long,
         totalDuration: Long,
     ): ResolvedOverlayTransform {
-        val normalized = if (totalDuration > 0L && keyframes.any { it.timeOffsetMs > 0L && it.timeFraction == 0f }) {
-            val durF = totalDuration.toFloat()
+        val totalRational = RationalTime.fromMilliseconds(totalDuration.coerceAtLeast(1L))
+        val normalized = if (totalDuration > 0L && keyframes.any { it.timeOffsetMs > 0L }) {
             keyframes.map { kf ->
-                if (kf.timeOffsetMs > 0L && kf.timeFraction == 0f) {
-                    kf.copy(timeFraction = (kf.timeOffsetMs.toFloat() / durF).coerceIn(0f, 1f))
+                if (kf.timeOffsetMs > 0L) {
+                    val clampedMs = kf.timeOffsetMs.coerceIn(0L, totalDuration)
+                    val frac = RationalTime.fromMilliseconds(clampedMs).toFractionOf(totalRational).coerceIn(0f, 1f)
+                    kf.copy(timeFraction = frac)
                 } else {
                     kf
                 }
@@ -108,7 +110,14 @@ object KeyframeInterpolator {
         } else {
             keyframes
         }
-        return evaluate(baseCenterX, baseCenterY, normalized, progressFor(elapsedTime, totalDuration))
+        val progress = if (totalDuration <= 0L) {
+            0f
+        } else {
+            RationalTime.fromMilliseconds(elapsedTime.coerceIn(0L, totalDuration))
+                .toFractionOf(totalRational)
+                .coerceIn(0f, 1f)
+        }
+        return evaluate(baseCenterX, baseCenterY, normalized, progress)
     }
 
     fun evaluate(
@@ -179,9 +188,6 @@ object KeyframeInterpolator {
             KeyframeEasing.EASE_IN_OUT -> MotionCurves.smoothstep(x)
         }
     }
-
-    private fun progressFor(elapsedTime: Long, totalDuration: Long): Float =
-        (elapsedTime.toFloat() / totalDuration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
 
     private fun staticTransform(centerX: Float, centerY: Float) = ResolvedOverlayTransform(
         centerX = centerX,

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,8 +53,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,7 +68,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
+import com.projectmediapro.core.model.KeyframeEasing
+import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.OverlayKeyframe
+import com.projectmediapro.core.model.RationalTime
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TimeFormat
@@ -627,31 +636,76 @@ internal fun KeyframesSheet(
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val existing = clip.keyframes
     val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1L)
-    val durF = clipDurMs.toFloat()
+    val clipDurRational = remember(clipDurMs) { RationalTime.fromMilliseconds(clipDurMs) }
     val normalizedExisting = remember(existing, clipDurMs) {
         existing.map { kf ->
             val resolvedOffsetMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
-                (kf.timeFraction * durF).roundToLong().coerceIn(0L, clipDurMs)
+                (kf.timeFraction * clipDurMs.toFloat()).roundToLong().coerceIn(0L, clipDurMs)
             } else {
                 kf.timeOffsetMs.coerceIn(0L, clipDurMs)
             }
-            val resolvedFraction = if (kf.timeOffsetMs > 0L && kf.timeFraction == 0f) {
-                (kf.timeOffsetMs.toFloat() / durF).coerceIn(0f, 1f)
+            val resolvedFraction = if (resolvedOffsetMs > 0L) {
+                RationalTime.fromMilliseconds(resolvedOffsetMs).toFractionOf(clipDurRational).coerceIn(0f, 1f)
             } else {
                 kf.timeFraction.coerceIn(0f, 1f)
             }
             kf.copy(timeFraction = resolvedFraction, timeOffsetMs = resolvedOffsetMs)
-        }
+        }.sortedBy { it.timeOffsetMs }
     }
-    val localOffsetMs = (playheadMs - clip.startTimeMs.coerceAtLeast(0L)).coerceIn(0L, clipDurMs)
+    val liveLocalOffsetMs = (playheadMs - clip.startTimeMs.coerceAtLeast(0L)).coerceIn(0L, clipDurMs)
+    var selectedIndex by remember(clip.id) { mutableStateOf<Int?>(null) }
+    // Snapshot playhead offset so live playback ticks never wipe unsaved slider edits.
+    var draftOffsetMs by remember(clip.id) { mutableLongStateOf(liveLocalOffsetMs) }
+    val safeSelectedIndex = selectedIndex?.takeIf { it in normalizedExisting.indices }
+    val editingFrame = safeSelectedIndex?.let { normalizedExisting[it] }
+    val activeOffsetMs = editingFrame?.timeOffsetMs ?: draftOffsetMs.coerceIn(0L, clipDurMs)
+
+    var centerX by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.centerX ?: clip.overlayCenterX)
+    }
+    var centerY by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.centerY ?: clip.overlayCenterY)
+    }
+    var scale by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.scale ?: 1f)
+    }
+    var rotationDegrees by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.rotationDegrees ?: 0f)
+    }
+    var opacity by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.opacity ?: 1f)
+    }
+    var easing by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableStateOf(editingFrame?.easing ?: KeyframeEasing.EASE_IN_OUT)
+    }
+    var bezierX1 by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.bezierX1 ?: 0.25f)
+    }
+    var bezierY1 by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.bezierY1 ?: 0.1f)
+    }
+    var bezierX2 by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.bezierX2 ?: 0.25f)
+    }
+    var bezierY2 by remember(clip.id, safeSelectedIndex, activeOffsetMs) {
+        mutableFloatStateOf(editingFrame?.bezierY2 ?: 1.0f)
+    }
+
     val canAddOrUpdate = normalizedExisting.size < OverlayKeyframe.MAX_KEYFRAMES_PER_CLIP ||
-        normalizedExisting.any { it.timeOffsetMs == localOffsetMs }
-    var scale by remember(clip.id) { mutableFloatStateOf(1f) }
-    var opacity by remember(clip.id) { mutableFloatStateOf(1f) }
+        editingFrame != null
+
+    val previewCurveFrame = OverlayKeyframe(
+        easing = easing,
+        bezierX1 = bezierX1,
+        bezierY1 = bezierY1,
+        bezierX2 = bezierX2,
+        bezierY2 = bezierY2,
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -660,44 +714,236 @@ internal fun KeyframesSheet(
             title = "Keyframes (${existing.size}/${OverlayKeyframe.MAX_KEYFRAMES_PER_CLIP})",
             onDismiss = onDismiss,
         )
-        Text(
-            text = "Keyframing at local offset ${TimeFormat.precise(localOffsetMs)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (editingFrame != null) {
+                    "Editing #${(safeSelectedIndex ?: 0) + 1} at ${TimeFormat.precise(activeOffsetMs)}"
+                } else {
+                    "New point at ${TimeFormat.precise(activeOffsetMs)}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = {
+                    selectedIndex = null
+                    draftOffsetMs = liveLocalOffsetMs
+                },
+            ) {
+                Text("Use Playhead")
+            }
+        }
+
+        if (normalizedExisting.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(
+                    items = normalizedExisting.withIndex().toList(),
+                    key = { (idx, kf) -> "${idx}_${kf.timeOffsetMs}" },
+                ) { (idx, kf) ->
+                    FilterChip(
+                        selected = safeSelectedIndex == idx,
+                        onClick = { selectedIndex = idx },
+                        label = { Text("#${idx + 1} ${TimeFormat.precise(kf.timeOffsetMs)}") },
+                    )
+                }
+            }
+        }
+
+        LabeledSlider("Position X", "${(centerX * 100).roundToInt()}%", centerX, 0f..1f) { centerX = it }
+        LabeledSlider("Position Y", "${(centerY * 100).roundToInt()}%", centerY, 0f..1f) { centerY = it }
         LabeledSlider(
             label = "Scale",
             valueText = String.format(Locale.US, "%.2fx", scale),
             value = scale,
             range = OverlayKeyframe.MIN_SCALE..OverlayKeyframe.MAX_SCALE,
         ) { scale = it }
+        LabeledSlider(
+            label = "Rotation",
+            valueText = "${rotationDegrees.roundToInt()}°",
+            value = rotationDegrees,
+            range = OverlayKeyframe.MIN_ROTATION_DEG..OverlayKeyframe.MAX_ROTATION_DEG,
+        ) { rotationDegrees = it }
         LabeledSlider("Opacity", "${(opacity * 100).roundToInt()}%", opacity, 0f..1f) { opacity = it }
+
+        Text("Easing Curve", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = KeyframeEasing.entries, key = { it.name }) { mode ->
+                val label = when (mode) {
+                    KeyframeEasing.LINEAR -> "Linear"
+                    KeyframeEasing.EASE_IN -> "Ease In"
+                    KeyframeEasing.EASE_OUT -> "Ease Out"
+                    KeyframeEasing.EASE_IN_OUT -> "Smooth"
+                    KeyframeEasing.CUBIC_BEZIER -> "Custom Bezier"
+                }
+                FilterChip(
+                    selected = easing == mode,
+                    onClick = { easing = mode },
+                    label = { Text(label) },
+                )
+            }
+        }
+
+        val curveColor = MaterialTheme.colorScheme.primary
+        val handleColor = MaterialTheme.colorScheme.tertiary
+        val gridColor = MaterialTheme.colorScheme.outlineVariant
+        val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(bgColor),
+        ) {
+            val padX = 18f
+            val padY = 14f
+            val plotW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val plotH = (size.height - padY * 2f).coerceAtLeast(1f)
+            // Map full [-1.5, 1.5] overshoot/undershoot range cleanly inside the Canvas bounds.
+            val yMin = -1.5f
+            val yMax = 1.5f
+            val ySpan = yMax - yMin
+            fun toScreen(nx: Float, ny: Float): Offset {
+                val normY = ((ny.coerceIn(yMin, yMax) - yMin) / ySpan).coerceIn(0f, 1f)
+                return Offset(
+                    x = padX + nx.coerceIn(0f, 1f) * plotW,
+                    y = padY + (1f - normY) * plotH,
+                )
+            }
+
+            // 0.0 and 1.0 reference baselines + linear diagonal
+            drawLine(gridColor, toScreen(0f, 0f), toScreen(1f, 0f), strokeWidth = 1.5f)
+            drawLine(gridColor, toScreen(0f, 1f), toScreen(1f, 1f), strokeWidth = 1.5f)
+            drawLine(gridColor.copy(alpha = 0.6f), toScreen(0f, 0f), toScreen(1f, 1f), strokeWidth = 1.5f)
+
+            val steps = 40
+            val path = Path()
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps.toFloat()
+                val y = KeyframeInterpolator.applyEasing(t, previewCurveFrame)
+                val pt = toScreen(t, y)
+                if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+            }
+            drawPath(
+                path = path,
+                color = curveColor,
+                style = Stroke(width = 4f, cap = StrokeCap.Round),
+            )
+
+            if (easing == KeyframeEasing.CUBIC_BEZIER) {
+                val p0 = toScreen(0f, 0f)
+                val p1 = toScreen(bezierX1, bezierY1)
+                val p2 = toScreen(bezierX2, bezierY2)
+                val p3 = toScreen(1f, 1f)
+                drawLine(handleColor.copy(alpha = 0.7f), p0, p1, strokeWidth = 2f)
+                drawLine(handleColor.copy(alpha = 0.7f), p3, p2, strokeWidth = 2f)
+                drawCircle(handleColor, radius = 7f, center = p1)
+                drawCircle(handleColor, radius = 7f, center = p2)
+            }
+        }
+
+        if (easing == KeyframeEasing.CUBIC_BEZIER) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        bezierX1 = 0.16f; bezierY1 = 1.0f; bezierX2 = 0.30f; bezierY2 = 1.0f
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Snappy", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = {
+                        bezierX1 = 0.34f; bezierY1 = 1.45f; bezierX2 = 0.64f; bezierY2 = 1.0f
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Pop", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = {
+                        bezierX1 = 0.70f; bezierY1 = 0.0f; bezierX2 = 0.30f; bezierY2 = 1.0f
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Slow-Mo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            LabeledSlider("P1 X", String.format(Locale.US, "%.2f", bezierX1), bezierX1, 0f..1f) { bezierX1 = it }
+            LabeledSlider("P1 Y", String.format(Locale.US, "%.2f", bezierY1), bezierY1, -1.5f..1.5f) { bezierY1 = it }
+            LabeledSlider("P2 X", String.format(Locale.US, "%.2f", bezierX2), bezierX2, 0f..1f) { bezierX2 = it }
+            LabeledSlider("P2 Y", String.format(Locale.US, "%.2f", bezierY2), bezierY2, -1.5f..1.5f) { bezierY2 = it }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            if (safeSelectedIndex != null) {
+                IconButton(
+                    onClick = {
+                        val remaining = normalizedExisting.filterIndexed { idx, _ -> idx != safeSelectedIndex }
+                        selectedIndex = null
+                        onEvent(EditorEvent.ApplyKeyframes(remaining))
+                    },
+                ) {
+                    Icon(imageVector = Icons.Rounded.Delete, contentDescription = "Delete keyframe")
+                }
+            }
             OutlinedButton(
-                onClick = { onEvent(EditorEvent.ApplyKeyframes(emptyList())) },
+                onClick = {
+                    selectedIndex = null
+                    onEvent(EditorEvent.ApplyKeyframes(emptyList()))
+                },
                 enabled = existing.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Clear All")
+                Text("Clear All", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Button(
                 onClick = {
-                    val fraction = (localOffsetMs.toFloat() / durF).coerceIn(0f, 1f)
-                    val next = (normalizedExisting.filterNot { it.timeOffsetMs == localOffsetMs } +
-                        OverlayKeyframe(
-                            timeFraction = fraction,
-                            timeOffsetMs = localOffsetMs,
-                            centerX = clip.overlayCenterX,
-                            centerY = clip.overlayCenterY,
-                            scale = scale,
-                            opacity = opacity,
-                        )).sortedBy { it.timeFraction }
+                    val fraction = RationalTime.fromMilliseconds(activeOffsetMs)
+                        .toFractionOf(clipDurRational)
+                        .coerceIn(0f, 1f)
+                    val updatedFrame = OverlayKeyframe(
+                        timeFraction = fraction,
+                        timeOffsetMs = activeOffsetMs,
+                        centerX = centerX,
+                        centerY = centerY,
+                        scale = scale,
+                        rotationDegrees = rotationDegrees,
+                        opacity = opacity,
+                        easing = easing,
+                        bezierX1 = bezierX1,
+                        bezierY1 = bezierY1,
+                        bezierX2 = bezierX2,
+                        bezierY2 = bezierY2,
+                    )
+                    val baseList = if (safeSelectedIndex != null) {
+                        normalizedExisting.filterIndexed { idx, _ -> idx != safeSelectedIndex }
+                    } else {
+                        normalizedExisting.filterNot { it.timeOffsetMs == activeOffsetMs }
+                    }
+                    val next = (baseList + updatedFrame).sortedBy { it.timeOffsetMs }
                     onEvent(EditorEvent.ApplyKeyframes(next))
                 },
                 enabled = canAddOrUpdate,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Add Keyframe")
+                Text(
+                    text = if (editingFrame != null) "Update Point" else "Add Keyframe",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

@@ -1,7 +1,7 @@
 package com.projectmediapro.core.model
 
 import kotlinx.serialization.Serializable
-import kotlin.math.roundToLong
+import java.math.BigInteger
 
 @Serializable
 enum class SpeedRampPreset {
@@ -40,7 +40,11 @@ object SpeedRampEvaluator {
         }
         val speeds = segmentSpeeds(preset)
         val clampedUs = sourceTimeUs.coerceIn(0L, sourceDurationUs)
-        val index = ((clampedUs * speeds.size) / sourceDurationUs).toInt().coerceIn(0, speeds.lastIndex)
+        val index = BigInteger.valueOf(clampedUs)
+            .multiply(BigInteger.valueOf(speeds.size.toLong()))
+            .divide(BigInteger.valueOf(sourceDurationUs))
+            .toInt()
+            .coerceIn(0, speeds.lastIndex)
         return speeds[index].coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
     }
 
@@ -53,10 +57,17 @@ object SpeedRampEvaluator {
         val speeds = segmentSpeeds(preset)
         if (speeds.size <= 1) return -1L
         val clampedUs = sourceTimeUs.coerceAtLeast(0L)
-        val currentIndex = ((clampedUs * speeds.size) / sourceDurationUs).toInt().coerceIn(0, speeds.lastIndex)
+        val currentIndex = BigInteger.valueOf(clampedUs)
+            .multiply(BigInteger.valueOf(speeds.size.toLong()))
+            .divide(BigInteger.valueOf(sourceDurationUs))
+            .toInt()
+            .coerceIn(0, speeds.lastIndex)
         val nextIndex = currentIndex + 1
         if (nextIndex >= speeds.size) return -1L
-        val nextTimeUs = (sourceDurationUs * nextIndex) / speeds.size
+        val nextTimeUs = BigInteger.valueOf(sourceDurationUs)
+            .multiply(BigInteger.valueOf(nextIndex.toLong()))
+            .divide(BigInteger.valueOf(speeds.size.toLong()))
+            .longValueExact()
         return if (nextTimeUs > clampedUs) nextTimeUs else -1L
     }
 
@@ -66,19 +77,20 @@ object SpeedRampEvaluator {
         preset: SpeedRampPreset,
     ): Long {
         if (sourceSpanMs <= 0L) return 0L
+        val sourceRational = RationalTime.fromMilliseconds(sourceSpanMs)
         if (preset == SpeedRampPreset.NONE) {
             val safeSpeed = TimelineSanitizer.sanitizeSpeed(baseSpeed)
             if (safeSpeed == Clip.DEFAULT_PLAYBACK_SPEED) return sourceSpanMs
-            return (sourceSpanMs / safeSpeed).roundToLong().coerceAtLeast(1L)
+            return (sourceRational / RationalTime.fromSpeed(safeSpeed)).toMilliseconds().coerceAtLeast(1L)
         }
         val speeds = segmentSpeeds(preset)
-        val segMs = sourceSpanMs.toDouble() / speeds.size.toDouble()
-        var totalMs = 0.0
+        val segSource = sourceRational / RationalTime.of(speeds.size.toLong())
+        var total = RationalTime.ZERO
         for (s in speeds) {
             val clamped = s.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
-            totalMs += segMs / clamped.toDouble()
+            total += segSource / RationalTime.fromSpeed(clamped)
         }
-        return totalMs.roundToLong().coerceAtLeast(1L)
+        return total.toMilliseconds().coerceAtLeast(1L)
     }
 
     fun timelineOffsetToSourceOffsetMs(
@@ -88,25 +100,27 @@ object SpeedRampEvaluator {
         preset: SpeedRampPreset,
     ): Long {
         if (sourceSpanMs <= 0L || timelineOffsetMs <= 0L) return 0L
+        val timelineRational = RationalTime.fromMilliseconds(timelineOffsetMs)
         if (preset == SpeedRampPreset.NONE) {
             val safeSpeed = TimelineSanitizer.sanitizeSpeed(baseSpeed)
-            return (timelineOffsetMs.toDouble() * safeSpeed.toDouble())
-                .roundToLong()
+            return (timelineRational * RationalTime.fromSpeed(safeSpeed))
+                .toMilliseconds()
                 .coerceIn(0L, sourceSpanMs)
         }
         val speeds = segmentSpeeds(preset)
-        val segSourceMs = sourceSpanMs.toDouble() / speeds.size.toDouble()
-        var remainingTimelineMs = timelineOffsetMs.toDouble()
-        var accumulatedSourceMs = 0.0
+        val segSource = RationalTime.fromMilliseconds(sourceSpanMs) / RationalTime.of(speeds.size.toLong())
+        var remainingTimeline = timelineRational
+        var accumulatedSource = RationalTime.ZERO
         for (s in speeds) {
-            val clamped = s.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED).toDouble()
-            val segTimelineMs = segSourceMs / clamped
-            if (remainingTimelineMs <= segTimelineMs) {
-                accumulatedSourceMs += remainingTimelineMs * clamped
-                return accumulatedSourceMs.roundToLong().coerceIn(0L, sourceSpanMs)
+            val clamped = s.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
+            val speedRational = RationalTime.fromSpeed(clamped)
+            val segTimeline = segSource / speedRational
+            if (remainingTimeline <= segTimeline) {
+                accumulatedSource += remainingTimeline * speedRational
+                return accumulatedSource.toMilliseconds().coerceIn(0L, sourceSpanMs)
             }
-            remainingTimelineMs -= segTimelineMs
-            accumulatedSourceMs += segSourceMs
+            remainingTimeline -= segTimeline
+            accumulatedSource += segSource
         }
         return sourceSpanMs
     }
@@ -119,23 +133,27 @@ object SpeedRampEvaluator {
     ): Long {
         if (sourceSpanMs <= 0L || sourceOffsetMs <= 0L) return 0L
         val clampedSource = sourceOffsetMs.coerceIn(0L, sourceSpanMs)
+        val sourceOffsetRational = RationalTime.fromMilliseconds(clampedSource)
         if (preset == SpeedRampPreset.NONE) {
             val safeSpeed = TimelineSanitizer.sanitizeSpeed(baseSpeed)
-            return (clampedSource.toDouble() / safeSpeed.toDouble()).roundToLong().coerceAtLeast(0L)
+            return (sourceOffsetRational / RationalTime.fromSpeed(safeSpeed))
+                .toMilliseconds()
+                .coerceAtLeast(0L)
         }
         val speeds = segmentSpeeds(preset)
-        val segSourceMs = sourceSpanMs.toDouble() / speeds.size.toDouble()
-        var remainingSourceMs = clampedSource.toDouble()
-        var accumulatedTimelineMs = 0.0
+        val segSource = RationalTime.fromMilliseconds(sourceSpanMs) / RationalTime.of(speeds.size.toLong())
+        var remainingSource = sourceOffsetRational
+        var accumulatedTimeline = RationalTime.ZERO
         for (s in speeds) {
-            val clamped = s.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED).toDouble()
-            if (remainingSourceMs <= segSourceMs) {
-                accumulatedTimelineMs += remainingSourceMs / clamped
-                return accumulatedTimelineMs.roundToLong().coerceAtLeast(0L)
+            val clamped = s.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
+            val speedRational = RationalTime.fromSpeed(clamped)
+            if (remainingSource <= segSource) {
+                accumulatedTimeline += remainingSource / speedRational
+                return accumulatedTimeline.toMilliseconds().coerceAtLeast(0L)
             }
-            remainingSourceMs -= segSourceMs
-            accumulatedTimelineMs += segSourceMs / clamped
+            remainingSource -= segSource
+            accumulatedTimeline += segSource / speedRational
         }
-        return accumulatedTimelineMs.roundToLong().coerceAtLeast(0L)
+        return accumulatedTimeline.toMilliseconds().coerceAtLeast(0L)
     }
 }
