@@ -793,7 +793,11 @@ private fun MainStillImageLayer(
             (fx.transitionIn !in setOf(ClipTransition.NONE, ClipTransition.FADE_BLACK, ClipTransition.FADE_WHITE) && fx.fadeInMs > 0L) ||
                 (fx.transitionOut !in setOf(ClipTransition.NONE, ClipTransition.FADE_BLACK, ClipTransition.FADE_WHITE) && fx.fadeOutMs > 0L)
             )
-        gradeParams.look != StudioLook.NONE ||
+        (gradeParams.look != StudioLook.NONE && gradeParams.lookIntensity > 0.001f) ||
+            gradeParams.highlights != 0f ||
+            gradeParams.shadows != 0f ||
+            gradeParams.vignette > 0f ||
+            gradeParams.sharpen > 0f ||
             gradeParams.motionBlurIntensity > 0f ||
             fx?.rainGlass?.enabled == true ||
             hasGpuTransition
@@ -864,22 +868,24 @@ private fun MainStillImageLayer(
 }
 
 private fun buildStillColorFilter(params: ColorGradeParams): ColorFilter? {
-    if (params.brightness == 0f && params.contrast == 0f && params.saturation == 0f && params.warmth == 0f) {
+    if (params.brightness == 0f && params.contrast == 0f && params.saturation == 0f &&
+        params.warmth == 0f && params.tint == 0f
+    ) {
         return null
     }
     val satMatrix = ColorMatrix().apply {
         setToSaturation((1f + params.saturation).coerceIn(0f, 2f))
     }
     val contrastScale = (1f + params.contrast).coerceIn(0.2f, 2.2f)
-    val brightnessOffset = params.brightness * 128f
-    val translate = (1f - contrastScale) * 128f + brightnessOffset
-    val redScale = (1f + params.warmth * 0.25f).coerceIn(0.6f, 1.4f)
-    val blueScale = (1f - params.warmth * 0.25f).coerceIn(0.6f, 1.4f)
+    val baseTranslate = (1f - contrastScale) * 127.5f + params.brightness * 0.35f * 255f * contrastScale
+    val redTranslate = baseTranslate + (params.warmth * 0.08f + params.tint * 0.04f) * 255f
+    val greenTranslate = baseTranslate - (params.tint * 0.08f) * 255f
+    val blueTranslate = baseTranslate + (-params.warmth * 0.08f + params.tint * 0.04f) * 255f
     val toneMatrix = ColorMatrix(
         floatArrayOf(
-            contrastScale * redScale, 0f, 0f, 0f, translate,
-            0f, contrastScale, 0f, 0f, translate,
-            0f, 0f, contrastScale * blueScale, 0f, translate,
+            contrastScale, 0f, 0f, 0f, redTranslate,
+            0f, contrastScale, 0f, 0f, greenTranslate,
+            0f, 0f, contrastScale, 0f, blueTranslate,
             0f, 0f, 0f, 1f, 0f,
         ),
     )

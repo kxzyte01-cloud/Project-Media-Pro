@@ -33,10 +33,16 @@ data class BeatFxSnapshot(
  */
 data class ColorGradeParams(
     val look: StudioLook = StudioLook.NONE,
+    val lookIntensity: Float = 1f,
     val brightness: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
     val warmth: Float = 0f,
+    val tint: Float = 0f,
+    val highlights: Float = 0f,
+    val shadows: Float = 0f,
+    val vignette: Float = 0f,
+    val sharpen: Float = 0f,
     val motionBlurIntensity: Float = 0f,
     val motionBlurAngleDegrees: Float = 0f,
     val fadeScrimAlpha: Float = 0f,
@@ -49,10 +55,16 @@ data class ColorGradeParams(
     val transitionMirrorEdges: Boolean = false,
 ) {
     fun sanitized(): ColorGradeParams = copy(
+        lookIntensity = if (lookIntensity.isFinite()) lookIntensity.coerceIn(0f, 1f) else 1f,
         brightness = clampSigned(brightness),
         contrast = clampSigned(contrast),
         saturation = clampSigned(saturation),
         warmth = clampSigned(warmth),
+        tint = clampSigned(tint),
+        highlights = clampSigned(highlights),
+        shadows = clampSigned(shadows),
+        vignette = clamp01(vignette),
+        sharpen = clamp01(sharpen),
         motionBlurIntensity = clamp01(motionBlurIntensity),
         motionBlurAngleDegrees = if (motionBlurAngleDegrees.isFinite()) {
             ((motionBlurAngleDegrees % 360f) + 360f) % 360f
@@ -105,13 +117,15 @@ data class ColorGradeParams(
 
 
     val isIdentity: Boolean
-        get() = look == StudioLook.NONE &&
-            sanitized().let {
+        get() = sanitized().let {
+            (look == StudioLook.NONE || it.lookIntensity <= 0.001f) &&
                 it.brightness == 0f && it.contrast == 0f && it.saturation == 0f &&
-                    it.warmth == 0f && it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
-                    it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f &&
-                    it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges
-            }
+                it.warmth == 0f && it.tint == 0f && it.highlights == 0f &&
+                it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
+                it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
+                it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f &&
+                it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges
+        }
 
 
     fun lookLift(): FloatArray = when (look) {

@@ -187,10 +187,16 @@ object EditorPlaybackMapper {
         val blur = safe.motionBlur?.sanitized()
         return ColorGradeParams(
             look = toStudioLook(safe.filter),
+            lookIntensity = safe.lookIntensity.coerceIn(0f, 1f),
             brightness = (safe.brightness * 2f).coerceIn(-1f, 1f),
             contrast = (safe.contrast * 2f).coerceIn(-1f, 1f),
             saturation = (safe.saturation / 100f).coerceIn(-1f, 1f),
             warmth = (safe.warmth * 2f).coerceIn(-1f, 1f),
+            tint = (safe.tint * 2f).coerceIn(-1f, 1f),
+            highlights = safe.highlights.coerceIn(-1f, 1f),
+            shadows = safe.shadows.coerceIn(-1f, 1f),
+            vignette = safe.vignette.coerceIn(0f, 1f),
+            sharpen = safe.sharpen.coerceIn(0f, 1f),
             motionBlurIntensity = blur?.intensity ?: 0f,
             motionBlurAngleDegrees = blur?.angleDegrees ?: 0f,
         ).sanitized()

@@ -183,10 +183,16 @@ data class ClipTransitionTransform(
 @Serializable
 data class ClipVisualEffects(
     val filter: VideoFilterPreset = VideoFilterPreset.NONE,
+    val lookIntensity: Float = 1f,
     val brightness: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
     val warmth: Float = 0f,
+    val tint: Float = 0f,
+    val highlights: Float = 0f,
+    val shadows: Float = 0f,
+    val vignette: Float = 0f,
+    val sharpen: Float = 0f,
     val transitionIn: ClipTransition = ClipTransition.NONE,
     val fadeInMs: Long = 0L,
     val transitionOut: ClipTransition = ClipTransition.NONE,
@@ -209,11 +215,16 @@ data class ClipVisualEffects(
         get() = motionBlur != null && !motionBlur.sanitized().isIdentity
 
     val isIdentity: Boolean
-        get() = filter == VideoFilterPreset.NONE &&
+        get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
             contrast == 0f &&
             saturation == 0f &&
             warmth == 0f &&
+            tint == 0f &&
+            highlights == 0f &&
+            shadows == 0f &&
+            vignette == 0f &&
+            sharpen == 0f &&
             !hasFades &&
             !hasRainGlass &&
             !hasMotionBlur
@@ -236,11 +247,20 @@ data class ClipVisualEffects(
         }
         val cleanRain = rainGlass?.sanitized()?.takeUnless { it.isIdentity }
         val cleanBlur = motionBlur?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
+        val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
+            filter = cleanFilter,
+            lookIntensity = if (cleanFilter == VideoFilterPreset.NONE) 1f else cleanLookIntensity,
             brightness = clampFloat(brightness, MIN_BRIGHTNESS, MAX_BRIGHTNESS),
             contrast = clampFloat(contrast, MIN_CONTRAST, MAX_CONTRAST),
             saturation = clampFloat(saturation, MIN_SATURATION, MAX_SATURATION),
             warmth = clampFloat(warmth, MIN_WARMTH, MAX_WARMTH),
+            tint = clampFloat(tint, MIN_TINT, MAX_TINT),
+            highlights = clampFloat(highlights, MIN_TONE, MAX_TONE),
+            shadows = clampFloat(shadows, MIN_TONE, MAX_TONE),
+            vignette = clampFloat(vignette, 0f, 1f),
+            sharpen = clampFloat(sharpen, 0f, 1f),
             transitionIn = if (cleanInMs > 0L) transitionIn else ClipTransition.NONE,
             fadeInMs = cleanInMs,
             transitionOut = if (cleanOutMs > 0L) transitionOut else ClipTransition.NONE,
@@ -357,6 +377,10 @@ data class ClipVisualEffects(
         const val MAX_SATURATION: Float = 100f
         const val MIN_WARMTH: Float = -0.5f
         const val MAX_WARMTH: Float = 0.5f
+        const val MIN_TINT: Float = -0.5f
+        const val MAX_TINT: Float = 0.5f
+        const val MIN_TONE: Float = -1f
+        const val MAX_TONE: Float = 1f
 
         const val MIN_FADE_MS: Long = 100L
         const val DEFAULT_FADE_MS: Long = 600L
@@ -367,7 +391,7 @@ data class ClipVisualEffects(
         const val MAX_MORPH_CUT_MS: Long = 350L
         const val MORPH_AUDIO_SEAM_MS: Long = 45L
 
-        private fun clampFloat(value: Float, min: Float, max: Float): Float =
-            if (value.isNaN() || value.isInfinite()) 0f else value.coerceIn(min, max)
+        private fun clampFloat(value: Float, min: Float, max: Float, fallback: Float = 0f): Float =
+            if (value.isNaN() || value.isInfinite()) fallback else value.coerceIn(min, max)
     }
 }

@@ -699,15 +699,21 @@ internal fun ClipEffectsSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val init = clip.visualEffects ?: ClipVisualEffects()
+    val init = (clip.visualEffects ?: ClipVisualEffects()).sanitized()
     val initRain = init.rainGlass ?: RainGlassConfig()
     val initBlur = init.motionBlur ?: MotionBlurConfig()
 
     var filter by remember(clip.id) { mutableStateOf(init.filter) }
+    var lookIntensity by remember(clip.id) { mutableFloatStateOf(init.lookIntensity) }
     var brightness by remember(clip.id) { mutableFloatStateOf(init.brightness) }
     var contrast by remember(clip.id) { mutableFloatStateOf(init.contrast) }
+    var highlights by remember(clip.id) { mutableFloatStateOf(init.highlights) }
+    var shadows by remember(clip.id) { mutableFloatStateOf(init.shadows) }
     var saturation by remember(clip.id) { mutableFloatStateOf(init.saturation) }
     var warmth by remember(clip.id) { mutableFloatStateOf(init.warmth) }
+    var tint by remember(clip.id) { mutableFloatStateOf(init.tint) }
+    var vignette by remember(clip.id) { mutableFloatStateOf(init.vignette) }
+    var sharpen by remember(clip.id) { mutableFloatStateOf(init.sharpen) }
 
     var rainEnabled by remember(clip.id) { mutableStateOf(initRain.enabled) }
     var rainPreset by remember(clip.id) { mutableStateOf(initRain.preset) }
@@ -738,10 +744,16 @@ internal fun ClipEffectsSheet(
 
     fun buildEffects(): ClipVisualEffects = init.copy(
         filter = filter,
+        lookIntensity = lookIntensity,
         brightness = brightness,
         contrast = contrast,
+        highlights = highlights,
+        shadows = shadows,
         saturation = saturation,
         warmth = warmth,
+        tint = tint,
+        vignette = vignette,
+        sharpen = sharpen,
         transitionIn = transitionIn,
         fadeInMs = if (transitionIn == ClipTransition.NONE) 0L else fadeInMs.roundToInt().toLong(),
         transitionOut = transitionOut,
@@ -774,22 +786,58 @@ internal fun ClipEffectsSheet(
     ) {
         SheetHeaderRow(title = "Effects & Color", onDismiss = onDismiss)
 
-        Text("Color Look", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Color Look & Grade", style = MaterialTheme.typography.labelMedium)
+            TextButton(
+                onClick = {
+                    filter = VideoFilterPreset.NONE
+                    lookIntensity = 1f
+                    brightness = 0f
+                    contrast = 0f
+                    highlights = 0f
+                    shadows = 0f
+                    saturation = 0f
+                    warmth = 0f
+                    tint = 0f
+                    vignette = 0f
+                    sharpen = 0f
+                },
+            ) {
+                Text("Reset Color")
+            }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = VideoFilterPreset.entries, key = { it.name }) { preset ->
                 FilterChip(
                     selected = filter == preset,
-                    onClick = { filter = preset },
+                    onClick = {
+                        filter = preset
+                        if (preset != VideoFilterPreset.NONE && lookIntensity <= 0.01f) {
+                            lookIntensity = 1f
+                        }
+                    },
                     label = { Text(preset.name.replace('_', ' ')) },
                 )
             }
         }
+        if (filter != VideoFilterPreset.NONE) {
+            LabeledSlider("Look Strength", "${(lookIntensity * 100).roundToInt()}%", lookIntensity, 0f..1f) { lookIntensity = it }
+        }
 
         // Ranges aligned 1:1 with EditorPlaybackMapper.toColorGradeParams
-        LabeledSlider("Brightness", "${(brightness * 100).roundToInt()}%", brightness, -0.5f..0.5f) { brightness = it }
+        LabeledSlider("Brightness", "${(brightness * 200).roundToInt()}%", brightness, -0.5f..0.5f) { brightness = it }
         LabeledSlider("Contrast", "${(contrast * 200).roundToInt()}%", contrast, -0.5f..0.5f) { contrast = it }
+        LabeledSlider("Highlights", "${(highlights * 100).roundToInt()}%", highlights, -1f..1f) { highlights = it }
+        LabeledSlider("Shadows", "${(shadows * 100).roundToInt()}%", shadows, -1f..1f) { shadows = it }
         LabeledSlider("Saturation", "${saturation.roundToInt()}%", saturation, -100f..100f) { saturation = it }
-        LabeledSlider("Warmth", "${(warmth * 100).roundToInt()}%", warmth, -0.5f..0.5f) { warmth = it }
+        LabeledSlider("Warmth", "${(warmth * 200).roundToInt()}%", warmth, -0.5f..0.5f) { warmth = it }
+        LabeledSlider("Tint", "${(tint * 200).roundToInt()}%", tint, -0.5f..0.5f) { tint = it }
+        LabeledSlider("Vignette", "${(vignette * 100).roundToInt()}%", vignette, 0f..1f) { vignette = it }
+        LabeledSlider("Sharpen", "${(sharpen * 100).roundToInt()}%", sharpen, 0f..1f) { sharpen = it }
         LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f) { blurIntensity = it }
 
         Text("Transition In", style = MaterialTheme.typography.labelMedium)

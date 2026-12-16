@@ -67,8 +67,14 @@ class LiveColorGradeGlEffect(
         }
 
 
-        override fun configure(inputWidth: Int, inputHeight: Int): Size =
-            Size(inputWidth, inputHeight)
+        private var texelW: Float = 1f / 1920f
+        private var texelH: Float = 1f / 1080f
+
+        override fun configure(inputWidth: Int, inputHeight: Int): Size {
+            texelW = 1f / inputWidth.coerceAtLeast(1).toFloat()
+            texelH = 1f / inputHeight.coerceAtLeast(1).toFloat()
+            return Size(inputWidth, inputHeight)
+        }
 
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
@@ -82,10 +88,17 @@ class LiveColorGradeGlEffect(
             glProgram.setFloatsUniform("uGain", p.lookGain())
             glProgram.setFloatUniform("uLookSat", p.lookSaturation())
             glProgram.setFloatUniform("uLookContrast", p.lookContrast())
+            glProgram.setFloatUniform("uLookIntensity", if (p.look == StudioLook.NONE) 0f else p.lookIntensity)
             glProgram.setFloatUniform("uBrightness", p.brightness)
             glProgram.setFloatUniform("uContrast", p.contrast)
             glProgram.setFloatUniform("uSaturation", p.saturation)
             glProgram.setFloatUniform("uWarmth", p.warmth)
+            glProgram.setFloatUniform("uTint", p.tint)
+            glProgram.setFloatUniform("uHighlights", p.highlights)
+            glProgram.setFloatUniform("uShadows", p.shadows)
+            glProgram.setFloatUniform("uVignette", p.vignette)
+            glProgram.setFloatUniform("uSharpen", p.sharpen)
+            glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
             glProgram.setFloatsUniform(
                 "uBlurVec",
                 floatArrayOf(
@@ -148,10 +161,17 @@ class LiveColorGradeGlEffect(
                 "uniform vec3 uGain;\n" +
                 "uniform float uLookSat;\n" +
                 "uniform float uLookContrast;\n" +
+                "uniform float uLookIntensity;\n" +
                 "uniform float uBrightness;\n" +
                 "uniform float uContrast;\n" +
                 "uniform float uSaturation;\n" +
                 "uniform float uWarmth;\n" +
+                "uniform float uTint;\n" +
+                "uniform float uHighlights;\n" +
+                "uniform float uShadows;\n" +
+                "uniform float uVignette;\n" +
+                "uniform float uSharpen;\n" +
+                "uniform vec2 uTexelSize;\n" +
                 "uniform vec2 uBlurVec;\n" +
                 "uniform float uBlurIntensity;\n" +
                 "uniform float uScrimAlpha;\n" +
@@ -173,11 +193,12 @@ class LiveColorGradeGlEffect(
                 "  return clamp(uv, 0.001, 0.999);\n" +
                 "}\n" +
                 "vec3 applyLookGrade(vec3 c) {\n" +
-                "  c = c * uGain + uLift;\n" +
-                "  float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
-                "  c = mix(vec3(luma), c, uLookSat);\n" +
-                "  c = (c - 0.5) * uLookContrast + 0.5;\n" +
-                "  return c;\n" +
+                "  if (uLookIntensity <= 0.001) return c;\n" +
+                "  vec3 g = c * uGain + uLift;\n" +
+                "  float luma = dot(g, vec3(0.299, 0.587, 0.114));\n" +
+                "  g = mix(vec3(luma), g, uLookSat);\n" +
+                "  g = (g - 0.5) * uLookContrast + 0.5;\n" +
+                "  return mix(c, g, clamp(uLookIntensity, 0.0, 1.0));\n" +
                 "}\n" +
                 "vec3 sampleBlurred(vec2 uv) {\n" +
                 "  if (uBlurIntensity <= 0.001) return applyLookGrade(texture2D(uTexSampler, resolveUv(uv)).rgb);\n" +
@@ -214,6 +235,19 @@ class LiveColorGradeGlEffect(
                 "  float inBounds = (uEdgeMirror > 0.5) ? 1.0 : step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
                 "  vec2 glitchOff = vec2(sin(uv.y * 90.0 + uTimeSec * 40.0) * uGlitch * 0.012, 0.0);\n" +
                 "  vec3 c = sampleScene(uv);\n" +
+                "  float effSharpen = uSharpen * (1.0 - clamp(max(uBlurIntensity, uRadialBlur), 0.0, 1.0));\n" +
+                "  if (effSharpen > 0.001) {\n" +
+                "    vec2 dx = vec2(uTexelSize.x, 0.0);\n" +
+                "    vec2 dy = vec2(0.0, uTexelSize.y);\n" +
+                "    vec3 blurN = (\n" +
+                "      texture2D(uTexSampler, resolveUv(uv + dx)).rgb +\n" +
+                "      texture2D(uTexSampler, resolveUv(uv - dx)).rgb +\n" +
+                "      texture2D(uTexSampler, resolveUv(uv + dy)).rgb +\n" +
+                "      texture2D(uTexSampler, resolveUv(uv - dy)).rgb\n" +
+                "    ) * 0.25;\n" +
+                "    vec3 detail = c - applyLookGrade(blurN);\n" +
+                "    c += clamp(detail, vec3(-0.35), vec3(0.35)) * (effSharpen * 1.15);\n" +
+                "  }\n" +
                 "  if (uGlitch > 0.001) {\n" +
                 "    float glitchMix = clamp(uGlitch * 1.4, 0.0, 1.0);\n" +
                 "    vec3 gR = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + glitchOff)).rgb);\n" +
@@ -223,10 +257,20 @@ class LiveColorGradeGlEffect(
                 "  }\n" +
                 "  c += uBrightness * 0.35;\n" +
                 "  c = (c - 0.5) * (1.0 + uContrast) + 0.5;\n" +
+                "  float toneLuma = dot(clamp(c, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\n" +
+                "  float highMask = smoothstep(0.42, 0.95, toneLuma);\n" +
+                "  float shadMask = 1.0 - smoothstep(0.05, 0.58, toneLuma);\n" +
+                "  c += vec3(uHighlights * 0.30 * highMask + uShadows * 0.30 * shadMask);\n" +
                 "  float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
                 "  c = mix(vec3(luma), c, clamp(1.0 + uSaturation, 0.0, 2.0));\n" +
-                "  c.r += uWarmth * 0.08;\n" +
-                "  c.b -= uWarmth * 0.08;\n" +
+                "  c.r += uWarmth * 0.08 + uTint * 0.04;\n" +
+                "  c.g -= uTint * 0.08;\n" +
+                "  c.b -= uWarmth * 0.08 - uTint * 0.04;\n" +
+                "  if (uVignette > 0.001) {\n" +
+                "    vec2 vDist = vTexCoord - vec2(0.5);\n" +
+                "    float vig = smoothstep(0.32, 0.96, length(vDist) * 1.4142);\n" +
+                "    c *= 1.0 - vig * clamp(uVignette, 0.0, 1.0) * 0.78;\n" +
+                "  }\n" +
                 "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
                 "  if (uLumaBurn > 0.001) {\n" +
@@ -246,10 +290,12 @@ class LiveColorGradeGlEffect(
 
 
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
-            "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uBrightness",
-            "uContrast", "uSaturation", "uWarmth", "uBlurVec", "uBlurIntensity",
-            "uScrimAlpha", "uScrimWhite", "uTransScale", "uTransOffset",
-            "uRadialBlur", "uLumaBurn", "uEdgeMirror", "uFlash", "uGlitch", "uGlow", "uTimeSec",
+            "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uLookIntensity",
+            "uBrightness", "uContrast", "uSaturation", "uWarmth", "uTint",
+            "uHighlights", "uShadows", "uVignette", "uSharpen", "uTexelSize",
+            "uBlurVec", "uBlurIntensity", "uScrimAlpha", "uScrimWhite",
+            "uTransScale", "uTransOffset", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
+            "uFlash", "uGlitch", "uGlow", "uTimeSec",
         )
     }
 }

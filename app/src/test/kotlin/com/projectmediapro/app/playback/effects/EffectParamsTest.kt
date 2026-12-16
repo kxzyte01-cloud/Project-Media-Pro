@@ -1,7 +1,10 @@
 package com.projectmediapro.app.playback.effects
 
+import com.projectmediapro.app.editor.EditorPlaybackMapper
 import com.projectmediapro.core.model.ClipTransitionTransform
+import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.RainGlassPreset
+import com.projectmediapro.core.model.VideoFilterPreset
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.app.playback.PingPongSelector
 import org.junit.Assert.assertEquals
@@ -29,6 +32,58 @@ class EffectParamsTest {
         assertEquals(1f, p.fadeScrimAlpha)
         assertTrue(ColorGradeParams().isIdentity)
         assertTrue(!ColorGradeParams(look = StudioLook.NOIR).isIdentity)
+        assertTrue(ColorGradeParams(look = StudioLook.NOIR, lookIntensity = 0f).isIdentity)
+        assertTrue(!ColorGradeParams(highlights = 0.4f).isIdentity)
+        assertTrue(!ColorGradeParams(shadows = -0.4f).isIdentity)
+        assertTrue(!ColorGradeParams(tint = 0.2f).isIdentity)
+        assertTrue(!ColorGradeParams(vignette = 0.3f).isIdentity)
+        assertTrue(!ColorGradeParams(sharpen = 0.3f).isIdentity)
+        val proClamped = ColorGradeParams(
+            lookIntensity = Float.NaN,
+            highlights = 5f,
+            shadows = -5f,
+            tint = Float.POSITIVE_INFINITY,
+            vignette = 3f,
+            sharpen = -2f,
+        ).sanitized()
+        assertEquals(1f, proClamped.lookIntensity, 0.0001f)
+        assertEquals(1f, proClamped.highlights, 0.0001f)
+        assertEquals(-1f, proClamped.shadows, 0.0001f)
+        assertEquals(0f, proClamped.tint, 0.0001f)
+        assertEquals(1f, proClamped.vignette, 0.0001f)
+        assertEquals(0f, proClamped.sharpen, 0.0001f)
+    }
+
+    @Test
+    fun `clip visual effects pro color fields sanitize idempotently and map to grade params`() {
+        val zeroLook = ClipVisualEffects(
+            filter = VideoFilterPreset.CINEMA,
+            lookIntensity = 0f,
+        )
+        val first = zeroLook.sanitized()
+        val second = first.sanitized()
+        assertEquals(VideoFilterPreset.NONE, first.filter)
+        assertEquals(1f, first.lookIntensity, 0.0001f)
+        assertEquals(first, second)
+        assertTrue(first.isIdentity)
+
+        val graded = ClipVisualEffects(
+            filter = VideoFilterPreset.CINEMA,
+            lookIntensity = 0.65f,
+            highlights = -0.4f,
+            shadows = 0.35f,
+            tint = 0.25f,
+            vignette = 0.5f,
+            sharpen = 0.4f,
+        )
+        val mapped = EditorPlaybackMapper.toColorGradeParams(graded)
+        assertEquals(StudioLook.CINEMA, mapped.look)
+        assertEquals(0.65f, mapped.lookIntensity, 0.0001f)
+        assertEquals(-0.4f, mapped.highlights, 0.0001f)
+        assertEquals(0.35f, mapped.shadows, 0.0001f)
+        assertEquals(0.5f, mapped.tint, 0.0001f)
+        assertEquals(0.5f, mapped.vignette, 0.0001f)
+        assertEquals(0.4f, mapped.sharpen, 0.0001f)
         assertTrue(!ColorGradeParams(transitionRadialBlur = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionLumaBurn = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionMirrorEdges = true).isIdentity)
