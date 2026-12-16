@@ -223,6 +223,15 @@ sealed interface EditorEvent {
         val bitrate: ExportBitrate? = null,
         val opticalFlowEnabled: Boolean? = null,
     ) : EditorEvent
+    data class AddBatchExportRange(val label: String, val startMs: Long, val endMs: Long) : EditorEvent
+    data class RemoveBatchExportRange(val rangeId: String) : EditorEvent
+    data object ClearBatchExportRanges : EditorEvent
+    data class StartBatchExport(
+        val quality: ExportQuality? = null,
+        val frameRate: ExportFrameRate? = null,
+        val bitrate: ExportBitrate? = null,
+        val opticalFlowEnabled: Boolean? = null,
+    ) : EditorEvent
     data object CancelExport : EditorEvent
     data object DismissExportDone : EditorEvent
 

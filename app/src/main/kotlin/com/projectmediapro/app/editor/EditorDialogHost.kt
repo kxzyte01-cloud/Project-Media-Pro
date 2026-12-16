@@ -179,6 +179,7 @@ fun EditorDialogHost(
             )
             EditorDialog.ExportQuality -> ExportQualitySheet(
                 loaded = loaded,
+                playheadFlow = playheadFlow,
                 onEvent = onEvent,
                 onDismiss = dismiss,
             )

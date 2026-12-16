@@ -16,18 +16,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +69,9 @@ import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.MuffledSweepConfig
 import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.TimeFormat
+import com.projectmediapro.core.model.TimelineRangeSlicer
 import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.timelineDurationMs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -70,6 +79,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Audio Studio sheet: Volume 0–100%, Boost 1x–4x (soft-knee limiter protected),
@@ -627,13 +637,33 @@ internal fun VoiceoverSheet(
 @Composable
 internal fun ExportQualitySheet(
     loaded: EditorUiState.Loaded,
+    playheadFlow: StateFlow<Long>,
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val project = loaded.project
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val totalMs = project.timelineDurationMs()
+    val minDurMs = TimelineRangeSlicer.MIN_RANGE_DURATION_MS
+    val canBatch = totalMs >= minDurMs
+
     var quality by remember(project.exportQuality) { mutableStateOf(project.exportQuality) }
     var frameRate by remember(project.exportFrameRate) { mutableStateOf(project.exportFrameRate) }
     var bitrate by remember(project.exportBitrate) { mutableStateOf(project.exportBitrate) }
+
+    var rangeStartMs by remember(project.id, totalMs) { mutableLongStateOf(0L) }
+    var rangeEndMs by remember(project.id, totalMs) {
+        mutableLongStateOf(totalMs.coerceAtLeast(minDurMs))
+    }
+    val nextDefaultLabel = remember(loaded.batchExportRanges) {
+        val existing = loaded.batchExportRanges.map { it.label }.toSet()
+        var n = loaded.batchExportRanges.size + 1
+        while ("Clip $n" in existing) n++
+        "Clip $n"
+    }
+    var rangeLabel by remember(nextDefaultLabel) {
+        mutableStateOf(nextDefaultLabel)
+    }
 
     Column(
         modifier = Modifier
@@ -710,9 +740,192 @@ internal fun ExportQualitySheet(
                         ),
                     )
                 },
+                enabled = !loaded.isBusy,
                 modifier = Modifier.weight(1f),
             ) {
                 Text("Export Now")
+            }
+        }
+
+        if (canBatch) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Multi-Range Batch Export",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = "Playhead ${TimeFormat.precise(playheadMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            OutlinedTextField(
+                value = rangeLabel,
+                onValueChange = { rangeLabel = it.take(32) },
+                label = { Text("Clip label") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            LabeledSlider(
+                label = "Range Start",
+                valueText = TimeFormat.precise(rangeStartMs),
+                value = rangeStartMs.toFloat().coerceIn(0f, totalMs.toFloat()),
+                range = 0f..totalMs.toFloat(),
+            ) { raw ->
+                val maxStart = (totalMs - minDurMs).coerceAtLeast(0L)
+                val nextStart = raw.roundToLong().coerceIn(0L, maxStart)
+                rangeStartMs = nextStart
+                if (rangeEndMs < nextStart + minDurMs) {
+                    rangeEndMs = (nextStart + minDurMs).coerceAtMost(totalMs)
+                }
+            }
+
+            LabeledSlider(
+                label = "Range End",
+                valueText = TimeFormat.precise(rangeEndMs),
+                value = rangeEndMs.toFloat().coerceIn(0f, totalMs.toFloat()),
+                range = 0f..totalMs.toFloat(),
+            ) { raw ->
+                val minEnd = minDurMs.coerceAtMost(totalMs)
+                val nextEnd = raw.roundToLong().coerceIn(minEnd, totalMs)
+                rangeEndMs = nextEnd
+                if (rangeStartMs > nextEnd - minDurMs) {
+                    rangeStartMs = (nextEnd - minDurMs).coerceAtLeast(0L)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val maxStart = (totalMs - minDurMs).coerceAtLeast(0L)
+                        val clampedIn = playheadMs.coerceIn(0L, maxStart)
+                        rangeStartMs = clampedIn
+                        if (rangeEndMs < clampedIn + minDurMs) {
+                            rangeEndMs = (clampedIn + minDurMs).coerceAtMost(totalMs)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("In = Playhead", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val minEnd = minDurMs.coerceAtMost(totalMs)
+                        val clampedOut = playheadMs.coerceIn(minEnd, totalMs)
+                        rangeEndMs = clampedOut
+                        if (rangeStartMs > clampedOut - minDurMs) {
+                            rangeStartMs = (clampedOut - minDurMs).coerceAtLeast(0L)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Out = Playhead", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val label = rangeLabel.trim().ifBlank { "Clip ${loaded.batchExportRanges.size + 1}" }
+                    onEvent(
+                        EditorEvent.AddBatchExportRange(
+                            label = label,
+                            startMs = rangeStartMs,
+                            endMs = rangeEndMs,
+                        ),
+                    )
+                },
+                enabled = !loaded.isBusy && (rangeEndMs - rangeStartMs) >= minDurMs && loaded.batchExportRanges.size < 20,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Add Range (${TimeFormat.standard((rangeEndMs - rangeStartMs).coerceAtLeast(0L))})")
+            }
+
+            if (loaded.batchExportRanges.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Queued Ranges (${loaded.batchExportRanges.size}/20)",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    TextButton(
+                        onClick = { onEvent(EditorEvent.ClearBatchExportRanges) },
+                        enabled = !loaded.isBusy,
+                    ) {
+                        Text("Clear")
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    loaded.batchExportRanges.forEach { range ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = range.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${TimeFormat.precise(range.startMs)} – ${TimeFormat.precise(range.endMs)} (${TimeFormat.standard(range.durationMs)})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onEvent(EditorEvent.RemoveBatchExportRange(range.id)) },
+                                    enabled = !loaded.isBusy,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove ${range.label}",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        onEvent(
+                            EditorEvent.StartBatchExport(
+                                quality = quality,
+                                frameRate = frameRate,
+                                bitrate = bitrate,
+                                opticalFlowEnabled = project.opticalFlowEnabled,
+                            ),
+                        )
+                    },
+                    enabled = !loaded.isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Export Batch (${loaded.batchExportRanges.size})")
+                }
             }
         }
     }

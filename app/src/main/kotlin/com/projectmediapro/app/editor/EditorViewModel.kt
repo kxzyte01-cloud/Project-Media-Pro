@@ -102,9 +102,8 @@ class EditorViewModel(
                     }
                 }
         }
-        unregisterCacheTrimmer = registerCacheTrimmer?.invoke {
-            playback.clearDiagnostic()
-        }
+        // Memory trimming is registered directly on StudioPlaybackEngine to avoid duplicate
+        // trimmer callbacks and keep all ExoPlayer releases serialized on the main looper.
     }
 
     fun attachPlaybackEngine(engine: StudioPlaybackEngine, lifecycle: Lifecycle? = null) {
@@ -449,6 +448,22 @@ class EditorViewModel(
                 val job = viewModelScope.launch {
                     exportCoordinator.startExport(
                         destinationUri = event.destinationUri,
+                        quality = event.quality,
+                        frameRate = event.frameRate,
+                        bitrate = event.bitrate,
+                        opticalFlowEnabled = event.opticalFlowEnabled,
+                    )
+                }
+                exportCoordinator.trackExportJob(job)
+            }
+            is EditorEvent.AddBatchExportRange -> exportCoordinator.addBatchExportRange(event.label, event.startMs, event.endMs)
+            is EditorEvent.RemoveBatchExportRange -> exportCoordinator.removeBatchExportRange(event.rangeId)
+            EditorEvent.ClearBatchExportRanges -> exportCoordinator.clearBatchExportRanges()
+            is EditorEvent.StartBatchExport -> {
+                if (exportCoordinator.isExporting) return
+                playback.pause()
+                val job = viewModelScope.launch {
+                    exportCoordinator.startBatchExport(
                         quality = event.quality,
                         frameRate = event.frameRate,
                         bitrate = event.bitrate,

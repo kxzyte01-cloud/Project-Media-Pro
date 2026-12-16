@@ -408,6 +408,18 @@ fun EditorExportOverlay(
                     is ExportUiState.Running -> {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.height(16.dp))
+                        if (exportState.batchTotal > 1) {
+                            val labelSuffix = exportState.currentLabel?.let { " — $it" }.orEmpty()
+                            Text(
+                                text = "Clip ${exportState.batchIndex + 1}/${exportState.batchTotal}$labelSuffix",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
                         Text(
                             text = stringResource(R.string.editor_exporting, exportState.percent),
                             style = MediaProTimecodeLargeStyle,
@@ -437,12 +449,20 @@ fun EditorExportOverlay(
                             modifier = Modifier.size(48.dp),
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (exportState.savedToGallery) {
+                        val doneTitle = when {
+                            exportState.exportedCount > 1 && exportState.failedLabels.isEmpty() && exportState.savedToGallery ->
+                                "Saved ${exportState.exportedCount} Clips to Gallery"
+                            exportState.exportedCount > 1 && exportState.failedLabels.isEmpty() ->
+                                "Saved ${exportState.exportedCount} Clips to App Movies"
+                            exportState.failedLabels.isNotEmpty() ->
+                                "Saved ${exportState.exportedCount} Clip(s); ${exportState.failedLabels.size} Failed"
+                            exportState.savedToGallery ->
                                 stringResource(R.string.editor_export_saved_gallery)
-                            } else {
+                            else ->
                                 stringResource(R.string.editor_export_complete_title)
-                            },
+                        }
+                        Text(
+                            text = doneTitle,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.semantics {
@@ -450,6 +470,17 @@ fun EditorExportOverlay(
                                 liveRegion = LiveRegionMode.Polite
                             },
                         )
+                        if (exportState.failedLabels.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Failed: ${exportState.failedLabels.joinToString(", ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = stringResource(R.string.editor_export_finished_in, TimeFormat.standard(loaded.exportElapsedMs)),

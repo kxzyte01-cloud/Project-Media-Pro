@@ -1,6 +1,7 @@
 package com.projectmediapro.app.editor
 
 import android.os.Build
+import com.projectmediapro.app.data.export.CaptionRangeSlicer
 import com.projectmediapro.app.data.export.ExportResolutionPlanner
 import com.projectmediapro.app.data.export.ExportSaver
 import com.projectmediapro.app.data.export.isNoSpaceError
@@ -24,6 +25,8 @@ import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.audioClips
+import com.projectmediapro.core.model.ExportTimelineRange
+import com.projectmediapro.core.model.TimelineRangeSlicer
 import com.projectmediapro.core.model.hasVideoContent
 import com.projectmediapro.core.model.timelineDurationMs
 import com.projectmediapro.core.model.videoClips
@@ -876,6 +879,238 @@ class EditorExportCoordinator(
         exportJob = job
     }
 
+    fun addBatchExportRange(label: String, startMs: Long, endMs: Long) {
+        val loaded = store.loadedOrNull ?: return
+        val totalMs = loaded.project.timelineDurationMs()
+        if (totalMs < TimelineRangeSlicer.MIN_RANGE_DURATION_MS) return
+        val clampedStart = startMs.coerceIn(0L, totalMs)
+        val clampedEnd = endMs.coerceIn(0L, totalMs)
+        if (clampedEnd - clampedStart < TimelineRangeSlicer.MIN_RANGE_DURATION_MS) return
+        val nextIndex = loaded.batchExportRanges.size + 1
+        val cleanLabel = label.trim().ifBlank { "Clip $nextIndex" }.take(32)
+        val newRange = ExportTimelineRange(
+            id = idProvider(),
+            label = cleanLabel,
+            startMs = clampedStart,
+            endMs = clampedEnd,
+        )
+        store.updateLoaded { state ->
+            if (state.batchExportRanges.size >= MAX_BATCH_RANGES) state
+            else state.copy(batchExportRanges = state.batchExportRanges + newRange)
+        }
+    }
+
+    fun removeBatchExportRange(rangeId: String) {
+        store.updateLoaded { state ->
+            state.copy(batchExportRanges = state.batchExportRanges.filterNot { it.id == rangeId })
+        }
+    }
+
+    fun clearBatchExportRanges() {
+        store.updateLoaded { it.copy(batchExportRanges = emptyList()) }
+    }
+
+    suspend fun startBatchExport(
+        quality: ExportQuality?,
+        frameRate: ExportFrameRate?,
+        bitrate: ExportBitrate?,
+        opticalFlowEnabled: Boolean?,
+    ) {
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        if (!loaded.project.hasVideoContent()) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_NOTHING) }
+            return
+        }
+        val totalMs = loaded.project.timelineDurationMs()
+        val ranges = TimelineRangeSlicer.sanitizeRanges(loaded.batchExportRanges, totalMs)
+        if (ranges.isEmpty()) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_NOTHING) }
+            return
+        }
+        if (quality != null || frameRate != null || bitrate != null || opticalFlowEnabled != null) {
+            selectExportQuality(
+                quality = quality ?: loaded.project.exportQuality,
+                frameRate = frameRate,
+                bitrate = bitrate,
+                opticalFlowEnabled = opticalFlowEnabled,
+            )
+        }
+        val freshLoaded = store.loadedOrNull ?: return
+        if (freshLoaded.missingMediaCount > 0) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_FAILED) }
+            return
+        }
+        // Each range renders into cache, saves to Gallery/Movies, and deletes its temp cache MP4 before the next.
+        // Sum all saved outputs on /data + 1 peak temp cache file + export headroom.
+        val maxRangeDurationMs = ranges.maxOf { it.durationMs }
+        val exportSpec = ExportResolutionPlanner.plan(freshLoaded.project)
+        val totalSavedBytes = ranges.sumOf { ExportResolutionPlanner.estimateOutputBytes(exportSpec, it.durationMs) }
+        val peakTempBytes = ExportResolutionPlanner.estimateOutputBytes(exportSpec, maxRangeDurationMs)
+        val requiredBytes = totalSavedBytes + peakTempBytes + ExportResolutionPlanner.MIN_EXPORT_HEADROOM_BYTES
+        if (cacheSpaceProvider() < requiredBytes) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_NO_SPACE) }
+            return
+        }
+
+        val startNanos = nanoClock()
+        var claimed = false
+        store.updateLoaded { current ->
+            if (current.isBusy) {
+                claimed = false
+                current
+            } else {
+                claimed = true
+                current.copy(
+                    activeDialog = null,
+                    export = ExportUiState.Running(
+                        percent = 0,
+                        batchIndex = 0,
+                        batchTotal = ranges.size,
+                        currentLabel = ranges.first().label,
+                    ),
+                    exportStartedAtNanos = startNanos,
+                    exportElapsedMs = 0L,
+                    error = null,
+                )
+            }
+        }
+        if (!claimed) return
+
+        val runId = activeExportRunId.incrementAndGet()
+        val total = ranges.size
+        var exportedCount = 0
+        var lastShareUri: String? = null
+        val failedLabels = mutableListOf<String>()
+        var lastError: EditorError? = null
+
+        foregroundController.start()
+        try {
+            for ((index, range) in ranges.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                if (activeExportRunId.get() != runId) return
+                val initElapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                foregroundController.updateProgress(((index * 100) / total).coerceIn(0, 99))
+                store.updateLoaded { state ->
+                    if (state.export is ExportUiState.Running && activeExportRunId.get() == runId) {
+                        state.copy(
+                            export = ExportUiState.Running(
+                                percent = 0,
+                                batchIndex = index,
+                                batchTotal = total,
+                                currentLabel = range.label,
+                            ),
+                            exportElapsedMs = initElapsedMs,
+                        )
+                    } else {
+                        state
+                    }
+                }
+
+                val slicedProject = TimelineRangeSlicer.sliceProject(
+                    project = freshLoaded.project,
+                    startMs = range.startMs,
+                    endMs = range.endMs,
+                )
+                if (!slicedProject.hasVideoContent()) {
+                    failedLabels.add(range.label)
+                    continue
+                }
+                val slicedCaptions = CaptionRangeSlicer.slice(
+                    document = freshLoaded.captionDocument,
+                    rangeStartMs = range.startMs,
+                    rangeEndMs = range.endMs,
+                )
+                val outputFile = File(tempDirectory, "export_${idProvider()}.mp4")
+                try {
+                    withContext(ioDispatcher) {
+                        outputFile.parentFile?.mkdirs()
+                        videoExporter.export(
+                            project = slicedProject,
+                            mediaStorage = mediaStorage,
+                            outputFile = outputFile,
+                            captionDocument = slicedCaptions,
+                            onProgress = { clipPercent ->
+                                if (activeExportRunId.get() != runId) return@export
+                                val overall = (((index * 100) + clipPercent.coerceIn(0, 99)) / total).coerceIn(0, 99)
+                                foregroundController.updateProgress(overall)
+                                val elapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                                store.updateLoaded { state ->
+                                    if (state.export is ExportUiState.Running && activeExportRunId.get() == runId) {
+                                        state.copy(
+                                            export = ExportUiState.Running(
+                                                percent = clipPercent.coerceIn(0, 99),
+                                                batchIndex = index,
+                                                batchTotal = total,
+                                                currentLabel = range.label,
+                                            ),
+                                            exportElapsedMs = elapsedMs,
+                                        )
+                                    } else {
+                                        state
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (activeExportRunId.get() != runId) return
+                    val safeTitle = freshLoaded.project.title.trim().take(20).ifBlank { "Project" }
+                    val safeLabel = range.label.trim().take(12).ifBlank { "Clip" }
+                    val saved = withContext(ioDispatcher) {
+                        exportSaver.saveToGallery(outputFile, "${safeTitle}_${safeLabel}_${index + 1}")
+                    }
+                    exportedCount += 1
+                    lastShareUri = saved.contentUri ?: lastShareUri
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: VideoExportException) {
+                    failedLabels.add(range.label)
+                    lastError = mapExportError(failure.reason)
+                } catch (ignored: Exception) {
+                    failedLabels.add(range.label)
+                    lastError = if (isNoSpaceError(ignored)) EditorError.EXPORT_NO_SPACE else EditorError.EXPORT_SAVE_FAILED
+                } finally {
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                }
+            }
+
+            currentCoroutineContext().ensureActive()
+            if (activeExportRunId.get() != runId) return
+            val elapsedMs = ((nanoClock() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+            store.updateLoaded { state ->
+                if (activeExportRunId.get() != runId) {
+                    state
+                } else if (exportedCount == 0) {
+                    state.copy(
+                        export = ExportUiState.Idle,
+                        error = lastError ?: EditorError.EXPORT_FAILED,
+                    )
+                } else {
+                    state.copy(
+                        export = ExportUiState.Done(
+                            savedToGallery = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
+                            shareUri = lastShareUri,
+                            exportedCount = exportedCount,
+                            failedLabels = failedLabels.toList(),
+                        ),
+                        exportElapsedMs = elapsedMs,
+                        exportFinishedAtEpochMs = clockMs(),
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            if (activeExportRunId.get() == runId) {
+                store.updateLoaded { it.copy(export = ExportUiState.Idle) }
+            }
+            throw cancelled
+        } finally {
+            if (activeExportRunId.get() == runId) {
+                foregroundController.stop()
+            }
+        }
+    }
+
     fun cancelExport() {
         activeExportRunId.incrementAndGet()
         foregroundController.stop()
@@ -886,5 +1121,9 @@ class EditorExportCoordinator(
 
     fun dismissExportDone() {
         store.updateLoaded { it.copy(export = ExportUiState.Idle) }
+    }
+
+    private companion object {
+        const val MAX_BATCH_RANGES = 20
     }
 }

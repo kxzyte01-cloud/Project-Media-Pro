@@ -4,6 +4,7 @@ package com.projectmediapro.app.editor
 import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ExportTimelineRange
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SilenceDetectionConfig
@@ -25,8 +26,18 @@ enum class CaptionProgressStage {
 /** Lifecycle of a single export run, rendered by the full-screen stopwatch overlay. */
 sealed interface ExportUiState {
     data object Idle : ExportUiState
-    data class Running(val percent: Int) : ExportUiState
-    data class Done(val savedToGallery: Boolean, val shareUri: String? = null) : ExportUiState
+    data class Running(
+        val percent: Int,
+        val batchIndex: Int = 0,
+        val batchTotal: Int = 1,
+        val currentLabel: String? = null,
+    ) : ExportUiState
+    data class Done(
+        val savedToGallery: Boolean,
+        val shareUri: String? = null,
+        val exportedCount: Int = 1,
+        val failedLabels: List<String> = emptyList(),
+    ) : ExportUiState
 }
 
 
@@ -77,6 +88,7 @@ sealed interface EditorUiState {
         val beatPercussiveFocus: Boolean = true,
         val detectedBeatBpm: Float? = null,
         val silenceScan: SilenceScanUiState? = null,
+        val batchExportRanges: List<ExportTimelineRange> = emptyList(),
         val export: ExportUiState = ExportUiState.Idle,
         val exportStartedAtNanos: Long = 0L,
         val exportElapsedMs: Long = 0L,
