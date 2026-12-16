@@ -74,7 +74,7 @@ class EditorMediaCoordinator(
         var importedPath: String? = null
         var committed = false
         try {
-            val imported = videoImporter.importVideo(projectId, sourceUri)
+            val imported = videoImporter.importVideo(projectId, sourceUri, onProgress = ::updateImportProgress)
             importedPath = imported.relativePath
             val newClipId = idProvider()
             val newTrackId = idProvider()
@@ -107,8 +107,8 @@ class EditorMediaCoordinator(
         } catch (ignored: Exception) {
             store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
         } finally {
-            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
-            store.updateLoaded { it.copy(importingTrack = null) }
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(path) } } }
+            store.updateLoaded { it.copy(importingTrack = null, importProgressPercent = null) }
         }
     }
 
@@ -120,10 +120,27 @@ class EditorMediaCoordinator(
                 current
             } else {
                 claimedProjectId = current.project.id
-                current.copy(importingTrack = trackType, error = null)
+                current.copy(
+                    importingTrack = trackType,
+                    importProgressPercent = null,
+                    activeDialog = null,
+                    pendingRemoveClipId = null,
+                    error = null,
+                )
             }
         }
         return claimedProjectId
+    }
+
+    private fun updateImportProgress(percent: Int) {
+        val next = if (percent in 0..100) percent else null
+        store.updateLoaded { current ->
+            if (current.importingTrack == null || current.importProgressPercent == next) {
+                current
+            } else {
+                current.copy(importProgressPercent = next)
+            }
+        }
     }
 
     suspend fun importAudio(sourceUri: String?, startTimeMs: Long = 0L) {
@@ -132,7 +149,7 @@ class EditorMediaCoordinator(
         var importedPath: String? = null
         var committed = false
         try {
-            val imported = audioImporter.importAudio(projectId, sourceUri)
+            val imported = audioImporter.importAudio(projectId, sourceUri, onProgress = ::updateImportProgress)
             importedPath = imported.relativePath
             val newClipId = idProvider()
             val newTrackId = idProvider()
@@ -160,8 +177,8 @@ class EditorMediaCoordinator(
         } catch (ignored: Exception) {
             store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
         } finally {
-            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
-            store.updateLoaded { it.copy(importingTrack = null) }
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(path) } } }
+            store.updateLoaded { it.copy(importingTrack = null, importProgressPercent = null) }
         }
     }
 
@@ -171,7 +188,7 @@ class EditorMediaCoordinator(
         var importedPath: String? = null
         var committed = false
         try {
-            val imported = overlayImporter.importOverlay(projectId, sourceUri)
+            val imported = overlayImporter.importOverlay(projectId, sourceUri, onProgress = ::updateImportProgress)
             importedPath = imported.relativePath
             val newClipId = idProvider()
             val newTrackId = idProvider()
@@ -207,8 +224,8 @@ class EditorMediaCoordinator(
         } catch (ignored: Exception) {
             store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
         } finally {
-            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
-            store.updateLoaded { it.copy(importingTrack = null) }
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(path) } } }
+            store.updateLoaded { it.copy(importingTrack = null, importProgressPercent = null) }
         }
     }
 
@@ -225,7 +242,13 @@ class EditorMediaCoordinator(
             } else {
                 claimedProjectId = current.project.id
                 targetClipId = sel.clip.id
-                current.copy(importingTrack = TrackType.VIDEO, error = null)
+                current.copy(
+                    importingTrack = TrackType.VIDEO,
+                    importProgressPercent = null,
+                    activeDialog = null,
+                    pendingRemoveClipId = null,
+                    error = null,
+                )
             }
         }
         val projectId = claimedProjectId ?: return
@@ -233,7 +256,7 @@ class EditorMediaCoordinator(
         var importedPath: String? = null
         var committed = false
         try {
-            val imported = videoImporter.importVideo(projectId, sourceUri)
+            val imported = videoImporter.importVideo(projectId, sourceUri, onProgress = ::updateImportProgress)
             importedPath = imported.relativePath
             val outcome = store.transition(
                 preferredSelectedClipId = clipId,
@@ -258,8 +281,8 @@ class EditorMediaCoordinator(
         } catch (ignored: Exception) {
             store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
         } finally {
-            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(path) } }
-            store.updateLoaded { it.copy(importingTrack = null) }
+            if (!committed) importedPath?.let { path -> withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(path) } } }
+            store.updateLoaded { it.copy(importingTrack = null, importProgressPercent = null) }
         }
     }
 

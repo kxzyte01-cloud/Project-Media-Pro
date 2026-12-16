@@ -12,6 +12,12 @@ data class ImportedOverlay(
 
 interface OverlayImporter {
     suspend fun importOverlay(projectId: String, sourceUri: String): ImportedOverlay
+
+    suspend fun importOverlay(
+        projectId: String,
+        sourceUri: String,
+        onProgress: (percent: Int) -> Unit,
+    ): ImportedOverlay = importOverlay(projectId, sourceUri)
 }
 
 fun imageExtensionFor(mimeType: String?): String {

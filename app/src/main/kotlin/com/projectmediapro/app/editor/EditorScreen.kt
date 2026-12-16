@@ -381,6 +381,15 @@ fun EditorScreen(
                         )
                     }
 
+                    // Media Import Progress Overlay
+                    val activeImportTrack = uiState.importingTrack
+                    if (activeImportTrack != null) {
+                        EditorImportLoadingOverlay(
+                            importingTrack = activeImportTrack,
+                            progressPercent = uiState.importProgressPercent,
+                        )
+                    }
+
                     // Dedicated Cancelable Caption Loading Overlay
                     if (uiState.isTranscribingCaptions) {
                         EditorCaptionLoadingOverlay(
@@ -453,7 +462,10 @@ private fun EditorTopAppBar(
             titleContentColor = MaterialTheme.colorScheme.onSurface,
         ),
         navigationIcon = {
-            IconButton(onClick = onNavigateBack) {
+            IconButton(
+                onClick = onNavigateBack,
+                enabled = loaded?.isBusy != true,
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = stringResource(R.string.cd_navigate_back),

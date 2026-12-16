@@ -26,6 +26,13 @@ class AndroidVideoImporter(
     private val appContext = context.applicationContext
 
     override suspend fun importVideo(projectId: String, sourceUri: String): ImportedVideo =
+        importVideo(projectId, sourceUri) {}
+
+    override suspend fun importVideo(
+        projectId: String,
+        sourceUri: String,
+        onProgress: (percent: Int) -> Unit,
+    ): ImportedVideo =
         withContext(ioDispatcher) {
             val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
                 ?: throw VideoImportException(Reason.UNREADABLE)
@@ -44,6 +51,12 @@ class AndroidVideoImporter(
                 else -> throw VideoImportException(Reason.NOT_A_VIDEO)
             }
 
+            var sawKnownProgress = false
+            val trackedProgress: (Int) -> Unit = { pct ->
+                if (pct in 0..100) sawKnownProgress = true
+                onProgress(pct)
+            }
+
             if (isImage) {
                 val (relativePath, bounds) = copyValidatedMediaFromContentUri(
                     appContext = appContext,
@@ -56,8 +69,10 @@ class AndroidVideoImporter(
                     extensionForMime = ::imageExtensionFor,
                     sniffMime = ::imageMimeFromExtension,
                     checkActive = { ensureActive() },
+                    onProgress = trackedProgress,
                     validateFile = ::validateStillImage,
                 )
+                if (sawKnownProgress) onProgress(100)
                 return@withContext ImportedVideo(
                     relativePath = relativePath,
                     durationMs = TimelineSanitizer.DEFAULT_STILL_IMAGE_DURATION_MS,
@@ -81,6 +96,7 @@ class AndroidVideoImporter(
                 extensionForMime = ::videoExtensionFor,
                 sniffMime = ::videoMimeFromExtension,
                 checkActive = { ensureActive() },
+                onProgress = trackedProgress,
                 validateFile = { file ->
                     val probed = MediaProbe.probeVideo(file) ?: throw VideoImportException(Reason.NOT_A_VIDEO)
                     if (probed.durationMs <= 0L) throw VideoImportException(Reason.NOT_A_VIDEO)
@@ -96,11 +112,17 @@ class AndroidVideoImporter(
                     height = info.height,
                     durationMs = info.durationMs,
                     rotationDegrees = info.rotationDegrees,
+                    onProgress = { proxyPct ->
+                        val mapped = (96 + (proxyPct.coerceIn(0, 100) * 3) / 100).coerceIn(96, 99)
+                        sawKnownProgress = true
+                        onProgress(mapped)
+                    },
                 )
             } catch (cancelled: CancellationException) {
                 storage.deleteClipFile(relativePath)
                 throw cancelled
             }
+            if (sawKnownProgress) onProgress(100)
             ImportedVideo(
                 relativePath = relativePath,
                 durationMs = info.durationMs,

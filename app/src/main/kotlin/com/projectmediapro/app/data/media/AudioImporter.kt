@@ -14,6 +14,12 @@ interface AudioImporter {
         projectId: String,
         sourceUri: String,
     ): ImportedAudio
+
+    suspend fun importAudio(
+        projectId: String,
+        sourceUri: String,
+        onProgress: (percent: Int) -> Unit,
+    ): ImportedAudio = importAudio(projectId, sourceUri)
 }
 
 fun audioExtensionFor(mimeType: String?): String {

@@ -33,6 +33,12 @@ interface VideoImporter {
         projectId: String,
         sourceUri: String,
     ): ImportedVideo
+
+    suspend fun importVideo(
+        projectId: String,
+        sourceUri: String,
+        onProgress: (percent: Int) -> Unit,
+    ): ImportedVideo = importVideo(projectId, sourceUri)
 }
 
 private const val BUFFER_SIZE_BYTES = 64 * 1024
@@ -42,6 +48,7 @@ fun copyStreamAtomically(
     partFile: File,
     finalFile: File,
     onChunk: () -> Unit = {},
+    onBytesCopied: (Long) -> Unit = {},
 ) {
     val finalParent = finalFile.parentFile
     if (finalParent != null) AtomicFileStore.ensureDirectory(finalParent, "media destination")
@@ -52,12 +59,16 @@ fun copyStreamAtomically(
     try {
         FileOutputStream(partFile).use { output ->
             val buffer = ByteArray(BUFFER_SIZE_BYTES)
+            var totalCopied = 0L
             while (true) {
                 onChunk()
                 val read = input.read(buffer)
                 if (read < 0) break
+                if (read == 0) continue
                 onChunk()
                 output.write(buffer, 0, read)
+                totalCopied += read
+                onBytesCopied(totalCopied)
             }
             output.flush()
             output.fd.sync()

@@ -77,6 +77,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -592,6 +594,122 @@ fun EditorCaptionLoadingOverlay(
                         .defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(stringResource(R.string.home_cancel))
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Dark-studio loading overlay for video/audio/overlay imports: shows live byte-copy percentage
+ * (or indeterminate fallback for unknown-size streams) and elapsed time while blocking accidental edits.
+ */
+@Composable
+fun EditorImportLoadingOverlay(
+    importingTrack: TrackType,
+    progressPercent: Int?,
+) {
+    // Prevent accidental back-gesture exits from silently killing an in-flight copy or proxy transcode.
+    BackHandler(enabled = true) { /* Keep active import running */ }
+
+    var elapsedMs by remember(importingTrack) { mutableLongStateOf(0L) }
+    LaunchedEffect(importingTrack) {
+        val startedAt = SystemClock.elapsedRealtime()
+        while (true) {
+            elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            delay(250L)
+        }
+    }
+    val title = stringResource(
+        when (importingTrack) {
+            TrackType.VIDEO -> R.string.editor_import_title_video
+            TrackType.AUDIO -> R.string.editor_import_title_audio
+            TrackType.OVERLAY -> R.string.editor_import_title_overlay
+            TrackType.TEXT -> R.string.editor_import_title_media
+        },
+    )
+    val subtitle = stringResource(
+        when {
+            progressPercent == null -> R.string.editor_import_stage_copying_unknown
+            progressPercent >= 96 -> R.string.editor_import_stage_optimizing
+            progressPercent >= 92 -> R.string.editor_import_stage_validating
+            else -> R.string.editor_import_stage_copying
+        },
+    )
+    val elapsedLabel = TimeFormat.standard(elapsedMs)
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xD905080F))
+                .clearAndSetSemantics {}
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .padding(16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(44.dp),
+                    strokeWidth = 3.5.dp,
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (progressPercent != null) {
+                    val clamped = progressPercent.coerceIn(0, 100)
+                    val progressCd = stringResource(R.string.cd_editor_import_progress, clamped, elapsedLabel)
+                    LinearProgressIndicator(
+                        progress = { clamped / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.editor_import_progress_elapsed, clamped, elapsedLabel),
+                        style = MediaProTimecodeLargeStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { contentDescription = progressCd },
+                    )
+                } else {
+                    val elapsedCd = stringResource(R.string.cd_editor_import_elapsed, elapsedLabel)
+                    Text(
+                        text = elapsedLabel,
+                        style = MediaProTimecodeLargeStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { contentDescription = elapsedCd },
+                    )
                 }
             }
         }

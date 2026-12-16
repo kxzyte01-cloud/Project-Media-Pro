@@ -3,7 +3,12 @@ package com.projectmediapro.app.editor
 
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.TrackType
+import com.projectmediapro.app.data.media.copyStreamAtomically
+import java.io.ByteArrayInputStream
+import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -55,5 +60,39 @@ class EditorUiStateTest {
         val detecting = loaded().copy(isDetectingBeats = true)
         assertTrue(detecting.isBackgroundProcessing)
         assertTrue(detecting.isBusy)
+    }
+
+
+    @Test
+    fun `import progress percent tracks determinate and indeterminate states`() {
+        assertNull(loaded().importProgressPercent)
+        val importing = loaded().copy(importingTrack = TrackType.VIDEO, importProgressPercent = 64)
+        assertTrue(importing.isImporting)
+        assertEquals(64, importing.importProgressPercent)
+    }
+
+
+    @Test
+    fun `copyStreamAtomically reports monotonic byte progress`() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "pmp_import_prog_${System.nanoTime()}")
+        val partFile = File(tempDir, "clip.mp4.part")
+        val finalFile = File(tempDir, "clip.mp4")
+        val payload = ByteArray(150_000) { (it % 251).toByte() }
+        val reported = mutableListOf<Long>()
+        try {
+            copyStreamAtomically(
+                input = ByteArrayInputStream(payload),
+                partFile = partFile,
+                finalFile = finalFile,
+                onBytesCopied = { reported.add(it) },
+            )
+            assertTrue(finalFile.exists())
+            assertEquals(payload.size.toLong(), finalFile.length())
+            assertTrue(reported.isNotEmpty())
+            assertEquals(payload.size.toLong(), reported.last())
+            assertTrue(reported.zipWithNext().all { (a, b) -> b > a })
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

@@ -13,6 +13,7 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.projectmediapro.app.data.export.hasEnoughSpace
 import java.io.File
@@ -62,6 +63,7 @@ object VideoProxyGenerator {
         height: Int,
         durationMs: Long,
         rotationDegrees: Int = 0,
+        onProgress: (Int) -> Unit = {},
     ): Boolean {
         val sourceFile = storage.resolve(relativePath) ?: return false
         if (!shouldGenerateProxy(sourceFile, width, height, durationMs)) return false
@@ -82,6 +84,24 @@ object VideoProxyGenerator {
             val ok = suspendCancellableCoroutine<Boolean> { cont ->
                 val finished = AtomicBoolean(false)
                 var activeTransformer: Transformer? = null
+                val progressHolder = ProgressHolder()
+                var lastReportedPct = -1
+                val progressPoller = object : Runnable {
+                    override fun run() {
+                        if (finished.get() || !cont.isActive) return
+                        val state = runCatching { activeTransformer?.getProgress(progressHolder) }.getOrNull()
+                        if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            val pct = progressHolder.progress.coerceIn(0, 100)
+                            if (pct > lastReportedPct) {
+                                lastReportedPct = pct
+                                onProgress(pct)
+                            }
+                        }
+                        if (!finished.get() && cont.isActive) {
+                            mainHandler.postDelayed(this, 250L)
+                        }
+                    }
+                }
 
                 mainHandler.post {
                     if (!cont.isActive) return@post
@@ -91,7 +111,9 @@ object VideoProxyGenerator {
                             .setAudioMimeType(MimeTypes.AUDIO_AAC)
                             .addListener(object : Transformer.Listener {
                                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                    mainHandler.removeCallbacks(progressPoller)
                                     if (finished.compareAndSet(false, true) && cont.isActive) {
+                                        onProgress(100)
                                         cont.resume(true)
                                     }
                                 }
@@ -101,6 +123,7 @@ object VideoProxyGenerator {
                                     exportResult: ExportResult,
                                     exportException: ExportException,
                                 ) {
+                                    mainHandler.removeCallbacks(progressPoller)
                                     if (finished.compareAndSet(false, true) && cont.isActive) {
                                         cont.resume(false)
                                     }
@@ -122,7 +145,10 @@ object VideoProxyGenerator {
                             )
                             .build()
                         transformer.start(editedItem, tempFile.absolutePath)
+                        onProgress(0)
+                        mainHandler.postDelayed(progressPoller, 250L)
                     } catch (ignored: Exception) {
+                        mainHandler.removeCallbacks(progressPoller)
                         if (finished.compareAndSet(false, true) && cont.isActive) {
                             cont.resume(false)
                         }
@@ -132,6 +158,7 @@ object VideoProxyGenerator {
                 cont.invokeOnCancellation {
                     finished.set(true)
                     mainHandler.post {
+                        mainHandler.removeCallbacks(progressPoller)
                         runCatching { activeTransformer?.cancel() }
                         runCatching { if (tempFile.exists()) tempFile.delete() }
                     }

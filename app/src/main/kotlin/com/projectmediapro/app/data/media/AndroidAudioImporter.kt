@@ -21,7 +21,15 @@ class AndroidAudioImporter(
     private val appContext = context.applicationContext
 
     override suspend fun importAudio(projectId: String, sourceUri: String): ImportedAudio =
+        importAudio(projectId, sourceUri) {}
+
+    override suspend fun importAudio(
+        projectId: String,
+        sourceUri: String,
+        onProgress: (percent: Int) -> Unit,
+    ): ImportedAudio =
         withContext(ioDispatcher) {
+            var sawKnownProgress = false
             val (relativePath, info) = copyValidatedMediaFromContentUri(
                 appContext = appContext,
                 storage = storage,
@@ -33,12 +41,17 @@ class AndroidAudioImporter(
                 extensionForMime = ::audioExtensionFor,
                 sniffMime = ::audioMimeFromExtension,
                 checkActive = { ensureActive() },
+                onProgress = { pct ->
+                    if (pct in 0..100) sawKnownProgress = true
+                    onProgress(pct)
+                },
                 validateFile = { file ->
                     val probed = MediaProbe.probeAudio(file) ?: throw VideoImportException(Reason.NOT_A_VIDEO)
                     if (probed.durationMs <= 0L) throw VideoImportException(Reason.NOT_A_VIDEO)
                     probed
                 },
             )
+            if (sawKnownProgress) onProgress(100)
             ImportedAudio(
                 relativePath = relativePath,
                 durationMs = info.durationMs,

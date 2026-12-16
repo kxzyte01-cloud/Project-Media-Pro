@@ -77,6 +77,7 @@ sealed interface EditorUiState {
         val canRedo: Boolean = false,
         val activeDialog: EditorDialog? = null,
         val importingTrack: TrackType? = null,
+        val importProgressPercent: Int? = null,
         val pendingRemoveClipId: String? = null,
         val captionDocument: CaptionDocument? = null,
         val isTranscribingCaptions: Boolean = false,

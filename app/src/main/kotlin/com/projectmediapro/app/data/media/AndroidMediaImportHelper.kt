@@ -27,6 +27,7 @@ internal fun <T> copyValidatedMediaFromContentUri(
     extensionForMime: (String?) -> String,
     sniffMime: (String?) -> String? = { null },
     checkActive: () -> Unit,
+    onProgress: (Int) -> Unit = {},
     validateFile: (File) -> T,
 ): Pair<String, T> {
     val uri = Uri.parse(sourceUri)
@@ -83,15 +84,17 @@ internal fun <T> copyValidatedMediaFromContentUri(
         try {
             val inputStream = resolver.openInputStream(uri)
                 ?: throw VideoImportException(Reason.UNREADABLE)
+            val hasKnownSize = sourceSizeBytes != null && sourceSizeBytes > 0L
+            var lastReportedPct = if (hasKnownSize) 0 else -1
+            onProgress(lastReportedPct)
             inputStream.use { input ->
                 var nextSpaceCheckBytes = 4L * 1024L * 1024L
                 copyStreamAtomically(
                     input = input,
                     partFile = partFile,
                     finalFile = finalFile,
-                    onChunk = {
-                        checkActive()
-                        val copiedBytes = partFile.length()
+                    onChunk = { checkActive() },
+                    onBytesCopied = { copiedBytes ->
                         if (copiedBytes > MAX_IMPORT_BYTES) {
                             throw VideoImportException(Reason.NO_SPACE)
                         }
@@ -101,8 +104,18 @@ internal fun <T> copyValidatedMediaFromContentUri(
                                 throw VideoImportException(Reason.NO_SPACE)
                             }
                         }
+                        if (hasKnownSize && sourceSizeBytes != null) {
+                            val pct = ((copiedBytes * 90L) / sourceSizeBytes).coerceIn(0L, 90L).toInt()
+                            if (pct > lastReportedPct) {
+                                lastReportedPct = pct
+                                onProgress(pct)
+                            }
+                        }
                     },
                 )
+            }
+            if (hasKnownSize && lastReportedPct < 92) {
+                onProgress(92)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -120,6 +133,9 @@ internal fun <T> copyValidatedMediaFromContentUri(
         checkActive()
         val validated = validateFile(finalFile)
         checkActive()
+        if (sourceSizeBytes != null && sourceSizeBytes > 0L) {
+            onProgress(96)
+        }
         completed = true
         return relativePath to validated
     } finally {

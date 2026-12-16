@@ -588,4 +588,17 @@
     <string name="export_fgs_channel_desc">Shows progress while exporting video in the background.</string>
     <string name="export_fgs_title">Exporting video</string>
     <string name="export_fgs_progress">%1$d%% complete</string>
+
+    <!-- Wave 7C: Import Progress Overlay -->
+    <string name="editor_import_title_video">Importing Video…</string>
+    <string name="editor_import_title_audio">Importing Audio…</string>
+    <string name="editor_import_title_overlay">Importing Overlay…</string>
+    <string name="editor_import_title_media">Importing Media…</string>
+    <string name="editor_import_stage_copying_unknown">Copying media to project…</string>
+    <string name="editor_import_stage_copying">Copying to project storage…</string>
+    <string name="editor_import_stage_validating">Validating media…</string>
+    <string name="editor_import_stage_optimizing">Optimizing preview proxy…</string>
+    <string name="editor_import_progress_elapsed">%1$d%% · %2$s</string>
+    <string name="cd_editor_import_progress">Import %1$d percent complete, elapsed %2$s</string>
+    <string name="cd_editor_import_elapsed">Importing media, elapsed %1$s</string>
 </resources>

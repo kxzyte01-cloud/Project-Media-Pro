@@ -29,6 +29,13 @@ class AndroidOverlayImporter(
 
 
     override suspend fun importOverlay(projectId: String, sourceUri: String): ImportedOverlay =
+        importOverlay(projectId, sourceUri) {}
+
+    override suspend fun importOverlay(
+        projectId: String,
+        sourceUri: String,
+        onProgress: (percent: Int) -> Unit,
+    ): ImportedOverlay =
         withContext(ioDispatcher) {
             val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
                 ?: throw VideoImportException(Reason.UNREADABLE)
@@ -51,6 +58,7 @@ class AndroidOverlayImporter(
             }
 
 
+            var sawKnownProgress = false
             val (relativePath, bounds) = copyValidatedMediaFromContentUri(
                 appContext = appContext,
                 storage = storage,
@@ -62,8 +70,13 @@ class AndroidOverlayImporter(
                 extensionForMime = if (isVideo) ::videoExtensionFor else ::imageExtensionFor,
                 sniffMime = if (isVideo) ::videoMimeFromExtension else ::imageMimeFromExtension,
                 checkActive = { ensureActive() },
+                onProgress = { pct ->
+                    if (pct in 0..100) sawKnownProgress = true
+                    onProgress(pct)
+                },
                 validateFile = { file -> if (isVideo) validateVideoOverlay(file) else validateImage(file) },
             )
+            if (sawKnownProgress) onProgress(100)
             ImportedOverlay(
                 relativePath = relativePath,
                 width = bounds.first,

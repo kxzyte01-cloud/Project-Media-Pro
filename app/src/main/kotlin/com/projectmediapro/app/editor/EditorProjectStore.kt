@@ -422,6 +422,7 @@ class EditorProjectStore(
         missingMediaCount = index.missingClipIds.size,
         activeDialog = if (keepActiveDialog) activeDialog else null,
         importingTrack = null,
+        importProgressPercent = null,
         captionDocument = resolvedCaptions,
         detectedBeatBpm = if (targetProject.beatMarkers != previousProject.beatMarkers) null else detectedBeatBpm,
         error = null,
@@ -440,6 +441,7 @@ class EditorProjectStore(
         missingMediaCount = index.missingClipIds.size,
         activeDialog = null,
         importingTrack = null,
+        importProgressPercent = null,
         error = EditorError.SAVE_FAILED,
     )
 }
