@@ -3,6 +3,7 @@ package com.projectmediapro.app.data.media
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import com.projectmediapro.app.data.AtomicFileStore
+import com.projectmediapro.app.data.export.requireEnoughSpace
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -28,6 +29,11 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
     ) = withContext(Dispatchers.IO) {
         if (!videoFile.isFile) throw IOException("Source video file not found")
         outputFile.parentFile?.let { AtomicFileStore.ensureDirectory(it, "freeze-frame") }
+        requireEnoughSpace(
+            directory = outputFile.parentFile ?: outputFile,
+            estimatedWriteBytes = MIN_FREEZE_FRAME_WRITE_BYTES,
+            operationName = "freeze-frame extraction",
+        )
         val retriever = MediaMetadataRetriever()
         var frame: Bitmap? = null
         try {
@@ -57,5 +63,10 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
             frame?.let { if (!it.isRecycled) it.recycle() }
             runCatching { retriever.release() }
         }
+    }
+
+    private companion object {
+        // 4K lossless PNG can reach ~10-16 MB; reserve 16 MB plus default 64 MB headroom.
+        const val MIN_FREEZE_FRAME_WRITE_BYTES = 16L * 1024L * 1024L
     }
 }

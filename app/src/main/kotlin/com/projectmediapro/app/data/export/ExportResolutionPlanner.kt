@@ -6,7 +6,9 @@ import com.projectmediapro.core.model.ExportCodec
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.timelineDurationMs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Pure-JVM export output specification computed from [Project] settings and optional source
@@ -31,6 +33,11 @@ data class ExportSpec(
 }
 
 object ExportResolutionPlanner {
+
+    const val ESTIMATED_AUDIO_BITRATE_BPS: Int = 192_000
+    const val MIN_EXPORT_HEADROOM_BYTES: Long = 128L * 1024L * 1024L
+    private const val CONTAINER_OVERHEAD_MULTIPLIER: Double = 1.08
+    private const val MAX_ESTIMATED_BYTES: Long = Long.MAX_VALUE / 4L
 
     fun plan(
         project: Project,
@@ -103,6 +110,43 @@ object ExportResolutionPlanner {
             primaryVideoMimeType = primaryMime,
             fallbackVideoMimeType = ExportSpec.MIME_H264,
         )
+    }
+
+    /**
+     * Estimates final MP4 size from planned video bitrate + stereo AAC audio + 8% MP4 muxer/VBR
+     * overhead so pre-flight checks catch storage exhaustion before spending minutes encoding.
+     */
+    fun estimateOutputBytes(spec: ExportSpec, durationMs: Long): Long {
+        if (durationMs <= 0L) return 0L
+        val totalBitsPerSecond = spec.videoBitrateBps.toLong().coerceAtLeast(0L) +
+            ESTIMATED_AUDIO_BITRATE_BPS.toLong()
+        val seconds = durationMs.toDouble() / 1_000.0
+        val estimated = (seconds * totalBitsPerSecond.toDouble() / 8.0) * CONTAINER_OVERHEAD_MULTIPLIER
+        if (!estimated.isFinite() || estimated <= 0.0) return 0L
+        return if (estimated >= MAX_ESTIMATED_BYTES.toDouble()) {
+            MAX_ESTIMATED_BYTES
+        } else {
+            estimated.roundToLong().coerceAtLeast(0L)
+        }
+    }
+
+    /**
+     * Required free bytes before starting an export. When [samePartitionSave] is true (internal
+     * cache + Gallery/MediaStore share `/data`), accounts for 2x the estimated output size while
+     * the finished cache MP4 is copied to the final destination, plus [MIN_EXPORT_HEADROOM_BYTES].
+     */
+    fun requiredExportBytes(
+        project: Project,
+        durationMs: Long = project.timelineDurationMs(),
+        samePartitionSave: Boolean = true,
+    ): Long {
+        val estimated = estimateOutputBytes(plan(project), durationMs)
+        val workingBytes = if (samePartitionSave) estimated * 2L else estimated
+        return if (workingBytes > Long.MAX_VALUE - MIN_EXPORT_HEADROOM_BYTES) {
+            Long.MAX_VALUE
+        } else {
+            workingBytes + MIN_EXPORT_HEADROOM_BYTES
+        }
     }
 
     private fun resolveOriginalDimensions(

@@ -14,6 +14,7 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import com.projectmediapro.app.data.export.hasEnoughSpace
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -36,6 +37,8 @@ object VideoProxyGenerator {
     private const val MAX_DIRECT_BITRATE_BPS = 12_000_000L
     private const val PROXY_LANDSCAPE_HEIGHT_PX = 720
     private const val PROXY_PORTRAIT_HEIGHT_PX = 1280
+    private const val PROXY_ESTIMATE_BYTES_PER_MS = 550L
+    private const val MAX_PROXY_ESTIMATE_DURATION_MS = 6L * 60L * 60L * 1_000L
 
     fun shouldGenerateProxy(sourceFile: File, width: Int, height: Int, durationMs: Long): Boolean {
         if (!sourceFile.isFile || durationMs <= 0L) return false
@@ -67,6 +70,9 @@ object VideoProxyGenerator {
 
         val proxyDir = proxyFile.parentFile ?: return false
         if (!proxyDir.exists() && !proxyDir.mkdirs() && !proxyDir.isDirectory) return false
+        // 720p H.264 + AAC proxy averages ~4.4 Mbps (~550 bytes/ms). Skip cleanly if disk is tight.
+        val estimatedProxyBytes = (durationMs.coerceAtLeast(0L).coerceAtMost(MAX_PROXY_ESTIMATE_DURATION_MS)) * PROXY_ESTIMATE_BYTES_PER_MS
+        if (!hasEnoughSpace(proxyDir, estimatedProxyBytes)) return false
         val tempFile = File(proxyDir, "${proxyFile.name}.tmp")
         if (tempFile.exists()) tempFile.delete()
 

@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import com.projectmediapro.app.data.AtomicFileStore
+import com.projectmediapro.app.data.export.requireEnoughSpace
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -37,6 +38,11 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
     ): ExtractedAudioResult = withContext(Dispatchers.IO) {
         if (!videoFile.isFile) throw IOException("Source video file not found")
         outputFile.parentFile?.let { AtomicFileStore.ensureDirectory(it, "extracted audio") }
+        requireEnoughSpace(
+            directory = outputFile.parentFile ?: outputFile,
+            estimatedWriteBytes = MIN_EXTRACTED_AUDIO_WRITE_BYTES,
+            operationName = "audio extraction",
+        )
 
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -135,6 +141,7 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
 
     companion object {
         private const val MICROS_PER_MS = 1_000L
+        private const val MIN_EXTRACTED_AUDIO_WRITE_BYTES = 8L * 1024L * 1024L
         private const val MIN_EXTRACTED_DURATION_MS = 500L
         private const val MIN_BUFFER_SIZE_BYTES = 64 * 1024
         private const val DEFAULT_BUFFER_SIZE_BYTES = 256 * 1024

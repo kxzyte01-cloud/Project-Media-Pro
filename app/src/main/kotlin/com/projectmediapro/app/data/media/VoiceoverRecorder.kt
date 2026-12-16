@@ -5,7 +5,9 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
+import com.projectmediapro.app.data.export.requireEnoughSpace
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlin.math.log10
 import kotlinx.coroutines.CancellationException
@@ -94,6 +96,16 @@ class VoiceoverRecorder(
             val target = storage.resolve(relative)
                 ?: return@withLock Result.failure(IllegalStateException("Invalid storage path"))
             target.parentFile?.mkdirs()
+            try {
+                requireEnoughSpace(
+                    directory = target.parentFile ?: storage.rootDirectory(),
+                    estimatedWriteBytes = MIN_VOICEOVER_WRITE_BYTES,
+                    operationName = "voiceover recording",
+                )
+            } catch (spaceError: IOException) {
+                _state.value = State.Error("Not enough free storage for voiceover recording")
+                return@withLock Result.failure(spaceError)
+            }
             val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(appContext)
             } else {
@@ -267,6 +279,8 @@ class VoiceoverRecorder(
     companion object {
         const val SAMPLE_RATE_HZ = 44_100
         const val BIT_RATE_BPS = 128_000
+        // Reserve ~4 MB (~4 minutes of 128 kbps AAC) plus default 64 MB headroom before recording.
+        private const val MIN_VOICEOVER_WRITE_BYTES = 4L * 1024L * 1024L
         const val POLL_INTERVAL_MS = 55L
         const val MIN_DB = -60f
     }

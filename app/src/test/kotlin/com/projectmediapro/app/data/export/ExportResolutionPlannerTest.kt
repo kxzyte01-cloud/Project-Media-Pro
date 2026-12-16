@@ -81,6 +81,48 @@ class ExportResolutionPlannerTest {
     }
 
     @Test
+    fun estimateAndRequiredExportBytes_scaleWithDurationBitrateAndSamePartitionSave() {
+        val hdProject = Project(
+            id = "p-hd",
+            title = "HD",
+            exportQuality = ExportQuality.FULL_HD_1080P,
+            exportFrameRate = ExportFrameRate.FPS_30,
+            exportBitrate = ExportBitrate.STANDARD,
+            exportCodec = ExportCodec.H264,
+        )
+        val uhd60High = hdProject.copy(
+            id = "p-4k",
+            exportQuality = ExportQuality.UHD_4K,
+            exportFrameRate = ExportFrameRate.FPS_60,
+            exportBitrate = ExportBitrate.HIGH,
+        )
+
+        val hdSpec = ExportResolutionPlanner.plan(hdProject)
+        assertEquals(0L, ExportResolutionPlanner.estimateOutputBytes(hdSpec, 0L))
+        assertEquals(0L, ExportResolutionPlanner.estimateOutputBytes(hdSpec, -5_000L))
+        assertEquals(
+            ExportResolutionPlanner.MIN_EXPORT_HEADROOM_BYTES,
+            ExportResolutionPlanner.requiredExportBytes(hdProject, durationMs = 0L),
+        )
+
+        val oneMinuteHd = ExportResolutionPlanner.estimateOutputBytes(hdSpec, 60_000L)
+        // 10.192 Mbps * 60s / 8 * 1.08 ~= 82.55 MB
+        assertTrue(oneMinuteHd in 75_000_000L..90_000_000L)
+
+        val samePartition = ExportResolutionPlanner.requiredExportBytes(hdProject, durationMs = 60_000L, samePartitionSave = true)
+        val externalPartition = ExportResolutionPlanner.requiredExportBytes(hdProject, durationMs = 60_000L, samePartitionSave = false)
+        assertEquals(oneMinuteHd * 2L + ExportResolutionPlanner.MIN_EXPORT_HEADROOM_BYTES, samePartition)
+        assertEquals(oneMinuteHd + ExportResolutionPlanner.MIN_EXPORT_HEADROOM_BYTES, externalPartition)
+
+        val uhdRequired = ExportResolutionPlanner.requiredExportBytes(uhd60High, durationMs = 60_000L)
+        assertTrue(uhdRequired > samePartition)
+
+        // Overflow safety on absurd duration
+        val hugeRequired = ExportResolutionPlanner.requiredExportBytes(uhd60High, durationMs = Long.MAX_VALUE)
+        assertTrue(hugeRequired > ExportResolutionPlanner.MIN_EXPORT_HEADROOM_BYTES)
+    }
+
+    @Test
     fun buildExportFileName_sanitizesSpecialAndBlankTitles() {
         val sanitized = buildExportFileName("My / Cool: Edit?!", 1_700_000_000_000L)
         assertTrue(sanitized.startsWith("My_Cool_Edit_"))

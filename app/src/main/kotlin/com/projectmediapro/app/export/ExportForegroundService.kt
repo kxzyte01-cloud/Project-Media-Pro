@@ -17,6 +17,7 @@ import com.projectmediapro.app.MainActivity
 import com.projectmediapro.app.R
 
 interface ExportForegroundController {
+    val isActive: Boolean get() = false
     fun start()
     fun updateProgress(percent: Int)
     fun stop()
@@ -37,6 +38,8 @@ class AndroidExportForegroundController(
     private val appContext = context.applicationContext
     private val lock = Any()
     private var active = false
+    override val isActive: Boolean
+        get() = synchronized(lock) { active }
     private var sessionId = 0L
     private var lastDispatchedPercent = -1
     private var lastDispatchedAtMs = 0L
@@ -179,6 +182,7 @@ class ExportForegroundService : Service() {
 
     override fun onDestroy() {
         isForegroundActive = false
+        isActive = false
         activeSessionId = -1L
         super.onDestroy()
     }
@@ -194,17 +198,21 @@ class ExportForegroundService : Service() {
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
             isForegroundActive = true
+            isActive = true
         } catch (_: IllegalStateException) {
             isForegroundActive = false
+            isActive = false
             stopSelf()
         } catch (_: SecurityException) {
             isForegroundActive = false
+            isActive = false
             stopSelf()
         }
     }
 
     private fun stopForegroundSafely() {
         isForegroundActive = false
+        isActive = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 
@@ -246,6 +254,10 @@ class ExportForegroundService : Service() {
     }
 
     companion object {
+        @Volatile
+        var isActive: Boolean = false
+            private set
+
         const val ACTION_START = "com.projectmediapro.app.export.ACTION_START"
         const val ACTION_PROGRESS = "com.projectmediapro.app.export.ACTION_PROGRESS"
         const val ACTION_STOP = "com.projectmediapro.app.export.ACTION_STOP"

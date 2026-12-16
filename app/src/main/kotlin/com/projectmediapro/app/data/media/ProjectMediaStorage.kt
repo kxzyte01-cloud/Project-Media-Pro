@@ -1,5 +1,7 @@
 package com.projectmediapro.app.data.media
 
+import com.projectmediapro.app.data.export.requireEnoughSpace
+import com.projectmediapro.app.data.export.usableBytesNear
 import java.io.File
 import java.io.IOException
 
@@ -105,8 +107,17 @@ class ProjectMediaStorage(
             }
             val children = sourceDir.listFiles()
                 ?: throw IOException("Could not list source media directory for $sourceProjectId")
-            for (child in children) {
-                if (!child.isFile) continue
+            val filesToCopy = children.filter { it.isFile }
+            val totalBytes = filesToCopy.fold(0L) { acc, file ->
+                val len = file.length().coerceAtLeast(0L)
+                if (acc > Long.MAX_VALUE - len) Long.MAX_VALUE else acc + len
+            }
+            requireEnoughSpace(
+                directory = targetDir,
+                estimatedWriteBytes = totalBytes,
+                operationName = "project duplication",
+            )
+            for (child in filesToCopy) {
                 child.copyTo(File(targetDir, child.name), overwrite = true)
             }
         } catch (io: IOException) {
@@ -161,15 +172,7 @@ class ProjectMediaStorage(
             .orEmpty()
     }
 
-    fun availableBytes(): Long {
-        var current: File? = rootDirectory.absoluteFile
-        while (current != null && !current.exists()) current = current.parentFile
-        return try {
-            current?.usableSpace ?: 0L
-        } catch (ignored: SecurityException) {
-            0L
-        }
-    }
+    fun availableBytes(): Long = usableBytesNear(rootDirectory)
 
     companion object {
         const val DEFAULT_EXTENSION = "mp4"

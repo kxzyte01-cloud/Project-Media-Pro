@@ -1,7 +1,9 @@
 package com.projectmediapro.app.editor
 
 import android.os.Build
+import com.projectmediapro.app.data.export.ExportResolutionPlanner
 import com.projectmediapro.app.data.export.ExportSaver
+import com.projectmediapro.app.data.export.isNoSpaceError
 import com.projectmediapro.app.data.export.VideoExportException
 import com.projectmediapro.app.data.export.VideoExporter
 import com.projectmediapro.app.data.export.buildExportFileName
@@ -23,6 +25,7 @@ import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.hasVideoContent
+import com.projectmediapro.core.model.timelineDurationMs
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.CaptionPresets
@@ -753,7 +756,11 @@ class EditorExportCoordinator(
             )
             return
         }
-        if (cacheSpaceProvider() < MIN_EXPORT_HEADROOM_BYTES) {
+        val requiredBytes = ExportResolutionPlanner.requiredExportBytes(
+            project = freshLoaded.project,
+            durationMs = freshLoaded.project.timelineDurationMs(),
+        )
+        if (cacheSpaceProvider() < requiredBytes) {
             store.updateLoaded { it.copy(error = EditorError.EXPORT_NO_SPACE) }
             return
         }
@@ -845,8 +852,13 @@ class EditorExportCoordinator(
             }
         } catch (ignored: Exception) {
             if (activeExportRunId.get() == runId) {
+                val mappedError = if (isNoSpaceError(ignored)) {
+                    EditorError.EXPORT_NO_SPACE
+                } else {
+                    EditorError.EXPORT_SAVE_FAILED
+                }
                 store.updateLoaded {
-                    it.copy(export = ExportUiState.Idle, error = EditorError.EXPORT_SAVE_FAILED)
+                    it.copy(export = ExportUiState.Idle, error = mappedError)
                 }
             }
         } finally {
@@ -866,6 +878,7 @@ class EditorExportCoordinator(
 
     fun cancelExport() {
         activeExportRunId.incrementAndGet()
+        foregroundController.stop()
         exportJob?.cancel()
         exportJob = null
         store.updateLoaded { it.copy(export = ExportUiState.Idle) }
@@ -873,9 +886,5 @@ class EditorExportCoordinator(
 
     fun dismissExportDone() {
         store.updateLoaded { it.copy(export = ExportUiState.Idle) }
-    }
-
-    private companion object {
-        const val MIN_EXPORT_HEADROOM_BYTES = 128L * 1024L * 1024L
     }
 }
