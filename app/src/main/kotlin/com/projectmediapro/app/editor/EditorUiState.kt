@@ -5,6 +5,7 @@ import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SilenceDetectionConfig
 import com.projectmediapro.core.model.SilenceSegment
 import com.projectmediapro.core.model.TrackType
@@ -36,6 +37,8 @@ data class SilenceScanUiState(
     val minSilenceMs: Long = SilenceDetectionConfig.DEFAULT_MIN_SILENCE_MS,
     val segments: List<SilenceSegment> = emptyList(),
     val isScanning: Boolean = false,
+    val applyMorphCut: Boolean = false,
+    val morphCutDurationMs: Long = ClipVisualEffects.DEFAULT_MORPH_CUT_MS,
 )
 
 

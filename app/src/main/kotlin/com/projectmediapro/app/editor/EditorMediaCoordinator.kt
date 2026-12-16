@@ -18,6 +18,8 @@ import com.projectmediapro.core.model.AudioLane
 import com.projectmediapro.core.model.AudioTrackEngine
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.OverlayTrackEngine
+import com.projectmediapro.core.model.ClipTransition
+import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SilenceCutEngine
 import com.projectmediapro.core.model.SilenceDetectionConfig
 import com.projectmediapro.core.model.SilenceDetector
@@ -500,6 +502,24 @@ class EditorMediaCoordinator(
         }
     }
 
+    fun toggleSilenceMorphCut(enabled: Boolean) {
+        store.updateLoaded { loaded ->
+            val scan = loaded.silenceScan ?: return@updateLoaded loaded
+            loaded.copy(silenceScan = scan.copy(applyMorphCut = enabled))
+        }
+    }
+
+    fun updateSilenceMorphCutMs(durationMs: Long) {
+        val clamped = durationMs.coerceIn(
+            ClipVisualEffects.MIN_MORPH_CUT_MS,
+            ClipVisualEffects.MAX_MORPH_CUT_MS,
+        )
+        store.updateLoaded { loaded ->
+            val scan = loaded.silenceScan ?: return@updateLoaded loaded
+            loaded.copy(silenceScan = scan.copy(morphCutDurationMs = clamped))
+        }
+    }
+
     fun cancelSilenceScan() {
         silenceScanJob?.cancel()
         silenceScanJob = null
@@ -524,6 +544,8 @@ class EditorMediaCoordinator(
                 clipId = scan.clipId,
                 silences = scan.segments,
                 protectedSpeechRangesMs = protectedRanges,
+                seamTransition = if (scan.applyMorphCut) ClipTransition.MORPH_CUT else ClipTransition.NONE,
+                seamTransitionMs = scan.morphCutDurationMs,
                 idProvider = idProvider,
             ).takeIf { it != project }
         }

@@ -6,6 +6,8 @@ object SilenceCutEngine {
         clipId: String,
         silences: List<SilenceSegment>,
         protectedSpeechRangesMs: List<LongRange> = emptyList(),
+        seamTransition: ClipTransition = ClipTransition.NONE,
+        seamTransitionMs: Long = ClipVisualEffects.DEFAULT_MORPH_CUT_MS,
         idProvider: () -> String,
     ): Project {
         val trackIndex = project.tracks.indexOfFirst { it.type == TrackType.VIDEO }
@@ -42,12 +44,32 @@ object SilenceCutEngine {
             val segDurationMs = SpeedRampEvaluator.scaledDurationMs(segSourceSpan, speed, SpeedRampPreset.NONE)
             val isFirst = idx == 0
             val isLast = idx == speechIntervals.lastIndex
-            val segFx = clip.visualEffects?.copy(
-                transitionIn = if (isFirst) clip.visualEffects.transitionIn else ClipTransition.NONE,
-                fadeInMs = if (isFirst) clip.visualEffects.fadeInMs else 0L,
-                transitionOut = if (isLast) clip.visualEffects.transitionOut else ClipTransition.NONE,
-                fadeOutMs = if (isLast) clip.visualEffects.fadeOutMs else 0L,
-            )?.sanitized(segDurationMs)?.takeUnless { it.isIdentity }
+            val applyInternalSeamIn = !isFirst && seamTransition != ClipTransition.NONE && seamTransitionMs > 0L
+            val normalizedSeamMs = if (seamTransition == ClipTransition.MORPH_CUT) {
+                seamTransitionMs.coerceIn(ClipVisualEffects.MIN_MORPH_CUT_MS, ClipVisualEffects.MAX_MORPH_CUT_MS)
+            } else {
+                seamTransitionMs
+            }
+            val baseFx = clip.visualEffects
+            val rawSegFx = if (baseFx != null || applyInternalSeamIn) {
+                (baseFx ?: ClipVisualEffects()).copy(
+                    transitionIn = when {
+                        isFirst -> baseFx?.transitionIn ?: ClipTransition.NONE
+                        applyInternalSeamIn -> seamTransition
+                        else -> ClipTransition.NONE
+                    },
+                    fadeInMs = when {
+                        isFirst -> baseFx?.fadeInMs ?: 0L
+                        applyInternalSeamIn -> normalizedSeamMs
+                        else -> 0L
+                    },
+                    transitionOut = if (isLast) (baseFx?.transitionOut ?: ClipTransition.NONE) else ClipTransition.NONE,
+                    fadeOutMs = if (isLast) (baseFx?.fadeOutMs ?: 0L) else 0L,
+                )
+            } else {
+                null
+            }
+            val segFx = rawSegFx?.sanitized(segDurationMs)?.takeUnless { it.isIdentity }
             clip.copy(id = if (isFirst) clip.id else idProvider(), trimStartMs = segStart, trimEndMs = segEnd, durationMs = segDurationMs, speedRamp = SpeedRampPreset.NONE, visualEffects = segFx)
         }
         val updatedClips = buildList(videoClips.size - 1 + replacementClips.size) {

@@ -85,4 +85,84 @@ class SilenceCutEngineTest {
         assertEquals(3, guarded.size)
         assertEquals(3, guarded.map { it.id }.toSet().size)
     }
+
+    @Test fun removeSilencesWithMorphCutAppliesSeamlessTransitionOnlyToInternalSeams() {
+        val originalFx = ClipVisualEffects(
+            transitionIn = ClipTransition.FADE_BLACK,
+            fadeInMs = 300L,
+            transitionOut = ClipTransition.FADE_WHITE,
+            fadeOutMs = 250L,
+        )
+        val project = VideoTrackEngine.appendClip(
+            Project(id = "p", title = "T"),
+            Clip(
+                id = "v1",
+                mediaUri = "a.mp4",
+                startTimeMs = 0L,
+                durationMs = 10_000L,
+                trimStartMs = 0L,
+                trimEndMs = 10_000L,
+                sourceDurationMs = 10_000L,
+                isVideo = true,
+                visualEffects = originalFx,
+            ),
+            "t-v",
+        )
+        var counter = 0
+        val clips = SilenceCutEngine.removeSilencesFromVideoClip(
+            project = project,
+            clipId = "v1",
+            silences = listOf(
+                SilenceSegment("s1", 2_000L, 3_500L, selected = true),
+                SilenceSegment("s2", 6_000L, 7_500L, selected = true),
+            ),
+            seamTransition = ClipTransition.MORPH_CUT,
+            seamTransitionMs = 200L,
+        ) { "seg-${counter++}" }.videoClips()
+
+        assertEquals(3, clips.size)
+        // First clip keeps outer fade-in and clears internal fade-out
+        assertEquals(ClipTransition.FADE_BLACK, clips[0].visualEffects?.transitionIn)
+        assertEquals(ClipTransition.NONE, clips[0].visualEffects?.transitionOut)
+        // Middle clip receives MORPH_CUT incoming seam and no outgoing transition
+        assertEquals(ClipTransition.MORPH_CUT, clips[1].visualEffects?.transitionIn)
+        assertEquals(200L, clips[1].visualEffects?.fadeInMs)
+        assertEquals(ClipTransition.NONE, clips[1].visualEffects?.transitionOut)
+        // Last clip receives MORPH_CUT incoming seam and preserves outer fade-out
+        assertEquals(ClipTransition.MORPH_CUT, clips[2].visualEffects?.transitionIn)
+        assertEquals(200L, clips[2].visualEffects?.fadeInMs)
+        assertEquals(ClipTransition.FADE_WHITE, clips[2].visualEffects?.transitionOut)
+    }
+
+    @Test fun removeSilencesWithMorphCutWorksWhenSourceClipHasNullVisualEffectsAndClampsShortSegments() {
+        val project = VideoTrackEngine.appendClip(
+            Project(id = "p", title = "T"),
+            Clip(
+                id = "v1",
+                mediaUri = "a.mp4",
+                startTimeMs = 0L,
+                durationMs = 2_000L,
+                trimStartMs = 0L,
+                trimEndMs = 2_000L,
+                sourceDurationMs = 2_000L,
+                isVideo = true,
+                visualEffects = null,
+            ),
+            "t-v",
+        )
+        var counter = 0
+        // Leaves a 500ms second segment (MIN_CLIP_DURATION_MS); 350ms morph request must clamp to 250ms (duration / 2)
+        val clips = SilenceCutEngine.removeSilencesFromVideoClip(
+            project = project,
+            clipId = "v1",
+            silences = listOf(SilenceSegment("s1", 1_000L, 1_500L, selected = true)),
+            seamTransition = ClipTransition.MORPH_CUT,
+            seamTransitionMs = 350L,
+        ) { "seg-${counter++}" }.videoClips()
+
+        assertEquals(2, clips.size)
+        assertEquals(null, clips[0].visualEffects)
+        assertEquals(ClipTransition.MORPH_CUT, clips[1].visualEffects?.transitionIn)
+        assertEquals(250L, clips[1].visualEffects?.fadeInMs)
+    }
 }

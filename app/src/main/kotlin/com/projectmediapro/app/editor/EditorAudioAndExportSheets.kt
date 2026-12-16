@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,6 +53,7 @@ import com.projectmediapro.core.model.AudioEqPreset
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
@@ -343,6 +345,36 @@ internal fun SilenceCutSheet(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Seamless Morph Cut",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "Blend jump cuts with optical-flow morph + smooth audio seam",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = scan.applyMorphCut,
+                    onCheckedChange = { onEvent(EditorEvent.ToggleSilenceMorphCut(it)) },
+                )
+            }
+            if (scan.applyMorphCut) {
+                LabeledSlider(
+                    label = "Morph Cut Duration",
+                    valueText = "${scan.morphCutDurationMs} ms",
+                    value = scan.morphCutDurationMs.toFloat(),
+                    range = ClipVisualEffects.MIN_MORPH_CUT_MS.toFloat()..ClipVisualEffects.MAX_MORPH_CUT_MS.toFloat(),
+                    onValueChange = { onEvent(EditorEvent.UpdateSilenceMorphCutMs(it.toLong())) },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
@@ -359,7 +391,11 @@ internal fun SilenceCutSheet(
                     enabled = scan.segments.any { it.selected },
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Cut Silences")
+                    Text(
+                        text = if (scan.applyMorphCut) "Morph Cut" else "Cut Silences",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

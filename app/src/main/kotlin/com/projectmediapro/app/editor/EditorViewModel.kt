@@ -367,13 +367,19 @@ class EditorViewModel(
                 }
             }
             is EditorEvent.ToggleSilenceSegment -> mediaCoordinator.toggleSilenceSegment(event.segmentId)
+            is EditorEvent.ToggleSilenceMorphCut -> mediaCoordinator.toggleSilenceMorphCut(event.enabled)
+            is EditorEvent.UpdateSilenceMorphCutMs -> mediaCoordinator.updateSilenceMorphCutMs(event.durationMs)
             EditorEvent.CancelSilenceScan -> {
                 silenceRecomputeJob?.cancel()
                 silenceRecomputeJob = null
                 mediaCoordinator.cancelSilenceScan()
             }
             EditorEvent.ApplySilenceCut -> launchSerial {
-                silenceRecomputeJob?.join()
+                while (true) {
+                    val active = silenceRecomputeJob ?: break
+                    active.join()
+                    if (silenceRecomputeJob === active) break
+                }
                 mediaCoordinator.applySilenceCut()
             }
 

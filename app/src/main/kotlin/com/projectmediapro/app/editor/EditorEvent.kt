@@ -177,6 +177,8 @@ sealed interface EditorEvent {
     data class UpdateSilenceThreshold(val thresholdDb: Float) : EditorEvent
     data class UpdateMinSilenceMs(val minSilenceMs: Long) : EditorEvent
     data class ToggleSilenceSegment(val segmentId: String) : EditorEvent
+    data class ToggleSilenceMorphCut(val enabled: Boolean) : EditorEvent
+    data class UpdateSilenceMorphCutMs(val durationMs: Long) : EditorEvent
     data object CancelSilenceScan : EditorEvent
     data object ApplySilenceCut : EditorEvent
 
