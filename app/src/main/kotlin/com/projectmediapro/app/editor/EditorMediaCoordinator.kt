@@ -22,6 +22,7 @@ import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SilenceCutEngine
 import com.projectmediapro.core.model.SilenceDetectionConfig
+import com.projectmediapro.core.model.SilenceDetectionMode
 import com.projectmediapro.core.model.SilenceDetector
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.TimelineSanitizer
@@ -60,10 +61,12 @@ class EditorMediaCoordinator(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val idProvider: () -> String = { UUID.randomUUID().toString() },
     private val clockMs: () -> Long = System::currentTimeMillis,
+    private val sileroVadDetector: (suspend (ShortArray) -> List<LongRange>?)? = null,
 ) {
     private var silenceScanJob: Job? = null
     private var cachedSilenceSamples: ShortArray? = null
     private var cachedSilenceClipId: String? = null
+    private var cachedVadSpeechRangesMs: List<LongRange>? = null
 
     suspend fun importVideo(sourceUri: String?) {
         if (sourceUri.isNullOrBlank()) return
@@ -451,16 +454,41 @@ class EditorMediaCoordinator(
             return
         }
         try {
-            val samples = withContext(ioDispatcher) {
-                pcmAudioExtractor.extractMono16k(
+            val (samples, adaptiveDb, vadRanges) = withContext(ioDispatcher) {
+                val pcm = pcmAudioExtractor.extractMono16k(
                     mediaFile = file,
                     trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip),
                     trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip),
                 )
+                val autoDb = SilenceDetector.estimateAdaptiveThresholdDb(pcm, sampleRateHz = 16_000)
+                val vad = if (sileroVadDetector != null && pcm.isNotEmpty()) {
+                    try {
+                        sileroVadDetector.invoke(pcm)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                Triple(pcm, autoDb, vad)
             }
             if (silenceScanJob === currentJob && store.loadedOrNull?.silenceScan?.clipId == clip.id) {
                 cachedSilenceSamples = samples
                 cachedSilenceClipId = clip.id
+                cachedVadSpeechRangesMs = vadRanges
+                store.updateLoaded { loaded ->
+                    val currentScan = loaded.silenceScan ?: return@updateLoaded loaded
+                    if (currentScan.clipId != clip.id) return@updateLoaded loaded
+                    loaded.copy(
+                        silenceScan = currentScan.copy(
+                            thresholdDb = adaptiveDb,
+                            usedSileroVad = !vadRanges.isNullOrEmpty(),
+                            detectedNoiseFloorDb = adaptiveDb,
+                        ),
+                    )
+                }
                 recomputeSilenceSegments()
             }
         } catch (cancelled: CancellationException) {
@@ -478,6 +506,13 @@ class EditorMediaCoordinator(
         }
     }
 
+    suspend fun updateSilenceDetectionMode(mode: SilenceDetectionMode) {
+        store.updateLoaded { loaded ->
+            loaded.copy(silenceScan = loaded.silenceScan?.copy(detectionMode = mode))
+        }
+        recomputeSilenceSegments()
+    }
+
     suspend fun updateSilenceThreshold(thresholdDb: Float) {
         store.updateLoaded { loaded ->
             loaded.copy(silenceScan = loaded.silenceScan?.copy(thresholdDb = thresholdDb))
@@ -486,8 +521,12 @@ class EditorMediaCoordinator(
     }
 
     suspend fun updateMinSilenceMs(minSilenceMs: Long) {
+        val clamped = minSilenceMs.coerceIn(
+            SilenceDetectionConfig.MIN_SILENCE_MS_FLOOR,
+            SilenceDetectionConfig.MAX_SILENCE_MS_CEILING,
+        )
         store.updateLoaded { loaded ->
-            loaded.copy(silenceScan = loaded.silenceScan?.copy(minSilenceMs = minSilenceMs))
+            loaded.copy(silenceScan = loaded.silenceScan?.copy(minSilenceMs = clamped))
         }
         recomputeSilenceSegments()
     }
@@ -525,6 +564,7 @@ class EditorMediaCoordinator(
         silenceScanJob = null
         cachedSilenceSamples = null
         cachedSilenceClipId = null
+        cachedVadSpeechRangesMs = null
         store.updateLoaded { it.copy(silenceScan = null, activeDialog = null) }
     }
 
@@ -559,15 +599,30 @@ class EditorMediaCoordinator(
         val samples = cachedSilenceSamples?.takeIf { cachedSilenceClipId == scan.clipId } ?: return
         val targetClip = loaded.project.videoClips().firstOrNull { it.id == scan.clipId }
         val captionDoc = loaded.captionDocument
+        val vadRanges = cachedVadSpeechRangesMs?.takeIf { cachedSilenceClipId == scan.clipId }
         val segments = withContext(ioDispatcher) {
-            val rawSegments = SilenceDetector.detectSilences(
-                samples = samples,
-                sampleRateHz = 16_000,
-                config = SilenceDetectionConfig(
-                    thresholdDb = scan.thresholdDb,
+            val rawSegments = if (scan.detectionMode == SilenceDetectionMode.SMART_SPEECH && !vadRanges.isNullOrEmpty()) {
+                val totalDurationMs = (samples.size.toLong() * 1_000L) / 16_000L
+                SilenceDetector.silencesFromVoicedIntervals(
+                    totalDurationMs = totalDurationMs,
+                    voicedRangesMs = vadRanges,
                     minSilenceMs = scan.minSilenceMs,
-                ),
-            )
+                )
+            } else {
+                val activeThresholdDb = if (scan.detectionMode == SilenceDetectionMode.SMART_SPEECH) {
+                    scan.detectedNoiseFloorDb ?: scan.thresholdDb
+                } else {
+                    scan.thresholdDb
+                }
+                SilenceDetector.detectSilences(
+                    samples = samples,
+                    sampleRateHz = 16_000,
+                    config = SilenceDetectionConfig(
+                        thresholdDb = activeThresholdDb,
+                        minSilenceMs = scan.minSilenceMs,
+                    ),
+                )
+            }
             if (targetClip != null && captionDoc != null) {
                 SilenceDetector.protectSpeechIntervals(
                     silences = rawSegments,
@@ -580,6 +635,7 @@ class EditorMediaCoordinator(
         store.updateLoaded { current ->
             val latestScan = current.silenceScan ?: return@updateLoaded current
             if (latestScan.clipId != scan.clipId ||
+                latestScan.detectionMode != scan.detectionMode ||
                 latestScan.thresholdDb != scan.thresholdDb ||
                 latestScan.minSilenceMs != scan.minSilenceMs
             ) {

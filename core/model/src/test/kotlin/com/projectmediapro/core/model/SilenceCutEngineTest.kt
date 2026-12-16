@@ -165,4 +165,46 @@ class SilenceCutEngineTest {
         assertEquals(ClipTransition.MORPH_CUT, clips[1].visualEffects?.transitionIn)
         assertEquals(250L, clips[1].visualEffects?.fadeInMs)
     }
+
+    @Test fun adaptiveThresholdAdaptsToNoisyRoomFloorAndHandlesEdgeInputs() {
+        val sampleRate = 16_000
+        // Empty and pure silence return default threshold safely
+        assertEquals(SilenceDetectionConfig.DEFAULT_THRESHOLD_DB, SilenceDetector.estimateAdaptiveThresholdDb(ShortArray(0), sampleRate), 0.01f)
+        assertEquals(SilenceDetectionConfig.DEFAULT_THRESHOLD_DB, SilenceDetector.estimateAdaptiveThresholdDb(ShortArray(sampleRate), sampleRate), 0.01f)
+
+        // Simulate noisy room (-28 dB fan hum ~ 1_300 amplitude) with loud speech (~ 16_000 amplitude)
+        val noisySamples = ShortArray(sampleRate * 4) { i ->
+            val sec = i / sampleRate
+            val amp = if (sec == 1 || sec == 3) 16_000 else 1_300
+            if (i % 2 == 0) amp.toShort() else (-amp).toShort()
+        }
+        val adaptiveDb = SilenceDetector.estimateAdaptiveThresholdDb(noisySamples, sampleRate)
+        // Must sit cleanly above the -28 dB fan floor so the room hum is detected as silence!
+        assertTrue("adaptiveDb ($adaptiveDb) should rise above -28 dB room noise", adaptiveDb > -27f)
+        assertTrue(adaptiveDb <= SilenceDetectionConfig.MAX_THRESHOLD_DB)
+    }
+
+    @Test fun silencesFromVoicedIntervalsBuildsPaddedLeadingInternalAndTrailingGaps() {
+        val voiced = listOf(
+            3_500L..5_000L, // intentionally unsorted
+            1_000L..2_000L,
+            1_950L..2_100L, // overlapping/adjacent with previous speech -> merges to 1_000..2_100
+        )
+        val silences = SilenceDetector.silencesFromVoicedIntervals(
+            totalDurationMs = 7_000L,
+            voicedRangesMs = voiced,
+            minSilenceMs = 600L,
+            paddingMs = 80L,
+        )
+        assertEquals(3, silences.size)
+        // Leading gap: 0..920 (no padding at 0, 80ms pad before speech onset)
+        assertEquals(0L, silences[0].startMs)
+        assertEquals(920L, silences[0].endMs)
+        // Internal gap: 2_180..3_420 (80ms pad on both sides)
+        assertEquals(2_180L, silences[1].startMs)
+        assertEquals(3_420L, silences[1].endMs)
+        // Trailing gap: 5_080..7_000 (80ms pad after speech tail, no pad at clip end)
+        assertEquals(5_080L, silences[2].startMs)
+        assertEquals(7_000L, silences[2].endMs)
+    }
 }

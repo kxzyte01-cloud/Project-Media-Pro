@@ -1,5 +1,7 @@
 package com.projectmediapro.app.editor
 
+import com.projectmediapro.core.model.SilenceDetectionMode
+
 
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.BeatDetectionMode
@@ -174,6 +176,7 @@ sealed interface EditorEvent {
 
 
     // ---- Silence cut ----
+    data class UpdateSilenceDetectionMode(val mode: SilenceDetectionMode) : EditorEvent
     data class UpdateSilenceThreshold(val thresholdDb: Float) : EditorEvent
     data class UpdateMinSilenceMs(val minSilenceMs: Long) : EditorEvent
     data class ToggleSilenceSegment(val segmentId: String) : EditorEvent

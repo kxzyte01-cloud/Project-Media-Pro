@@ -7,6 +7,7 @@ import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SilenceDetectionConfig
+import com.projectmediapro.core.model.SilenceDetectionMode
 import com.projectmediapro.core.model.SilenceSegment
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.feature.captions.CaptionDocument
@@ -39,6 +40,9 @@ data class SilenceScanUiState(
     val isScanning: Boolean = false,
     val applyMorphCut: Boolean = false,
     val morphCutDurationMs: Long = ClipVisualEffects.DEFAULT_MORPH_CUT_MS,
+    val detectionMode: SilenceDetectionMode = SilenceDetectionMode.SMART_SPEECH,
+    val usedSileroVad: Boolean = false,
+    val detectedNoiseFloorDb: Float? = null,
 )
 
 

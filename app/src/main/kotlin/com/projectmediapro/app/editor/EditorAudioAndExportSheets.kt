@@ -54,6 +54,8 @@ import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.SilenceDetectionConfig
+import com.projectmediapro.core.model.SilenceDetectionMode
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
@@ -313,19 +315,48 @@ internal fun SilenceCutSheet(
             var localThreshold by remember(scan.clipId, scan.thresholdDb) { mutableFloatStateOf(scan.thresholdDb) }
             var localMinMs by remember(scan.clipId, scan.minSilenceMs) { mutableLongStateOf(scan.minSilenceMs) }
 
-            LabeledSlider(
-                label = "Silence Threshold",
-                valueText = "${localThreshold.roundToInt()} dB",
-                value = localThreshold,
-                range = -55f..-15f,
-                onValueChange = { localThreshold = it },
-                onValueChangeFinished = { onEvent(EditorEvent.UpdateSilenceThreshold(localThreshold)) },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = scan.detectionMode == SilenceDetectionMode.SMART_SPEECH,
+                    onClick = { onEvent(EditorEvent.UpdateSilenceDetectionMode(SilenceDetectionMode.SMART_SPEECH)) },
+                    label = { Text("Smart Speech") },
+                )
+                FilterChip(
+                    selected = scan.detectionMode == SilenceDetectionMode.MANUAL_DB,
+                    onClick = { onEvent(EditorEvent.UpdateSilenceDetectionMode(SilenceDetectionMode.MANUAL_DB)) },
+                    label = { Text("Manual dB") },
+                )
+            }
+            if (scan.detectionMode == SilenceDetectionMode.SMART_SPEECH) {
+                val statusText = if (scan.usedSileroVad) {
+                    "AI Speech VAD active — ignores fan, AC, and background noise"
+                } else {
+                    val autoDb = (scan.detectedNoiseFloorDb ?: scan.thresholdDb).roundToInt()
+                    "Auto Gate ($autoDb dB) — adapts to room tone automatically"
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LabeledSlider(
+                    label = "Silence Threshold",
+                    valueText = "${localThreshold.roundToInt()} dB",
+                    value = localThreshold,
+                    range = -50f..-18f,
+                    onValueChange = { localThreshold = it },
+                    onValueChangeFinished = { onEvent(EditorEvent.UpdateSilenceThreshold(localThreshold)) },
+                )
+            }
             LabeledSlider(
                 label = "Minimum Silence Length",
                 valueText = "$localMinMs ms",
                 value = localMinMs.toFloat(),
-                range = 200f..2_500f,
+                range = SilenceDetectionConfig.MIN_SILENCE_MS_FLOOR.toFloat()..2_500f,
                 onValueChange = { localMinMs = it.toLong() },
                 onValueChangeFinished = { onEvent(EditorEvent.UpdateMinSilenceMs(localMinMs)) },
             )

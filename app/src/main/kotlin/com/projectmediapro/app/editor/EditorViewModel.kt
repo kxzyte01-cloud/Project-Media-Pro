@@ -26,6 +26,7 @@ import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.LyricsIsolationAndAlignEngine
 import com.projectmediapro.feature.captions.OnnxModelManager
+import com.projectmediapro.feature.captions.ReflectiveSherpaBackend
 import com.projectmediapro.feature.captions.TranscriptionEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -354,6 +355,12 @@ class EditorViewModel(
             }
 
             // ---- Silence cut ----
+            is EditorEvent.UpdateSilenceDetectionMode -> {
+                silenceRecomputeJob?.cancel()
+                silenceRecomputeJob = viewModelScope.launch {
+                    mediaCoordinator.updateSilenceDetectionMode(event.mode)
+                }
+            }
             is EditorEvent.UpdateSilenceThreshold -> {
                 silenceRecomputeJob?.cancel()
                 silenceRecomputeJob = viewModelScope.launch {
@@ -541,6 +548,29 @@ class EditorViewModel(
                     ioDispatcher = ioDispatcher,
                 )
                 val timelineCoordinator = EditorTimelineCoordinator(store = store)
+                val sileroVadDetector: (suspend (ShortArray) -> List<LongRange>?)? = onnxModelManager?.let { mgr ->
+                    val sherpa = ReflectiveSherpaBackend()
+                    val maxVadSamples = 16_000 * 480 // 8-minute cap aligned with 4 GB RAM budget
+                    val detector: suspend (ShortArray) -> List<LongRange>? = { samples ->
+                        val vadFile = mgr.resolveModelPaths().sileroVadFile
+                        if (vadFile == null || !vadFile.isFile || samples.isEmpty() || samples.size > maxVadSamples) {
+                            null
+                        } else {
+                            try {
+                                val mono16k = FloatArray(samples.size) { i -> samples[i].toFloat() / 32768f }
+                                val voiced = sherpa.detectVoicedSegments(mono16k, vadFile)
+                                voiced?.mapNotNull { seg ->
+                                    val startMs = (seg.startSample.toLong() * 1_000L) / 16_000L
+                                    val endMs = (seg.endSample.toLong() * 1_000L) / 16_000L
+                                    if (endMs > startMs) startMs..endMs else null
+                                }
+                            } catch (_: OutOfMemoryError) {
+                                null
+                            }
+                        }
+                    }
+                    detector
+                }
                 val mediaCoordinator = EditorMediaCoordinator(
                     store = store,
                     mediaStorage = mediaStorage,
@@ -554,6 +584,7 @@ class EditorViewModel(
                     tempDirectory = tempDirectory,
                     emitEffect = { effectChannel.send(it) },
                     ioDispatcher = ioDispatcher,
+                    sileroVadDetector = sileroVadDetector,
                 )
                 val captionsAndBeatsCoordinator = EditorCaptionsAndBeatsCoordinator(
                     store = store,

@@ -5,6 +5,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+enum class SilenceDetectionMode {
+    SMART_SPEECH,
+    MANUAL_DB,
+}
+
 data class SilenceSegment(
     val id: String,
     val startMs: Long,
@@ -107,6 +112,125 @@ object SilenceDetector {
             offset = end
         }
         flushSilence(totalDurationMs)
+        return results
+    }
+
+    /**
+     * Estimates an adaptive silence-gate threshold (in dBFS) directly from the clip's own
+     * room-noise floor (15th percentile RMS) and active speech level (85th percentile RMS).
+     * Prevents ceiling fans, AC hum, or street noise from fooling a fixed -35 dB gate.
+     */
+    fun estimateAdaptiveThresholdDb(
+        samples: ShortArray,
+        sampleRateHz: Int = 16_000,
+        windowMs: Long = SilenceDetectionConfig.DEFAULT_WINDOW_MS,
+    ): Float {
+        if (samples.isEmpty() || sampleRateHz <= 0) return SilenceDetectionConfig.DEFAULT_THRESHOLD_DB
+        val clampedWindowMs = windowMs.coerceIn(10L, 100L)
+        val windowSamples = ((sampleRateHz.toLong() * clampedWindowMs) / 1_000L).toInt().coerceAtLeast(1)
+        val windowCount = (samples.size + windowSamples - 1) / windowSamples
+        if (windowCount < 4) return SilenceDetectionConfig.DEFAULT_THRESHOLD_DB
+
+        val dbValues = FloatArray(windowCount)
+        var offset = 0
+        var idx = 0
+        while (offset < samples.size && idx < windowCount) {
+            val end = min(offset + windowSamples, samples.size)
+            val count = end - offset
+            var sumSq = 0.0
+            for (i in offset until end) {
+                val v = samples[i].toDouble()
+                sumSq += v * v
+            }
+            val rms = sqrt(sumSq / count.toDouble())
+            dbValues[idx++] = if (rms <= 1e-6) {
+                FLOOR_DB
+            } else {
+                (20.0 * log10(rms / PCM_FULL_SCALE)).toFloat().coerceAtLeast(FLOOR_DB)
+            }
+            offset = end
+        }
+        if (idx < 4) return SilenceDetectionConfig.DEFAULT_THRESHOLD_DB
+        dbValues.sort(0, idx)
+
+        val noiseFloorDb = dbValues[((idx - 1) * 0.15f).toInt().coerceIn(0, idx - 1)]
+        val speechPeakDb = dbValues[((idx - 1) * 0.85f).toInt().coerceIn(0, idx - 1)]
+        val dynamicRangeDb = speechPeakDb - noiseFloorDb
+        // Pure silence or flat constant tone: fall back to the default gate.
+        if (speechPeakDb <= FLOOR_DB + 6f || dynamicRangeDb < 4f) {
+            return SilenceDetectionConfig.DEFAULT_THRESHOLD_DB
+        }
+        val marginDb = max(6f, dynamicRangeDb * 0.30f)
+        val candidate = noiseFloorDb + marginDb
+        return candidate.coerceIn(
+            SilenceDetectionConfig.MIN_THRESHOLD_DB,
+            SilenceDetectionConfig.MAX_THRESHOLD_DB,
+        )
+    }
+
+    /**
+     * Converts detected speech intervals (e.g. from offline Silero VAD) into selectable
+     * [SilenceSegment] gaps with inward [paddingMs] so word onsets and tails are never clipped.
+     */
+    fun silencesFromVoicedIntervals(
+        totalDurationMs: Long,
+        voicedRangesMs: List<LongRange>,
+        minSilenceMs: Long = SilenceDetectionConfig.DEFAULT_MIN_SILENCE_MS,
+        paddingMs: Long = SilenceDetectionConfig.DEFAULT_PADDING_MS,
+    ): List<SilenceSegment> {
+        if (totalDurationMs <= 0L) return emptyList()
+        val safeMinSilence = minSilenceMs.coerceIn(
+            SilenceDetectionConfig.MIN_SILENCE_MS_FLOOR,
+            SilenceDetectionConfig.MAX_SILENCE_MS_CEILING,
+        )
+        val safePadding = paddingMs.coerceIn(0L, SilenceDetectionConfig.MAX_PADDING_MS)
+        if (totalDurationMs < safeMinSilence) return emptyList()
+
+        val cleaned = voicedRangesMs
+            .mapNotNull { r ->
+                val s = r.first.coerceIn(0L, totalDurationMs)
+                val e = r.last.coerceIn(0L, totalDurationMs)
+                if (e > s) s..e else null
+            }
+            .sortedBy { it.first }
+
+        if (cleaned.isEmpty()) return emptyList()
+
+        val merged = ArrayList<LongRange>(cleaned.size)
+        for (r in cleaned) {
+            val prev = merged.lastOrNull()
+            if (prev != null && r.first <= prev.last + MIN_GAP_TO_MERGE_SPEECH_MS) {
+                merged[merged.lastIndex] = prev.first..max(prev.last, r.last)
+            } else {
+                merged.add(r)
+            }
+        }
+
+        val results = mutableListOf<SilenceSegment>()
+        var segmentCounter = 0
+
+        fun maybeAddGap(rawStartMs: Long, rawEndMs: Long, padStart: Boolean, padEnd: Boolean) {
+            val rawSpan = rawEndMs - rawStartMs
+            if (rawSpan < safeMinSilence) return
+            val s = if (padStart) (rawStartMs + safePadding).coerceAtMost(rawEndMs) else rawStartMs
+            val e = if (padEnd) (rawEndMs - safePadding).coerceAtLeast(s) else rawEndMs
+            if (e - s >= MIN_SHRUNK_SILENCE_MS) {
+                segmentCounter += 1
+                results.add(SilenceSegment("vad_sil_$segmentCounter", s, e, selected = true))
+            }
+        }
+
+        // Leading silence before first speech (only pad before speech onset, not clip start 0)
+        maybeAddGap(0L, merged.first().first, padStart = false, padEnd = true)
+
+        // Internal pauses between speech segments (pad both sides away from speech)
+        for (i in 0 until merged.lastIndex) {
+            maybeAddGap(merged[i].last, merged[i + 1].first, padStart = true, padEnd = true)
+        }
+
+        // Trailing silence after final speech (only pad after speech tail, not clip end)
+        maybeAddGap(merged.last().last, totalDurationMs, padStart = true, padEnd = false)
+
         return results
     }
 
