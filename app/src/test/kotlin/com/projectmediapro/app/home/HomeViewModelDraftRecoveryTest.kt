@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -38,21 +39,16 @@ class HomeViewModelDraftRecoveryTest {
     }
 
     @Test
-    fun init_surfacesRecoverableDrafts_andRecoverCommitsClearsAndOpens() = runTest(testDispatcher) {
+    fun createAndRenameProject_updatesListAndEmitsOpenEffect() = runTest(testDispatcher) {
         val now = AtomicLong(1_000L)
         val projectsDir = folder.newFolder("projects")
         val mediaStorage = ProjectMediaStorage(folder.newFolder("media"))
         val repository = FileProjectRepository(
             directory = projectsDir,
             ioDispatcher = testDispatcher,
-            clock = { now.get() },
+            clock = { now.incrementAndGet() },
             mediaStorage = mediaStorage,
         )
-
-        val committed = repository.createProject("Original Title")
-        now.set(2_000L)
-        val draft = committed.copy(title = "Recovered Cut")
-        repository.saveDraft(draft)
 
         val viewModel = HomeViewModel(
             projectRepository = repository,
@@ -60,49 +56,47 @@ class HomeViewModelDraftRecoveryTest {
             ioDispatcher = testDispatcher,
         )
         advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.projects.isEmpty())
 
-        assertEquals(1, viewModel.uiState.value.recoverableDrafts.size)
-        assertEquals("Recovered Cut", viewModel.uiState.value.recoverableDrafts.first().title)
-
-        viewModel.onEvent(HomeEvent.RecoverDraft(viewModel.uiState.value.recoverableDrafts.first()))
+        viewModel.onEvent(HomeEvent.CreateProject("First Cut"))
         advanceUntilIdle()
 
-        val effect = viewModel.effects.first()
-        assertEquals(HomeEffect.OpenProject(committed.id), effect)
-        assertTrue(viewModel.uiState.value.recoverableDrafts.isEmpty())
-        assertEquals("Recovered Cut", repository.getProject(committed.id)?.title)
-        assertTrue(repository.listRecoverableDrafts().isEmpty())
+        val created = viewModel.uiState.value.projects.single()
+        assertEquals("First Cut", created.title)
+        assertEquals(HomeEffect.OpenProject(created.id), viewModel.effects.first())
+
+        viewModel.onEvent(HomeEvent.RenameProject(created.id, "Final Cut"))
+        advanceUntilIdle()
+
+        assertEquals("Final Cut", viewModel.uiState.value.projects.single().title)
+        assertEquals("Final Cut", repository.getProject(created.id)?.title)
     }
 
     @Test
-    fun discardDraft_removesDraftWithoutModifyingCommittedProject() = runTest(testDispatcher) {
+    fun deleteProject_removesCommittedProjectFromStateAndDisk() = runTest(testDispatcher) {
         val now = AtomicLong(1_000L)
-        val projectsDir = folder.newFolder("projects")
-        val mediaStorage = ProjectMediaStorage(folder.newFolder("media"))
+        val projectsDir = folder.newFolder("projects-del")
+        val mediaStorage = ProjectMediaStorage(folder.newFolder("media-del"))
         val repository = FileProjectRepository(
             directory = projectsDir,
             ioDispatcher = testDispatcher,
-            clock = { now.get() },
+            clock = { now.incrementAndGet() },
             mediaStorage = mediaStorage,
         )
 
-        val committed = repository.createProject("Committed Cut")
-        now.set(2_000L)
-        repository.saveDraft(committed.copy(title = "Abandoned Draft"))
-
+        val committed = repository.createProject("To Delete")
         val viewModel = HomeViewModel(
             projectRepository = repository,
             mediaStorage = mediaStorage,
             ioDispatcher = testDispatcher,
         )
         advanceUntilIdle()
-        assertEquals(1, viewModel.uiState.value.recoverableDrafts.size)
+        assertEquals(1, viewModel.uiState.value.projects.size)
 
-        viewModel.onEvent(HomeEvent.DiscardDraft(committed.id))
+        viewModel.onEvent(HomeEvent.DeleteProject(committed.id))
         advanceUntilIdle()
 
-        assertTrue(viewModel.uiState.value.recoverableDrafts.isEmpty())
-        assertEquals("Committed Cut", repository.getProject(committed.id)?.title)
-        assertTrue(repository.listRecoverableDrafts().isEmpty())
+        assertTrue(viewModel.uiState.value.projects.isEmpty())
+        assertNull(repository.getProject(committed.id))
     }
 }

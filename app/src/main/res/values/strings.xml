@@ -562,10 +562,6 @@
     <string name="cd_timeline_expand_action">Expand timeline</string>
     <string name="cd_preview_expand_action">Expand preview</string>
     <string name="home_unsupported_schema_banner">%1$d project(s) use an unsupported schema version and were skipped.</string>
-    <string name="home_draft_found_single">Unsaved draft found</string>
-    <string name="home_draft_found_more">Unsaved draft found (+%1$d more)</string>
-    <string name="home_draft_discard">Discard</string>
-    <string name="home_draft_recover">Recover</string>
     <string name="home_empty_title">No projects yet</string>
     <string name="home_empty_subtitle" formatted="false">100% offline studio editor. Create a project or start from a template.</string>
     <string name="home_empty_create_cta">Create Project</string>

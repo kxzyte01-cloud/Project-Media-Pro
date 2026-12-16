@@ -117,7 +117,6 @@ class FileProjectRepository(
                     updatedAt = clock(),
                 )
                 writeProjectAtomically(updated)
-                AtomicFileStore.deleteQuietly(draftFile(project.id))
             }
         }
     }
@@ -206,7 +205,6 @@ class FileProjectRepository(
                 AtomicFileStore.ensureDirectory(directory, "projects")
                 val target = projectFile(id)
                 if (target.exists() && !target.delete()) throw IOException("Could not delete project file: ${target.name}")
-                AtomicFileStore.deleteQuietly(draftFile(id))
             }
             var mediaFailure: Exception? = null
             try {
@@ -235,72 +233,11 @@ class FileProjectRepository(
         }
     }
 
-    override suspend fun saveDraft(project: Project) {
-        if (!isValidId(project.id) || !isSupportedSchema(project.schemaVersion)) return
-        runOnIo {
-            mutex.withLock {
-                AtomicFileStore.ensureDirectory(directory, "projects")
-                val snapshot = project.copy(durationMs = project.timelineDurationMs(), updatedAt = clock())
-                AtomicFileStore.writeUtf8Atomically(
-                    directory = directory,
-                    targetFile = draftFile(project.id),
-                    tempPrefix = "$DRAFT_SUFFIX.${project.id}",
-                    content = ProjectSerializer.serialize(snapshot),
-                    failureMessage = "Failed to write auto-save draft",
-                )
-            }
-        }
-    }
-
-    override suspend fun loadDraft(projectId: String): Project? {
-        if (!isValidId(projectId)) return null
-        return runOnIo {
-            mutex.withLock {
-                val file = draftFile(projectId)
-                if (!file.isFile) return@withLock null
-                readProjectSafely(file)?.takeIf { it.id == projectId && isSupportedSchema(it.schemaVersion) }
-            }
-        }
-    }
-
-    override suspend fun clearDraft(projectId: String) {
-        if (!isValidId(projectId)) return
-        runOnIo { mutex.withLock { AtomicFileStore.deleteQuietly(draftFile(projectId)) } }
-    }
-
-    override suspend fun recoveryCandidate(projectId: String): Project? {
-        val draft = loadDraft(projectId) ?: return null
-        val committed = getProject(projectId)
-        return when {
-            committed == null -> draft
-            draft.updatedAt > committed.updatedAt -> draft
-            else -> null
-        }
-    }
-
-    override suspend fun listRecoverableDrafts(): List<Project> = runOnIo {
-        mutex.withLock {
-            if (!directory.isDirectory) return@withLock emptyList()
-            val candidates = mutableListOf<Project>()
-            for (file in directory.listFiles().orEmpty()) {
-                if (!file.isFile || !file.name.endsWith(DRAFT_SUFFIX)) continue
-                val fileId = file.name.removeSuffix(DRAFT_SUFFIX)
-                if (!isValidId(fileId)) continue
-                val draft = readProjectSafely(file) ?: continue
-                if (draft.id != fileId || !isSupportedSchema(draft.schemaVersion)) continue
-                val committed = readProjectSafely(projectFile(fileId))
-                if (committed == null || draft.updatedAt > committed.updatedAt) candidates.add(draft)
-            }
-            candidates.sortedByDescending { it.updatedAt }
-        }
-    }
-
     private suspend fun rollbackDuplicate(newId: String) {
         withContext(NonCancellable) {
             try {
                 mutex.withLock {
                     AtomicFileStore.deleteQuietly(projectFile(newId))
-                    AtomicFileStore.deleteQuietly(draftFile(newId))
                 }
                 mediaStorage?.deleteProjectMedia(newId)
                 onProjectDeleted?.invoke(newId)
@@ -316,7 +253,6 @@ class FileProjectRepository(
     )
 
     private fun projectFile(id: String): File = File(directory, "$id$FILE_SUFFIX")
-    private fun draftFile(id: String): File = File(directory, "$id$DRAFT_SUFFIX")
 
     private fun readProjectSafely(file: File): Project? {
         return try {
@@ -341,7 +277,6 @@ class FileProjectRepository(
 
     companion object {
         const val FILE_SUFFIX = ".pmp.json"
-        const val DRAFT_SUFFIX = ".draft.json"
         private val ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
         fun isValidId(id: String): Boolean = ID_REGEX.matches(id)
         fun isSupportedSchema(version: Int): Boolean = version == Project.CURRENT_SCHEMA_VERSION

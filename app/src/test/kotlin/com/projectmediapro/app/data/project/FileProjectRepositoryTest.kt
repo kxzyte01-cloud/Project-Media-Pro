@@ -144,39 +144,16 @@ class FileProjectRepositoryTest {
 
 
     @Test
-    fun delete_removesFileDraftAndMedia() = runTest {
+    fun delete_removesFileAndMedia() = runTest {
         val media = ProjectMediaStorage(temp.newFolder("media"))
         var deletedId: String? = null
         val repo = repo(media, onDeleted = { deletedId = it })
         val created = repo.createProject("P")
         stageMedia(media, "${created.id}/c.mp4", "x")
-        repo.saveDraft(created.copy(title = "draft"))
         repo.deleteProject(created.id)
         assertNull(repo.getProject(created.id))
-        assertNull(repo.loadDraft(created.id))
         assertTrue(media.listMediaFiles(created.id).isEmpty())
         assertEquals(created.id, deletedId)
-    }
-
-
-    @Test
-    fun crashRecovery_draftNewerThanCommitIsOffered() = runTest {
-        val repo = repo()
-        val created = repo.createProject("P")
-        now = 2_000L
-        repo.saveProject(created)
-        assertNull(repo.recoveryCandidate(created.id))
-        now = 9_000L
-        repo.saveDraft(created.copy(title = "Unsaved edits"))
-        val candidate = requireNotNull(repo.recoveryCandidate(created.id))
-        assertEquals("Unsaved edits", candidate.title)
-        assertEquals(9_000L, candidate.updatedAt)
-        assertEquals(1, repo.listRecoverableDrafts().size)
-        now = 12_000L
-        repo.saveProject(candidate)
-        assertNull(repo.loadDraft(created.id))
-        assertNull(repo.recoveryCandidate(created.id))
-        assertTrue(repo.listRecoverableDrafts().isEmpty())
     }
 
 
