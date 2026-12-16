@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.ExifInterface
@@ -19,6 +20,7 @@ import android.text.TextPaint
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.editor.ClipMaskBitmapHelper
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
@@ -101,6 +103,9 @@ class ExportOverlayCompositor(
     private val pipFrameCache = HashMap<String, Bitmap>()
 
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    }
     private val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD
         color = Color.WHITE
@@ -387,6 +392,19 @@ class ExportOverlayCompositor(
         if (abs(resolved.rotationDegrees) > 0.01f) {
             canvas.rotate(resolved.rotationDegrees, cx, cy)
         }
+        val borderPx = (style?.borderWidthFraction ?: 0f) * min(targetW, targetH)
+        val maskBmp = if (clip.hasActiveMask) {
+            ClipMaskBitmapHelper.getOrCreateMask(clip.mask, targetW, targetH)
+        } else {
+            null
+        }
+        val maskLayerId = if (maskBmp != null) {
+            val id = canvas.saveLayer(dst, null)
+            canvas.clipRect(dst)
+            id
+        } else {
+            -1
+        }
         if (cornerPx > 0.5f) {
             canvas.save()
             val clipPath = Path().apply { addRoundRect(dst, cornerPx, cornerPx, Path.Direction.CW) }
@@ -396,7 +414,6 @@ class ExportOverlayCompositor(
         } else {
             canvas.drawBitmap(bmp, null, dst, imagePaint)
         }
-        val borderPx = (style?.borderWidthFraction ?: 0f) * min(targetW, targetH)
         if (borderPx > 0.5f && style != null) {
             val borderArgb = style.borderColorArgb.toInt()
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -405,11 +422,23 @@ class ExportOverlayCompositor(
                 color = borderArgb
                 alpha = ((Color.alpha(borderArgb) / 255f) * combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
             }
+            val inset = borderPx * 0.5f
+            val borderRect = RectF(
+                dst.left + inset,
+                dst.top + inset,
+                (dst.right - inset).coerceAtLeast(dst.left + inset),
+                (dst.bottom - inset).coerceAtLeast(dst.top + inset),
+            )
             if (cornerPx > 0.5f) {
-                canvas.drawRoundRect(dst, cornerPx, cornerPx, borderPaint)
+                val innerCorner = (cornerPx - inset).coerceAtLeast(0f)
+                canvas.drawRoundRect(borderRect, innerCorner, innerCorner, borderPaint)
             } else {
-                canvas.drawRect(dst, borderPaint)
+                canvas.drawRect(borderRect, borderPaint)
             }
+        }
+        if (maskBmp != null && maskLayerId >= 0) {
+            canvas.drawBitmap(maskBmp, null, dst, maskPaint)
+            canvas.restoreToCount(maskLayerId)
         }
         canvas.restore()
         imagePaint.alpha = prevAlpha

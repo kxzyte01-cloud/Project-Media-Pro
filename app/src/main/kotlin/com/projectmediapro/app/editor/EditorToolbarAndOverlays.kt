@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FirstPage
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -167,6 +168,7 @@ fun EditorBottomToolbar(
                         add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
                         add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
                         add(ToolbarActionItem("animate", "Animate", Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)) { onEvent(EditorEvent.OpenClipAnimation) })
+                        add(ToolbarActionItem("mask", "Mask", Icons.Rounded.CropFree, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenClipMask) })
                         add(ToolbarActionItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
                         add(ToolbarActionItem("crop", "Crop", Icons.Rounded.Crop) { onEvent(EditorEvent.OpenCrop) })
                         add(ToolbarActionItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
@@ -180,6 +182,7 @@ fun EditorBottomToolbar(
                         add(ToolbarActionItem("copy_till", "Copy Till", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyTillHere(playheadProvider())) })
                         add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
                         add(ToolbarActionItem("animate", "Animate", Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)) { onEvent(EditorEvent.OpenClipAnimation) })
+                        add(ToolbarActionItem("mask", "Mask", Icons.Rounded.CropFree, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenClipMask) })
                         add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
                         add(ToolbarActionItem("volume", "Audio", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
                         add(
@@ -219,6 +222,7 @@ fun EditorBottomToolbar(
                     add(ToolbarActionItem("ov_pos", "Position", Icons.Rounded.Tune) { onEvent(EditorEvent.OpenOverlayPosition) })
                     add(ToolbarActionItem("ov_timing", "Timing", Icons.Rounded.Schedule) { onEvent(EditorEvent.OpenOverlayTiming) })
                     add(ToolbarActionItem("animate", "Animate", Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)) { onEvent(EditorEvent.OpenClipAnimation) })
+                    add(ToolbarActionItem("mask", "Mask", Icons.Rounded.CropFree, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenClipMask) })
                     add(ToolbarActionItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh) { onEvent(EditorEvent.OpenKeyframes) })
                 } else if (selected.trackType == TrackType.TEXT) {
                     add(ToolbarActionItem("edit_text", "Edit Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenEditText) })

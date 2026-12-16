@@ -68,6 +68,18 @@ object ClipTransformEngine {
             clips.toMutableList().apply { set(clipIndex, clip.copy(animation = normalized)) }
         }
 
+    fun setMask(project: Project, clipId: String, mask: ClipMaskStack?): Project =
+        TrackMutations.modifyClipTrack(
+            project = project,
+            clipId = clipId,
+            trackFilter = { it == TrackType.VIDEO || it == TrackType.OVERLAY },
+        ) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            val normalized = mask?.sanitized()?.takeUnless { it.isIdentity }
+            if (clip.mask == normalized) return@modifyClipTrack null
+            clips.toMutableList().apply { set(clipIndex, clip.copy(mask = normalized)) }
+        }
+
     fun applyAudioMixToAll(project: Project, trackType: TrackType, volume: Float, audioBoost: Float = Clip.DEFAULT_AUDIO_BOOST, fadeInMs: Long = 0L, fadeOutMs: Long = 0L, audioEnhance: AudioEnhanceConfig? = null): Project {
         if (trackType == TrackType.AUDIO) return AudioTrackEngine.applyMixToAll(project, volume, audioBoost, fadeInMs, fadeOutMs, audioEnhance)
         if (trackType != TrackType.VIDEO) return project

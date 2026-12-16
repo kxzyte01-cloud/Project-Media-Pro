@@ -22,6 +22,7 @@ sealed interface EditorDialog {
     data class TextTiming(val clipId: String) : EditorDialog
     data class Keyframes(val clipId: String) : EditorDialog
     data class ClipAnimation(val clipId: String) : EditorDialog
+    data class ClipMask(val clipId: String) : EditorDialog
     data class SilenceCut(val clipId: String) : EditorDialog
     data class ChromaKey(val clipId: String) : EditorDialog
     data object Captions : EditorDialog

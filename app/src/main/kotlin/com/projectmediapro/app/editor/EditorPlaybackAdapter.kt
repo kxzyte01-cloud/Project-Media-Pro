@@ -21,6 +21,7 @@ import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.RainLayerOrder
+import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.app.playback.effects.StudioLook
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioEqPreset
@@ -105,6 +106,7 @@ object EditorPlaybackMapper {
                 rain = toRainGlassParams(clip.visualEffects?.rainGlass),
                 visualEffects = clip.visualEffects,
                 animation = clip.animation,
+                mask = ShapeMaskParams.fromStack(clip.mask),
             )
         }
 

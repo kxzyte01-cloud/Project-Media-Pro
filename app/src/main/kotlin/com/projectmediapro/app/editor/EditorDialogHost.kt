@@ -116,6 +116,7 @@ fun EditorDialogHost(
         is EditorDialog.TextTiming -> dialog.clipId
         is EditorDialog.Keyframes -> dialog.clipId
         is EditorDialog.ClipAnimation -> dialog.clipId
+        is EditorDialog.ClipMask -> dialog.clipId
         is EditorDialog.SilenceCut -> dialog.clipId
         is EditorDialog.TextEdit -> dialog.clipId
         EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
@@ -129,6 +130,7 @@ fun EditorDialogHost(
 
     val isVisualTuningSheet = dialog is EditorDialog.ChromaKey ||
         dialog is EditorDialog.ClipEffects ||
+        dialog is EditorDialog.ClipMask ||
         dialog is EditorDialog.OverlayPosition ||
         dialog is EditorDialog.TextPosition
     val projectDurationMs = remember(loaded.project) {
@@ -252,6 +254,11 @@ fun EditorDialogHost(
                 onDismiss = dismiss,
             )
             is EditorDialog.ClipAnimation -> ClipAnimationSheet(
+                clip = requireNotNull(resolvedClip),
+                onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            is EditorDialog.ClipMask -> ClipMaskSheet(
                 clip = requireNotNull(resolvedClip),
                 onEvent = onEvent,
                 onDismiss = dismiss,

@@ -28,6 +28,8 @@ import com.projectmediapro.app.playback.effects.MorphCutLiveState
 import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassParams
+import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
+import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.ClipAnimationEvaluator
 import com.projectmediapro.core.model.ClipTransitionTransform
@@ -61,6 +63,7 @@ class StudioPlaybackEngine(
     private val morphCutEffect = MorphCutGlEffect()
     private val gradeEffect = LiveColorGradeGlEffect()
     private val rainEffect = RainGlassGlEffect()
+    private val maskEffect = ShapeMaskGlEffect()
 
 
     val videoPlayer: ExoPlayer = ExoPlayer.Builder(
@@ -114,6 +117,7 @@ class StudioPlaybackEngine(
     private var mountedMorphCut = false
     private var mountedGrade = false
     private var mountedRain = false
+    private var mountedMask = false
     private var morphCutSpans: List<MorphCutClipSpan> = emptyList()
     private var hasEverMountedEffects = false
     private var lastSegmentIndex = -1
@@ -121,6 +125,7 @@ class StudioPlaybackEngine(
     private var lastAppliedMorphCut: MorphCutLiveState? = null
     private var lastAppliedGrade: ColorGradeParams? = null
     private var lastAppliedRain: RainGlassParams? = null
+    private var lastAppliedMask: ShapeMaskParams? = null
     private var lastAppliedBeatFx: BeatFxSnapshot? = null
     private val activePipIdsScratch = HashSet<String>(4)
     private var lastVideoSpeed = 1f
@@ -314,14 +319,17 @@ class StudioPlaybackEngine(
         }
         val visualParamsChanged = activeAtPreserve != null && (
             resolvedGradeAtPreserve != lastAppliedGrade ||
-                activeAtPreserve.rain != lastAppliedRain
+                activeAtPreserve.rain != lastAppliedRain ||
+                activeAtPreserve.mask != lastAppliedMask
             )
         val effectsChanged = rebuildVideoEffects(force = false)
         if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
             gradeEffect.update(resolvedGradeAtPreserve)
             rainEffect.update(activeAtPreserve.rain)
+            maskEffect.update(activeAtPreserve.mask)
             lastAppliedGrade = resolvedGradeAtPreserve
             lastAppliedRain = activeAtPreserve.rain
+            lastAppliedMask = activeAtPreserve.mask
         }
         if (videoChanged || lanesChanged ||
             (effectsChanged && clock.playableCount > 0) ||
@@ -668,11 +676,13 @@ class StudioPlaybackEngine(
         val anyMorphCut = MorphCutMath.buildExportWindows(morphCutSpans).isNotEmpty()
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity || it.hasTransitions }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
+        val anyMask = timeline.videoSegments.any { !it.isStillImage && it.mask.enabled }
         // GPU RainGlassGlEffect renders optical refraction + 5-tap fog directly on video (60 FPS).
         val wantMorphCut = anyMorphCut
         val wantGrade = anyGrade
         val wantRain = anyRain
-        if (!force && wantMorphCut == mountedMorphCut && wantGrade == mountedGrade && wantRain == mountedRain) {
+        val wantMask = anyMask
+        if (!force && wantMorphCut == mountedMorphCut && wantGrade == mountedGrade && wantRain == mountedRain && wantMask == mountedMask) {
             return false
         }
         mountedMorphCut = wantMorphCut
@@ -682,10 +692,16 @@ class StudioPlaybackEngine(
         }
         mountedGrade = wantGrade
         mountedRain = wantRain
+        mountedMask = wantMask
+        if (!wantMask) {
+            maskEffect.update(ShapeMaskParams.DISABLED)
+            lastAppliedMask = null
+        }
         val effects = buildList {
             if (wantMorphCut) add(morphCutEffect)
             if (wantGrade) add(gradeEffect)
             if (wantRain) add(rainEffect)
+            if (wantMask) add(maskEffect)
         }
         if (effects.isNotEmpty() || hasEverMountedEffects) {
             hasEverMountedEffects = true
@@ -799,6 +815,10 @@ class StudioPlaybackEngine(
         if (segment.rain != lastAppliedRain) {
             rainEffect.update(segment.rain)
             lastAppliedRain = segment.rain
+        }
+        if (segment.mask != lastAppliedMask) {
+            maskEffect.update(segment.mask)
+            lastAppliedMask = segment.mask
         }
     }
 

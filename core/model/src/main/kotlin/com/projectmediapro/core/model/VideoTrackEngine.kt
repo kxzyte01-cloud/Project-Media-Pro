@@ -276,6 +276,7 @@ object VideoTrackEngine {
                 rotationDegrees = TimelineSanitizer.normalizeRotationDegrees(source.rotationDegrees),
                 flipHorizontal = source.flipHorizontal, flipVertical = source.flipVertical,
                 crop = source.crop?.sanitized()?.takeUnless { it.isIdentity }, isStillImage = true,
+                mask = source.mask?.sanitized()?.takeUnless { it.isIdentity },
             )
             buildList(clips.size + 1) {
                 clips.forEachIndexed { index, existing -> add(existing); if (index == clipIndex) add(freezeClip) }

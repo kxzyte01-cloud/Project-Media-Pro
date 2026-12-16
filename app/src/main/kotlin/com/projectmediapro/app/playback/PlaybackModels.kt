@@ -5,6 +5,7 @@ import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import com.projectmediapro.app.playback.effects.ChromaKeyParams
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
+import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SpeechWindowMs
@@ -68,6 +69,7 @@ data class PlaybackVideoSegment(
     val rain: RainGlassParams,
     val visualEffects: ClipVisualEffects? = null,
     val animation: ClipAnimationConfig? = null,
+    val mask: ShapeMaskParams = ShapeMaskParams.DISABLED,
 ) {
     val hasTransitions: Boolean
         get() = visualEffects?.hasGradeTransitions == true || (animation != null && !animation.isIdentity)

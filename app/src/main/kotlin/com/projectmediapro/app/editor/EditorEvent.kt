@@ -12,6 +12,7 @@ import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipAnimationConfig
+import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
@@ -78,6 +79,7 @@ sealed interface EditorEvent {
     data object OpenTextTiming : EditorEvent
     data object OpenKeyframes : EditorEvent
     data object OpenClipAnimation : EditorEvent
+    data object OpenClipMask : EditorEvent
     data object OpenCaptions : EditorEvent
     data object OpenNewsStudio : EditorEvent
     data object OpenBeats : EditorEvent
@@ -143,6 +145,7 @@ sealed interface EditorEvent {
     data class ApplyClipEffectsToAll(val effects: ClipVisualEffects) : EditorEvent
     data class ApplyKeyframes(val keyframes: List<OverlayKeyframe>) : EditorEvent
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
+    data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent
     data class ApplyCanvas(val aspect: CanvasAspect, val background: CanvasBackground) : EditorEvent
     data class ApplyChromaKey(val config: ChromaKeyConfig) : EditorEvent
 

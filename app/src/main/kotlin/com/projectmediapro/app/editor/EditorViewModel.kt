@@ -102,8 +102,8 @@ class EditorViewModel(
                     }
                 }
         }
-        // Memory trimming is registered directly on StudioPlaybackEngine to avoid duplicate
-        // trimmer callbacks and keep all ExoPlayer releases serialized on the main looper.
+        // Register lightweight mask bitmap cache trimmer; ExoPlayer releases stay serialized on StudioPlaybackEngine.
+        unregisterCacheTrimmer = registerCacheTrimmer?.invoke { ClipMaskBitmapHelper.clearCache() }
     }
 
     fun attachPlaybackEngine(engine: StudioPlaybackEngine, lifecycle: Lifecycle? = null) {
@@ -172,6 +172,9 @@ class EditorViewModel(
             }
             EditorEvent.OpenClipAnimation -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY, TrackType.TEXT) {
                 EditorDialog.ClipAnimation(it)
+            }
+            EditorEvent.OpenClipMask -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY) {
+                EditorDialog.ClipMask(it)
             }
             EditorEvent.OpenCaptions -> openGlobalDialog(EditorDialog.Captions)
             EditorEvent.OpenNewsStudio -> openGlobalDialog(EditorDialog.NewsStudio)
@@ -283,6 +286,9 @@ class EditorViewModel(
             }
             is EditorEvent.ApplyClipAnimation -> launchSerial {
                 timelineCoordinator.applyClipAnimation(event.animation)
+            }
+            is EditorEvent.ApplyClipMask -> launchSerial {
+                timelineCoordinator.applyClipMask(event.mask)
             }
             is EditorEvent.ApplyCanvas -> launchSerial {
                 timelineCoordinator.applyCanvas(event.aspect, event.background)

@@ -66,6 +66,20 @@ class EffectShaderSourceTest {
     }
 
     @Test
+    fun `shape mask shader is GLES2 safe with uniform parity`() {
+        assertGles2Safe(
+            ShapeMaskGlEffect.FRAGMENT_SHADER,
+            ShapeMaskGlEffect.FRAGMENT_UNIFORMS,
+            "ShapeMask",
+        )
+        val src = ShapeMaskGlEffect.FRAGMENT_SHADER
+        assertTrue("must flip screen Y for Canvas parity", src.contains("vec2(vTexCoord.x, 1.0 - vTexCoord.y)"))
+        assertTrue("must include analytic heart SDF", src.contains("heartSdf("))
+        assertTrue("must support INTERSECT and UNION combine", src.contains("uMaskCombine > 0.5"))
+        assertTrue("must output premultiplied alpha for canvas background compositing", src.contains("vec4(tex.rgb * m, tex.a * m)"))
+    }
+
+    @Test
     fun `rain glass implements v5 crystal front-of-glass refraction dispersion specular caustics 8-tap IGN fog and meandering physics`() {
         val src = RainGlassGlEffect.FRAGMENT_SHADER
         assertTrue("no analytic normal", src.contains("normalize(vec3(q"))

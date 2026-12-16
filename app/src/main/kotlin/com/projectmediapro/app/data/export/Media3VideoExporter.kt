@@ -45,6 +45,8 @@ import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.effects.OpticalFlowGlEffect
 import com.projectmediapro.app.playback.effects.OpticalFlowMath
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
+import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
+import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.SpeechWindowMs
@@ -315,6 +317,7 @@ class Media3VideoExporter(
             clip.visualEffects?.rainGlass?.enabled == true ||
                 clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
+                clip.hasActiveMask ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
         }
         if (hasOverlays || hasGlVideoEffects || project.canvasBackground != CanvasBackground.BLACK) {
@@ -497,6 +500,11 @@ class Media3VideoExporter(
         val rainParams = EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass)
         if (rainParams.enabled) {
             videoEffects.add(RainGlassGlEffect().apply { update(rainParams) })
+        }
+
+        val maskParams = ShapeMaskParams.fromStack(clip.mask)
+        if (maskParams.enabled) {
+            videoEffects.add(ShapeMaskGlEffect(maskParams))
         }
 
         if (project.canvasBackground == CanvasBackground.BLACK) {

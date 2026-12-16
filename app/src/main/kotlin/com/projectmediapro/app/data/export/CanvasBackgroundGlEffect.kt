@@ -142,7 +142,13 @@ class CanvasBackgroundGlEffect(
                 "void main() {\n" +
                 "  vec2 fitUv = (vTexCoord - 0.5) / max(uFitScale, vec2(0.001)) + 0.5;\n" +
                 "  if (fitUv.x >= 0.0 && fitUv.x <= 1.0 && fitUv.y >= 0.0 && fitUv.y <= 1.0) {\n" +
-                "    gl_FragColor = vec4(texture2D(uTexSampler, clamp(fitUv, 0.001, 0.999)).rgb, 1.0);\n" +
+                "    vec4 fg = texture2D(uTexSampler, clamp(fitUv, 0.001, 0.999));\n" +
+                "    if (fg.a < 0.999) {\n" +
+                "      vec3 bg = (uBlurredFill > 0.5) ? blurredCover(vTexCoord) : uBgColor;\n" +
+                "      gl_FragColor = vec4(fg.rgb + bg * (1.0 - fg.a), 1.0);\n" +
+                "    } else {\n" +
+                "      gl_FragColor = vec4(fg.rgb, 1.0);\n" +
+                "    }\n" +
                 "  } else if (uBlurredFill > 0.5) {\n" +
                 "    gl_FragColor = vec4(blurredCover(vTexCoord), 1.0);\n" +
                 "  } else {\n" +

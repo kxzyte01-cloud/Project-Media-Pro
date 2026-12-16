@@ -36,9 +36,11 @@ data class Clip(
     val isVideo: Boolean = false,
     val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
     val animation: ClipAnimationConfig? = null,
+    val mask: ClipMaskStack? = null,
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity
+    val hasActiveMask: Boolean get() = mask != null && !mask.isIdentity
     val hasActiveCrop: Boolean get() = crop != null && !crop.sanitized().isIdentity
     val hasKeyframes: Boolean get() = keyframes.isNotEmpty()
     val hasCustomAudioMix: Boolean

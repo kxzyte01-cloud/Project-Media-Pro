@@ -50,8 +50,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
@@ -69,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -453,51 +457,80 @@ private fun PreviewDynamicLayers(
                                 },
                             ),
                     ) {
-                        if (overlay.isVideo) {
-                            val pipPlayer = engine.pipPlayer(overlay.id)
-                            val vs = pipPlayer?.videoSize
-                            val pipRatio = if (vs != null && vs.width > 0 && vs.height > 0) {
-                                (vs.width.toFloat() / vs.height.toFloat()).coerceIn(0.25f, 4f)
-                            } else {
-                                16f / 9f
-                            }
-                            val minEdgeDp = minOf(boxW, boxW / pipRatio)
-                            val pipBorderDp = if (borderFrac > OverlayVisualStyle.MIN_VISIBLE_FRACTION) {
-                                minEdgeDp * borderFrac
-                            } else {
-                                0.dp
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(overlayShape)
-                                    .then(
-                                        if (pipBorderDp > 0.dp) {
-                                            Modifier.border(pipBorderDp, borderColor, overlayShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            ) {
-                                ChromaTransparentPipTexture(
-                                    clipId = overlay.id,
-                                    player = pipPlayer,
+                        val overlayMaskModifier = if (overlay.hasActiveMask) {
+                            val maskStack = overlay.mask
+                            Modifier
+                                .graphicsLayer {
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    val maskImg = ClipMaskBitmapHelper.getOrCreateImageBitmap(
+                                        stack = maskStack,
+                                        targetWidthPx = size.width,
+                                        targetHeightPx = size.height,
+                                    )
+                                    if (maskImg != null) {
+                                        drawImage(
+                                            image = maskImg,
+                                            dstSize = IntSize(
+                                                size.width.roundToInt().coerceAtLeast(1),
+                                                size.height.roundToInt().coerceAtLeast(1),
+                                            ),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        }
+                        Box(modifier = Modifier.fillMaxWidth().then(overlayMaskModifier)) {
+                            if (overlay.isVideo) {
+                                val pipPlayer = engine.pipPlayer(overlay.id)
+                                val vs = pipPlayer?.videoSize
+                                val pipRatio = if (vs != null && vs.width > 0 && vs.height > 0) {
+                                    (vs.width.toFloat() / vs.height.toFloat()).coerceIn(0.25f, 4f)
+                                } else {
+                                    16f / 9f
+                                }
+                                val minEdgeDp = minOf(boxW, boxW / pipRatio)
+                                val pipBorderDp = if (borderFrac > OverlayVisualStyle.MIN_VISIBLE_FRACTION) {
+                                    minEdgeDp * borderFrac
+                                } else {
+                                    0.dp
+                                }
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(pipRatio),
+                                        .clip(overlayShape)
+                                        .then(
+                                            if (pipBorderDp > 0.dp) {
+                                                Modifier.border(pipBorderDp, borderColor, overlayShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                ) {
+                                    ChromaTransparentPipTexture(
+                                        clipId = overlay.id,
+                                        player = pipPlayer,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(pipRatio),
+                                    )
+                                }
+                            } else {
+                                val imgPath = loaded.overlayFilePaths[overlay.id]
+                                StaticOverlayImage(
+                                    path = imgPath,
+                                    boxWidth = boxW,
+                                    overlayShape = overlayShape,
+                                    borderWidthFraction = borderFrac,
+                                    borderColor = borderColor,
+                                    blendMode = style?.blendMode ?: OverlayBlendMode.NORMAL,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                        } else {
-                            val imgPath = loaded.overlayFilePaths[overlay.id]
-                            StaticOverlayImage(
-                                path = imgPath,
-                                boxWidth = boxW,
-                                overlayShape = overlayShape,
-                                borderWidthFraction = borderFrac,
-                                borderColor = borderColor,
-                                blendMode = style?.blendMode ?: OverlayBlendMode.NORMAL,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
                     }
                 }
@@ -670,6 +703,7 @@ private fun MainVideoTextureSurface(
         modifier = modifier,
         factory = { ctx ->
             TextureView(ctx).apply {
+                isOpaque = false
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -680,6 +714,7 @@ private fun MainVideoTextureSurface(
             }
         },
         update = { tv ->
+            tv.isOpaque = false
             textureRef[0] = tv
             if (boundPlayerRef[0] !== player) {
                 boundPlayerRef[0]?.clearVideoTextureView(tv)
@@ -830,21 +865,81 @@ private fun MainStillImageLayer(
     ) {
         val img = bitmap
         if (img != null) {
-            Image(
-                bitmap = img,
-                contentDescription = "Photo clip preview",
-                contentScale = ContentScale.Fit,
-                colorFilter = colorFilter,
+            val rotated90 = (activeClip.rotationDegrees % 180) != 0
+            val displayW = (if (rotated90) img.height else img.width).toFloat().coerceAtLeast(1f)
+            val displayH = (if (rotated90) img.width else img.height).toFloat().coerceAtLeast(1f)
+            val stillMaskBitmap = remember(activeClip.mask, displayW, displayH) {
+                if (activeClip.hasActiveMask) {
+                    ClipMaskBitmapHelper.getOrCreateImageBitmap(
+                        stack = activeClip.mask,
+                        targetWidthPx = displayW,
+                        targetHeightPx = displayH,
+                    )
+                } else {
+                    null
+                }
+            }
+            val stillMaskModifier = if (stillMaskBitmap != null) {
+                Modifier
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val imgAspect = displayW / displayH
+                        val boxAspect = size.width / size.height.coerceAtLeast(1f)
+                        val drawW: Float
+                        val drawH: Float
+                        if (imgAspect >= boxAspect) {
+                            drawW = size.width
+                            drawH = size.width / imgAspect
+                        } else {
+                            drawH = size.height
+                            drawW = size.height * imgAspect
+                        }
+                        val left = ((size.width - drawW) * 0.5f).toInt().coerceAtLeast(0)
+                        val top = ((size.height - drawH) * 0.5f).toInt().coerceAtLeast(0)
+                        val right = (left + drawW.roundToInt()).coerceAtMost(size.width.roundToInt())
+                        val bottom = (top + drawH.roundToInt()).coerceAtMost(size.height.roundToInt())
+                        val dstW = (right - left).coerceAtLeast(1)
+                        val dstH = (bottom - top).coerceAtLeast(1)
+                        // Clear any 1px subpixel border outside dst so DstIn masks cleanly
+                        if (top > 0) drawRect(Color.Transparent, size = androidx.compose.ui.geometry.Size(size.width, top.toFloat()), blendMode = BlendMode.Clear)
+                        if (bottom < size.height) drawRect(Color.Transparent, topLeft = Offset(0f, bottom.toFloat()), size = androidx.compose.ui.geometry.Size(size.width, size.height - bottom), blendMode = BlendMode.Clear)
+                        if (left > 0) drawRect(Color.Transparent, size = androidx.compose.ui.geometry.Size(left.toFloat(), size.height), blendMode = BlendMode.Clear)
+                        if (right < size.width) drawRect(Color.Transparent, topLeft = Offset(right.toFloat(), 0f), size = androidx.compose.ui.geometry.Size(size.width - right, size.height), blendMode = BlendMode.Clear)
+                        drawImage(
+                            image = stillMaskBitmap,
+                            dstOffset = IntOffset(left, top),
+                            dstSize = IntSize(dstW, dstH),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+            } else {
+                Modifier
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        rotationZ = activeClip.rotationDegrees.toFloat() + transitionTransform.rotationDegrees
-                        scaleX = (if (activeClip.flipHorizontal) -1f else 1f) * transitionTransform.scale
-                        scaleY = (if (activeClip.flipVertical) -1f else 1f) * transitionTransform.scale
-                        translationX = transitionTransform.translationXFraction * stageWidthPx
-                        translationY = -transitionTransform.translationYFraction * stageHeightPx
-                    },
-            )
+                    .then(stillMaskModifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = img,
+                    contentDescription = "Photo clip preview",
+                    contentScale = ContentScale.Fit,
+                    colorFilter = colorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationZ = activeClip.rotationDegrees.toFloat() + transitionTransform.rotationDegrees
+                            scaleX = (if (activeClip.flipHorizontal) -1f else 1f) * transitionTransform.scale
+                            scaleY = (if (activeClip.flipVertical) -1f else 1f) * transitionTransform.scale
+                            translationX = transitionTransform.translationXFraction * stageWidthPx
+                            translationY = -transitionTransform.translationYFraction * stageHeightPx
+                        },
+                )
+            }
         }
         if (transitionTransform.lumaBurn > 0.001f) {
             Box(

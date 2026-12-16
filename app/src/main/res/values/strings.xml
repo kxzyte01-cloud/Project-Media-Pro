@@ -634,4 +634,26 @@
     <string name="editor_anim_loop_shake">Shake</string>
     <string name="editor_anim_loop_bounce">Bounce</string>
     <string name="editor_anim_loop_ken_burns">Ken Burns</string>
+    <string name="editor_mask_title">Shape Mask</string>
+    <string name="editor_mask_add_layer">+ Add Mask</string>
+    <string name="editor_mask_remove_layer">Remove</string>
+    <string name="editor_mask_layer_n">Mask %1$d</string>
+    <string name="editor_mask_combine_intersect">Intersect</string>
+    <string name="editor_mask_combine_union">Union</string>
+    <string name="editor_mask_empty_hint">Tap + Add Mask to stack up to 3 shape masks on this clip.</string>
+    <string name="editor_mask_shape_circle">Circle</string>
+    <string name="editor_mask_shape_rect">Rectangle</string>
+    <string name="editor_mask_shape_split">Split</string>
+    <string name="editor_mask_shape_diamond">Diamond</string>
+    <string name="editor_mask_shape_heart">Heart</string>
+    <string name="editor_mask_center_x">Position X</string>
+    <string name="editor_mask_center_y">Position Y</string>
+    <string name="editor_mask_width">Width</string>
+    <string name="editor_mask_height">Height</string>
+    <string name="editor_mask_corner_radius">Corner Radius</string>
+    <string name="editor_mask_rotation">Rotation</string>
+    <string name="editor_mask_feather">Feather</string>
+    <string name="editor_mask_invert">Invert Mask</string>
+    <string name="editor_mask_clear">Clear All</string>
+    <string name="editor_mask_apply">Apply</string>
 </resources>
