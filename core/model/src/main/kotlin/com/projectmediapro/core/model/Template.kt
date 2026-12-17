@@ -16,6 +16,7 @@ data class Template(
     val soundReactiveEnabled: Boolean = false,
     val opticalFlowEnabled: Boolean = false,
     val captionStyleJson: String? = null,
+    val variables: List<TemplateVariable> = emptyList(),
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION: Int = 1

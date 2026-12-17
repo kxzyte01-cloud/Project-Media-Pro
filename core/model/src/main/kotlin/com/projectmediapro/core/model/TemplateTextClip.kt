@@ -12,4 +12,5 @@ data class TemplateTextClip(
     val centerY: Float = Clip.DEFAULT_TEXT_CENTER_Y,
     val widthFraction: Float = Clip.DEFAULT_TEXT_WIDTH_FRACTION,
     val textStyle: TextOverlayStyle? = null,
+    val animation: ClipAnimationConfig? = null,
 )

@@ -5,6 +5,7 @@ import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.project.BackupArchiveIo
 import com.projectmediapro.core.model.Template
 import com.projectmediapro.core.model.TemplateSerializer
+import com.projectmediapro.core.model.TemplateVariable
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -165,6 +166,7 @@ object TemplatePackCodec {
             return source.copy(
                 id = newTemplateId,
                 slots = remappedSlots,
+                variables = TemplateVariable.sanitizeAll(source.variables),
                 updatedAt = now,
             )
         } catch (cancelled: CancellationException) {

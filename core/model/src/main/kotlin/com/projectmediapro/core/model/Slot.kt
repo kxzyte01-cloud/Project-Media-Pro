@@ -41,4 +41,6 @@ data class Slot(
     val isVideo: Boolean = false,
     val muted: Boolean = false,
     val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
+    val animation: ClipAnimationConfig? = null,
+    val mask: ClipMaskStack? = null,
 )

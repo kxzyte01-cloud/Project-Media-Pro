@@ -11,10 +11,12 @@ object StarterTemplates {
     const val COLD_INVERT_EDIT_ID = "starter-cold-invert-edit"
     const val CODE_POEM_EDIT_ID = "starter-code-poem-edit"
     const val BLACKOUT_LYRICS_16_9_ID = "starter-blackout-lyrics-16-9"
+    const val VERTICAL_FACECAM_GAMEPLAY_ID = "starter-vertical-facecam-gameplay"
 
     fun all(): List<Template> = listOf(
         softGlowLyrics(), retroSquare(), cinemaWide(), rhythmCut(), kineticPop(),
         goldenHour(), editorialSerif(), neonPulse(), cyberNeon(), minimalClean(),
+        facecamGameplay(),
     )
 
     fun findById(id: String): Template? = all().firstOrNull { it.id == id }
@@ -138,6 +140,137 @@ object StarterTemplates {
         slots = listOf(
             Slot(id = "sbl-v1", label = "Black / Ambient Clip", requiredType = TrackType.VIDEO, role = SlotRole.MAIN_VIDEO, isReplaceable = true, visualEffects = ClipVisualEffects(filter = VideoFilterPreset.NOIR_PUNCH, transitionIn = ClipTransition.FADE_BLACK, fadeInMs = 350L)),
             Slot(id = "sbl-a1", label = "Song Track", requiredType = TrackType.AUDIO, role = SlotRole.AUDIO, isReplaceable = true, audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.STUDIO_WARMTH)),
+        ),
+    )
+
+    private fun facecamGameplay(): Template = Template(
+        id = VERTICAL_FACECAM_GAMEPLAY_ID,
+        name = "Facecam Gameplay",
+        description = "Vertical 9:16 Shorts & Reels layout with blurred-fill gameplay, framed Facecam PiP mask, auto-ducked music, and editable hook & handle.",
+        canvasAspect = CanvasAspect.RATIO_9_16,
+        canvasBackground = CanvasBackground.BLURRED_FILL,
+        captionStyleJson = "{\"templateId\":\"KINETIC_POP\"}",
+        updatedAt = 0L,
+        variables = listOf(
+            TemplateVariable(
+                key = "hook_title",
+                label = "Hook Headline",
+                defaultValue = "INSANE CLUTCH!",
+                maxLength = 42,
+            ),
+            TemplateVariable(
+                key = "creator_handle",
+                label = "Creator Handle",
+                defaultValue = "@YourChannel",
+                maxLength = 32,
+            ),
+        ),
+        slots = listOf(
+            Slot(
+                id = "fg-v1",
+                label = "Gameplay Clip",
+                requiredType = TrackType.VIDEO,
+                role = SlotRole.MAIN_VIDEO,
+                isReplaceable = true,
+                volume = 0.70f,
+                visualEffects = ClipVisualEffects(
+                    filter = VideoFilterPreset.VIVID,
+                    transitionIn = ClipTransition.FADE_BLACK,
+                    fadeInMs = 250L,
+                ),
+                audioEnhance = AudioEnhanceConfig(eqPreset = AudioEqPreset.STUDIO_WARMTH),
+            ),
+            Slot(
+                id = "fg-ov1",
+                label = "Facecam Video (PiP)",
+                requiredType = TrackType.OVERLAY,
+                role = SlotRole.OVERLAY,
+                isReplaceable = true,
+                isVideo = true,
+                durationMs = 0L,
+                overlayCenterX = 0.5f,
+                overlayCenterY = 0.18f,
+                overlayWidthFraction = 0.46f,
+                animation = ClipAnimationConfig(
+                    inPreset = ClipInAnimation.POP_IN,
+                    inDurationMs = 350L,
+                ),
+                mask = ClipMaskStack(
+                    layers = listOf(
+                        ClipMaskLayer(
+                            shape = ClipMaskShape.ROUNDED_RECT,
+                            centerX = 0.5f,
+                            centerY = 0.5f,
+                            widthFraction = 1.0f,
+                            heightFraction = 1.0f,
+                            cornerRadius = 0.16f,
+                            feather = 0.012f,
+                        ),
+                    ),
+                ),
+            ),
+            Slot(
+                id = "fg-a1",
+                label = "Background Music",
+                requiredType = TrackType.AUDIO,
+                role = SlotRole.AUDIO,
+                isReplaceable = true,
+                volume = 0.35f,
+                audioEnhance = AudioEnhanceConfig(
+                    eqPreset = AudioEqPreset.BASS_BOOST,
+                    autoDuckMusicEnabled = true,
+                ),
+            ),
+        ),
+        textClips = listOf(
+            TemplateTextClip(
+                id = "fg-txt-hook",
+                textContent = "{{hook_title}}",
+                startTimeMs = 0L,
+                durationMs = 3_500L,
+                centerX = 0.5f,
+                centerY = 0.48f,
+                widthFraction = 0.88f,
+                textStyle = TextOverlayStyle(
+                    fontFamily = TextFontFamily.CONDENSED,
+                    isBold = true,
+                    textSizeFraction = 0.075f,
+                    textColorArgb = TextOverlayStyle.COLOR_WHITE,
+                    strokeColorArgb = TextOverlayStyle.COLOR_BLACK,
+                    strokeWidthFraction = 0.10f,
+                    hasShadow = true,
+                    alignment = TextAlignment.CENTER,
+                ),
+                animation = ClipAnimationConfig(
+                    inPreset = ClipInAnimation.POP_IN,
+                    inDurationMs = 300L,
+                    outPreset = ClipOutAnimation.FADE_OUT,
+                    outDurationMs = 250L,
+                ),
+            ),
+            TemplateTextClip(
+                id = "fg-txt-handle",
+                textContent = "{{creator_handle}}",
+                startTimeMs = 0L,
+                durationMs = 0L,
+                centerX = 0.5f,
+                centerY = 0.80f,
+                widthFraction = 0.60f,
+                textStyle = TextOverlayStyle(
+                    fontFamily = TextFontFamily.SANS,
+                    isBold = true,
+                    textSizeFraction = 0.042f,
+                    textColorArgb = TextOverlayStyle.COLOR_WHITE,
+                    backgroundColorArgb = TextOverlayStyle.COLOR_BG_DARK_GLASS,
+                    hasBackground = true,
+                    hasShadow = false,
+                    alignment = TextAlignment.CENTER,
+                ),
+                animation = ClipAnimationConfig(
+                    inPreset = ClipInAnimation.FADE_IN,
+                    inDurationMs = 350L,
+                ),
+            ),
         ),
     )
 }

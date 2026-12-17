@@ -2,6 +2,7 @@ package com.projectmediapro.app.template
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -48,16 +51,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.VideoImportException
 import com.projectmediapro.app.data.template.TemplateProjectCreator
 import com.projectmediapro.app.data.template.TemplateSlotImportException
 import com.projectmediapro.app.data.template.TemplateRepository
 import com.projectmediapro.core.model.StarterTemplates
 import com.projectmediapro.core.model.Template
+import com.projectmediapro.core.model.TemplateVariable
 import com.projectmediapro.core.model.TrackType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -78,6 +87,7 @@ sealed interface UseTemplateEffect {
 
 sealed interface UseTemplateEvent {
     data class AssignSlotMedia(val slotId: String, val uri: String) : UseTemplateEvent
+    data class UpdateVariable(val key: String, val value: String) : UseTemplateEvent
     data class BuildProject(val projectTitle: String) : UseTemplateEvent
     data object DismissError : UseTemplateEvent
 }
@@ -85,6 +95,7 @@ sealed interface UseTemplateEvent {
 data class UseTemplateUiState(
     val template: Template? = null,
     val slotUris: Map<String, String> = emptyMap(),
+    val variableValues: Map<String, String> = emptyMap(),
     val isLoading: Boolean = true,
     val isBuilding: Boolean = false,
     val errorMessage: String? = null,
@@ -110,9 +121,12 @@ class UseTemplateViewModel(
                     templateRepository.getTemplate(templateId)
                         ?: StarterTemplates.findById(templateId)
                 }
+                val defaultVars = TemplateVariable.sanitizeAll(loaded?.variables.orEmpty())
+                    .associate { it.key to it.defaultValue }
                 _uiState.update {
                     it.copy(
                         template = loaded,
+                        variableValues = defaultVars,
                         isLoading = false,
                         errorMessage = if (loaded == null) "Template not found." else null,
                     )
@@ -132,6 +146,19 @@ class UseTemplateViewModel(
                     state.copy(slotUris = state.slotUris + (event.slotId to event.uri))
                 }
             }
+            is UseTemplateEvent.UpdateVariable -> {
+                _uiState.update { state ->
+                    val maxLen = TemplateVariable.sanitizeAll(state.template?.variables.orEmpty())
+                        .firstOrNull { it.key == event.key }
+                        ?.maxLength
+                        ?: TemplateVariable.DEFAULT_MAX_LENGTH
+                    val cleaned = TemplateVariable.truncateSafe(
+                        event.value.replace('\r', ' ').replace('\n', ' '),
+                        maxLen,
+                    )
+                    state.copy(variableValues = state.variableValues + (event.key to cleaned))
+                }
+            }
             is UseTemplateEvent.BuildProject -> buildProject(event.projectTitle)
             UseTemplateEvent.DismissError -> _uiState.update { it.copy(errorMessage = null) }
         }
@@ -140,12 +167,14 @@ class UseTemplateViewModel(
     private fun buildProject(rawTitle: String) {
         var templateToBuild: Template? = null
         var urisSnapshot: Map<String, String> = emptyMap()
+        var varsSnapshot: Map<String, String> = emptyMap()
         _uiState.update { current ->
             if (current.template == null || current.isBuilding) {
                 current
             } else {
                 templateToBuild = current.template
                 urisSnapshot = current.slotUris
+                varsSnapshot = current.variableValues
                 current.copy(isBuilding = true, errorMessage = null)
             }
         }
@@ -154,7 +183,7 @@ class UseTemplateViewModel(
         viewModelScope.launch {
             try {
                 val projectId = withContext(ioDispatcher) {
-                    projectCreator.createProjectFromTemplate(template, title, urisSnapshot)
+                    projectCreator.createProjectFromTemplate(template, title, urisSnapshot, varsSnapshot)
                 }
                 _uiState.update { it.copy(isBuilding = false) }
                 _effects.send(UseTemplateEffect.OpenProject(projectId))
@@ -244,6 +273,8 @@ fun UseTemplateScreen(
         }
     }
 
+    BackHandler(enabled = uiState.isBuilding) {}
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -254,11 +285,14 @@ fun UseTemplateScreen(
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    IconButton(enabled = !uiState.isBuilding, onClick = onNavigateBack) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_navigate_back),
+                        )
                     }
                 },
-                title = { Text(uiState.template?.name ?: "Use Template") },
+                title = { Text(uiState.template?.name ?: stringResource(R.string.use_template_title)) },
             )
         },
     ) { innerPadding ->
@@ -281,11 +315,18 @@ fun UseTemplateScreen(
                 }
             } else {
                 var projectTitle by rememberSaveable(template.id) { mutableStateOf(template.name) }
-                val requiredSlots = template.slots.filter { it.requiredType != TrackType.TEXT && it.isReplaceable }
+                val requiredSlots = remember(template.id, template.slots) {
+                    template.slots.filter { it.requiredType != TrackType.TEXT && it.isReplaceable }
+                }
+                val editableVars = remember(template.id, template.variables) {
+                    TemplateVariable.sanitizeAll(template.variables)
+                }
                 val filledCount = requiredSlots.count { it.id in uiState.slotUris }
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -293,10 +334,50 @@ fun UseTemplateScreen(
                         OutlinedTextField(
                             value = projectTitle,
                             onValueChange = { projectTitle = it },
+                            enabled = !uiState.isBuilding,
                             label = { Text("New Project Title") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+
+                    if (editableVars.isNotEmpty()) {
+                        item(key = "vars_header") {
+                            Text(
+                                text = stringResource(R.string.template_customize_text),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        items(items = editableVars, key = { "var_${it.key}" }) { variable ->
+                            val currentValue = uiState.variableValues[variable.key] ?: variable.defaultValue
+                            val counterCd = stringResource(
+                                R.string.template_variable_counter_cd,
+                                currentValue.length,
+                                variable.maxLength,
+                            )
+                            OutlinedTextField(
+                                value = currentValue,
+                                onValueChange = { onEvent(UseTemplateEvent.UpdateVariable(variable.key, it)) },
+                                enabled = !uiState.isBuilding,
+                                label = { Text(variable.label) },
+                                placeholder = { Text(stringResource(R.string.template_variable_empty_omits)) },
+                                supportingText = {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.template_variable_counter,
+                                            currentValue.length,
+                                            variable.maxLength,
+                                        ),
+                                        modifier = Modifier.semantics { contentDescription = counterCd },
+                                    )
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                     item(key = "slots_progress") {
@@ -363,9 +444,9 @@ fun UseTemplateScreen(
                             if (uiState.isBuilding) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Creating Project...")
+                                Text(stringResource(R.string.use_template_creating))
                             } else {
-                                Text("Create Project & Open Editor")
+                                Text(stringResource(R.string.use_template_create_button))
                             }
                         }
                     }

@@ -50,6 +50,7 @@ class TemplateProjectCreator(
         template: Template,
         projectTitle: String,
         pickedUrisBySlotId: Map<String, String>,
+        variableValues: Map<String, String> = emptyMap(),
     ): String {
         val created = projectRepository.createProject(projectTitle)
         try {
@@ -65,12 +66,17 @@ class TemplateProjectCreator(
                         ?: copyLockedTemplateFile(created.id, slot.requiredType, filledUri)
                             ?.also { copiedByFilledUri[filledUri] = it }
                         ?: throw IOException("Missing template media file for slot ${slot.id}")
-                    val isFilledStill = slot.requiredType == TrackType.VIDEO &&
-                        imageMimeFromExtension(copiedPath.substringAfterLast('.', "")) != null
+                    val isImageFile = imageMimeFromExtension(copiedPath.substringAfterLast('.', "")) != null
+                    val isFilledStill = slot.requiredType == TrackType.VIDEO && isImageFile
+                    val isFilledVideo = when (slot.requiredType) {
+                        TrackType.VIDEO -> !isFilledStill
+                        TrackType.OVERLAY -> !isImageFile && slot.isVideo
+                        else -> false
+                    }
                     resolvedMedia[slot.id] = ResolvedTemplateMedia(
                         relativePath = copiedPath,
                         durationMs = slot.durationMs,
-                        isVideo = if (isFilledStill) false else slot.isVideo,
+                        isVideo = isFilledVideo,
                         isStillImage = isFilledStill,
                     )
                 }
@@ -80,6 +86,7 @@ class TemplateProjectCreator(
                 template = template,
                 resolvedMediaBySlotId = resolvedMedia,
                 idProvider = idProvider,
+                variableValues = variableValues,
             )
             projectRepository.saveProject(assembled)
             applyTemplateCaptionStyle(assembled.id, template.captionStyleJson)

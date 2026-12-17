@@ -92,7 +92,7 @@ class TimelineEnginesTest {
     @Test
     fun starterTemplates_haveCleanStudioNames() {
         val names = StarterTemplates.all().map { it.name.lowercase() }
-        assertEquals(10, names.size)
+        assertEquals(11, names.size)
         assertFalse(names.any { "pov" in it || "bike" in it })
     }
 }

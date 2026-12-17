@@ -656,4 +656,8 @@
     <string name="editor_mask_invert">Invert Mask</string>
     <string name="editor_mask_clear">Clear All</string>
     <string name="editor_mask_apply">Apply</string>
+    <string name="template_customize_text">Customize Text</string>
+    <string name="template_variable_counter">%1$d / %2$d</string>
+    <string name="template_variable_counter_cd">%1$d of %2$d characters</string>
+    <string name="template_variable_empty_omits">Leave blank to omit</string>
 </resources>
