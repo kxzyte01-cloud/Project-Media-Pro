@@ -23,11 +23,11 @@ object SpeedRampEvaluator {
 
     fun segmentSpeeds(preset: SpeedRampPreset): FloatArray = when (preset) {
         SpeedRampPreset.NONE -> floatArrayOf(Clip.DEFAULT_PLAYBACK_SPEED)
-        SpeedRampPreset.MONTAGE -> MONTAGE_CURVE
-        SpeedRampPreset.HERO -> HERO_CURVE
-        SpeedRampPreset.BULLET -> BULLET_CURVE
-        SpeedRampPreset.FLASH_IN -> FLASH_IN_CURVE
-        SpeedRampPreset.JUMP_CUT -> JUMP_CUT_CURVE
+        SpeedRampPreset.MONTAGE -> MONTAGE_CURVE.copyOf()
+        SpeedRampPreset.HERO -> HERO_CURVE.copyOf()
+        SpeedRampPreset.BULLET -> BULLET_CURVE.copyOf()
+        SpeedRampPreset.FLASH_IN -> FLASH_IN_CURVE.copyOf()
+        SpeedRampPreset.JUMP_CUT -> JUMP_CUT_CURVE.copyOf()
     }
 
     fun speedAt(
@@ -56,7 +56,7 @@ object SpeedRampEvaluator {
         if (preset == SpeedRampPreset.NONE || sourceDurationUs <= 0L) return -1L
         val speeds = segmentSpeeds(preset)
         if (speeds.size <= 1) return -1L
-        val clampedUs = sourceTimeUs.coerceAtLeast(0L)
+        val clampedUs = sourceTimeUs.coerceIn(0L, sourceDurationUs)
         val currentIndex = BigInteger.valueOf(clampedUs)
             .multiply(BigInteger.valueOf(speeds.size.toLong()))
             .divide(BigInteger.valueOf(sourceDurationUs))

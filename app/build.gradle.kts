@@ -18,7 +18,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // Single-ABI arm64-v8a build keeps native .so budget (~20-35 MB for sherpa-onnx + whisper.cpp)
-            // lean while preserving standard app-debug.apk / app-release-unsigned.apk paths.
+            // lean while preserving standard app-debug.apk / app-release.apk paths.
             abiFilters += listOf("arm64-v8a")
         }
     }
@@ -36,10 +36,35 @@ android {
         }
     }
 
+    val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_FILE")?.trim().orEmpty()
+    val releaseKeystorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD").orEmpty()
+    val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")?.trim().orEmpty()
+    val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD").orEmpty()
+    val releaseKeystoreFile = if (releaseKeystorePath.isNotEmpty()) file(releaseKeystorePath) else null
+    val hasReleaseSigning = releaseKeystoreFile != null &&
+        releaseKeystoreFile.isFile &&
+        releaseKeystorePassword.isNotEmpty() &&
+        releaseKeyAlias.isNotEmpty() &&
+        releaseKeyPassword.isNotEmpty()
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
