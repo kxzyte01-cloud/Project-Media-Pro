@@ -4,6 +4,13 @@ import kotlinx.serialization.Serializable
 import java.math.BigInteger
 import kotlin.math.roundToLong
 
+internal fun BigInteger.toLongExactCompat(): Long {
+    if (bitLength() > 63) {
+        throw ArithmeticException("BigInteger out of long range")
+    }
+    return toLong()
+}
+
 /**
  * Exact integral rational timestamp (`numerator / denominator` seconds) to eliminate
  * cumulative floating-point drift across frame rates (24, 25, 29.97 = 30000/1001, 30, 59.94, 60 fps),
@@ -33,8 +40,8 @@ data class RationalTime(
         }
         val gcd = num.abs().gcd(den)
         return RationalTime(
-            numerator = num.divide(gcd).longValueExact(),
-            denominator = den.divide(gcd).longValueExact(),
+            numerator = num.divide(gcd).toLongExactCompat(),
+            denominator = den.divide(gcd).toLongExactCompat(),
         )
     }
 
@@ -114,7 +121,7 @@ data class RationalTime(
             den = den.negate()
         }
         if (num.signum() <= 0) return 0L
-        return num.divide(den).longValueExact()
+        return num.divide(den).toLongExactCompat()
     }
 
     fun snapToFrame(fpsNumerator: Long, fpsDenominator: Long = 1L): RationalTime {
@@ -136,7 +143,7 @@ data class RationalTime(
         } else {
             num.subtract(half).divide(den)
         }
-        return rounded.longValueExact()
+        return rounded.toLongExactCompat()
     }
 
     companion object {
@@ -173,7 +180,7 @@ data class RationalTime(
             val gcd = num.abs().gcd(den)
             val rNum = num.divide(gcd)
             val rDen = den.divide(gcd)
-            return RationalTime(rNum.longValueExact(), rDen.longValueExact())
+            return RationalTime(rNum.toLongExactCompat(), rDen.toLongExactCompat())
         }
     }
 }

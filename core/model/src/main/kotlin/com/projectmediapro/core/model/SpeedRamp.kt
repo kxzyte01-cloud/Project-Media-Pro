@@ -67,7 +67,7 @@ object SpeedRampEvaluator {
         val nextTimeUs = BigInteger.valueOf(sourceDurationUs)
             .multiply(BigInteger.valueOf(nextIndex.toLong()))
             .divide(BigInteger.valueOf(speeds.size.toLong()))
-            .longValueExact()
+            .toLongExactCompat()
         return if (nextTimeUs > clampedUs) nextTimeUs else -1L
     }
 
