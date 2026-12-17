@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <atomic>
 #include <cstring>
+#include <new>
 #include "whisper.h"
 
 
@@ -11,7 +12,13 @@ namespace {
 std::atomic<bool> g_whisper_abort{false};
 
 
-bool mediapro_whisper_abort_cb(void * /* user_data */) {
+bool mediapro_whisper_abort_cb(void *user_data) {
+    if (user_data != nullptr) {
+        auto *call_abort = reinterpret_cast<std::atomic<bool> *>(user_data);
+        if (call_abort->load(std::memory_order_relaxed)) {
+            return true;
+        }
+    }
     return g_whisper_abort.load(std::memory_order_relaxed);
 }
 } // namespace
@@ -25,6 +32,34 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeRequestAbort
         JNIEnv * /* env */,
         jobject /* thiz */) {
     g_whisper_abort.store(true, std::memory_order_relaxed);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeCreateAbortFlag(
+        JNIEnv * /* env */,
+        jobject /* thiz */) {
+    auto *flag = new (std::nothrow) std::atomic<bool>(false);
+    return reinterpret_cast<jlong>(flag);
+}
+
+JNIEXPORT void JNICALL
+Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeSetAbortFlag(
+        JNIEnv * /* env */,
+        jobject /* thiz */,
+        jlong flagPtr) {
+    if (flagPtr != 0L) {
+        reinterpret_cast<std::atomic<bool> *>(flagPtr)->store(true, std::memory_order_relaxed);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeDestroyAbortFlag(
+        JNIEnv * /* env */,
+        jobject /* thiz */,
+        jlong flagPtr) {
+    if (flagPtr != 0L) {
+        delete reinterpret_cast<std::atomic<bool> *>(flagPtr);
+    }
 }
 
 
@@ -67,7 +102,8 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscri
         jobject /* thiz */,
         jlong contextPtr,
         jint numThreads,
-        jfloatArray audioData) {
+        jfloatArray audioData,
+        jlong abortFlagPtr) {
     if (contextPtr == 0L || audioData == nullptr) {
         return -1;
     }
@@ -100,13 +136,9 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscri
     params.max_initial_ts = 1.0f;
     params.suppress_blank = true;
     params.suppress_nst = true;
-    // Slightly higher threshold keeps quiet/reverb sung vocals from being discarded as non-speech.
-    params.no_speech_thold = 0.72f;
-
-
-    // Abort flag is cleared once in nativeInitContext so mid-chunk/between-chunk Cancel is never dropped.
+    // Per-call abort flag via abort_callback_user_data prevents cross-job abort races.
     params.abort_callback = mediapro_whisper_abort_cb;
-    params.abort_callback_user_data = nullptr;
+    params.abort_callback_user_data = reinterpret_cast<void *>(abortFlagPtr);
 
 
     const int result = whisper_full(ctx, params, samples, static_cast<int>(length));

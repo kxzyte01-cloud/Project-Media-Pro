@@ -45,41 +45,113 @@ object WhisperNativeBridge {
         block: () -> T,
     ): T = withContext(ioDispatcher) { withNativeLockBlocking(block) }
 
+    /** Per-call abort token so timeouts/cancellations only abort their own Whisper job. */
+    class AbortToken {
+        internal val aborted = AtomicBoolean(false)
+        internal val tokenLock = Any()
+        internal var nativeFlagPtr: Long = 0L
+
+        fun abort() {
+            aborted.set(true)
+            synchronized(tokenLock) {
+                val ptr = nativeFlagPtr
+                if (ptr != 0L && isNativeAvailable) {
+                    nativeSetAbortFlag(ptr)
+                }
+            }
+        }
+    }
+
     /**
-     * Transcribes 16 kHz mono float PCM in 30-second chunks while keeping a single Whisper context
-     * loaded (zero model reload cost), emitting real 0..100 progress after each chunk and exiting
-     * cleanly between chunks on [requestAbort] or thread interruption.
+     * Transcribes 16 kHz mono float PCM in 30-second chunks, freeing the native context right
+     * after completion to keep 4 GB RAM free for video export and vocal isolation.
      */
     fun transcribePcm16k(
         modelPath: String,
         samplesFloat: FloatArray,
         numThreads: Int = defaultThreadCount(),
+        abortToken: AbortToken? = null,
         onProgress: ((Int) -> Unit)? = null,
     ): List<WhisperSegment>? {
         if (!isNativeAvailable || samplesFloat.isEmpty()) return null
+        return transcribeChunkedInternal(
+            modelPath = modelPath,
+            totalSamples = samplesFloat.size,
+            numThreads = numThreads,
+            abortToken = abortToken,
+            onProgress = onProgress,
+        ) { start, end ->
+            if (start == 0 && end == samplesFloat.size) samplesFloat else samplesFloat.copyOfRange(start, end)
+        }
+    }
+
+    /**
+     * Streaming ShortArray entry point: applies [chunkTransform] per 30-second chunk so long
+     * audio never allocates a full-track FloatArray (~230 MB/hr) on 4 GB RAM devices.
+     */
+    fun transcribeShortPcm16k(
+        modelPath: String,
+        samplesShort: ShortArray,
+        numThreads: Int = defaultThreadCount(),
+        abortToken: AbortToken? = null,
+        onProgress: ((Int) -> Unit)? = null,
+        chunkTransform: (ShortArray) -> FloatArray = { VocalPreFilter.prepareForWhisper(it) },
+    ): List<WhisperSegment>? {
+        if (!isNativeAvailable || samplesShort.isEmpty()) return null
+        return transcribeChunkedInternal(
+            modelPath = modelPath,
+            totalSamples = samplesShort.size,
+            numThreads = numThreads,
+            abortToken = abortToken,
+            onProgress = onProgress,
+        ) { start, end ->
+            val slice = if (start == 0 && end == samplesShort.size) samplesShort else samplesShort.copyOfRange(start, end)
+            chunkTransform(slice)
+        }
+    }
+
+    private fun transcribeChunkedInternal(
+        modelPath: String,
+        totalSamples: Int,
+        numThreads: Int,
+        abortToken: AbortToken?,
+        onProgress: ((Int) -> Unit)?,
+        prepareChunk: (start: Int, end: Int) -> FloatArray,
+    ): List<WhisperSegment>? {
+        if (abortToken?.aborted?.get() == true) return null
         return withNativeLockBlocking {
+            // Re-check per-call abort after acquiring nativeLock so timed-out queued jobs exit immediately.
+            if (abortToken?.aborted?.get() == true || Thread.currentThread().isInterrupted) {
+                return@withNativeLockBlocking null
+            }
             abortRequested.set(false)
-            val ctx = nativeInitContext(modelPath)
-            if (ctx == 0L) return@withNativeLockBlocking null
+            val flagPtr = nativeCreateAbortFlag()
+            if (abortToken != null) {
+                synchronized(abortToken.tokenLock) {
+                    abortToken.nativeFlagPtr = flagPtr
+                    if (abortToken.aborted.get() && flagPtr != 0L) {
+                        nativeSetAbortFlag(flagPtr)
+                    }
+                }
+            }
+            var ctx = 0L
             try {
+                if (abortToken?.aborted?.get() == true) return@withNativeLockBlocking null
+                ctx = nativeInitContext(modelPath)
+                if (ctx == 0L) return@withNativeLockBlocking null
                 val safeThreads = numThreads.coerceIn(1, 6)
-                val totalSamples = samplesFloat.size
                 val totalChunks = ((totalSamples + CHUNK_SAMPLES - 1) / CHUNK_SAMPLES).coerceAtLeast(1)
                 val out = ArrayList<WhisperSegment>(totalChunks * 4)
                 var offsetSamples = 0
                 var chunkIndex = 0
                 while (offsetSamples < totalSamples) {
-                    if (abortRequested.get() || Thread.currentThread().isInterrupted) {
+                    if (abortToken?.aborted?.get() == true || abortRequested.get() || Thread.currentThread().isInterrupted) {
                         return@withNativeLockBlocking null
                     }
                     val endSamples = minOf(totalSamples, offsetSamples + CHUNK_SAMPLES)
-                    val chunk = if (offsetSamples == 0 && endSamples == totalSamples) {
-                        samplesFloat
-                    } else {
-                        samplesFloat.copyOfRange(offsetSamples, endSamples)
-                    }
-                    val status = nativeFullTranscribe(ctx, safeThreads, chunk)
-                    if (status != 0 || abortRequested.get()) {
+                    val chunk = prepareChunk(offsetSamples, endSamples)
+                    val status = nativeFullTranscribe(ctx, safeThreads, chunk, flagPtr)
+                    if (status != 0 || abortToken?.aborted?.get() == true || abortRequested.get()) {
                         return@withNativeLockBlocking null
                     }
                     val chunkOffsetMs = (offsetSamples.toLong() * 1_000L) / SAMPLE_RATE_HZ
@@ -97,7 +169,15 @@ object WhisperNativeBridge {
                 }
                 out
             } finally {
-                nativeFreeContext(ctx)
+                if (ctx != 0L) nativeFreeContext(ctx)
+                if (abortToken != null) {
+                    synchronized(abortToken.tokenLock) {
+                        abortToken.nativeFlagPtr = 0L
+                        if (flagPtr != 0L) nativeDestroyAbortFlag(flagPtr)
+                    }
+                } else if (flagPtr != 0L) {
+                    nativeDestroyAbortFlag(flagPtr)
+                }
             }
         }
     }
@@ -142,9 +222,12 @@ object WhisperNativeBridge {
     private const val MIN_SEGMENT_MS = 80L
 
     private external fun nativeRequestAbort()
+    private external fun nativeCreateAbortFlag(): Long
+    private external fun nativeSetAbortFlag(flagPtr: Long)
+    private external fun nativeDestroyAbortFlag(flagPtr: Long)
     private external fun nativeInitContext(modelPath: String): Long
     private external fun nativeFreeContext(contextPtr: Long)
-    private external fun nativeFullTranscribe(contextPtr: Long, numThreads: Int, audioData: FloatArray): Int
+    private external fun nativeFullTranscribe(contextPtr: Long, numThreads: Int, audioData: FloatArray, abortFlagPtr: Long): Int
     private external fun nativeGetSegmentCount(contextPtr: Long): Int
     private external fun nativeGetSegmentTextBytes(contextPtr: Long, index: Int): ByteArray
     private external fun nativeGetSegmentT0Ms(contextPtr: Long, index: Int): Long

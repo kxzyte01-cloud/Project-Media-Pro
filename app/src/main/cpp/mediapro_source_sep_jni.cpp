@@ -3,8 +3,10 @@
 #include <dlfcn.h>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <mutex>
+#include <unordered_set>
 
 namespace {
 
@@ -77,6 +79,8 @@ struct SourceSepCApi {
 
 std::mutex g_apiMutex;
 SourceSepCApi g_api;
+std::mutex g_handlesMutex;
+std::unordered_set<uintptr_t> g_activeHandles;
 
 bool ensureCApiLoaded() {
     std::lock_guard<std::mutex> lock(g_apiMutex);
@@ -172,12 +176,23 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     cfg.model.debug = 0;
     cfg.model.provider = "cpu";
 
-    const SherpaOnnxOfflineSourceSeparation *ss = g_api.create(&cfg);
+    const SherpaOnnxOfflineSourceSeparation *ss = nullptr;
+    try {
+        ss = g_api.create(&cfg);
+    } catch (const std::exception &e) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception creating Spleeter separator: %s", e.what());
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Unknown C++ exception creating Spleeter separator");
+    }
     env->ReleaseStringUTFChars(accompanimentModelPathStr, accompanimentPath);
     env->ReleaseStringUTFChars(vocalsModelPathStr, vocalsPath);
     if (ss == nullptr) {
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "Failed to create Spleeter separator");
         return 0L;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        g_activeHandles.insert(reinterpret_cast<uintptr_t>(ss));
     }
     return reinterpret_cast<jlong>(ss);
 }
@@ -204,11 +219,22 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     cfg.model.debug = 0;
     cfg.model.provider = "cpu";
 
-    const SherpaOnnxOfflineSourceSeparation *ss = g_api.create(&cfg);
+    const SherpaOnnxOfflineSourceSeparation *ss = nullptr;
+    try {
+        ss = g_api.create(&cfg);
+    } catch (const std::exception &e) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception creating UVR separator: %s", e.what());
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Unknown C++ exception creating UVR separator");
+    }
     env->ReleaseStringUTFChars(uvrModelPathStr, uvrPath);
     if (ss == nullptr) {
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "Failed to create UVR MDX-Net separator");
         return 0L;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        g_activeHandles.insert(reinterpret_cast<uintptr_t>(ss));
     }
     return reinterpret_cast<jlong>(ss);
 }
@@ -242,10 +268,24 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
         return nullptr;
     }
 
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        if (g_activeHandles.find(static_cast<uintptr_t>(handle)) == g_activeHandles.end()) {
+            env->ReleaseFloatArrayElements(rightArr, rightPtr, JNI_ABORT);
+            env->ReleaseFloatArrayElements(leftArr, leftPtr, JNI_ABORT);
+            return nullptr;
+        }
+    }
     const float *channels[2] = {leftPtr, rightPtr};
     const auto *ss = reinterpret_cast<const SherpaOnnxOfflineSourceSeparation *>(handle);
-    const SherpaOnnxSourceSeparationOutput *out =
-        g_api.process(ss, channels, 2, static_cast<int32_t>(leftLen), static_cast<int32_t>(sampleRate));
+    const SherpaOnnxSourceSeparationOutput *out = nullptr;
+    try {
+        out = g_api.process(ss, channels, 2, static_cast<int32_t>(leftLen), static_cast<int32_t>(sampleRate));
+    } catch (const std::exception &e) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception during vocal separation: %s", e.what());
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Unknown C++ exception during vocal separation");
+    }
 
     env->ReleaseFloatArrayElements(rightArr, rightPtr, JNI_ABORT);
     env->ReleaseFloatArrayElements(leftArr, leftPtr, JNI_ABORT);
@@ -278,7 +318,11 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
         }
     }
 
-    g_api.destroyOutput(out);
+    try {
+        g_api.destroyOutput(out);
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception destroying separation output");
+    }
     return packedResult;
 }
 
@@ -290,8 +334,18 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     if (handle == 0L || !ensureCApiLoaded()) {
         return;
     }
+    {
+        std::lock_guard<std::mutex> lock(g_handlesMutex);
+        if (g_activeHandles.erase(static_cast<uintptr_t>(handle)) == 0) {
+            return;
+        }
+    }
     const auto *ss = reinterpret_cast<const SherpaOnnxOfflineSourceSeparation *>(handle);
-    g_api.destroy(ss);
+    try {
+        g_api.destroy(ss);
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception destroying separator handle");
+    }
 }
 
 } // extern "C"

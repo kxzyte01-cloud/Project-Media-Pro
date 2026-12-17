@@ -437,7 +437,9 @@ class OnnxModelManager(
         } else {
             finalDir.deleteRecursively()
             if (hadExisting && backupDir.exists()) {
-                backupDir.renameTo(finalDir)
+                if (!backupDir.renameTo(finalDir)) {
+                    runCatching { backupDir.deleteRecursively() }
+                }
             }
             throw IllegalStateException("Could not promote model directory.")
         }

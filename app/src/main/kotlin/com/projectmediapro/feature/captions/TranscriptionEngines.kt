@@ -221,14 +221,8 @@ private data class TimedSegment(val text: String, val startMs: Long, val endMs: 
 class WhisperTranscriptionEngine(
     private val modelManager: WhisperModelManager,
     private val fallbackEngine: TranscriptionEngine,
-    private val nativeTranscriber: (modelPath: String, samplesFloat: FloatArray, onProgress: ((Int) -> Unit)?) -> List<WhisperSegment>? = { modelPath, samplesFloat, onProgress ->
-        WhisperNativeBridge.transcribePcm16k(
-            modelPath = modelPath,
-            samplesFloat = samplesFloat,
-            onProgress = onProgress,
-        )
-    },
-    private val requestAbort: () -> Unit = { WhisperNativeBridge.requestAbort() },
+    private val nativeTranscriber: ((modelPath: String, samplesFloat: FloatArray, onProgress: ((Int) -> Unit)?) -> List<WhisperSegment>?)? = null,
+    private val requestAbort: (() -> Unit)? = null,
     private val nativeTimeoutMsProvider: (audioDurationMs: Long) -> Long = ::defaultNativeTimeoutMs,
 ) : TranscriptionEngine {
 
@@ -280,6 +274,8 @@ class WhisperTranscriptionEngine(
         } catch (e: Exception) {
             return null
         } catch (e: UnsatisfiedLinkError) {
+            return null
+        } catch (e: OutOfMemoryError) {
             return null
         }
 
@@ -355,13 +351,16 @@ class WhisperTranscriptionEngine(
         return CaptionDocument(projectId, words.toList(), lines, style, 0L)
     }
 
-    // Adapted directly to Chunk 2C WhisperNativeBridge.transcribePcm16k (acquires nativeLock internally).
+    // Uses per-call AbortToken and 30 s streaming ShortArray chunks in production to avoid full-track
+    // FloatArray allocation (~230 MB/hr) and cross-job abort races on 4 GB RAM devices.
     private suspend fun runNative(
         modelPath: String,
         compactPcm: ShortArray,
         onProgress: ((Int) -> Unit)?,
     ): List<TimedSegment> {
-        val samples = VocalPreFilter.prepareForWhisper(compactPcm)
+        val customTranscriber = nativeTranscriber
+        val customAbort = requestAbort
+        val abortToken = if (customTranscriber == null) WhisperNativeBridge.AbortToken() else null
         val audioDurationMs = (compactPcm.size.toLong() * 1_000L) / ENGINE_SAMPLE_RATE_HZ
         val timeoutMs = nativeTimeoutMsProvider(audioDurationMs).coerceAtLeast(1L)
         val timedOut = AtomicBoolean(false)
@@ -370,7 +369,11 @@ class WhisperTranscriptionEngine(
             val abortTriggered = AtomicBoolean(false)
             val triggerAbortOnce = {
                 if (abortTriggered.compareAndSet(false, true)) {
-                    requestAbort()
+                    if (abortToken != null) {
+                        abortToken.abort()
+                    } else {
+                        (customAbort ?: { WhisperNativeBridge.requestAbort() }).invoke()
+                    }
                 }
             }
             val abortWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -391,7 +394,17 @@ class WhisperTranscriptionEngine(
             }
             try {
                 val segments = runInterruptible(Dispatchers.IO) {
-                    nativeTranscriber(modelPath, samples, onProgress)
+                    if (customTranscriber != null) {
+                        val samples = VocalPreFilter.prepareForWhisper(compactPcm)
+                        customTranscriber(modelPath, samples, onProgress)
+                    } else {
+                        WhisperNativeBridge.transcribeShortPcm16k(
+                            modelPath = modelPath,
+                            samplesShort = compactPcm,
+                            abortToken = abortToken,
+                            onProgress = onProgress,
+                        )
+                    }
                 }
                 finished.compareAndSet(false, true)
                 segments

@@ -9,7 +9,11 @@ if(NOT EXISTS ${WHISPER_DIR}/include/whisper.h)
     message(WARNING
             "whisper.cpp sources not found at ${WHISPER_DIR} — building stub target only. "
             "Clone ggml-org/whisper.cpp into app/src/main/cpp/whisper.cpp to enable native Whisper.")
-    add_library(mediapro_whisper_stub STATIC ${CMAKE_CURRENT_SOURCE_DIR}/whisper_stub.c)
+    add_library(mediapro_whisper SHARED
+            ${CMAKE_CURRENT_SOURCE_DIR}/whisper_stub.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/mediapro_source_sep_jni.cpp)
+    target_link_libraries(mediapro_whisper PRIVATE log dl)
+    target_link_options(mediapro_whisper PRIVATE "-Wl,-z,max-page-size=16384")
     return()
 endif()
 

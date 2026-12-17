@@ -132,36 +132,40 @@ class ReflectiveSherpaBackend : SherpaBackend {
         val ctx = coroutineContext
         ctx.ensureActive()
 
-        return SherpaNativeLock.withInferenceLock {
-            var handle = 0L
-            try {
-                handle = SherpaSourceSeparationNativeBridge.createSpleeter(
+        var handle = 0L
+        return try {
+            handle = SherpaNativeLock.withInferenceLock {
+                SherpaSourceSeparationNativeBridge.createSpleeter(
                     vocalsModelFile = vocalsFile,
                     accompanimentModelFile = accompanimentFile,
                     numThreads = 2,
                 )
-                if (handle == 0L) return@withInferenceLock null
-                VocalIsolationChunkedProcessor.separateStereoChunked(
-                    stereo = stereo,
-                    config = VocalIsolationChunkedProcessor.SPLEETER_DEFAULT.copy(
-                        enablePolarityDenoise = enableStudioPass,
-                        enableShiftPass = enableStudioPass,
-                    ),
-                    onProgress = onProgress,
-                    checkCancelled = { ctx.ensureActive() },
-                ) { chunkLeft, chunkRight, sr ->
+            }
+            if (handle == 0L) return null
+            VocalIsolationChunkedProcessor.separateStereoChunked(
+                stereo = stereo,
+                config = VocalIsolationChunkedProcessor.SPLEETER_DEFAULT.copy(
+                    enablePolarityDenoise = enableStudioPass,
+                    enableShiftPass = enableStudioPass,
+                ),
+                onProgress = onProgress,
+                checkCancelled = { ctx.ensureActive() },
+            ) { chunkLeft, chunkRight, sr ->
+                SherpaNativeLock.withInferenceLock {
                     SherpaSourceSeparationNativeBridge.processStereoVocals(handle, chunkLeft, chunkRight, sr)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: OutOfMemoryError) {
-                Log.w(TAG, "OOM during Spleeter vocal separation: ${e.message}")
-                null
-            } catch (t: Throwable) {
-                Log.w(TAG, "Spleeter vocal separation failed: ${t.message}")
-                null
-            } finally {
-                if (handle != 0L) {
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "OOM during Spleeter vocal separation: ${e.message}")
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "Spleeter vocal separation failed: ${t.message}")
+            null
+        } finally {
+            if (handle != 0L) {
+                SherpaNativeLock.withInferenceLock {
                     runCatching { SherpaSourceSeparationNativeBridge.destroy(handle) }
                 }
             }
@@ -180,35 +184,39 @@ class ReflectiveSherpaBackend : SherpaBackend {
         val ctx = coroutineContext
         ctx.ensureActive()
 
-        return SherpaNativeLock.withInferenceLock {
-            var handle = 0L
-            try {
-                handle = SherpaSourceSeparationNativeBridge.createUvr(
+        var handle = 0L
+        return try {
+            handle = SherpaNativeLock.withInferenceLock {
+                SherpaSourceSeparationNativeBridge.createUvr(
                     uvrModelFile = uvrModelFile,
                     numThreads = 2,
                 )
-                if (handle == 0L) return@withInferenceLock null
-                VocalIsolationChunkedProcessor.separateStereoChunked(
-                    stereo = stereo,
-                    config = VocalIsolationChunkedProcessor.UVR_MDXNET_DEFAULT.copy(
-                        enablePolarityDenoise = enableStudioPass,
-                        enableShiftPass = enableStudioPass,
-                    ),
-                    onProgress = onProgress,
-                    checkCancelled = { ctx.ensureActive() },
-                ) { chunkLeft, chunkRight, sr ->
+            }
+            if (handle == 0L) return null
+            VocalIsolationChunkedProcessor.separateStereoChunked(
+                stereo = stereo,
+                config = VocalIsolationChunkedProcessor.UVR_MDXNET_DEFAULT.copy(
+                    enablePolarityDenoise = enableStudioPass,
+                    enableShiftPass = enableStudioPass,
+                ),
+                onProgress = onProgress,
+                checkCancelled = { ctx.ensureActive() },
+            ) { chunkLeft, chunkRight, sr ->
+                SherpaNativeLock.withInferenceLock {
                     SherpaSourceSeparationNativeBridge.processStereoVocals(handle, chunkLeft, chunkRight, sr)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: OutOfMemoryError) {
-                Log.w(TAG, "OOM during UVR MDX-Net vocal separation: ${e.message}")
-                null
-            } catch (t: Throwable) {
-                Log.w(TAG, "UVR MDX-Net vocal separation failed: ${t.message}")
-                null
-            } finally {
-                if (handle != 0L) {
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "OOM during UVR MDX-Net vocal separation: ${e.message}")
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "UVR MDX-Net vocal separation failed: ${t.message}")
+            null
+        } finally {
+            if (handle != 0L) {
+                SherpaNativeLock.withInferenceLock {
                     runCatching { SherpaSourceSeparationNativeBridge.destroy(handle) }
                 }
             }

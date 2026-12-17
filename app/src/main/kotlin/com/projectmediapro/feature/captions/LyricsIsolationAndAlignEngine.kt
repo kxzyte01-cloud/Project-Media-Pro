@@ -154,22 +154,28 @@ class LyricsIsolationAndAlignEngine(
     ): Pair<FloatArray, Boolean> {
         onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.EXTRACTING_AUDIO, 5, "Decoding stereo audio"))
         coroutineContext.ensureActive()
-        val stereo = runInterruptible(Dispatchers.IO) {
+        var stereo: StereoAudioBuffer? = runInterruptible(Dispatchers.IO) {
             stereoExtractor.extractStereo44k(mediaFile, trimStartMs, trimEndMs)
         }
-        if (stereo.isEmpty) return FloatArray(0) to false
+        if (stereo == null || stereo.isEmpty) return FloatArray(0) to false
         return withContext(Dispatchers.Default) {
+            val inputStereo = stereo ?: return@withContext FloatArray(0) to false
             val (workingStereo, usedVocalSeparation) = isolateVocalsIfAvailable(
-                stereo = stereo,
+                stereo = inputStereo,
                 config = config,
                 modelPaths = modelPaths,
                 onProgress = onProgress,
             )
+            // Release original full-song stereo buffer before allocating mono16k to cut 4 GB RAM heap peak.
+            if (workingStereo !== inputStereo) {
+                stereo = null
+            }
             val mono16k = StereoPcmResampler.downmixToMono16k(
                 left = workingStereo.left,
                 right = workingStereo.right,
                 sourceSampleRateHz = workingStereo.sampleRateHz,
             )
+            stereo = null
             mono16k to usedVocalSeparation
         }
     }
@@ -263,6 +269,15 @@ class LyricsIsolationAndAlignEngine(
             if (separated != null && !separated.isEmpty) {
                 return separated to true
             }
+        }
+        if (uvrFile != null || spleeterDir != null) {
+            onProgress?.invoke(
+                LyricsEngineProgress(
+                    LyricsEngineStage.ISOLATING_VOCALS,
+                    35,
+                    "Vocal isolation unavailable — using original audio",
+                ),
+            )
         }
         return stereo to false
     }

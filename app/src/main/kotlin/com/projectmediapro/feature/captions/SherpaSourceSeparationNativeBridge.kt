@@ -155,11 +155,15 @@ object VocalIsolationChunkedProcessor {
         val sr = stereo.sampleRateHz
         if (totalSamples <= 0 || sr <= 0) return null
 
-        val segmentSamples = max(sr, (sr * config.segmentSeconds).toInt()).coerceAtMost(totalSamples)
+        // Enforce native kMaxChunkSamples (44.1 kHz * 60 s) cap including symmetric edge padding.
+        val maxNativeSamples = 44_100 * 60
+        val requestedPad = max(0, (sr * config.edgePadSeconds).toInt())
+        val maxSegment = max(1, maxNativeSamples - 2 * requestedPad)
+        val segmentSamples = max(sr, (sr * config.segmentSeconds).toInt()).coerceAtMost(min(totalSamples, maxSegment))
         // Cap overlap at 0.5 so at most two consecutive chunks overlap at any sample index.
         val overlapRatio = config.overlapRatio.coerceIn(0f, 0.5f)
         val stride = max(1, ((1f - overlapRatio) * segmentSamples).toInt())
-        val padSamples = max(0, (sr * config.edgePadSeconds).toInt()).coerceAtMost(segmentSamples / 2)
+        val padSamples = requestedPad.coerceAtMost(segmentSamples / 2)
         val power = config.transitionPower.coerceAtLeast(1f)
         val gain = config.vocalGainCompensation.coerceIn(0.5f, 2.0f)
 
@@ -176,10 +180,14 @@ object VocalIsolationChunkedProcessor {
         }
         val totalChunks = max(1, offsets.size)
 
-        // Reusable padded chunk buffers for full-length chunks to minimize GC churn on 4 GB RAM.
+        // Reusable padded chunk & studio-pass scratch buffers to minimize GC churn on 4 GB RAM.
         val fullPaddedLen = segmentSamples + 2 * padSamples
         val reusableLeft = FloatArray(fullPaddedLen)
         val reusableRight = FloatArray(fullPaddedLen)
+        val scratchNegL = if (config.enablePolarityDenoise) FloatArray(fullPaddedLen) else null
+        val scratchNegR = if (config.enablePolarityDenoise) FloatArray(fullPaddedLen) else null
+        val scratchShiftedL = if (config.enableShiftPass) FloatArray(fullPaddedLen) else null
+        val scratchShiftedR = if (config.enableShiftPass) FloatArray(fullPaddedLen) else null
         var writtenUpTo = 0
 
         for ((chunkIdx, start) in offsets.withIndex()) {
@@ -200,6 +208,10 @@ object VocalIsolationChunkedProcessor {
                 sampleRateHz = sr,
                 enablePolarityDenoise = config.enablePolarityDenoise,
                 enableShiftPass = config.enableShiftPass,
+                scratchNegL = if (paddedLen == fullPaddedLen) scratchNegL else null,
+                scratchNegR = if (paddedLen == fullPaddedLen) scratchNegR else null,
+                scratchShiftedL = if (paddedLen == fullPaddedLen) scratchShiftedL else null,
+                scratchShiftedR = if (paddedLen == fullPaddedLen) scratchShiftedR else null,
                 checkCancelled = checkCancelled,
                 processChunk = processChunk,
             ) ?: return null
@@ -235,7 +247,19 @@ object VocalIsolationChunkedProcessor {
                     outRight[dstIdx] = sR
                 }
             }
-            writtenUpTo = max(writtenUpTo, start + usableLen)
+            // If native output was slightly truncated vs chunkLen, softly decay the last valid sample
+            // rather than leaving an abrupt unwritten zero gap before the next chunk or track end.
+            if (usableLen < chunkLen) {
+                val tailL = outLeft[start + usableLen - 1]
+                val tailR = outRight[start + usableLen - 1]
+                val missing = chunkLen - usableLen
+                for (k in 0 until missing) {
+                    val fade = 1f - ((k + 1).toFloat() / (missing + 1).toFloat())
+                    outLeft[start + usableLen + k] = tailL * fade
+                    outRight[start + usableLen + k] = tailR * fade
+                }
+            }
+            writtenUpTo = max(writtenUpTo, start + chunkLen)
 
             val pct = (((chunkIdx + 1) * 100) / totalChunks).coerceIn(1, 100)
             onProgress?.invoke(pct)
@@ -250,6 +274,10 @@ object VocalIsolationChunkedProcessor {
         sampleRateHz: Int,
         enablePolarityDenoise: Boolean,
         enableShiftPass: Boolean,
+        scratchNegL: FloatArray?,
+        scratchNegR: FloatArray?,
+        scratchShiftedL: FloatArray?,
+        scratchShiftedR: FloatArray?,
         checkCancelled: () -> Unit,
         processChunk: (left: FloatArray, right: FloatArray, sampleRateHz: Int) -> StereoAudioBuffer?,
     ): StereoAudioBuffer? {
@@ -258,21 +286,30 @@ object VocalIsolationChunkedProcessor {
             right = chunkRight,
             sampleRateHz = sampleRateHz,
             enablePolarityDenoise = enablePolarityDenoise,
+            scratchNegL = scratchNegL,
+            scratchNegR = scratchNegR,
             checkCancelled = checkCancelled,
             processChunk = processChunk,
         ) ?: return null
 
         if (!enableShiftPass || chunkLeft.size <= sampleRateHz / 2) return base
         checkCancelled()
-        // Demucs shift trick: circularly shift by 0.25s, separate, unshift, and average to reduce phase artifacts.
+        // Demucs shift trick: circularly shift by 0.25s, separate, unshift, and average in-place.
         val shift = (sampleRateHz / 4).coerceIn(1, chunkLeft.size / 4)
-        val shiftedL = FloatArray(chunkLeft.size) { i -> chunkLeft[(i + shift) % chunkLeft.size] }
-        val shiftedR = FloatArray(chunkRight.size) { i -> chunkRight[(i + shift) % chunkRight.size] }
+        val shiftedL = scratchShiftedL ?: FloatArray(chunkLeft.size)
+        val shiftedR = scratchShiftedR ?: FloatArray(chunkRight.size)
+        for (i in chunkLeft.indices) {
+            val srcIdx = (i + shift) % chunkLeft.size
+            shiftedL[i] = chunkLeft[srcIdx]
+            shiftedR[i] = chunkRight[srcIdx]
+        }
         val shiftedOut = runPolarityAwarePass(
             left = shiftedL,
             right = shiftedR,
             sampleRateHz = sampleRateHz,
             enablePolarityDenoise = enablePolarityDenoise,
+            scratchNegL = scratchNegL,
+            scratchNegR = scratchNegR,
             checkCancelled = checkCancelled,
             processChunk = processChunk,
         ) ?: return base
@@ -280,14 +317,13 @@ object VocalIsolationChunkedProcessor {
         val n = min(base.left.size, shiftedOut.left.size)
         if (n <= 0 || base.sampleRateHz != shiftedOut.sampleRateHz) return base
         val unshift = if (base.sampleRateHz == sampleRateHz) shift else ((shift.toLong() * base.sampleRateHz) / sampleRateHz).toInt().coerceIn(0, n - 1)
-        val avgL = FloatArray(n)
-        val avgR = FloatArray(n)
+        // Average directly into base buffers to avoid allocating two extra chunk-sized arrays.
         for (i in 0 until n) {
             val sIdx = (i - unshift + n) % n
-            avgL[i] = 0.5f * (base.left[i] + shiftedOut.left[sIdx])
-            avgR[i] = 0.5f * (base.right[i] + shiftedOut.right[sIdx])
+            base.left[i] = 0.5f * (base.left[i] + shiftedOut.left[sIdx])
+            base.right[i] = 0.5f * (base.right[i] + shiftedOut.right[sIdx])
         }
-        return StereoAudioBuffer(avgL, avgR, base.sampleRateHz)
+        return base
     }
 
     private fun runPolarityAwarePass(
@@ -295,6 +331,8 @@ object VocalIsolationChunkedProcessor {
         right: FloatArray,
         sampleRateHz: Int,
         enablePolarityDenoise: Boolean,
+        scratchNegL: FloatArray?,
+        scratchNegR: FloatArray?,
         checkCancelled: () -> Unit,
         processChunk: (left: FloatArray, right: FloatArray, sampleRateHz: Int) -> StereoAudioBuffer?,
     ): StereoAudioBuffer? {
@@ -302,14 +340,20 @@ object VocalIsolationChunkedProcessor {
         if (!enablePolarityDenoise) return pos
         checkCancelled()
         // UVR polarity-flip denoise: (out(+x) - out(-x)) / 2 cancels DC/polarity-asymmetric ringing.
-        val negL = FloatArray(left.size) { i -> -left[i] }
-        val negR = FloatArray(right.size) { i -> -right[i] }
+        val negL = scratchNegL ?: FloatArray(left.size)
+        val negR = scratchNegR ?: FloatArray(right.size)
+        for (i in left.indices) {
+            negL[i] = -left[i]
+            negR[i] = -right[i]
+        }
         val neg = processChunk(negL, negR, sampleRateHz) ?: return pos
         val n = min(pos.left.size, neg.left.size)
         if (n <= 0 || pos.sampleRateHz != neg.sampleRateHz) return pos
-        val outL = FloatArray(n) { i -> 0.5f * (pos.left[i] - neg.left[i]) }
-        val outR = FloatArray(n) { i -> 0.5f * (pos.right[i] - neg.right[i]) }
-        return StereoAudioBuffer(outL, outR, pos.sampleRateHz)
+        for (i in 0 until n) {
+            pos.left[i] = 0.5f * (pos.left[i] - neg.left[i])
+            pos.right[i] = 0.5f * (pos.right[i] - neg.right[i])
+        }
+        return pos
     }
 
     internal fun softLimitSample(value: Float): Float {
