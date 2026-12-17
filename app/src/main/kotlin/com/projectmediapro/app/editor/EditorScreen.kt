@@ -1,5 +1,7 @@
 package com.projectmediapro.app.editor
 
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SnackbarResult
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -229,10 +231,12 @@ fun EditorScreen(
         }
     }
 
-    // Keep the screen awake while an export is actively encoding so Android Doze cannot freeze it.
-    val isExportRunning = loadedState?.export is ExportUiState.Running
-    DisposableEffect(isExportRunning, context) {
-        val window = if (isExportRunning) context.findActivity()?.window else null
+    // Keep the screen awake during export, offline caption/lyrics inference, and beat detection so Android Doze/sleep cannot interrupt them.
+    val keepScreenAwake = loadedState?.export is ExportUiState.Running ||
+        loadedState?.isTranscribingCaptions == true ||
+        loadedState?.isDetectingBeats == true
+    DisposableEffect(keepScreenAwake, context) {
+        val window = if (keepScreenAwake) context.findActivity()?.window else null
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -240,8 +244,13 @@ fun EditorScreen(
     }
 
     val errorState = loadedState?.error
-    LaunchedEffect(errorState) {
+    val isBeatsDialogOpen = loadedState?.activeDialog == EditorDialog.Beats
+    LaunchedEffect(errorState, isBeatsDialogOpen) {
         if (errorState != null) {
+            // BeatsSheet renders BEATS_DETECT_FAILED inline so the user can read it while the sheet is open.
+            if (errorState == EditorError.BEATS_DETECT_FAILED && isBeatsDialogOpen) {
+                return@LaunchedEffect
+            }
             val duration = if (errorState == EditorError.CAPTIONS_NON_ENGLISH_DRIFT || errorState == EditorError.CAPTIONS_FAILED) {
                 SnackbarDuration.Long
             } else {
@@ -265,10 +274,51 @@ fun EditorScreen(
 
     // User-draggable timeline share (default 44% so Video + Audio + Overlay + Text are immediately visible)
     var timelineFraction by rememberSaveable { mutableFloatStateOf(0.44f) }
+    var pendingDeletedClipCount by remember { mutableStateOf<Int?>(null) }
+    val currentClipCount = loadedState?.project?.tracks?.sumOf { it.clips.size } ?: 0
+    val currentProjectSnapshot = loadedState?.project
+
+    // Show Undo snackbar only after clip deletion actually commits; dismiss if a newer project mutation lands.
+    LaunchedEffect(currentProjectSnapshot) {
+        val prevCount = pendingDeletedClipCount
+        if (prevCount != null && currentClipCount < prevCount) {
+            pendingDeletedClipCount = null
+            val isNowEmpty = currentClipCount == 0
+            val result = snackbarHostState.showSnackbar(
+                message = if (isNowEmpty) "Last clip removed — timeline is now empty." else "Clip removed.",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                dispatchEvent(EditorEvent.Undo)
+            }
+        } else if (snackbarHostState.currentSnackbarData?.visuals?.actionLabel == "Undo") {
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { data ->
+                Snackbar(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    action = data.visuals.actionLabel?.let { actionLabel ->
+                        {
+                            TextButton(onClick = { data.performAction() }) {
+                                Text(actionLabel)
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = data.visuals.message,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
         topBar = {
             EditorTopAppBar(
                 uiState = uiState,
@@ -375,8 +425,13 @@ fun EditorScreen(
 
                     // Delete confirmation dialog
                     if (uiState.pendingRemoveClipId != null) {
+                        val isLastClip = currentClipCount <= 1
                         ConfirmRemoveClipDialog(
-                            onConfirm = { dispatchEvent(EditorEvent.ConfirmRemoveClip) },
+                            isLastClip = isLastClip,
+                            onConfirm = {
+                                pendingDeletedClipCount = currentClipCount
+                                dispatchEvent(EditorEvent.ConfirmRemoveClip)
+                            },
                             onDismiss = { dispatchEvent(EditorEvent.CancelRemoveClip) },
                         )
                     }

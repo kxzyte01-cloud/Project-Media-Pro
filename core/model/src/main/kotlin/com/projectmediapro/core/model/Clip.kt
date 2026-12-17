@@ -37,6 +37,7 @@ data class Clip(
     val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
     val animation: ClipAnimationConfig? = null,
     val mask: ClipMaskStack? = null,
+    val displayName: String = "",
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity

@@ -1,21 +1,21 @@
 package com.projectmediapro.core.model
 
 object OverlayTrackEngine {
-    fun addImageClip(project: Project, clipId: String, mediaUri: String, newTrackId: String): Project {
+    fun addImageClip(project: Project, clipId: String, mediaUri: String, newTrackId: String, displayName: String = ""): Project {
         if (mediaUri.isBlank()) return project
         val totalVideoMs = videoDurationMs(project)
         val initialDurationMs = if (totalVideoMs > 0L) minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, totalVideoMs) else TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS
-        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS))
+        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), displayName = displayName)
         return TrackMutations.appendClip(project, overlayClip, newTrackId, TrackType.OVERLAY)
     }
 
-    fun addVideoPipClip(project: Project, clipId: String, mediaUri: String, newTrackId: String, sourceDurationMs: Long): Project {
+    fun addVideoPipClip(project: Project, clipId: String, mediaUri: String, newTrackId: String, sourceDurationMs: Long, displayName: String = ""): Project {
         if (mediaUri.isBlank() || sourceDurationMs <= 0L) return project
         val totalVideoMs = videoDurationMs(project)
         val initialDurationMs = if (totalVideoMs > 0L) minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, totalVideoMs, sourceDurationMs)
         else minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, sourceDurationMs)
         val safeDur = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
-        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = safeDur, trimStartMs = 0L, trimEndMs = safeDur, sourceDurationMs = sourceDurationMs, isVideo = true, muted = true, volumeBeforeMute = 1.0f, volume = 0f)
+        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = safeDur, trimStartMs = 0L, trimEndMs = safeDur, sourceDurationMs = sourceDurationMs, isVideo = true, muted = true, volumeBeforeMute = 1.0f, volume = 0f, displayName = displayName)
         return TrackMutations.appendClip(project, overlayClip, newTrackId, TrackType.OVERLAY)
     }
 

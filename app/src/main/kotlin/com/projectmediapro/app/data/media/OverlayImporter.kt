@@ -8,6 +8,7 @@ data class ImportedOverlay(
     val height: Int,
     val isVideo: Boolean = false,
     val durationMs: Long = 0L,
+    val displayName: String = "",
 )
 
 interface OverlayImporter {

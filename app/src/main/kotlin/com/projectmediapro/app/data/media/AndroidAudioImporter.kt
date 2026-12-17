@@ -57,6 +57,7 @@ class AndroidAudioImporter(
                 durationMs = info.durationMs,
                 sampleRateHz = info.sampleRateHz,
                 channelCount = info.channelCount,
+                displayName = resolveContentDisplayName(appContext, sourceUri),
             )
         }
 }

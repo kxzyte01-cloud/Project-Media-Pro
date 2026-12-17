@@ -82,6 +82,7 @@ class AndroidVideoImporter(
                     frameRate = 30f,
                     hasAudio = false,
                     isStillImage = true,
+                    displayName = resolveContentDisplayName(appContext, sourceUri),
                 )
             }
 
@@ -132,6 +133,7 @@ class AndroidVideoImporter(
                 frameRate = info.frameRate,
                 hasAudio = info.hasAudio,
                 isStillImage = false,
+                displayName = resolveContentDisplayName(appContext, sourceUri),
             )
         }
 

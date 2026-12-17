@@ -4,10 +4,10 @@ object AudioTrackEngine {
     fun addPositionedClip(project: Project, clip: Clip, newTrackId: String, lane: AudioLane = AudioLane.MUSIC): Project =
         TrackMutations.appendClip(project, clip, newTrackId, TrackType.AUDIO, lane)
 
-    fun addMusicClip(project: Project, clipId: String, mediaUri: String, sourceDurationMs: Long, newTrackId: String, startTimeMs: Long = 0L): Project =
+    fun addMusicClip(project: Project, clipId: String, mediaUri: String, sourceDurationMs: Long, newTrackId: String, startTimeMs: Long = 0L, displayName: String = ""): Project =
         addPositionedClip(
             project = project,
-            clip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = startTimeMs.coerceAtLeast(0L), durationMs = sourceDurationMs.coerceAtLeast(0L), trimStartMs = 0L, trimEndMs = sourceDurationMs.coerceAtLeast(0L), sourceDurationMs = sourceDurationMs.coerceAtLeast(0L)),
+            clip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = startTimeMs.coerceAtLeast(0L), durationMs = sourceDurationMs.coerceAtLeast(0L), trimStartMs = 0L, trimEndMs = sourceDurationMs.coerceAtLeast(0L), sourceDurationMs = sourceDurationMs.coerceAtLeast(0L), displayName = displayName),
             newTrackId = newTrackId,
             lane = AudioLane.MUSIC,
         )

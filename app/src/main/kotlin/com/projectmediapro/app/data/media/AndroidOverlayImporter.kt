@@ -83,6 +83,7 @@ class AndroidOverlayImporter(
                 height = bounds.second,
                 isVideo = isVideo,
                 durationMs = if (isVideo) bounds.third else 0L,
+                displayName = resolveContentDisplayName(appContext, sourceUri),
             )
         }
 

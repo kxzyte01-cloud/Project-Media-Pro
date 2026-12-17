@@ -7,6 +7,7 @@ data class ImportedAudio(
     val durationMs: Long,
     val sampleRateHz: Int = 44_100,
     val channelCount: Int = 2,
+    val displayName: String = "",
 )
 
 interface AudioImporter {

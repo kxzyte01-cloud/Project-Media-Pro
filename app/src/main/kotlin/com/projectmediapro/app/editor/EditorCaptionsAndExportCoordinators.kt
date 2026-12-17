@@ -527,7 +527,7 @@ class EditorCaptionsAndBeatsCoordinator(
                 if (pcm.isEmpty()) continue
                 val clipSpeed = TimelineSanitizer.effectiveSpeed(sourceClip).toDouble().coerceAtLeast(0.1)
                 val clipResult = withContext(Dispatchers.Default) {
-                    detectOnsetMarkers(
+                    val primary = detectOnsetMarkers(
                         samples = pcm,
                         sampleRateHz = 16_000,
                         baseOffsetMs = sourceClip.startTimeMs.coerceAtLeast(0L),
@@ -539,6 +539,24 @@ class EditorCaptionsAndBeatsCoordinator(
                         percussiveFocus = claimedPercussiveFocus,
                         isCancelled = { !isActive },
                     )
+                    if (!isActive || primary.markers.isNotEmpty() || (!claimedPercussiveFocus && claimedSensitivity == BeatSensitivity.HIGH)) {
+                        primary
+                    } else {
+                        // Soft/ambient tracks (e.g. glockenspiel/acoustic) can score below strict drum HPSS thresholds;
+                        // retry once with full-band onset tracking + high sensitivity before reporting failure.
+                        detectOnsetMarkers(
+                            samples = pcm,
+                            sampleRateHz = 16_000,
+                            baseOffsetMs = sourceClip.startTimeMs.coerceAtLeast(0L),
+                            speed = clipSpeed,
+                            sourceSpanMs = clipSourceSpanMs,
+                            speedRamp = sourceClip.speedRamp,
+                            mode = claimedMode,
+                            sensitivity = BeatSensitivity.HIGH,
+                            percussiveFocus = false,
+                            isCancelled = { !isActive },
+                        )
+                    }
                 }
                 currentCoroutineContext().ensureActive()
                 if (clipResult.markers.isNotEmpty()) {

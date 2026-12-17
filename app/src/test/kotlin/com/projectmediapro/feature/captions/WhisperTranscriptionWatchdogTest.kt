@@ -204,4 +204,46 @@ class WhisperTranscriptionWatchdogTest {
         assertEquals(1, abortCount.get())
         assertFalse("Fallback must not run on cancellation.", fallbackCalled.get())
     }
+
+    @Test(timeout = 15_000)
+    fun transcribe_preservesChorusRepeatsWhileSuppressingRapidLoops() = runBlocking {
+        val manager = installedModelManager()
+        val fallback = object : TranscriptionEngine {
+            override suspend fun transcribe(
+                projectId: String,
+                pcm16k: ShortArray,
+                existingStyle: CaptionStyle,
+                providedScript: String?,
+                onProgress: ((Int) -> Unit)?,
+            ): CaptionDocument = CaptionDocument(projectId = projectId, style = existingStyle)
+        }
+
+        val engine = WhisperTranscriptionEngine(
+            modelManager = manager,
+            fallbackEngine = fallback,
+            nativeTranscriber = { _, _, _ ->
+                listOf(
+                    // Genuine 3x musical chorus repeat (each ~2.2 s, spaced cleanly) -> ALL 3 must survive.
+                    WhisperSegment(text = "No alarms and no surprises", startMs = 0L, endMs = 2_200L),
+                    WhisperSegment(text = "No alarms and no surprises", startMs = 3_000L, endMs = 5_200L),
+                    WhisperSegment(text = "No alarms and no surprises", startMs = 6_000L, endMs = 8_200L),
+                    // Rapid <900 ms hallucination loop back-to-back -> 3rd+ must be dropped.
+                    WhisperSegment(text = "yeah", startMs = 9_000L, endMs = 9_300L),
+                    WhisperSegment(text = "yeah", startMs = 9_350L, endMs = 9_650L),
+                    WhisperSegment(text = "yeah", startMs = 9_700L, endMs = 10_000L),
+                )
+            },
+            requestAbort = {},
+            nativeTimeoutMsProvider = { 10_000L },
+        )
+
+        val pcm = ShortArray(16_000 * 11) { 1_000 }
+        val doc = engine.transcribe(projectId = "proj_chorus", pcm16k = pcm)
+        val joined = doc.words.joinToString(" ") { it.text.lowercase() }
+        val chorusHits = Regex("no alarms and no surprises").findAll(joined).count()
+        val loopHits = doc.words.count { it.text.equals("yeah", ignoreCase = true) }
+
+        assertEquals("All 3 chorus repeats must be preserved.", 3, chorusHits)
+        assertEquals("Rapid back-to-back <900ms hallucination loop must drop 3rd repeat.", 2, loopHits)
+    }
 }

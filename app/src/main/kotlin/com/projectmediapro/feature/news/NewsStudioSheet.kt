@@ -716,7 +716,8 @@ private fun NewsLivePreviewStage(
     }
     val previewDurationMs = draftItem.durationMs.coerceIn(600L, 4_500L)
     val previewAnim = remember(previewTick, draftItem.templateId, draftItem.motion, previewDurationMs) {
-        val loopMs = (previewTick * 66L) % previewDurationMs
+        val initialOffsetMs = minOf(450L, previewDurationMs / 3L)
+        val loopMs = (previewTick * 66L + initialOffsetMs) % previewDurationMs
         NewsOverlayLayout.evaluateAnimation(
             item = draftItem.copy(startTimeMs = 0L, durationMs = previewDurationMs),
             timeMs = loopMs,

@@ -398,6 +398,24 @@ internal fun BeatsSheet(
             }
         }
 
+        if (loaded.isDetectingBeats) {
+            item(key = "beats_detecting_status") {
+                Text(
+                    text = "Analyzing audio for beats — this may take a few seconds on longer tracks…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        } else if (loaded.error == EditorError.BEATS_DETECT_FAILED) {
+            item(key = "beats_detect_error") {
+                Text(
+                    text = "No clear beats detected in this audio. Try High sensitivity or turn off Drum Focus.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
         item(key = "beats_primary_actions") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -414,7 +432,7 @@ internal fun BeatsSheet(
                         Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Auto Detect")
+                    Text(if (loaded.isDetectingBeats) "Detecting…" else "Auto Detect")
                 }
                 OutlinedButton(
                     onClick = { onEvent(EditorEvent.TapBeatMarker(playheadMs, BeatEffectKind.NONE)) },

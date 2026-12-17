@@ -303,7 +303,10 @@ fun EditorPreviewStage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         IconButton(onClick = { onEvent(EditorEvent.JumpToStart) }) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = "Jump to start")
                         }

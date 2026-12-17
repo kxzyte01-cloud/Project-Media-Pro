@@ -1374,7 +1374,8 @@ private fun CaptionStylePreviewCard(
     val accent = Color(preset.accentColorArgb.toInt())
     Column(
         modifier = Modifier
-            .width(102.dp)
+            .width(124.dp)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) Color(0xFF1E293B) else Color(0xFF111827))
             .border(
@@ -1383,7 +1384,7 @@ private fun CaptionStylePreviewCard(
                 shape = RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1409,6 +1410,7 @@ private fun CaptionStylePreviewCard(
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) Color.White else Color(0xFFCBD5E1),
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
     }

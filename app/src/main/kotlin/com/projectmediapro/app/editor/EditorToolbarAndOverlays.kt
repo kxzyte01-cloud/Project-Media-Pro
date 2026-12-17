@@ -1,5 +1,8 @@
 package com.projectmediapro.app.editor
 
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.key
+import androidx.compose.foundation.border
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -251,6 +254,7 @@ fun EditorBottomToolbar(
             .fillMaxWidth()
             .height(68.dp),
     ) {
+        key(selected != null) {
         LazyRow(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
@@ -290,6 +294,7 @@ fun EditorBottomToolbar(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -336,11 +341,20 @@ fun MissingMediaBanner(
 fun ConfirmRemoveClipDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    isLastClip: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.editor_delete_clip_title)) },
-        text = { Text(stringResource(R.string.editor_delete_clip_message)) },
+        text = {
+            Text(
+                if (isLastClip) {
+                    "This is the last clip in the project. Deleting it will empty the timeline, though you can tap Undo to restore it."
+                } else {
+                    stringResource(R.string.editor_delete_clip_message)
+                },
+            )
+        },
         confirmButton = {
             Button(onClick = onConfirm) {
                 Text(stringResource(R.string.home_delete_confirm))
@@ -650,13 +664,15 @@ fun EditorImportLoadingOverlay(
     val elapsedLabel = TimeFormat.standard(elapsedMs)
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(20f),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xD905080F))
+                .background(Color(0xE605080F))
                 .clearAndSetSemantics {}
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -667,10 +683,11 @@ fun EditorImportLoadingOverlay(
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
-            tonalElevation = 6.dp,
+            tonalElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth(0.86f)
-                .padding(16.dp),
+                .padding(16.dp)
+                .border(1.dp, Color(0xFF334155), RoundedCornerShape(18.dp)),
         ) {
             Column(
                 modifier = Modifier

@@ -587,7 +587,8 @@ class CodeIdeKineticTemplate(
             sc.drawRoundRect(rect, 1.5f, 1.5f, cursorP)
         }
         if (variant == Variant.MULTIPLAYER_FLIP || variant == Variant.BRIDGE_3D) {
-            drawPill(sc, cursorX, rect.top - 4f * u, "me", cCursor, Color.WHITE)
+            // Place collaborator pill cleanly to the right of the cursor so it never overlaps typed lyric glyphs.
+            drawPill(sc, cursorX + cw + 4f * u, rect.top - 2f * u, "me", cCursor, Color.WHITE)
             if (inGap) {
                 val gx = cursorX + fs * 3f
                 cursorP.color = alphaOf(0xFFDCE2E8.toInt(), 0.85f * blinkA)
@@ -911,7 +912,8 @@ class CodeIdeKineticTemplate(
             sc.drawRoundRect(rect, 1.5f, 1.5f, cursorP)
         }
         if (variant == Variant.MULTIPLAYER_FLIP || variant == Variant.BRIDGE_3D) {
-            drawPill(sc, cursorX, rect.top - 4f * u, "me", cCursor, Color.WHITE)
+            // Place collaborator pill cleanly to the right of the cursor so it never overlaps typed lyric glyphs.
+            drawPill(sc, cursorX + cw + 4f * u, rect.top - 2f * u, "me", cCursor, Color.WHITE)
             val gx = cursorX + fs * 2.6f
             cursorP.color = alphaOf(0xFFDCE2E8.toInt(), 0.78f * (0.4f + 0.6f * blinkA))
             sc.drawRect(gx, rect.top, gx + cw * 0.7f, rect.bottom, cursorP)
@@ -1030,11 +1032,13 @@ class CodeIdeKineticTemplate(
     private fun drawPill(sc: Canvas, x: Float, bottom: Float, label: String, bg: Int, fg: Int) {
         pillTextP.textSize = fs * 0.52f
         val tw = pillTextP.measureText(label) + fs * 0.34f
-        rect2.set(x, bottom - fs * 0.66f, x + tw, bottom)
+        val maxX = (sc.width.toFloat() - tw - 2f * u).coerceAtLeast(2f * u)
+        val clampedX = x.coerceIn(2f * u, maxX)
+        rect2.set(clampedX, bottom - fs * 0.66f, clampedX + tw, bottom)
         pillP.color = bg
         sc.drawRoundRect(rect2, 4f * u, 4f * u, pillP)
         pillTextP.color = fg
-        sc.drawText(label, x + fs * 0.17f, bottom - fs * 0.16f, pillTextP)
+        sc.drawText(label, clampedX + fs * 0.17f, bottom - fs * 0.16f, pillTextP)
     }
 
     private fun drawGlitchChars(sc: Canvas, t: Tok, count: Int, y: Float, seed: Int) {

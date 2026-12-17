@@ -15,6 +15,11 @@ import kotlinx.coroutines.CancellationException
 private const val HEADROOM_BYTES = 64L * 1024L * 1024L
 private const val MAX_IMPORT_BYTES = 4L * 1024L * 1024L * 1024L
 private const val OCTET_STREAM = "application/octet-stream"
+private val NON_MEDIA_JUNK_EXTENSIONS = setOf(
+    "nomedia", "database", "db", "db-wal", "db-shm", "sqlite", "txt", "log",
+    "pdf", "apk", "zip", "rar", "7z", "json", "xml", "html", "htm", "csv",
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "tmp", "bak", "ini", "cfg",
+)
 
 internal fun <T> copyValidatedMediaFromContentUri(
     appContext: Context,
@@ -46,7 +51,14 @@ internal fun <T> copyValidatedMediaFromContentUri(
 
     val resolvedMimeType = when {
         reportedMime.isNullOrEmpty() || reportedMime == OCTET_STREAM -> {
-            val ext = queryDisplayName(resolver, uri).substringAfterLast('.', "").lowercase(Locale.US)
+            val rawName = queryDisplayName(resolver, uri).trim()
+            val ext = if (rawName.contains('.')) rawName.substringAfterLast('.', "").lowercase(Locale.US) else ""
+            // Reject hidden/system junk files (.nomedia, .database, .thumbnails) and known non-media documents early,
+            // while still allowing extensionless SAF URIs to fall through to MediaProbe / BitmapFactory validation.
+            val isHiddenDotfile = rawName.startsWith(".") && rawName.indexOf('.', 1) < 0
+            if (isHiddenDotfile || ext in NON_MEDIA_JUNK_EXTENSIONS) {
+                throw VideoImportException(Reason.NOT_A_VIDEO)
+            }
             sniffMime(ext)
         }
         allowedMimePrefixes.any { reportedMime.startsWith(it) } ||
@@ -156,6 +168,17 @@ private fun queryKnownSize(resolver: ContentResolver, uri: Uri): Long? = try {
     throw VideoImportException(Reason.UNREADABLE, missing)
 } catch (ignored: RuntimeException) {
     null
+}
+
+internal fun resolveContentDisplayName(context: Context, sourceUri: String): String {
+    val uri = runCatching { Uri.parse(sourceUri) }.getOrNull() ?: return ""
+    if (uri.scheme != ContentResolver.SCHEME_CONTENT) return ""
+    val raw = queryDisplayName(context.contentResolver, uri)
+        .substringAfterLast('/')
+        .substringAfterLast('\\')
+        .replace(Regex("[\r\n\t]+"), " ")
+        .trim()
+    return raw.take(120)
 }
 
 private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String = try {

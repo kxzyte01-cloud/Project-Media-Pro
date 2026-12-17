@@ -94,13 +94,14 @@ Java_com_projectmediapro_feature_captions_WhisperNativeBridge_nativeFullTranscri
     params.single_segment = false;
     params.token_timestamps = false;
     params.greedy.best_of = 1;
-    // Strict single-pass greedy decoding: eliminates multi-retry stalls on noisy music sections.
+    // Single-pass greedy decoding avoids multi-retry temperature stalls on 4 GB RAM phones.
     params.temperature = 0.0f;
     params.temperature_inc = 0.0f;
     params.max_initial_ts = 1.0f;
     params.suppress_blank = true;
     params.suppress_nst = true;
-    params.no_speech_thold = 0.6f;
+    // Slightly higher threshold keeps quiet/reverb sung vocals from being discarded as non-speech.
+    params.no_speech_thold = 0.72f;
 
 
     // Abort flag is cleared once in nativeInitContext so mid-chunk/between-chunk Cancel is never dropped.

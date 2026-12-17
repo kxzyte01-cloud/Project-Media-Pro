@@ -14,6 +14,7 @@ data class ImportedVideo(
     val frameRate: Float = 30f,
     val hasAudio: Boolean = true,
     val isStillImage: Boolean = false,
+    val displayName: String = "",
 )
 
 class VideoImportException(

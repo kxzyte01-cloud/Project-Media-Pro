@@ -1,5 +1,9 @@
 package com.projectmediapro.app.editor
 
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import kotlin.math.ceil
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -153,6 +157,8 @@ fun EditorMultiTrackTimeline(
     val isProgrammaticScroll = remember { booleanArrayOf(false) }
     val lastProgrammaticPx = remember { intArrayOf(-1) }
     val userScrollingState = remember { booleanArrayOf(false) }
+    // Suppress stale pre-seek playheadFlow emissions for 350 ms after a user scrub so the timeline never snaps back.
+    val lastUserSeekWallMs = remember { longArrayOf(-1_000L) }
     val isTimelineDragged by horizontalScroll.interactionSource.collectIsDraggedAsState()
     val latestIsDragged by rememberUpdatedState(isTimelineDragged)
 
@@ -168,9 +174,11 @@ fun EditorMultiTrackTimeline(
                 if (isDragged || (userScrollingState[0] && isScrolling)) {
                     userScrollingState[0] = true
                     lastProgrammaticPx[0] = -1
+                    lastUserSeekWallMs[0] = SystemClock.elapsedRealtime()
                     latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = true))
                 } else if (userScrollingState[0]) {
                     userScrollingState[0] = false
+                    lastUserSeekWallMs[0] = SystemClock.elapsedRealtime()
                     latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
                 }
             }
@@ -178,9 +186,14 @@ fun EditorMultiTrackTimeline(
 
     // 2. External playhead updates (playback, zoom, caption tap, beat tap) -> smoothly glide timeline
     LaunchedEffect(playheadFlow, horizontalScroll, pxPerMs, totalDurationMs) {
-        // Wait one frame after zoom/duration changes so horizontalScroll.maxValue reflects the new layout.
+        // Reset settle guard on zoom/duration change and wait one frame so horizontalScroll.maxValue reflects new layout.
+        lastUserSeekWallMs[0] = -1_000L
         withFrameNanos { }
-        playheadFlow.collect { ms ->
+        playheadFlow.collectLatest { ms ->
+            val elapsedSinceScrub = SystemClock.elapsedRealtime() - lastUserSeekWallMs[0]
+            if (elapsedSinceScrub in 0L until 350L) {
+                delay(350L - elapsedSinceScrub)
+            }
             if (!latestIsDragged && !horizontalScroll.isScrollInProgress) {
                 val targetPx = (ms.coerceIn(0L, totalDurationMs).toFloat() * pxPerMs)
                     .roundToInt()
@@ -406,6 +419,7 @@ fun EditorMultiTrackTimeline(
                                 .fillMaxHeight()
                                 .pointerInput(totalDurationMs, pxPerMs) {
                                     detectTapGestures { offset ->
+                                        lastUserSeekWallMs[0] = -1_000L
                                         val targetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
                                         latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
                                     }
@@ -417,6 +431,7 @@ fun EditorMultiTrackTimeline(
                                 widthDp = contentWidthDp,
                                 beatMarkers = project.beatMarkers,
                                 onBeatTap = { marker ->
+                                    lastUserSeekWallMs[0] = -1_000L
                                     onEvent(EditorEvent.SeekTimeline(marker.timeMs, isScrubbing = false))
                                 },
                             )
@@ -701,7 +716,9 @@ private fun TimeRulerBar(
         dpPerSecond >= 5f -> 15
         else -> 30
     }
-    val minStepForCap = maxOf(baseStepSec, (totalSeconds / 120).coerceAtLeast(1))
+    // Guarantee at least 72 dp between consecutive major timecode labels so digits never overlap at any zoom level.
+    val minStepForLabelWidth = ceil(72f / dpPerSecond.coerceAtLeast(0.5f)).toInt().coerceAtLeast(1)
+    val minStepForCap = maxOf(baseStepSec, minStepForLabelWidth, (totalSeconds / 120).coerceAtLeast(1))
     val cleanSteps = intArrayOf(1, 2, 5, 10, 15, 30, 60, 120, 300, 600)
     val tickStepSec = cleanSteps.firstOrNull { it >= minStepForCap } ?: 600
     Box(
@@ -729,7 +746,9 @@ private fun TimeRulerBar(
                 text = TimeFormat.standard(sec * 1_000L),
                 style = MediaProTimecodeStyle,
                 color = Color(0xFF94A3B8),
-                modifier = Modifier.offset(x = (sec * dpPerSecond + 3f).dp, y = 1.dp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.offset(x = (sec * dpPerSecond + 3f).dp, y = 2.dp),
             )
         }
         for (marker in beatMarkers) {
@@ -837,6 +856,7 @@ private fun TimelineTrackRow(
                         val minClipWidthDp = if (isSelected && clip.isStillImage && onResizeStillClip != null) 44.dp else 24.dp
                         val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
                         val label = clip.textContent.takeIf { it.isNotBlank() }
+                            ?: clip.displayName.takeIf { it.isNotBlank() }
                             ?: clip.mediaUri.substringAfterLast('/').ifBlank { "Clip" }
 
                         var isDragging by remember(clip.id) { mutableStateOf(false) }

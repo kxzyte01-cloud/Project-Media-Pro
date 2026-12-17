@@ -89,6 +89,7 @@ class EditorMediaCoordinator(
                 volume = if (imported.isStillImage) 0f else 1.0f,
                 isVideo = !imported.isStillImage,
                 isStillImage = imported.isStillImage,
+                displayName = imported.displayName,
             )
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
@@ -165,6 +166,7 @@ class EditorMediaCoordinator(
                     sourceDurationMs = imported.durationMs,
                     newTrackId = newTrackId,
                     startTimeMs = startTimeMs.coerceAtLeast(0L),
+                    displayName = imported.displayName,
                 )
             }
             committed = outcome == EditorEditOutcome.APPLIED
@@ -204,6 +206,7 @@ class EditorMediaCoordinator(
                         mediaUri = imported.relativePath,
                         newTrackId = newTrackId,
                         sourceDurationMs = imported.durationMs,
+                        displayName = imported.displayName,
                     )
                 } else {
                     OverlayTrackEngine.addImageClip(
@@ -211,6 +214,7 @@ class EditorMediaCoordinator(
                         clipId = newClipId,
                         mediaUri = imported.relativePath,
                         newTrackId = newTrackId,
+                        displayName = imported.displayName,
                     )
                 }
             }
@@ -269,6 +273,7 @@ class EditorMediaCoordinator(
                     newMediaUri = imported.relativePath,
                     newDurationMs = imported.durationMs,
                     isStillImage = imported.isStillImage,
+                    newDisplayName = imported.displayName,
                 ).takeIf { it != project }
             }
             committed = outcome == EditorEditOutcome.APPLIED

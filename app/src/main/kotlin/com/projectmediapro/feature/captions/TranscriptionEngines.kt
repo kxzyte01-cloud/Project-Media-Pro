@@ -285,22 +285,29 @@ class WhisperTranscriptionEngine(
 
         val timed = ArrayList<TimedSegment>()
         var lastNormalized = ""
+        var lastEndMs = Long.MIN_VALUE
         var repeatRun = 0
         for (segment in segments) {
             val text = cleanSegmentText(segment.text)
             if (text.isEmpty() || isLikelyHallucination(text)) continue
             val norm = text.lowercase()
+            val wordCount = CaptionWordTiming.splitWords(text).size.coerceAtLeast(1)
+            val rawEnd = if (segment.endMs > segment.startMs) segment.endMs else segment.startMs + 400L
+            val segDurMs = (rawEnd - segment.startMs).coerceAtLeast(0L)
             if (norm == lastNormalized) {
                 repeatRun++
-                if (repeatRun >= 2) continue
+                val gapFromPrevMs = if (lastEndMs == Long.MIN_VALUE) Long.MAX_VALUE else segment.startMs - lastEndMs
+                // Preserve real musical chorus repeats (e.g. 3x hooks); only suppress rapid overlapping
+                // hallucination loops (<900 ms spam back-to-back) or runaway 5+ identical repetitions.
+                val isHallucinationLoop = (gapFromPrevMs <= 400L && segDurMs < 900L && repeatRun >= 2) || repeatRun >= 5
+                if (isHallucinationLoop) continue
             } else {
                 lastNormalized = norm
                 repeatRun = 0
             }
-            val wordCount = CaptionWordTiming.splitWords(text).size.coerceAtLeast(1)
-            val maxReasonableSpanMs = max(1_800L, wordCount.toLong() * 1_100L)
-            val rawEnd = if (segment.endMs > segment.startMs) segment.endMs else segment.startMs + 400L
+            val maxReasonableSpanMs = max(3_500L, wordCount.toLong() * 1_600L)
             val clampedEnd = min(rawEnd, segment.startMs + maxReasonableSpanMs)
+            lastEndMs = clampedEnd
             timed.add(TimedSegment(text, segment.startMs, clampedEnd))
         }
         if (timed.isEmpty()) return null

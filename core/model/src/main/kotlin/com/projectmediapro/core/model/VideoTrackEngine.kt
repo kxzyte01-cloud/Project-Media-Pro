@@ -205,6 +205,7 @@ object VideoTrackEngine {
         newMediaUri: String,
         newDurationMs: Long,
         isStillImage: Boolean = false,
+        newDisplayName: String = "",
     ): Project {
         if (newMediaUri.isBlank() || newDurationMs <= 0L) return project
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.VIDEO) { clips, clipIndex ->
@@ -230,6 +231,7 @@ object VideoTrackEngine {
                             visualEffects = nextEffects,
                             isStillImage = true,
                             isVideo = false,
+                            displayName = newDisplayName,
                         ),
                     )
                 }
@@ -257,6 +259,7 @@ object VideoTrackEngine {
                         visualEffects = nextEffects,
                         isStillImage = false,
                         isVideo = true,
+                        displayName = newDisplayName,
                     ),
                 )
             }
