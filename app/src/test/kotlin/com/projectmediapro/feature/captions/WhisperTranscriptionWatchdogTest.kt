@@ -239,9 +239,9 @@ class WhisperTranscriptionWatchdogTest {
 
         val pcm = ShortArray(16_000 * 11) { 1_000 }
         val doc = engine.transcribe(projectId = "proj_chorus", pcm16k = pcm)
-        val joined = doc.words.joinToString(" ") { it.text.lowercase() }
+        val joined = doc.rawWords.joinToString(" ") { it.text.lowercase() }
         val chorusHits = Regex("no alarms and no surprises").findAll(joined).count()
-        val loopHits = doc.words.count { it.text.equals("yeah", ignoreCase = true) }
+        val loopHits = doc.rawWords.count { it.text.equals("yeah", ignoreCase = true) }
 
         assertEquals("All 3 chorus repeats must be preserved.", 3, chorusHits)
         assertEquals("Rapid back-to-back <900ms hallucination loop must drop 3rd repeat.", 2, loopHits)
