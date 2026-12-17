@@ -518,6 +518,7 @@ fun EditorExportOverlay(
 fun EditorCaptionLoadingOverlay(
     stage: CaptionProgressStage,
     progressPercent: Int = 0,
+    detailMessage: String? = null,
     onCancel: () -> Unit,
 ) {
     BackHandler(onBack = onCancel)
@@ -529,7 +530,7 @@ fun EditorCaptionLoadingOverlay(
             delay(250L)
         }
     }
-    val stageLabel = when (stage) {
+    val stageLabel = detailMessage?.takeIf { it.isNotBlank() } ?: when (stage) {
         CaptionProgressStage.EXTRACTING_AUDIO -> stringResource(R.string.editor_captions_stage_extracting)
         CaptionProgressStage.TRANSCRIBING -> stringResource(R.string.editor_captions_stage_transcribing)
         CaptionProgressStage.SYNCING_TIMELINE -> stringResource(R.string.editor_captions_stage_syncing)

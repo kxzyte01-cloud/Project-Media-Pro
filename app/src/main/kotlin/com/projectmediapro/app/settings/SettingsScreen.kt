@@ -25,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -77,6 +79,8 @@ sealed interface SettingsEvent {
     data object DownloadOnnxModel : SettingsEvent
     data object CancelOnnxDownload : SettingsEvent
     data object DeleteOnnxModel : SettingsEvent
+    data class SelectPreferredVocalIsolator(val variant: OnnxModelVariant) : SettingsEvent
+    data class SetStudioVocalPassEnabled(val enabled: Boolean) : SettingsEvent
     data object ClearExportCache : SettingsEvent
     data object RefreshStorage : SettingsEvent
 }
@@ -89,6 +93,8 @@ data class SettingsUiState(
     val selectedOnnxVariant: OnnxModelVariant = OnnxModelVariant.PARAKEET_TDT_V2_EN,
     val installedOnnxVariants: Set<OnnxModelVariant> = emptySet(),
     val onnxState: OnnxModelState = OnnxModelState.NotInstalled,
+    val preferredVocalIsolator: OnnxModelVariant = OnnxModelVariant.SPLEETER_2STEM_FP16,
+    val studioVocalPassEnabled: Boolean = false,
     val storage: StorageBreakdown = StorageBreakdown(),
     val privacyPolicyText: String = "",
     val appVersionName: String = "",
@@ -127,14 +133,25 @@ class SettingsViewModel(
                     activeOnnx.selectedVariant,
                     activeOnnx.installedVariants,
                     activeOnnx.state,
-                ) { variant, installed, oState ->
-                    Triple(variant, installed, oState)
-                }.collect { (variant, installed, oState) ->
+                    activeOnnx.preferredVocalIsolator,
+                    activeOnnx.studioVocalPassEnabled,
+                ) { variant, installed, oState, prefVocal, studioPass ->
+                    listOf(variant, installed, oState, prefVocal, studioPass)
+                }.collect { values ->
+                    @Suppress("UNCHECKED_CAST")
+                    val variant = values[0] as OnnxModelVariant
+                    @Suppress("UNCHECKED_CAST")
+                    val installed = values[1] as Set<OnnxModelVariant>
+                    val oState = values[2] as OnnxModelState
+                    val prefVocal = values[3] as OnnxModelVariant
+                    val studioPass = values[4] as Boolean
                     _uiState.update { current ->
                         current.copy(
                             selectedOnnxVariant = variant,
                             installedOnnxVariants = installed,
                             onnxState = oState,
+                            preferredVocalIsolator = prefVocal,
+                            studioVocalPassEnabled = studioPass,
                         )
                     }
                 }
@@ -212,6 +229,12 @@ class SettingsViewModel(
             }
             is SettingsEvent.SelectOnnxVariant -> {
                 onnxModelManager?.selectVariant(event.variant)
+            }
+            is SettingsEvent.SelectPreferredVocalIsolator -> {
+                onnxModelManager?.setPreferredVocalIsolator(event.variant)
+            }
+            is SettingsEvent.SetStudioVocalPassEnabled -> {
+                onnxModelManager?.setStudioVocalPassEnabled(event.enabled)
             }
             SettingsEvent.DownloadOnnxModel -> {
                 val manager = onnxModelManager ?: return
@@ -539,6 +562,81 @@ fun SettingsScreen(
                         ) {
                             Text("Retry Download")
                         }
+                    }
+                }
+
+                // Vocal isolation status & controls (runs only on temporary ASR audio; full song untouched)
+                val spleeterInstalled = OnnxModelVariant.SPLEETER_2STEM_FP16 in uiState.installedOnnxVariants
+                val uvrInstalled = OnnxModelVariant.UVR_MDXNET_9482 in uiState.installedOnnxVariants
+                val activeVocalLabel = when {
+                    uvrInstalled && (uiState.preferredVocalIsolator == OnnxModelVariant.UVR_MDXNET_9482 || !spleeterInstalled) ->
+                        "UVR MDX-Net 9482 (Studio)"
+                    spleeterInstalled ->
+                        "Spleeter 2-Stem FP16 (Fast)"
+                    else ->
+                        "Off (optional — download Spleeter or UVR above)"
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Vocal Isolation for Parakeet: $activeVocalLabel",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Isolates vocals only for caption AI. Your full original music stays untouched in editing, playback, and export.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (spleeterInstalled && uvrInstalled) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = uiState.preferredVocalIsolator == OnnxModelVariant.SPLEETER_2STEM_FP16,
+                            onClick = {
+                                onEvent(SettingsEvent.SelectPreferredVocalIsolator(OnnxModelVariant.SPLEETER_2STEM_FP16))
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            label = { Text("Spleeter · Fast") },
+                        )
+                        FilterChip(
+                            selected = uiState.preferredVocalIsolator == OnnxModelVariant.UVR_MDXNET_9482,
+                            onClick = {
+                                onEvent(SettingsEvent.SelectPreferredVocalIsolator(OnnxModelVariant.UVR_MDXNET_9482))
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            label = { Text("UVR · Studio") },
+                        )
+                    }
+                }
+                if (spleeterInstalled || uvrInstalled) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Studio Vocal Pass (2× slower)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Adds UVR polarity denoise and Demucs time-shift averaging for dense/reverb songs.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.studioVocalPassEnabled,
+                            onCheckedChange = { onEvent(SettingsEvent.SetStudioVocalPassEnabled(it)) },
+                        )
                     }
                 }
             }

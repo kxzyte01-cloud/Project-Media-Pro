@@ -117,9 +117,12 @@ object SoloMaskingAndAlignmentMath {
         }
         if (maxRms < 0.005f) return emptyList()
 
-        val threshold = max(0.012f, maxRms * 0.14f)
-        val minSpeechFrames = 8 // ~240 ms
-        val hangoverFrames = 10 // ~300 ms
+        val sortedRms = rms.copyOf().apply { sort() }
+        val p95Rms = sortedRms[((sortedRms.size - 1) * 0.95).toInt().coerceIn(0, sortedRms.lastIndex)]
+        // Use 95th-percentile RMS so a single loud drum/guitar transient never mutes soft singing
+        val threshold = max(0.006f, p95Rms * 0.06f)
+        val minSpeechFrames = 5 // ~150 ms
+        val hangoverFrames = 18 // ~540 ms to bridge breaths & melodic vibrato
         val raw = mutableListOf<VoicedSampleSegment>()
 
         var inSpeech = false
@@ -162,7 +165,63 @@ object SoloMaskingAndAlignmentMath {
                 )
             }
         }
-        return mergeAndClampSegments(raw, n)
+        return padAndMergeSegments(raw, n, sampleRateHz = sampleRateHz, padMs = 350)
+    }
+
+    /**
+     * Expands each voiced segment by [padMs] on both sides and merges overlapping regions so
+     * vocal onsets, breathy consonants, and held note tails are never clipped.
+     */
+    fun padAndMergeSegments(
+        segments: List<VoicedSampleSegment>,
+        maxSamples: Int,
+        sampleRateHz: Int = 16_000,
+        padMs: Int = 350,
+    ): List<VoicedSampleSegment> {
+        if (segments.isEmpty() || maxSamples <= 0 || sampleRateHz <= 0) return emptyList()
+        val padSamples = max(0L, (sampleRateHz.toLong() * max(0, padMs).toLong()) / 1_000L)
+        val maxSamplesL = maxSamples.toLong()
+        val padded = segments
+            .filter { it.endSample > it.startSample }
+            .map {
+                VoicedSampleSegment(
+                    startSample = (it.startSample.toLong() - padSamples).coerceIn(0L, maxSamplesL).toInt(),
+                    endSample = (it.endSample.toLong() + padSamples).coerceIn(0L, maxSamplesL).toInt(),
+                )
+            }
+        return mergeAndClampSegments(padded, maxSamples)
+    }
+
+    /**
+     * Returns the fraction of active (non-silent) samples in [mono16k] covered by [voicedSegments].
+     * Used to detect when speech-only VAD drops large stretches of melodic singing in full music mixes.
+     */
+    fun activeAudioCoverageRatio(
+        mono16k: FloatArray,
+        voicedSegments: List<VoicedSampleSegment>,
+    ): Float {
+        val n = mono16k.size
+        if (n == 0) return 1f
+        val merged = mergeAndClampSegments(voicedSegments, n)
+        if (merged.isEmpty()) return 0f
+        var activeTotal = 0
+        var activeCovered = 0
+        var segIdx = 0
+        var i = 0
+        while (i < n) {
+            val s = mono16k[i]
+            if (s.isFinite() && abs(s) > 0.01f) {
+                activeTotal++
+                while (segIdx < merged.size && merged[segIdx].endSample <= i) {
+                    segIdx++
+                }
+                if (segIdx < merged.size && i >= merged[segIdx].startSample && i < merged[segIdx].endSample) {
+                    activeCovered++
+                }
+            }
+            i += 4
+        }
+        return if (activeTotal == 0) 1f else (activeCovered.toFloat() / activeTotal.toFloat()).coerceIn(0f, 1f)
     }
 
     /**
@@ -427,9 +486,11 @@ object SoloMaskingAndAlignmentMath {
     ) {
         if (mono16k.isEmpty() || sampleRateHz <= 0) return
         val dt = 1.0 / sampleRateHz.toDouble()
-        val rcHp = 1.0 / (2.0 * PI * 180.0)
+        // 80 Hz HPF trims sub-bass rumble without thinning baritone vocals; 7.4 kHz LPF preserves
+        // 4.5-7.4 kHz English fricatives (/s/, /f/, /th/, /t/) needed by Parakeet TDT's 8 kHz Mel bins.
+        val rcHp = 1.0 / (2.0 * PI * 80.0)
         val alphaHp = (rcHp / (rcHp + dt)).toFloat()
-        val rcLp = 1.0 / (2.0 * PI * 4_500.0)
+        val rcLp = 1.0 / (2.0 * PI * 7_400.0)
         val alphaLp = (dt / (rcLp + dt)).toFloat()
 
         var prevIn = 0f

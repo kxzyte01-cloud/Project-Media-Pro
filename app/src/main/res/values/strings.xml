@@ -578,7 +578,7 @@
     <string name="editor_export_saved_gallery">Saved to Gallery</string>
     <string name="editor_captions_generating_title">Generating Captions</string>
     <string name="editor_captions_stage_extracting">Extracting audio track…</string>
-    <string name="editor_captions_stage_transcribing">Transcribing with offline Whisper…</string>
+    <string name="editor_captions_stage_transcribing">Transcribing audio offline…</string>
     <string name="editor_captions_stage_syncing">Syncing captions to timeline…</string>
     <string name="editor_captions_stage_preparing">Preparing captions…</string>
     <string name="editor_captions_progress_elapsed">%1$d%% • %2$s</string>

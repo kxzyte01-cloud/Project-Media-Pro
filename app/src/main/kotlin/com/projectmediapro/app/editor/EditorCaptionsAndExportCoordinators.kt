@@ -86,6 +86,7 @@ class EditorCaptionsAndBeatsCoordinator(
                 isTranscribingCaptions = false,
                 captionProgressStage = CaptionProgressStage.IDLE,
                 captionProgressPercent = 0,
+                captionProgressDetail = null,
             )
         }
     }
@@ -119,6 +120,7 @@ class EditorCaptionsAndBeatsCoordinator(
                     isTranscribingCaptions = true,
                     captionProgressStage = CaptionProgressStage.EXTRACTING_AUDIO,
                     captionProgressPercent = 0,
+                    captionProgressDetail = null,
                     error = null,
                 )
             }
@@ -158,6 +160,7 @@ class EditorCaptionsAndBeatsCoordinator(
                                     state.copy(
                                         captionProgressStage = stage,
                                         captionProgressPercent = prog.percent.coerceIn(0, 100),
+                                        captionProgressDetail = prog.message,
                                     )
                                 } else {
                                     state
@@ -249,12 +252,13 @@ class EditorCaptionsAndBeatsCoordinator(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
                         captionProgressPercent = 0,
+                        captionProgressDetail = null,
                         error = emptyError,
                     )
                 }
                 return
             }
-            store.updateLoaded { it.copy(captionProgressStage = CaptionProgressStage.SYNCING_TIMELINE) }
+            store.updateLoaded { it.copy(captionProgressStage = CaptionProgressStage.SYNCING_TIMELINE, captionProgressDetail = null) }
             val commitOutcome = store.commitCaptions(
                 targetCaptions = generated,
                 undoable = true,
@@ -265,6 +269,7 @@ class EditorCaptionsAndBeatsCoordinator(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
                         captionProgressPercent = 0,
+                        captionProgressDetail = null,
                     )
                 },
             )
@@ -274,6 +279,7 @@ class EditorCaptionsAndBeatsCoordinator(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
                         captionProgressPercent = 0,
+                        captionProgressDetail = null,
                     )
                 }
             }
@@ -283,7 +289,8 @@ class EditorCaptionsAndBeatsCoordinator(
                     it.copy(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
-                captionProgressPercent = 0,
+                        captionProgressPercent = 0,
+                        captionProgressDetail = null,
                     )
                 }
             }
@@ -294,7 +301,8 @@ class EditorCaptionsAndBeatsCoordinator(
                     it.copy(
                         isTranscribingCaptions = false,
                         captionProgressStage = CaptionProgressStage.IDLE,
-                captionProgressPercent = 0,
+                        captionProgressPercent = 0,
+                        captionProgressDetail = null,
                         error = EditorError.CAPTIONS_FAILED,
                     )
                 }

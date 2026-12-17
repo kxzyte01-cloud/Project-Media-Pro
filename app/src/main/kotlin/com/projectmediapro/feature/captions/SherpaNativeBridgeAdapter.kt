@@ -34,6 +34,20 @@ interface SherpaBackend {
         spleeterModelDir: File,
     ): StereoAudioBuffer?
 
+    suspend fun separateVocalsWithProgress(
+        stereo: StereoAudioBuffer,
+        spleeterModelDir: File,
+        enableStudioPass: Boolean = false,
+        onProgress: ((Int) -> Unit)? = null,
+    ): StereoAudioBuffer? = separateVocals(stereo, spleeterModelDir)
+
+    suspend fun separateVocalsUvr(
+        stereo: StereoAudioBuffer,
+        uvrModelFile: File,
+        enableStudioPass: Boolean = false,
+        onProgress: ((Int) -> Unit)? = null,
+    ): StereoAudioBuffer? = null
+
     suspend fun detectVoicedSegments(
         mono16k: FloatArray,
         sileroVadFile: File,
@@ -96,12 +110,109 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
     override fun isNativeRuntimeAvailable(): Boolean = nativeLoaded
 
+    override fun isSourceSeparationSupported(): Boolean =
+        SherpaSourceSeparationNativeBridge.isAvailable()
+
     override suspend fun separateVocals(
         stereo: StereoAudioBuffer,
         spleeterModelDir: File,
+    ): StereoAudioBuffer? = separateVocalsWithProgress(stereo, spleeterModelDir, enableStudioPass = false, onProgress = null)
+
+    override suspend fun separateVocalsWithProgress(
+        stereo: StereoAudioBuffer,
+        spleeterModelDir: File,
+        enableStudioPass: Boolean,
+        onProgress: ((Int) -> Unit)?,
     ): StereoAudioBuffer? {
-        // sherpa-onnx-2.0.2.aar does not expose OfflineSourceSeparation in Kotlin yet.
-        return null
+        if (stereo.isEmpty || !spleeterModelDir.isDirectory || !SherpaSourceSeparationNativeBridge.isAvailable()) {
+            return null
+        }
+        val vocalsFile = resolveNamedOnnxFile(spleeterModelDir, "vocals.fp16.onnx", "vocals.onnx") ?: return null
+        val accompanimentFile = resolveNamedOnnxFile(spleeterModelDir, "accompaniment.fp16.onnx", "accompaniment.onnx") ?: return null
+        val ctx = coroutineContext
+        ctx.ensureActive()
+
+        return SherpaNativeLock.withInferenceLock {
+            var handle = 0L
+            try {
+                handle = SherpaSourceSeparationNativeBridge.createSpleeter(
+                    vocalsModelFile = vocalsFile,
+                    accompanimentModelFile = accompanimentFile,
+                    numThreads = 2,
+                )
+                if (handle == 0L) return@withInferenceLock null
+                VocalIsolationChunkedProcessor.separateStereoChunked(
+                    stereo = stereo,
+                    config = VocalIsolationChunkedProcessor.SPLEETER_DEFAULT.copy(
+                        enablePolarityDenoise = enableStudioPass,
+                        enableShiftPass = enableStudioPass,
+                    ),
+                    onProgress = onProgress,
+                    checkCancelled = { ctx.ensureActive() },
+                ) { chunkLeft, chunkRight, sr ->
+                    SherpaSourceSeparationNativeBridge.processStereoVocals(handle, chunkLeft, chunkRight, sr)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "OOM during Spleeter vocal separation: ${e.message}")
+                null
+            } catch (t: Throwable) {
+                Log.w(TAG, "Spleeter vocal separation failed: ${t.message}")
+                null
+            } finally {
+                if (handle != 0L) {
+                    runCatching { SherpaSourceSeparationNativeBridge.destroy(handle) }
+                }
+            }
+        }
+    }
+
+    override suspend fun separateVocalsUvr(
+        stereo: StereoAudioBuffer,
+        uvrModelFile: File,
+        enableStudioPass: Boolean,
+        onProgress: ((Int) -> Unit)?,
+    ): StereoAudioBuffer? {
+        if (stereo.isEmpty || !uvrModelFile.isFile || !SherpaSourceSeparationNativeBridge.isAvailable()) {
+            return null
+        }
+        val ctx = coroutineContext
+        ctx.ensureActive()
+
+        return SherpaNativeLock.withInferenceLock {
+            var handle = 0L
+            try {
+                handle = SherpaSourceSeparationNativeBridge.createUvr(
+                    uvrModelFile = uvrModelFile,
+                    numThreads = 2,
+                )
+                if (handle == 0L) return@withInferenceLock null
+                VocalIsolationChunkedProcessor.separateStereoChunked(
+                    stereo = stereo,
+                    config = VocalIsolationChunkedProcessor.UVR_MDXNET_DEFAULT.copy(
+                        enablePolarityDenoise = enableStudioPass,
+                        enableShiftPass = enableStudioPass,
+                    ),
+                    onProgress = onProgress,
+                    checkCancelled = { ctx.ensureActive() },
+                ) { chunkLeft, chunkRight, sr ->
+                    SherpaSourceSeparationNativeBridge.processStereoVocals(handle, chunkLeft, chunkRight, sr)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "OOM during UVR MDX-Net vocal separation: ${e.message}")
+                null
+            } catch (t: Throwable) {
+                Log.w(TAG, "UVR MDX-Net vocal separation failed: ${t.message}")
+                null
+            } finally {
+                if (handle != 0L) {
+                    runCatching { SherpaSourceSeparationNativeBridge.destroy(handle) }
+                }
+            }
+        }
     }
 
     override suspend fun detectVoicedSegments(
@@ -121,9 +232,10 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
             val sileroCfg = sileroCls.getDeclaredConstructor().newInstance()
             sileroCls.getMethod("setModel", String::class.java).invoke(sileroCfg, sileroVadFile.absolutePath)
-            sileroCls.getMethod("setThreshold", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.45f)
-            sileroCls.getMethod("setMinSilenceDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.30f)
-            sileroCls.getMethod("setMinSpeechDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.25f)
+            // Music-friendly VAD thresholds so legato/reverb-heavy singing is not dropped as instrumental
+            sileroCls.getMethod("setThreshold", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.22f)
+            sileroCls.getMethod("setMinSilenceDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.55f)
+            sileroCls.getMethod("setMinSpeechDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.15f)
             sileroCls.getMethod("setWindowSize", Int::class.javaPrimitiveType).invoke(sileroCfg, VAD_WINDOW_SIZE)
 
             val vadCfg = vadCfgCls.getDeclaredConstructor().newInstance()
@@ -290,7 +402,12 @@ class ReflectiveSherpaBackend : SherpaBackend {
         val ctx = coroutineContext
         ctx.ensureActive()
 
-        val windows = buildDecodeWindows(mono16k.size, voicedSegments)
+        val chunkCap = if (modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) {
+            MAX_PARAKEET_CHUNK_SAMPLES
+        } else {
+            MAX_ASR_CHUNK_SAMPLES
+        }
+        val windows = buildDecodeWindows(mono16k.size, voicedSegments, maxChunkSamples = chunkCap, samples = mono16k)
             .filterNot { isRangeNearSilent(mono16k, it.startSample, it.endSample) }
         if (windows.isEmpty()) return emptyList()
 
@@ -301,7 +418,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return@withInferenceLock null
             val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return@withInferenceLock null
 
-            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC || modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) 1 else 2
+            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC) 1 else 2
             val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
             modelCfgCls.getMethod("setTokens", String::class.java).invoke(modelCfg, tokensFile.absolutePath)
             modelCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(modelCfg, threads)
@@ -503,10 +620,14 @@ class ReflectiveSherpaBackend : SherpaBackend {
         // 12-second decode cap cuts Wav2Vec2/Omnilingual O(T^2) attention peak RAM by >55% vs 18s
         // so 300M int8 models stay safe on 4 GB RAM devices (realme C53).
         const val MAX_ASR_CHUNK_SAMPLES = SAMPLE_RATE_HZ * 12
+        // FastConformer-TDT handles 20s windows safely on 4 GB RAM with fewer mid-phrase cuts.
+        const val MAX_PARAKEET_CHUNK_SAMPLES = SAMPLE_RATE_HZ * 20
         private const val MAX_GAP_MERGE_SAMPLES = SAMPLE_RATE_HZ * 1
+        private const val SPLIT_SEARCH_TAIL_SAMPLES = (SAMPLE_RATE_HZ * 25) / 10 // 2.5s trough search
+        private const val TROUGH_FRAME_SAMPLES = (SAMPLE_RATE_HZ * 80) / 1000 // 80 ms energy frame
 
-        // 5-minute single-pass cap for English MFA; longer songs fall back cleanly to chunked CTC.
-        private const val MAX_MFA_SAMPLES = SAMPLE_RATE_HZ * 60 * 5
+        // 8-minute cap for English MFA (matches MAX_LYRICS_MONO_SAMPLES so 5-8 min songs align cleanly).
+        private const val MAX_MFA_SAMPLES = SAMPLE_RATE_HZ * 60 * 8
 
         /**
          * Coalesces voiced segments separated by short breaths (< 1s) when the combined span
@@ -517,6 +638,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             totalSamples: Int,
             voicedSegments: List<VoicedSampleSegment>,
             maxChunkSamples: Int = MAX_ASR_CHUNK_SAMPLES,
+            samples: FloatArray? = null,
         ): List<VoicedSampleSegment> {
             if (totalSamples <= 0 || maxChunkSamples <= 0) return emptyList()
             val clean = voicedSegments
@@ -558,12 +680,44 @@ class ReflectiveSherpaBackend : SherpaBackend {
             for (seg in baseRanges) {
                 var cursor = seg.startSample
                 while (cursor < seg.endSample) {
-                    val end = min(seg.endSample, cursor + maxChunkSamples)
-                    windows.add(VoicedSampleSegment(cursor, end))
-                    cursor = end
+                    val rawEnd = min(seg.endSample, cursor + maxChunkSamples)
+                    val splitEnd = if (rawEnd < seg.endSample && samples != null && samples.size >= rawEnd) {
+                        findLowestEnergySplit(samples, cursor, rawEnd)
+                    } else {
+                        rawEnd
+                    }
+                    windows.add(VoicedSampleSegment(cursor, splitEnd))
+                    cursor = splitEnd
                 }
             }
             return windows
+        }
+
+        /**
+         * Seeks the lowest-energy 80 ms frame inside the final 2.5 s of a decode window so long
+         * singing passages split on natural breaths/pauses instead of chopping a word in half.
+         */
+        private fun findLowestEnergySplit(samples: FloatArray, start: Int, maxEnd: Int): Int {
+            val span = maxEnd - start
+            val searchLen = min(SPLIT_SEARCH_TAIL_SAMPLES, span / 3)
+            if (searchLen < TROUGH_FRAME_SAMPLES * 2) return maxEnd
+            val searchFrom = maxEnd - searchLen
+            var bestSplit = maxEnd
+            var bestEnergy = Double.MAX_VALUE
+            var pos = searchFrom
+            while (pos + TROUGH_FRAME_SAMPLES <= maxEnd) {
+                var energy = 0.0
+                for (i in pos until pos + TROUGH_FRAME_SAMPLES) {
+                    val s = samples[i]
+                    if (s.isFinite()) energy += (s * s).toDouble()
+                }
+                if (energy < bestEnergy) {
+                    bestEnergy = energy
+                    bestSplit = pos + (TROUGH_FRAME_SAMPLES / 2)
+                }
+                pos += TROUGH_FRAME_SAMPLES / 2
+            }
+            return bestSplit.coerceIn(start + 1, maxEnd)
         }
 
         /**

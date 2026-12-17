@@ -83,6 +83,7 @@ sealed interface EditorUiState {
         val isTranscribingCaptions: Boolean = false,
         val captionProgressStage: CaptionProgressStage = CaptionProgressStage.IDLE,
         val captionProgressPercent: Int = 0,
+        val captionProgressDetail: String? = null,
         val isDetectingBeats: Boolean = false,
         val beatDetectionMode: BeatDetectionMode = BeatDetectionMode.ALL_BEATS,
         val beatSensitivity: BeatSensitivity = BeatSensitivity.BALANCED,

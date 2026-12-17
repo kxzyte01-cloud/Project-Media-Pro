@@ -1,0 +1,297 @@
+#include <jni.h>
+#include <android/log.h>
+#include <dlfcn.h>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <mutex>
+
+namespace {
+
+constexpr const char *kLogTag = "MediaProSourceSep";
+// Cap a single native chunk at ~60s @ 48 kHz (2,880,000 samples per channel) to bound
+// native heap allocations and prevent integer overflow on untrusted/malformed callers.
+constexpr int32_t kMaxChunkSamples = 48000 * 60;
+
+// Exact ABI-matched structs from k2-fsa/sherpa-onnx v2.0.2 sherpa-onnx/c-api/c-api.h
+// (lines 4847-4962). Keep synchronized with SHERPA_VERSION in scripts/fetch_native_deps.sh.
+struct SherpaOnnxOfflineSourceSeparationSpleeterModelConfig {
+    const char *vocals;
+    const char *accompaniment;
+};
+
+struct SherpaOnnxOfflineSourceSeparationUvrModelConfig {
+    const char *model;
+};
+
+struct SherpaOnnxOfflineSourceSeparationModelConfig {
+    SherpaOnnxOfflineSourceSeparationSpleeterModelConfig spleeter;
+    SherpaOnnxOfflineSourceSeparationUvrModelConfig uvr;
+    int32_t num_threads;
+    int32_t debug;
+    const char *provider;
+};
+
+struct SherpaOnnxOfflineSourceSeparationConfig {
+    SherpaOnnxOfflineSourceSeparationModelConfig model;
+};
+
+struct SherpaOnnxOfflineSourceSeparation;
+
+struct SherpaOnnxSourceSeparationStem {
+    float **samples;
+    int32_t num_channels;
+    int32_t n;
+};
+
+struct SherpaOnnxSourceSeparationOutput {
+    const SherpaOnnxSourceSeparationStem *stems;
+    int32_t num_stems;
+    int32_t sample_rate;
+};
+
+using FnCreate = const SherpaOnnxOfflineSourceSeparation *(*)(
+    const SherpaOnnxOfflineSourceSeparationConfig *);
+using FnDestroy = void (*)(const SherpaOnnxOfflineSourceSeparation *);
+using FnGetSampleRate = int32_t (*)(const SherpaOnnxOfflineSourceSeparation *);
+using FnGetNumStems = int32_t (*)(const SherpaOnnxOfflineSourceSeparation *);
+using FnProcess = const SherpaOnnxSourceSeparationOutput *(*)(
+    const SherpaOnnxOfflineSourceSeparation *,
+    const float *const *,
+    int32_t,
+    int32_t,
+    int32_t);
+using FnDestroyOutput = void (*)(const SherpaOnnxSourceSeparationOutput *);
+
+struct SourceSepCApi {
+    void *dlHandle = nullptr;
+    FnCreate create = nullptr;
+    FnDestroy destroy = nullptr;
+    FnGetSampleRate getSampleRate = nullptr;
+    FnGetNumStems getNumStems = nullptr;
+    FnProcess process = nullptr;
+    FnDestroyOutput destroyOutput = nullptr;
+    bool initialized = false;
+    bool available = false;
+};
+
+std::mutex g_apiMutex;
+SourceSepCApi g_api;
+
+bool ensureCApiLoaded() {
+    std::lock_guard<std::mutex> lock(g_apiMutex);
+    if (g_api.initialized) {
+        return g_api.available;
+    }
+    g_api.initialized = true;
+
+    bool ownsHandle = false;
+    void *handle = dlopen("libsherpa-onnx-c-api.so", RTLD_NOW | RTLD_NOLOAD);
+    if (handle == nullptr) {
+        handle = dlopen("libsherpa-onnx-c-api.so", RTLD_NOW);
+        ownsHandle = (handle != nullptr);
+    }
+    if (handle == nullptr) {
+        const char *err = dlerror();
+        __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                            "dlopen(libsherpa-onnx-c-api.so) failed: %s",
+                            err != nullptr ? err : "unknown");
+        return false;
+    }
+
+    auto create = reinterpret_cast<FnCreate>(
+        dlsym(handle, "SherpaOnnxCreateOfflineSourceSeparation"));
+    auto destroy = reinterpret_cast<FnDestroy>(
+        dlsym(handle, "SherpaOnnxDestroyOfflineSourceSeparation"));
+    auto getSampleRate = reinterpret_cast<FnGetSampleRate>(
+        dlsym(handle, "SherpaOnnxOfflineSourceSeparationGetOutputSampleRate"));
+    auto getNumStems = reinterpret_cast<FnGetNumStems>(
+        dlsym(handle, "SherpaOnnxOfflineSourceSeparationGetNumberOfStems"));
+    auto process = reinterpret_cast<FnProcess>(
+        dlsym(handle, "SherpaOnnxOfflineSourceSeparationProcess"));
+    auto destroyOutput = reinterpret_cast<FnDestroyOutput>(
+        dlsym(handle, "SherpaOnnxDestroySourceSeparationOutput"));
+
+    if (create == nullptr || destroy == nullptr || getSampleRate == nullptr ||
+        getNumStems == nullptr || process == nullptr || destroyOutput == nullptr) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                            "Missing SherpaOnnxOfflineSourceSeparation symbols in libsherpa-onnx-c-api.so");
+        if (ownsHandle) {
+            dlclose(handle);
+        }
+        return false;
+    }
+
+    g_api.dlHandle = handle;
+    g_api.create = create;
+    g_api.destroy = destroy;
+    g_api.getSampleRate = getSampleRate;
+    g_api.getNumStems = getNumStems;
+    g_api.process = process;
+    g_api.destroyOutput = destroyOutput;
+    g_api.available = true;
+    return true;
+}
+
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jboolean JNICALL
+Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nativeIsCApiAvailable(
+        JNIEnv * /* env */,
+        jobject /* thiz */) {
+    return ensureCApiLoaded() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nativeCreateSpleeter(
+        JNIEnv *env,
+        jobject /* thiz */,
+        jstring vocalsModelPathStr,
+        jstring accompanimentModelPathStr,
+        jint numThreads) {
+    if (!ensureCApiLoaded() || vocalsModelPathStr == nullptr || accompanimentModelPathStr == nullptr) {
+        return 0L;
+    }
+    const char *vocalsPath = env->GetStringUTFChars(vocalsModelPathStr, nullptr);
+    if (vocalsPath == nullptr) {
+        return 0L;
+    }
+    const char *accompanimentPath = env->GetStringUTFChars(accompanimentModelPathStr, nullptr);
+    if (accompanimentPath == nullptr) {
+        env->ReleaseStringUTFChars(vocalsModelPathStr, vocalsPath);
+        return 0L;
+    }
+
+    SherpaOnnxOfflineSourceSeparationConfig cfg{};
+    cfg.model.spleeter.vocals = vocalsPath;
+    cfg.model.spleeter.accompaniment = accompanimentPath;
+    cfg.model.uvr.model = "";
+    cfg.model.num_threads = numThreads > 0 ? numThreads : 2;
+    cfg.model.debug = 0;
+    cfg.model.provider = "cpu";
+
+    const SherpaOnnxOfflineSourceSeparation *ss = g_api.create(&cfg);
+    env->ReleaseStringUTFChars(accompanimentModelPathStr, accompanimentPath);
+    env->ReleaseStringUTFChars(vocalsModelPathStr, vocalsPath);
+    if (ss == nullptr) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "Failed to create Spleeter separator");
+        return 0L;
+    }
+    return reinterpret_cast<jlong>(ss);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nativeCreateUvr(
+        JNIEnv *env,
+        jobject /* thiz */,
+        jstring uvrModelPathStr,
+        jint numThreads) {
+    if (!ensureCApiLoaded() || uvrModelPathStr == nullptr) {
+        return 0L;
+    }
+    const char *uvrPath = env->GetStringUTFChars(uvrModelPathStr, nullptr);
+    if (uvrPath == nullptr) {
+        return 0L;
+    }
+
+    SherpaOnnxOfflineSourceSeparationConfig cfg{};
+    cfg.model.spleeter.vocals = "";
+    cfg.model.spleeter.accompaniment = "";
+    cfg.model.uvr.model = uvrPath;
+    cfg.model.num_threads = numThreads > 0 ? numThreads : 2;
+    cfg.model.debug = 0;
+    cfg.model.provider = "cpu";
+
+    const SherpaOnnxOfflineSourceSeparation *ss = g_api.create(&cfg);
+    env->ReleaseStringUTFChars(uvrModelPathStr, uvrPath);
+    if (ss == nullptr) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "Failed to create UVR MDX-Net separator");
+        return 0L;
+    }
+    return reinterpret_cast<jlong>(ss);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nativeProcessStereoVocals(
+        JNIEnv *env,
+        jobject /* thiz */,
+        jlong handle,
+        jfloatArray leftArr,
+        jfloatArray rightArr,
+        jint sampleRate,
+        jintArray outSampleRateArr) {
+    if (!ensureCApiLoaded() || handle == 0L || leftArr == nullptr || rightArr == nullptr ||
+        sampleRate <= 0) {
+        return nullptr;
+    }
+    const jsize leftLen = env->GetArrayLength(leftArr);
+    const jsize rightLen = env->GetArrayLength(rightArr);
+    if (leftLen <= 0 || leftLen != rightLen || leftLen > kMaxChunkSamples) {
+        return nullptr;
+    }
+
+    jfloat *leftPtr = env->GetFloatArrayElements(leftArr, nullptr);
+    if (leftPtr == nullptr) {
+        return nullptr;
+    }
+    jfloat *rightPtr = env->GetFloatArrayElements(rightArr, nullptr);
+    if (rightPtr == nullptr) {
+        env->ReleaseFloatArrayElements(leftArr, leftPtr, JNI_ABORT);
+        return nullptr;
+    }
+
+    const float *channels[2] = {leftPtr, rightPtr};
+    const auto *ss = reinterpret_cast<const SherpaOnnxOfflineSourceSeparation *>(handle);
+    const SherpaOnnxSourceSeparationOutput *out =
+        g_api.process(ss, channels, 2, static_cast<int32_t>(leftLen), static_cast<int32_t>(sampleRate));
+
+    env->ReleaseFloatArrayElements(rightArr, rightPtr, JNI_ABORT);
+    env->ReleaseFloatArrayElements(leftArr, leftPtr, JNI_ABORT);
+
+    if (out == nullptr) {
+        return nullptr;
+    }
+
+    jfloatArray packedResult = nullptr;
+    if (out->stems != nullptr && out->num_stems >= 1) {
+        // sherpa-onnx contract: stems[0] is vocals for both Spleeter 2-stems and UVR MDX-Net.
+        const SherpaOnnxSourceSeparationStem &vocals = out->stems[0];
+        if (vocals.samples != nullptr && vocals.num_channels >= 1 &&
+            vocals.n > 0 && vocals.n <= (std::numeric_limits<int32_t>::max() / 2) &&
+            vocals.samples[0] != nullptr) {
+            const jsize outN = static_cast<jsize>(vocals.n);
+            const jsize totalLen = outN * 2;
+            packedResult = env->NewFloatArray(totalLen);
+            if (packedResult != nullptr) {
+                env->SetFloatArrayRegion(packedResult, 0, outN, vocals.samples[0]);
+                const float *rightSrc = (vocals.num_channels >= 2 && vocals.samples[1] != nullptr)
+                    ? vocals.samples[1]
+                    : vocals.samples[0];
+                env->SetFloatArrayRegion(packedResult, outN, outN, rightSrc);
+                if (outSampleRateArr != nullptr && env->GetArrayLength(outSampleRateArr) >= 1) {
+                    const jint outSr = out->sample_rate > 0 ? static_cast<jint>(out->sample_rate) : sampleRate;
+                    env->SetIntArrayRegion(outSampleRateArr, 0, 1, &outSr);
+                }
+            }
+        }
+    }
+
+    g_api.destroyOutput(out);
+    return packedResult;
+}
+
+JNIEXPORT void JNICALL
+Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nativeDestroy(
+        JNIEnv * /* env */,
+        jobject /* thiz */,
+        jlong handle) {
+    if (handle == 0L || !ensureCApiLoaded()) {
+        return;
+    }
+    const auto *ss = reinterpret_cast<const SherpaOnnxOfflineSourceSeparation *>(handle);
+    g_api.destroy(ss);
+}
+
+} // extern "C"

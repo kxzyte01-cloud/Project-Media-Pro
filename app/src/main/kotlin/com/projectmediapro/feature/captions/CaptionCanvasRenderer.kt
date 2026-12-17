@@ -184,6 +184,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customChapterIndexCard: ChapterIndexCardTemplate? = null
     private var customPulseWaveLyric: PulseWaveLyricTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
+    private var ambientInterludeRenderer: AmbientInterludeStageRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
     private var cachedPreparedLine: CaptionLine? = null
 
@@ -283,6 +284,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customChapterIndexCard?.release(); customChapterIndexCard = null
             customPulseWaveLyric?.release(); customPulseWaveLyric = null
             singScrollRenderer?.release(); singScrollRenderer = null
+            ambientInterludeRenderer = null
             cachedLayoutPrimary = null
             cachedLayoutSecondary = null
             cachedPreparedLineRef = null
@@ -379,7 +381,30 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
 
         val lineIndex = findLineIndex(lines, localUs)
-        if (lineIndex < 0) return false
+        if (lineIndex < 0) {
+            if (isCustomCinematicTemplate(style.templateId)) {
+                val idleMs = (localUs / 1_000L).coerceAtLeast(0L)
+                val previousLines = collectPreviousLines(lines, localUs)
+                var nearestIdx = 0
+                for (i in lines.indices) {
+                    if (lines[i].startTimeUs <= localUs) nearestIdx = i else break
+                }
+                val localMedianWordMs = LyricTempoResolver.estimateMedianWordMs(lines, nearestIdx)
+                val pacingMode = LyricTempoResolver.resolveEffectivePacingMode(style, detectedBpm, localMedianWordMs)
+                return renderCustomIdleLocked(
+                    templateId = style.templateId,
+                    canvas = canvas,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    localMs = idleMs,
+                    beatGlow = beatGlow,
+                    previousLines = previousLines,
+                    playbackSpeed = resolvedSpeed,
+                    pacingMode = pacingMode,
+                )
+            }
+            return false
+        }
 
         val line = lines[lineIndex]
         val localMedianWordMs = LyricTempoResolver.estimateMedianWordMs(lines, lineIndex)
@@ -389,7 +414,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         if (isCustomCinematicTemplate(style.templateId)) {
             val preparedLine = ensureWordsForLine(line)
             val localMs = localUs / 1_000L
-            return renderCustomTemplateLocked(
+            val drawn = renderCustomTemplateLocked(
                 templateId = style.templateId,
                 canvas = canvas,
                 widthPx = widthPx,
@@ -398,6 +423,18 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 beatGlow = beatGlow,
                 line = preparedLine,
                 style = style,
+                playbackSpeed = resolvedSpeed,
+                pacingMode = pacingMode,
+            )
+            if (drawn) return true
+            return renderCustomIdleLocked(
+                templateId = style.templateId,
+                canvas = canvas,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                localMs = localMs.coerceAtLeast(0L),
+                beatGlow = beatGlow,
+                previousLines = collectPreviousLines(lines, localUs),
                 playbackSpeed = resolvedSpeed,
                 pacingMode = pacingMode,
             )
@@ -1486,6 +1523,77 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
         }
         else -> false
+    }
+
+    private fun collectPreviousLines(lines: List<CaptionLine>, localUs: Long): List<CaptionLine> {
+        var lastBefore = -1
+        for (i in lines.indices) {
+            if (lines[i].startTimeUs <= localUs) {
+                lastBefore = i
+            } else {
+                break
+            }
+        }
+        if (lastBefore < 0) return emptyList()
+        val from = max(0, lastBefore - 4)
+        val out = ArrayList<CaptionLine>(lastBefore - from + 1)
+        for (i in from..lastBefore) {
+            out.add(ensureWordsForLine(lines[i]))
+        }
+        return out
+    }
+
+    private fun renderCustomIdleLocked(
+        templateId: CaptionTemplateId,
+        canvas: Canvas,
+        widthPx: Int,
+        heightPx: Int,
+        localMs: Long,
+        beatGlow: Float,
+        previousLines: List<CaptionLine>,
+        playbackSpeed: Float,
+        pacingMode: LyricsPacingMode,
+    ): Boolean = when (templateId) {
+        CaptionTemplateId.CODE_IDE_SPOTLIGHT -> {
+            val t = customIdeSpotlight ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.SPOTLIGHT_TUNNEL).also { customIdeSpotlight = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, previousLines, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.CODE_IDE_MULTIPLAYER -> {
+            val t = customIdeMultiplayer ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.MULTIPLAYER_FLIP).also { customIdeMultiplayer = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, previousLines, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.CODE_IDE_MACRO -> {
+            val t = customIdeMacro ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.MACRO_NOIR).also { customIdeMacro = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, previousLines, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.CODE_IDE_BRIDGE -> {
+            val t = customIdeBridge ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.BRIDGE_3D).also { customIdeBridge = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, previousLines, playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.MATTE_WINDOW -> {
+            val t = customMatteWindow ?: MatteWindowTemplate().also { customMatteWindow = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, playbackSpeed)
+        }
+        CaptionTemplateId.VINYL_TURNTABLE_3D -> {
+            val t = customVinylTurntable3D ?: VinylTurntable3DTemplate().also { customVinylTurntable3D = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, playbackSpeed)
+        }
+        CaptionTemplateId.CHROME_MONOLITH_3D -> {
+            val t = customChromeMonolith3D ?: ChromeMonolith3DTemplate().also { customChromeMonolith3D = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, playbackSpeed)
+        }
+        CaptionTemplateId.CLOCKWORK_GEAR_3D -> {
+            val t = customClockworkGear3D ?: ClockworkGear3DTemplate().also { customClockworkGear3D = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, playbackSpeed)
+        }
+        CaptionTemplateId.ANALOG_TAPE -> {
+            val t = customAnalogTape3D ?: AnalogTape3DTemplate().also { customAnalogTape3D = it }
+            t.drawIdle(canvas, widthPx, heightPx, localMs, beatGlow, playbackSpeed)
+        }
+        else -> {
+            val idle = ambientInterludeRenderer ?: AmbientInterludeStageRenderer().also { ambientInterludeRenderer = it }
+            idle.draw(templateId, canvas, widthPx, heightPx, localMs, beatGlow, playbackSpeed)
+        }
     }
 
     private fun buildFontFaces(): Array<Typeface> {

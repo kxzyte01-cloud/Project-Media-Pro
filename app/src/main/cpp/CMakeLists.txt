@@ -33,8 +33,10 @@ add_compile_options(-O3)
 add_subdirectory(${WHISPER_DIR} ${CMAKE_CURRENT_BINARY_DIR}/whisper_build EXCLUDE_FROM_ALL)
 
 
-add_library(mediapro_whisper SHARED mediapro_whisper_jni.cpp)
-target_link_libraries(mediapro_whisper PRIVATE whisper log)
+add_library(mediapro_whisper SHARED
+        mediapro_whisper_jni.cpp
+        mediapro_source_sep_jni.cpp)
+target_link_libraries(mediapro_whisper PRIVATE whisper log dl)
 target_compile_options(mediapro_whisper PRIVATE -O3)
 
 

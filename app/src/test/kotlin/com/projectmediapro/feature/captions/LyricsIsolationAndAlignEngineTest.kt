@@ -421,6 +421,205 @@ class LyricsIsolationAndAlignEngineTest {
         assertTrue("Active vocal peak must not hard-clip to 1.0", out.maxOf { kotlin.math.abs(it) } < 0.95f)
     }
 
+
+    @Test
+    fun padAndMergeSegments_expandsAndClampsWithinTrackBounds() {
+        val padded = SoloMaskingAndAlignmentMath.padAndMergeSegments(
+            segments = listOf(
+                VoicedSampleSegment(1_000, 16_000),
+                VoicedSampleSegment(20_000, 31_000),
+            ),
+            maxSamples = 32_000,
+            sampleRateHz = 16_000,
+            padMs = 350,
+        )
+        assertEquals(1, padded.size)
+        assertEquals(0, padded[0].startSample)
+        assertEquals(32_000, padded[0].endSample)
+    }
+
+    @Test
+    fun engine_lyricsAuto_fallsBackWhenSileroVadDropsMostOfMusicMix() = runBlocking {
+        val fakeDir = createTempDirCompat("sherpa_vad_fallback")
+        try {
+            val vadFile = File(fakeDir, "silero_vad.onnx").apply { writeText("stub") }
+            val parakeetDir = File(fakeDir, "parakeet").apply { mkdirs() }
+            var receivedSegments: List<VoicedSampleSegment> = emptyList()
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
+                // Simulate speech-only Silero VAD returning only 10% of an active 4-second song
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, 1_600))
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ): List<TimedAcousticToken> {
+                    receivedSegments = voicedSegments
+                    return listOf(TimedAcousticToken("no", 0.5, 1.0), TimedAcousticToken("surprises", 1.1, 2.0))
+                }
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(
+                left = FloatArray(44_100 * 4) { i -> kotlin.math.sin(2.0 * kotlin.math.PI * 330.0 * i / 44_100.0).toFloat() * 0.25f },
+                right = FloatArray(44_100 * 4) { i -> kotlin.math.sin(2.0 * kotlin.math.PI * 330.0 * i / 44_100.0).toFloat() * 0.25f },
+                sampleRateHz = 44_100,
+            )
+            val result = engine.processStereoBuffer(
+                projectId = "p-vad-guard",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                modelPaths = SherpaModelPaths(sileroVadFile = vadFile, parakeetEnDir = parakeetDir),
+            )
+            assertTrue("Should fall back when Silero VAD drops >65% of active song", !result.usedSileroVad)
+            val covered = receivedSegments.sumOf { it.endSample - it.startSample }
+            assertTrue("Fallback must preserve >80% of active singing", covered > 16_000 * 3)
+        } finally {
+            fakeDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun buildDecodeWindows_seeksLowestEnergyTroughInsteadOfHardCutting() {
+        val sr = 16_000
+        val total = sr * 15
+        // Full 15s tone with a quiet breath trough at 10.5s-10.7s inside the 12s window's tail
+        val samples = FloatArray(total) { i ->
+            if (i in (sr * 105 / 10)..(sr * 107 / 10)) 0.001f else 0.4f
+        }
+        val windows = ReflectiveSherpaBackend.buildDecodeWindows(
+            totalSamples = total,
+            voicedSegments = listOf(VoicedSampleSegment(0, total)),
+            maxChunkSamples = sr * 12,
+            samples = samples,
+        )
+        assertEquals(2, windows.size)
+        assertTrue(
+            "First window should split inside the 10.5s-10.7s trough, got ${windows[0].endSample}",
+            windows[0].endSample in (sr * 104 / 10)..(sr * 108 / 10),
+        )
+        assertEquals(windows[0].endSample, windows[1].startSample)
+        assertEquals(total, windows[1].endSample)
+    }
+
+    @Test
+    fun chunkedVocalIsolation_preservesContinuousSignalAcrossOverlappedSeams() {
+        val sr = 4_000
+        val total = sr * 7 // 7 seconds across 2s chunks with 25% overlap
+        val left = FloatArray(total) { i -> kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * i / sr).toFloat() * 0.4f }
+        val right = FloatArray(total) { i -> kotlin.math.cos(2.0 * kotlin.math.PI * 220.0 * i / sr).toFloat() * 0.4f }
+        val progressSteps = mutableListOf<Int>()
+
+        val result = VocalIsolationChunkedProcessor.separateStereoChunked(
+            stereo = StereoAudioBuffer(left, right, sr),
+            config = VocalIsolationChunkedProcessor.ChunkConfig(
+                segmentSeconds = 2f,
+                overlapRatio = 0.25f,
+                transitionPower = 1.5f,
+                edgePadSeconds = 0.25f,
+                vocalGainCompensation = 1.0f,
+            ),
+            onProgress = { progressSteps.add(it) },
+            processChunk = { l, r, s -> StereoAudioBuffer(l.copyOf(), r.copyOf(), s) },
+        )
+
+        val isolated = requireNotNull(result) { "Chunked separation should succeed" }
+        assertEquals(total, isolated.left.size)
+        assertEquals(100, progressSteps.last())
+        var maxErr = 0f
+        for (i in 0 until total) {
+            maxErr = kotlin.math.max(maxErr, kotlin.math.abs(isolated.left[i] - left[i]))
+            maxErr = kotlin.math.max(maxErr, kotlin.math.abs(isolated.right[i] - right[i]))
+        }
+        assertTrue("Overlap-add should preserve signal seamlessly (maxErr=$maxErr)", maxErr < 1e-4f)
+    }
+
+    @Test
+    fun chunkedVocalIsolation_softLimiterClampsPeaksAndNonFinite() {
+        assertEquals(0f, VocalIsolationChunkedProcessor.softLimitSample(Float.NaN), 0f)
+        assertEquals(0f, VocalIsolationChunkedProcessor.softLimitSample(Float.POSITIVE_INFINITY), 0f)
+        val limited = VocalIsolationChunkedProcessor.softLimitSample(1.8f)
+        assertTrue("Peak above knee must be softly limited within (0.92, 1.0), got $limited", limited in 0.92f..1.0f)
+    }
+
+    @Test
+    fun engine_prefersUvrWhenSelectedAndFallsBackToSpleeter() = runBlocking {
+        val spleeterDir = createTempDirCompat("spleeter_test")
+        val uvrFile = File(spleeterDir, "UVR_MDXNET_9482.onnx").apply { writeBytes(ByteArray(16)) }
+        try {
+            var uvrCalled = false
+            var spleeterCalled = false
+            var failUvr = false
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override fun isSourceSeparationSupported() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File): StereoAudioBuffer? {
+                    spleeterCalled = true
+                    return stereo
+                }
+                override suspend fun separateVocalsUvr(
+                    stereo: StereoAudioBuffer,
+                    uvrModelFile: File,
+                    enableStudioPass: Boolean,
+                    onProgress: ((Int) -> Unit)?,
+                ): StereoAudioBuffer? {
+                    uvrCalled = true
+                    if (failUvr) return null
+                    onProgress?.invoke(100)
+                    return stereo
+                }
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) = null
+                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ) = listOf(TimedAcousticToken("hello", 0.2, 0.6))
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100) { 0.2f }, FloatArray(44_100) { 0.2f }, 44_100)
+            val paths = SherpaModelPaths(
+                spleeterDir = spleeterDir,
+                uvrModelFile = uvrFile,
+                preferUvrVocalIsolation = true,
+                parakeetEnDir = spleeterDir,
+            )
+
+            // 1. UVR preferred & succeeds -> Spleeter skipped
+            val resUvr = engine.processStereoBuffer(
+                projectId = "p_uvr",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO),
+                modelPaths = paths,
+            )
+            assertTrue("UVR should be invoked when preferUvrVocalIsolation=true", uvrCalled)
+            assertTrue("Spleeter should not run when UVR succeeded", !spleeterCalled)
+            assertTrue("Result should mark usedVocalSeparation=true", resUvr.usedVocalSeparation)
+
+            // 2. UVR fails -> cleanly falls back to Spleeter
+            uvrCalled = false
+            spleeterCalled = false
+            failUvr = true
+            val resFallback = engine.processStereoBuffer(
+                projectId = "p_fallback",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO),
+                modelPaths = paths,
+            )
+            assertTrue("UVR should be attempted first", uvrCalled)
+            assertTrue("Spleeter fallback should run when UVR returns null", spleeterCalled)
+            assertTrue("Fallback result should still mark usedVocalSeparation=true", resFallback.usedVocalSeparation)
+        } finally {
+            spleeterDir.deleteRecursively()
+        }
+    }
+
     private fun createTempDirCompat(prefix: String): File =
         File(System.getProperty("java.io.tmpdir"), "${prefix}_${System.nanoTime()}").apply { mkdirs() }
 }

@@ -104,7 +104,7 @@ class VinylTurntable3DTemplate : BaseLyricTemplate() {
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
-        if (fade <= 0.001f) return false
+        if (fade <= 0.001f) return drawIdle(canvas, widthPx, heightPx, positionMs, beatGlow, playbackSpeed)
         if (lineChanged(line) || resized) buildLayout(line)
         if (nWords == 0) return false
 
@@ -145,7 +145,7 @@ class VinylTurntable3DTemplate : BaseLyricTemplate() {
 
         // Render real Sculta 3D vinyl platter mesh
         vinylMaterial.rimIntensity = 0.48f + beat * 0.20f
-        vinylMaterial.overallAlpha = 0.96f * fade
+        vinylMaterial.overallAlpha = 0.96f
         vinylMaterial.lightYawRad = 0.45f + sin(sec * 0.9f) * 0.40f
         vinylMaterial.lightPitchRad = 0.72f
         meshRenderer.drawMesh(
@@ -207,6 +207,61 @@ class VinylTurntable3DTemplate : BaseLyricTemplate() {
         rulePaint.color = alphaOf(0xFFF59E0B.toInt(), 0.92f * fade)
         canvas.drawLine(cx - barW * 0.5f, barY, cx - barW * 0.5f + barW * lineProgress, barY, rulePaint)
 
+        return true
+    }
+
+    /** Keeps the 3D vinyl LP platter spinning smoothly during instrumental pauses. */
+    fun drawIdle(
+        canvas: Canvas,
+        widthPx: Int,
+        heightPx: Int,
+        positionMs: Long,
+        beatGlow: Float,
+        playbackSpeed: Float = 1f,
+    ): Boolean {
+        if (widthPx <= 0 || heightPx <= 0) return false
+        ensureViewport(widthPx, heightPx)
+        val sp = SyncMath.speed(playbackSpeed)
+        val beat = SyncMath.clamp01(beatGlow)
+        val sec = (positionMs * 0.001f) * sp
+        val spinRad = sec * 3.4906585f
+        val yawRad = sin(sec * 0.65f) * 0.24f
+        val pitchRad = -1.04f + sin(sec * 1.15f) * 0.06f + beat * 0.05f
+
+        val cx = vw * 0.50f
+        val platterCy = vh * 0.64f
+        val platterScale = min(vw * 0.34f, vh * 0.25f) * (1f + beat * 0.035f)
+
+        glowPaint.color = alphaOf(0xFF09090B.toInt(), 0.36f)
+        canvas.drawOval(
+            cx - platterScale * 1.04f,
+            platterCy + platterScale * 0.10f,
+            cx + platterScale * 1.04f,
+            platterCy + platterScale * 0.58f,
+            glowPaint,
+        )
+
+        vinylMaterial.rimIntensity = 0.46f + beat * 0.22f
+        vinylMaterial.overallAlpha = 0.96f
+        vinylMaterial.lightYawRad = 0.45f + sin(sec * 0.9f) * 0.40f
+        vinylMaterial.lightPitchRad = 0.72f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.vinylDisc,
+            cx = cx,
+            cy = platterCy,
+            scalePx = platterScale,
+            yawRad = yawRad,
+            pitchRad = pitchRad,
+            rollRad = spinRad,
+            material = vinylMaterial,
+            cameraZ = 4.0f,
+            edgeStrokePx = 0f,
+        )
+
+        metaPaint.textSize = 9.5f * u
+        metaPaint.color = alphaOf(0xFFF59E0B.toInt(), 0.65f + 0.20f * sin(sec * 2.0f))
+        canvas.drawText("33.3 RPM // INSTRUMENTAL", cx, platterCy - platterScale * 0.85f, metaPaint)
         return true
     }
 }
@@ -275,7 +330,7 @@ class ChromeMonolith3DTemplate : BaseLyricTemplate() {
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
-        if (fade <= 0.001f) return false
+        if (fade <= 0.001f) return drawIdle(canvas, widthPx, heightPx, positionMs, beatGlow, playbackSpeed)
         if (lineChanged(line) || resized) buildLayout(line)
         if (nWords == 0) return false
 
@@ -301,7 +356,7 @@ class ChromeMonolith3DTemplate : BaseLyricTemplate() {
 
         // Render real Sculta 3D chamfered chrome aperture monolith
         chromeMaterial.rimIntensity = 0.55f + beat * 0.25f
-        chromeMaterial.overallAlpha = 0.94f * fade
+        chromeMaterial.overallAlpha = 0.94f
         chromeMaterial.lightYawRad = sec * 1.4f
         chromeMaterial.lightPitchRad = 0.58f + sin(sec * 0.8f) * 0.25f
         meshRenderer.drawMesh(
@@ -349,6 +404,52 @@ class ChromeMonolith3DTemplate : BaseLyricTemplate() {
             cy + meshScale * 0.74f,
             subPaint,
         )
+        return true
+    }
+
+    /** Keeps the 3D chamfered chrome monolith orbiting smoothly during instrumental pauses. */
+    fun drawIdle(
+        canvas: Canvas,
+        widthPx: Int,
+        heightPx: Int,
+        positionMs: Long,
+        beatGlow: Float,
+        playbackSpeed: Float = 1f,
+    ): Boolean {
+        if (widthPx <= 0 || heightPx <= 0) return false
+        ensureViewport(widthPx, heightPx)
+        val sp = SyncMath.speed(playbackSpeed)
+        val beat = SyncMath.clamp01(beatGlow)
+        val sec = (positionMs * 0.001f) * sp
+
+        val yawRad = sin(sec * 0.85f) * 0.42f
+        val pitchRad = cos(sec * 0.65f) * 0.26f
+        val rollRad = sin(sec * 0.48f) * 0.08f
+        val cx = vw * 0.50f
+        val cy = vh * 0.52f
+        val meshScale = min(vw * 0.38f, vh * 0.30f) * (1f + sin(sec * 1.1f) * 0.025f + beat * 0.045f)
+
+        chromeMaterial.rimIntensity = 0.52f + beat * 0.28f
+        chromeMaterial.overallAlpha = 0.94f
+        chromeMaterial.lightYawRad = sec * 1.3f
+        chromeMaterial.lightPitchRad = 0.58f + sin(sec * 0.8f) * 0.25f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.chromeMonolith,
+            cx = cx,
+            cy = cy,
+            scalePx = meshScale,
+            yawRad = yawRad,
+            pitchRad = pitchRad,
+            rollRad = rollRad,
+            material = chromeMaterial,
+            cameraZ = 4.4f,
+            edgeStrokePx = max(0.85f, 0.95f * u),
+        )
+
+        subPaint.textSize = 9.5f * u
+        subPaint.color = alphaOf(0xFF7DD3FC.toInt(), 0.58f + 0.22f * sin(sec * 2.0f))
+        canvas.drawText("ORBIT // INSTRUMENTAL", cx, cy + meshScale * 0.74f, subPaint)
         return true
     }
 }
@@ -436,7 +537,7 @@ class ClockworkGear3DTemplate : BaseLyricTemplate() {
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
-        if (fade <= 0.001f) return false
+        if (fade <= 0.001f) return drawIdle(canvas, widthPx, heightPx, positionMs, beatGlow, playbackSpeed)
         if (lineChanged(line) || resized) buildLayout(line)
         if (nWords == 0) return false
 
@@ -465,7 +566,7 @@ class ClockworkGear3DTemplate : BaseLyricTemplate() {
         val secondaryScale = primaryScale * 0.78f
 
         // 1. Secondary counter-rotating steel pinion (upper-right)
-        steelMaterial.overallAlpha = 0.86f * fade
+        steelMaterial.overallAlpha = 0.86f
         meshRenderer.drawMesh(
             canvas = canvas,
             mesh = ScultaMeshAssets.mechGear,
@@ -482,7 +583,7 @@ class ClockworkGear3DTemplate : BaseLyricTemplate() {
 
         // 2. Primary brass involute spur gear (lower-left)
         brassMaterial.rimIntensity = 0.50f + beat * 0.22f
-        brassMaterial.overallAlpha = 0.95f * fade
+        brassMaterial.overallAlpha = 0.95f
         brassMaterial.lightYawRad = 0.55f + sin(sec * 0.8f) * 0.3f
         meshRenderer.drawMesh(
             canvas = canvas,
@@ -537,6 +638,69 @@ class ClockworkGear3DTemplate : BaseLyricTemplate() {
             plateY - fittedSize * 0.65f - 18f * u,
             metaPaint,
         )
+        return true
+    }
+
+    /** Keeps both meshed 3D spur gears counter-rotating smoothly during instrumental pauses. */
+    fun drawIdle(
+        canvas: Canvas,
+        widthPx: Int,
+        heightPx: Int,
+        positionMs: Long,
+        beatGlow: Float,
+        playbackSpeed: Float = 1f,
+    ): Boolean {
+        if (widthPx <= 0 || heightPx <= 0) return false
+        ensureViewport(widthPx, heightPx)
+        val sp = SyncMath.speed(playbackSpeed)
+        val beat = SyncMath.clamp01(beatGlow)
+        val sec = (positionMs * 0.001f) * sp
+        val toothPitchRad = PI.toFloat() / 6f
+        val primaryRoll = sec * 0.35f
+        val secondaryRoll = -primaryRoll + (toothPitchRad * 0.5f)
+        val yawRad = 0.24f + sin(sec * 0.7f) * 0.08f
+        val pitchRad = -0.34f + cos(sec * 0.85f) * 0.06f + beat * 0.04f
+
+        val cx = vw * 0.50f
+        val cy = vh * 0.54f
+        val primaryScale = min(vw * 0.23f, vh * 0.20f) * (1f + beat * 0.03f)
+        val secondaryScale = primaryScale * 0.78f
+
+        steelMaterial.overallAlpha = 0.86f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.mechGear,
+            cx = cx + primaryScale * 1.18f,
+            cy = cy - primaryScale * 0.62f,
+            scalePx = secondaryScale,
+            yawRad = yawRad,
+            pitchRad = pitchRad,
+            rollRad = secondaryRoll,
+            material = steelMaterial,
+            cameraZ = 4.6f,
+            edgeStrokePx = 0f,
+        )
+
+        brassMaterial.rimIntensity = 0.48f + beat * 0.24f
+        brassMaterial.overallAlpha = 0.95f
+        brassMaterial.lightYawRad = 0.55f + sin(sec * 0.8f) * 0.3f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.mechGear,
+            cx = cx - primaryScale * 0.46f,
+            cy = cy + primaryScale * 0.22f,
+            scalePx = primaryScale,
+            yawRad = yawRad,
+            pitchRad = pitchRad,
+            rollRad = primaryRoll,
+            material = brassMaterial,
+            cameraZ = 4.6f,
+            edgeStrokePx = 0f,
+        )
+
+        metaPaint.textSize = 9.5f * u
+        metaPaint.color = alphaOf(0xFFFCD34D.toInt(), 0.60f + 0.20f * sin(sec * 2.0f))
+        canvas.drawText("GEAR 12T // INSTRUMENTAL", cx, cy - primaryScale * 1.15f, metaPaint)
         return true
     }
 }
@@ -619,7 +783,7 @@ class AnalogTape3DTemplate : BaseLyricTemplate() {
         val sp = SyncMath.speed(playbackSpeed)
         val beat = SyncMath.clamp01(beatGlow)
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
-        if (fade <= 0.001f) return false
+        if (fade <= 0.001f) return drawIdle(canvas, widthPx, heightPx, positionMs, beatGlow, playbackSpeed)
         if (lineChanged(line) || resized) buildLayout(line)
         if (nWords == 0) return false
 
@@ -669,7 +833,7 @@ class AnalogTape3DTemplate : BaseLyricTemplate() {
         val spoolSpinRad = effSec * 2.15f + wowFlutter
         val trackTick = sin(rawT * PI.toFloat()) * 0.14f
         spoolMaterial.rimIntensity = 0.46f + beat * 0.26f
-        spoolMaterial.overallAlpha = 0.96f * fade
+        spoolMaterial.overallAlpha = 0.96f
         spoolMaterial.lightYawRad = 0.45f + sin(effSec * 0.85f) * 0.32f
         spoolMaterial.lightPitchRad = 0.68f
         meshRenderer.drawMesh(
@@ -777,6 +941,66 @@ class AnalogTape3DTemplate : BaseLyricTemplate() {
             canvas.drawRect(railLeft, railTop, railLeft + railW * lineP, railTop + 2.5f * u, railPaint)
         }
 
+        return true
+    }
+
+
+    /** Keeps the 3D open-reel studio spool turning smoothly during instrumental pauses. */
+    fun drawIdle(
+        canvas: Canvas,
+        widthPx: Int,
+        heightPx: Int,
+        positionMs: Long,
+        beatGlow: Float,
+        playbackSpeed: Float = 1f,
+    ): Boolean {
+        if (widthPx <= 0 || heightPx <= 0) return false
+        ensureViewport(widthPx, heightPx)
+        val sp = SyncMath.speed(playbackSpeed)
+        val beat = SyncMath.clamp01(beatGlow)
+        val effSec = SyncMath.effSec(positionMs, sp)
+
+        val textCenterY = (vh * 0.73f).coerceIn(vh * 0.52f, max(vh * 0.52f, vh - 34f * u))
+        val rawSpoolScale = min(vw * 0.25f, vh * 0.19f) * (1f + beat * 0.045f)
+        val maxSpoolScale = ((textCenterY - 38f * u) / 2.05f).coerceAtLeast(1f)
+        val spoolScale = min(rawSpoolScale, maxSpoolScale)
+        val spoolCx = vw * 0.5f
+        val spoolCy = (textCenterY - 34f * u - spoolScale * 1.05f).coerceAtLeast(spoolScale * 1.02f)
+
+        glowPaint.color = alphaOf(0xFFFF7A45.toInt(), 0.14f + beat * 0.10f)
+        canvas.drawCircle(spoolCx, spoolCy, spoolScale * 1.12f, glowPaint)
+        glowPaint.color = alphaOf(0xFF1A0E05.toInt(), 0.30f)
+        canvas.drawOval(
+            spoolCx - spoolScale * 0.90f,
+            spoolCy + spoolScale * 0.44f,
+            spoolCx + spoolScale * 0.90f,
+            spoolCy + spoolScale * 0.68f,
+            glowPaint,
+        )
+
+        val wowFlutter = sin(effSec * 2.7f) * 0.22f + sin(effSec * 6.3f) * 0.045f
+        val spoolSpinRad = effSec * 2.15f + wowFlutter
+        spoolMaterial.rimIntensity = 0.46f + beat * 0.26f
+        spoolMaterial.overallAlpha = 0.96f
+        spoolMaterial.lightYawRad = 0.45f + sin(effSec * 0.85f) * 0.32f
+        spoolMaterial.lightPitchRad = 0.68f
+        meshRenderer.drawMesh(
+            canvas = canvas,
+            mesh = ScultaMeshAssets.analogTapeReel,
+            cx = spoolCx,
+            cy = spoolCy,
+            scalePx = spoolScale,
+            yawRad = sin(effSec * 0.60f) * 0.30f,
+            pitchRad = -0.58f + beat * 0.05f,
+            rollRad = spoolSpinRad,
+            material = spoolMaterial,
+            cameraZ = 4.2f,
+            edgeStrokePx = 0.75f * u,
+        )
+
+        metaPaint.textSize = 9.5f * u
+        metaPaint.color = alphaOf(0xFFFFB38A.toInt(), 0.62f + 0.20f * sin(effSec * 2.0f))
+        canvas.drawText("15 IPS // TAPE ROLLING", vw * 0.5f, spoolCy + spoolScale * 1.12f, metaPaint)
         return true
     }
 

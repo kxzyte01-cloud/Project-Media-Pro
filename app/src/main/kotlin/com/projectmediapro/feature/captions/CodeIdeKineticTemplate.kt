@@ -76,6 +76,9 @@ class CodeIdeKineticTemplate(
     private var prevLineEndX = 0f
     private var lineCounter = 0
     private var headerComment = "// 3:12 a.m."
+    private val idleHistory = ArrayList<CodeLine>()
+    private var idleCacheKey = Long.MIN_VALUE
+    private var idleCacheCount = -1
 
     /* ---- offscreen ---- */
     private val sheet = OffscreenLayer()
@@ -297,6 +300,7 @@ class CodeIdeKineticTemplate(
 
         active?.let { measureLine(it) }
         for (i in 0 until history.size) measureLine(history[i])
+        for (i in 0 until idleHistory.size) measureLine(idleHistory[i])
     }
 
     /* ================= CODE FORMATTER (layout-time only) ================= */
@@ -637,12 +641,15 @@ class CodeIdeKineticTemplate(
 
         val bridgeEnv = if (variant == Variant.BRIDGE_3D) SyncMath.smoothstep((beat - 0.4f) / 0.35f) else 0f
         val pitch = SyncMath.lerp(13f, 60f, bridgeEnv)
-        val yaw = SyncMath.lerp(-6f, 8f, cx / max(1, sheetW)) - 2f
+        var yaw = SyncMath.lerp(-6f, 8f, cx / max(1, sheetW)) - 2f
         var roll = 2.5f * sin(es * 0.35f)
         if (variant == Variant.MULTIPLAYER_FLIP && (HashRand.mix(line.startMs) and 3L) == 0L) {
             val flipIn = SyncMath.smoothstep(lp / 0.12f)
             val flipOut = SyncMath.smoothstep((lp - 0.88f) / 0.12f)
-            roll += 180f * (flipIn - flipOut)
+            val swing = flipIn - flipOut
+            val dir = if ((HashRand.mix(line.startMs + 19L) and 1L) == 0L) 1f else -1f
+            roll += 11f * dir * swing
+            yaw += 9f * dir * swing
         }
         val shake = pacingMode.shakeAmp * vw * heroSlam
         val ax = vw * 0.60f + shake * sin(es * 61f)
@@ -660,10 +667,11 @@ class CodeIdeKineticTemplate(
         m.postTranslate(ax, ay)
 
         /* ---------- composite ---------- */
+        val stageFade = 1f
         val localBgGrad = bgGrad
         if (localBgGrad != null) {
             bgP.shader = localBgGrad
-            bgP.alpha = (255 * fade).toInt()
+            bgP.alpha = (255 * stageFade).toInt()
             canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), bgP)
             bgP.shader = null
         } else {
@@ -673,7 +681,7 @@ class CodeIdeKineticTemplate(
                 else -> 0xFF0C0E12.toInt()
             }
             bgP.shader = null
-            bgP.color = alphaOf(baseBg, fade)
+            bgP.color = alphaOf(baseBg, stageFade)
             canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), bgP)
         }
 
@@ -709,7 +717,7 @@ class CodeIdeKineticTemplate(
         }
 
         val sheetBmp = sheet.bitmap ?: return false
-        bmpP.alpha = (255 * fade).toInt()
+        bmpP.alpha = (255 * SyncMath.lerp(0.82f, 1f, fade)).toInt()
         if (whipping) {
             val decay = 1f - SyncMath.smoothstep(tt)
             val dir = if (whipDelta > 0) -1f else 1f
@@ -808,6 +816,208 @@ class CodeIdeKineticTemplate(
         return true
     }
 
+    /**
+     * Renders the persistent IDE screen during instrumental gaps, intros, and pauses:
+     * keeps up to 5 previous lyric code lines visible in the editor buffer with a blinking
+     * cursor on the next ready line and gentle 3D breathing camera drift.
+     */
+    fun drawIdle(
+        canvas: Canvas,
+        widthPx: Int,
+        heightPx: Int,
+        positionMs: Long,
+        beatGlow: Float,
+        previousLines: List<CaptionLine>,
+        playbackSpeed: Float = 1f,
+        pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
+    ): Boolean {
+        if (widthPx <= 0 || heightPx <= 0) return false
+        val resized = ensureViewport(widthPx, heightPx)
+        val sp = SyncMath.speed(playbackSpeed)
+        val es = SyncMath.effSec(positionMs, sp) * pacingMode.animRateMul.coerceIn(0.65f, 1.35f)
+        val beat = SyncMath.clamp01(beatGlow)
+
+        val tailStart = max(0, previousLines.size - 5)
+        val tailCount = previousLines.size - tailStart
+        var contentKey = tailCount.toLong()
+        for (idx in tailStart until previousLines.size) {
+            val l = previousLines[idx]
+            contentKey = contentKey * 31L + l.startTimeUs + l.text.hashCode().toLong()
+        }
+        if (resized || contentKey != idleCacheKey || tailCount != idleCacheCount) {
+            idleHistory.clear()
+            for (idx in tailStart until previousLines.size) {
+                val src = previousLines[idx]
+                if (src.words.isNotEmpty()) {
+                    val built = buildLine(src)
+                    measureLine(built)
+                    idleHistory.add(built)
+                }
+            }
+            idleCacheKey = contentKey
+            idleCacheCount = tailCount
+        }
+
+        val sc = sheet.ensure(sheetW, sheetH)
+        sheet.clear()
+        textP.textSize = fs
+        glowP.textSize = fs
+
+        textP.color = cComment
+        textP.alpha = 200
+        sc.drawText(headerComment, x0, yActive - (idleHistory.size + 1.6f) * lineH, textP)
+
+        for (r in 0 until idleHistory.size) {
+            val hl = idleHistory[r]
+            val y = yActive - (idleHistory.size - r) * lineH
+            val isLatest = r == idleHistory.size - 1
+            drawGutter(sc, hl.num, y, if (isLatest) 135 else 95)
+            if (isLatest) {
+                for (ti in 0 until hl.toks.size) {
+                    val tok = hl.toks[ti]
+                    textP.color = tok.color
+                    textP.alpha = if (variant == Variant.MACRO_NOIR) 165 else 200
+                    sc.drawText(tok.text, tok.x, y, textP)
+                }
+            } else {
+                textP.color = cBase
+                textP.alpha = if (variant == Variant.MACRO_NOIR) 70 else 110
+                sc.drawText(hl.plain, x0, y, textP)
+            }
+        }
+
+        // Active standby line below history with blinking cursor
+        fillP.color = 0x0FFFFFFF
+        sc.drawRect(0f, yActive - fs * 1.08f, sheetW.toFloat(), yActive + fs * 0.42f, fillP)
+        val nextNum = (idleHistory.lastOrNull()?.num ?: 0) + 1
+        drawGutter(sc, nextNum, yActive, 108)
+
+        val standbyComment = if (idleHistory.isEmpty()) "// awaiting vocals..." else "// ..."
+        textP.color = cComment
+        textP.alpha = 165
+        sc.drawText(standbyComment, x0, yActive, textP)
+        val cursorX = x0 + textP.measureText(standbyComment) + fs * 0.35f
+
+        val ph = ((es % 0.8f) + 0.8f) % 0.8f / 0.8f
+        val blinkA = if (ph < 0.55f) SyncMath.clamp01(min(ph, 0.55f - ph) / 0.09f) else 0f
+        val cw = fs * 0.56f * 0.6f
+        val chh = fs * 1.18f
+        rect.set(cursorX + 1f, yActive - chh * 0.82f, cursorX + 1f + cw, yActive + chh * 0.18f)
+        if (blinkA > 0.01f) {
+            cursorBloom.color = alphaOf(cCursor, 0.40f * blinkA)
+            rect2.set(rect.left - cw * 0.4f, rect.top, rect.right + cw * 0.4f, rect.bottom)
+            sc.drawRoundRect(rect2, 1.5f, 1.5f, cursorBloom)
+            cursorP.color = alphaOf(cCursor, blinkA)
+            sc.drawRoundRect(rect, 1.5f, 1.5f, cursorP)
+        }
+        if (variant == Variant.MULTIPLAYER_FLIP || variant == Variant.BRIDGE_3D) {
+            drawPill(sc, cursorX, rect.top - 4f * u, "me", cCursor, Color.WHITE)
+            val gx = cursorX + fs * 2.6f
+            cursorP.color = alphaOf(0xFFDCE2E8.toInt(), 0.78f * (0.4f + 0.6f * blinkA))
+            sc.drawRect(gx, rect.top, gx + cw * 0.7f, rect.bottom, cursorP)
+            drawPill(sc, gx, rect.top - 4f * u, "you", 0xFFDCE2E8.toInt(), 0xFF121418.toInt())
+        }
+
+        // Smooth 3D breathing camera focused on the code buffer
+        val cx = x0 + sheetW * 0.24f + sin(es * 0.32f) * sheetW * 0.03f
+        val cy = yActive - lineH * 0.65f + cos(es * 0.25f) * lineH * 0.12f
+        val zoom = 1.16f + 0.03f * sin(es * 0.6f) + beat * 0.025f
+        val pitch = 11f + sin(es * 0.4f) * 2.5f
+        val yaw = -3f + sin(es * 0.35f) * 4.5f
+        val roll = 1.8f * sin(es * 0.30f)
+
+        cam.save()
+        cam.rotateX(pitch)
+        cam.rotateY(yaw)
+        cam.rotateZ(roll)
+        cam.getMatrix(camM)
+        cam.restore()
+        m.set(camM)
+        m.preTranslate(-cx, -cy)
+        m.postScale(zoom / sheetScale, zoom / sheetScale)
+        m.postTranslate(vw * 0.52f, vh * 0.56f)
+
+        val localBgGrad = bgGrad
+        if (localBgGrad != null) {
+            bgP.shader = localBgGrad
+            bgP.alpha = 255
+            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), bgP)
+            bgP.shader = null
+        } else {
+            val baseBg = when (variant) {
+                Variant.MULTIPLAYER_FLIP -> 0xFF081E24.toInt()
+                Variant.MACRO_NOIR -> 0xFF060606.toInt()
+                else -> 0xFF0C0E12.toInt()
+            }
+            bgP.shader = null
+            bgP.color = baseBg
+            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), bgP)
+        }
+
+        if (variant == Variant.SPOTLIGHT_TUNNEL) {
+            for (k in 0 until 2) {
+                canvas.save()
+                canvas.translate(vw * (0.38f + 0.24f * k), 0f)
+                canvas.rotate(6f * sin(es * 0.4f + k * 2.1f))
+                coneP.shader = if (k == 0) coneGradA else coneGradB
+                coneP.alpha = (255 * (0.45f + 0.45f * beat)).toInt()
+                canvas.drawPath(conePath, coneP)
+                canvas.restore()
+            }
+        }
+
+        val sheetBmp = sheet.bitmap ?: return false
+        bmpP.alpha = 255
+        canvas.drawBitmap(sheetBmp, m, bmpP)
+
+        val smc = small.ensure(max(1, sheetW / 6), max(1, sheetH / 6))
+        small.clear()
+        smc.drawBitmap(sheetBmp, null, smallRect, filterP)
+        val smallBmp = small.bitmap
+        val dc = dof.ensure(vw, vh)
+        dof.clear()
+        if (smallBmp != null) {
+            dofM.set(m)
+            dofM.preScale(6f, 6f)
+            dc.drawBitmap(smallBmp, dofM, filterP)
+            dc.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), dofMaskP)
+            dof.bitmap?.let { canvas.drawBitmap(it, 0f, 0f, bmpP) }
+        }
+
+        if (variant == Variant.SPOTLIGHT_TUNNEL) {
+            canvas.drawPath(audiencePath, audienceP)
+            canvas.drawPath(audiencePath, audienceRim)
+        }
+        if (variant == Variant.MULTIPLAYER_FLIP && beat > 0.2f) {
+            pts[0] = cursorX
+            pts[1] = yActive
+            m.mapPoints(pts)
+            fxStroke.color = 0xFF7EC8D4.toInt()
+            fxStroke.strokeWidth = 1.4f * u
+            for (k in 0 until 3) {
+                val phR = (((es * 0.7f + k / 3f) % 1f) + 1f) % 1f
+                fxStroke.alpha = (255 * 0.22f * (1f - phR) * beat).toInt()
+                canvas.drawCircle(pts[0], pts[1], phR * min(vw, vh) * 0.20f, fxStroke)
+            }
+        }
+        if (variant == Variant.MACRO_NOIR) {
+            tintP.shader = tintGrads[0]
+            tintP.alpha = (255 * 0.42f * (0.4f + 0.6f * beat)).toInt()
+            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), tintP)
+        }
+
+        val gh = HashRand.mix(positionMs / 33L)
+        grainM.reset()
+        grainM.postTranslate(((gh ushr 40) % 128L).toFloat(), ((gh ushr 52) % 128L).toFloat())
+        grainShader?.setLocalMatrix(grainM)
+        grainP.alpha = if (variant == Variant.MACRO_NOIR) 26 else 20
+        canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), grainP)
+        canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), vignetteP)
+        rect.set(2f * u, 2f * u, vw - 2f * u, vh - 2f * u)
+        canvas.drawRoundRect(rect, 18f * u, 18f * u, frameP)
+        return true
+    }
+
     private fun drawGutter(sc: Canvas, num: Int, y: Float, alpha: Int) {
         textP.textSize = fs * 0.72f
         textP.color = cGutter
@@ -820,9 +1030,9 @@ class CodeIdeKineticTemplate(
     private fun drawPill(sc: Canvas, x: Float, bottom: Float, label: String, bg: Int, fg: Int) {
         pillTextP.textSize = fs * 0.52f
         val tw = pillTextP.measureText(label) + fs * 0.34f
-        rect.set(x, bottom - fs * 0.66f, x + tw, bottom)
+        rect2.set(x, bottom - fs * 0.66f, x + tw, bottom)
         pillP.color = bg
-        sc.drawRoundRect(rect, 4f * u, 4f * u, pillP)
+        sc.drawRoundRect(rect2, 4f * u, 4f * u, pillP)
         pillTextP.color = fg
         sc.drawText(label, x + fs * 0.17f, bottom - fs * 0.16f, pillTextP)
     }
@@ -919,6 +1129,9 @@ class CodeIdeKineticTemplate(
         grainTile = null
         grainShader = null
         history.clear()
+        idleHistory.clear()
+        idleCacheKey = Long.MIN_VALUE
+        idleCacheCount = -1
         active = null
         prevLineEndX = 0f
         resetBaseState()

@@ -39,6 +39,9 @@ data class LyricsEngineConfig(
 
 data class SherpaModelPaths(
     val spleeterDir: File? = null,
+    val uvrModelFile: File? = null,
+    val preferUvrVocalIsolation: Boolean = false,
+    val enableStudioVocalPass: Boolean = false,
     val sileroVadFile: File? = null,
     val englishMfaDir: File? = null,
     val omnilingualDir: File? = null,
@@ -80,10 +83,11 @@ class LyricsIsolationAndAlignEngine(
         modelPaths: SherpaModelPaths = SherpaModelPaths(),
         onProgress: ((LyricsEngineProgress) -> Unit)? = null,
     ): LyricsEngineResult {
-        val spleeterDir = modelPaths.spleeterDir
+        val hasVocalSeparatorModel =
+            (modelPaths.spleeterDir?.isDirectory == true) ||
+            (modelPaths.uvrModelFile?.isFile == true)
         val needsStereoSeparation = config.mode != LyricsPipelineMode.CAPTIONS_SPEECH &&
-            spleeterDir != null &&
-            spleeterDir.isDirectory &&
+            hasVocalSeparatorModel &&
             sherpaBackend.isSourceSeparationSupported()
 
         if (!needsStereoSeparation) {
@@ -155,18 +159,12 @@ class LyricsIsolationAndAlignEngine(
         }
         if (stereo.isEmpty) return FloatArray(0) to false
         return withContext(Dispatchers.Default) {
-            var workingStereo = stereo
-            var usedVocalSeparation = false
-            val spleeterDir = modelPaths.spleeterDir
-            if (config.mode != LyricsPipelineMode.CAPTIONS_SPEECH && spleeterDir != null && spleeterDir.isDirectory) {
-                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ISOLATING_VOCALS, 20, "Isolating vocals"))
-                coroutineContext.ensureActive()
-                val separated = sherpaBackend.separateVocals(stereo, spleeterDir)
-                if (separated != null && !separated.isEmpty) {
-                    workingStereo = separated
-                    usedVocalSeparation = true
-                }
-            }
+            val (workingStereo, usedVocalSeparation) = isolateVocalsIfAvailable(
+                stereo = stereo,
+                config = config,
+                modelPaths = modelPaths,
+                onProgress = onProgress,
+            )
             val mono16k = StereoPcmResampler.downmixToMono16k(
                 left = workingStereo.left,
                 right = workingStereo.right,
@@ -195,18 +193,12 @@ class LyricsIsolationAndAlignEngine(
             )
         }
 
-        var workingStereo = stereo
-        var usedVocalSeparation = false
-        val spleeterDir = modelPaths.spleeterDir
-        if (config.mode != LyricsPipelineMode.CAPTIONS_SPEECH && spleeterDir != null && spleeterDir.isDirectory) {
-            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ISOLATING_VOCALS, 20, "Isolating vocals"))
-            coroutineContext.ensureActive()
-            val separated = sherpaBackend.separateVocals(stereo, spleeterDir)
-            if (separated != null && !separated.isEmpty) {
-                workingStereo = separated
-                usedVocalSeparation = true
-            }
-        }
+        val (workingStereo, usedVocalSeparation) = isolateVocalsIfAvailable(
+            stereo = stereo,
+            config = config,
+            modelPaths = modelPaths,
+            onProgress = onProgress,
+        )
 
         val mono16k = StereoPcmResampler.downmixToMono16k(
             left = workingStereo.left,
@@ -224,6 +216,57 @@ class LyricsIsolationAndAlignEngine(
         )
     }
 
+    private suspend fun isolateVocalsIfAvailable(
+        stereo: StereoAudioBuffer,
+        config: LyricsEngineConfig,
+        modelPaths: SherpaModelPaths,
+        onProgress: ((LyricsEngineProgress) -> Unit)?,
+    ): Pair<StereoAudioBuffer, Boolean> {
+        if (config.mode == LyricsPipelineMode.CAPTIONS_SPEECH) {
+            return stereo to false
+        }
+        val uvrFile = modelPaths.uvrModelFile?.takeIf { it.isFile }
+        val spleeterDir = modelPaths.spleeterDir?.takeIf { it.isDirectory }
+        val useUvr = uvrFile != null && (modelPaths.preferUvrVocalIsolation || spleeterDir == null)
+
+        if (useUvr && uvrFile != null) {
+            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ISOLATING_VOCALS, 12, "Isolating vocals with UVR MDX-Net (0%)"))
+            coroutineContext.ensureActive()
+            val separated = sherpaBackend.separateVocalsUvr(stereo, uvrFile, enableStudioPass = modelPaths.enableStudioVocalPass) { pct ->
+                val scaled = 12 + (pct.coerceIn(0, 100) * 23) / 100
+                onProgress?.invoke(
+                    LyricsEngineProgress(
+                        LyricsEngineStage.ISOLATING_VOCALS,
+                        scaled,
+                        "Isolating vocals with UVR MDX-Net ($pct%)",
+                    ),
+                )
+            }
+            if (separated != null && !separated.isEmpty) {
+                return separated to true
+            }
+        }
+
+        if (spleeterDir != null) {
+            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ISOLATING_VOCALS, 12, "Isolating vocals with Spleeter (0%)"))
+            coroutineContext.ensureActive()
+            val separated = sherpaBackend.separateVocalsWithProgress(stereo, spleeterDir, enableStudioPass = modelPaths.enableStudioVocalPass) { pct ->
+                val scaled = 12 + (pct.coerceIn(0, 100) * 23) / 100
+                onProgress?.invoke(
+                    LyricsEngineProgress(
+                        LyricsEngineStage.ISOLATING_VOCALS,
+                        scaled,
+                        "Isolating vocals with Spleeter ($pct%)",
+                    ),
+                )
+            }
+            if (separated != null && !separated.isEmpty) {
+                return separated to true
+            }
+        }
+        return stereo to false
+    }
+
     private suspend fun processMono16kBuffer(
         projectId: String,
         mono16k: FloatArray,
@@ -237,17 +280,29 @@ class LyricsIsolationAndAlignEngine(
         coroutineContext.ensureActive()
 
         val vadFile = modelPaths.sileroVadFile
-        val sileroSegments = if (vadFile != null && vadFile.isFile) {
+        val rawSileroSegments = if (vadFile != null && vadFile.isFile) {
             sherpaBackend.detectVoicedSegments(mono16k, vadFile)
         } else {
             null
         }
-        val usedSileroVad = !sileroSegments.isNullOrEmpty()
+        val paddedSilero = rawSileroSegments?.takeIf { it.isNotEmpty() }?.let {
+            SoloMaskingAndAlignmentMath.padAndMergeSegments(it, mono16k.size, padMs = 350)
+        }
         if (!usedVocalSeparation && config.mode != LyricsPipelineMode.CAPTIONS_SPEECH) {
             SoloMaskingAndAlignmentMath.preprocessVocalsForAsrInPlace(mono16k)
         }
-        val voicedSegments = sileroSegments?.takeIf { it.isNotEmpty() }
-            ?: SoloMaskingAndAlignmentMath.detectVoicedSegmentsFallback(mono16k)
+        // Speech-trained Silero VAD can drop soft/reverb-heavy singing in unseparated music mixes;
+        // if it discards >65% of active song audio, fall back to the softer energy envelope so choruses stay intact.
+        val sileroUnderDetectedMusic = paddedSilero != null &&
+            !usedVocalSeparation &&
+            config.mode != LyricsPipelineMode.CAPTIONS_SPEECH &&
+            SoloMaskingAndAlignmentMath.activeAudioCoverageRatio(mono16k, paddedSilero) < 0.35f
+        val usedSileroVad = paddedSilero != null && !sileroUnderDetectedMusic
+        val voicedSegments = if (usedSileroVad) {
+            requireNotNull(paddedSilero)
+        } else {
+            SoloMaskingAndAlignmentMath.detectVoicedSegmentsFallback(mono16k)
+        }
 
         val maskResult = SoloMaskingAndAlignmentMath.applyVoicedRegionsInPlace(
             monoSamples = mono16k,

@@ -87,7 +87,7 @@ enum class OnnxModelVariant(
         id = "english-mfa-v3.1.0",
         shortLabel = "English MFA · 45 MB",
         displayName = "English MFA v3.1.0 (Forced Alignment)",
-        roleLabel = "Zero-hallucination ~10 ms English word sync",
+        roleLabel = "~10 ms word timing snap (best with pasted English lyrics)",
         approxSizeMb = 45.4,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2",
         isTarBz2 = true,
@@ -108,6 +108,32 @@ enum class OnnxModelVariant(
         maxAllowedBytes = 550_000_000L,
         requiredMarkerFile = "tokens.txt",
         expectedSha256 = "cdcd0559c7c73efed54209a926e321afc914d046c5fdbf3665f00dc78180e5ed",
+    ),
+    SPLEETER_2STEM_FP16(
+        id = "spleeter-2stems-fp16",
+        shortLabel = "Spleeter Vocals · 34 MB",
+        displayName = "Spleeter 2-Stem FP16 (Fast Vocal Isolator)",
+        roleLabel = "Fast vocal isolation (~1 min) before Parakeet; keeps full song in edit & export",
+        approxSizeMb = 33.6,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/sherpa-onnx-spleeter-2stems-fp16.tar.bz2",
+        isTarBz2 = true,
+        expectedArchiveBytes = 35_271_738L,
+        maxAllowedBytes = 90_000_000L,
+        requiredMarkerFile = "vocals.fp16.onnx",
+        expectedSha256 = "d54561979bd2e08a51e7dbd99ac36bb47564e089eefd403636dbca93e811bba2",
+    ),
+    UVR_MDXNET_9482(
+        id = "uvr-mdxnet-9482",
+        shortLabel = "UVR Vocals · 28 MB",
+        displayName = "UVR MDX-Net 9482 (Studio Vocal Isolator)",
+        roleLabel = "Cleaner vocals on dense songs (~5–10 min on phone CPU); keeps full song in edit & export",
+        approxSizeMb = 28.3,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/UVR_MDXNET_9482.onnx",
+        isTarBz2 = false,
+        expectedArchiveBytes = 29_704_738L,
+        maxAllowedBytes = 40_000_000L,
+        requiredMarkerFile = "UVR_MDXNET_9482.onnx",
+        expectedSha256 = "9d78f8566fa8198065214ab628be1de966a500c57786695aa4b13e2b27a7727d",
     ),
 }
 
@@ -153,9 +179,19 @@ class OnnxModelManager(
     private val _state = MutableStateFlow<OnnxModelState>(OnnxModelState.NotInstalled)
     val state: StateFlow<OnnxModelState> = _state.asStateFlow()
 
+    private val _preferredVocalIsolator = MutableStateFlow(OnnxModelVariant.SPLEETER_2STEM_FP16)
+    val preferredVocalIsolator: StateFlow<OnnxModelVariant> = _preferredVocalIsolator.asStateFlow()
+
+    private val _studioVocalPassEnabled = MutableStateFlow(false)
+    val studioVocalPassEnabled: StateFlow<Boolean> = _studioVocalPassEnabled.asStateFlow()
+
     fun selectVariant(variant: OnnxModelVariant) {
         if (_state.value is OnnxModelState.Downloading) return
         _selectedVariant.value = variant
+        if (variant == OnnxModelVariant.SPLEETER_2STEM_FP16 || variant == OnnxModelVariant.UVR_MDXNET_9482) {
+            _preferredVocalIsolator.value = variant
+            ioScope.launch { persistPreferredVocalIsolator(variant) }
+        }
         refreshStateAsync()
     }
 
@@ -169,9 +205,22 @@ class OnnxModelManager(
         refreshStateSync()
     }
 
+    fun setPreferredVocalIsolator(variant: OnnxModelVariant) {
+        if (variant != OnnxModelVariant.SPLEETER_2STEM_FP16 && variant != OnnxModelVariant.UVR_MDXNET_9482) return
+        _preferredVocalIsolator.value = variant
+        ioScope.launch { persistPreferredVocalIsolator(variant) }
+    }
+
+    fun setStudioVocalPassEnabled(enabled: Boolean) {
+        _studioVocalPassEnabled.value = enabled
+        ioScope.launch { persistStudioVocalPassEnabled(enabled) }
+    }
+
     private fun refreshStateSync() {
         val installed = OnnxModelVariant.entries.filter { isInstalled(it) }.toSet()
         _installedVariants.value = installed
+        _preferredVocalIsolator.value = readPreferredVocalIsolator()
+        _studioVocalPassEnabled.value = readStudioVocalPassEnabled()
         val current = _selectedVariant.value
         if (_state.value !is OnnxModelState.Downloading) {
             _state.value = if (current in installed) {
@@ -201,11 +250,17 @@ class OnnxModelManager(
             OnnxModelVariant.PARAKEET_TDT_V2_EN -> hasParakeetTransducerFiles(marker.parentFile)
             OnnxModelVariant.ZIPFORMER_EN,
             OnnxModelVariant.OMNILINGUAL_300M -> hasNonEmptyOnnxModel(marker.parentFile)
+            OnnxModelVariant.SPLEETER_2STEM_FP16 -> hasSpleeterFiles(marker.parentFile)
+            OnnxModelVariant.UVR_MDXNET_9482 -> marker.isFile && marker.length() > 0L
             else -> true
         }
     }
 
     fun resolveModelPaths(): SherpaModelPaths {
+        val spleeterDir = findMarkerFile(variantDir(OnnxModelVariant.SPLEETER_2STEM_FP16), OnnxModelVariant.SPLEETER_2STEM_FP16.requiredMarkerFile)?.parentFile
+            ?.takeIf { hasSpleeterFiles(it) }
+        val uvrModelFile = findMarkerFile(variantDir(OnnxModelVariant.UVR_MDXNET_9482), OnnxModelVariant.UVR_MDXNET_9482.requiredMarkerFile)
+            ?.takeIf { it.isFile && it.length() > 0L }
         val vadFile = findMarkerFile(variantDir(OnnxModelVariant.SILERO_VAD), OnnxModelVariant.SILERO_VAD.requiredMarkerFile)
         val mfaDir = findMarkerFile(variantDir(OnnxModelVariant.ENGLISH_MFA), OnnxModelVariant.ENGLISH_MFA.requiredMarkerFile)?.parentFile
         val omniDir = findMarkerFile(variantDir(OnnxModelVariant.OMNILINGUAL_300M), OnnxModelVariant.OMNILINGUAL_300M.requiredMarkerFile)?.parentFile
@@ -215,7 +270,10 @@ class OnnxModelManager(
         val parakeetDir = findMarkerFile(variantDir(OnnxModelVariant.PARAKEET_TDT_V2_EN), OnnxModelVariant.PARAKEET_TDT_V2_EN.requiredMarkerFile)?.parentFile
             ?.takeIf { hasParakeetTransducerFiles(it) }
         return SherpaModelPaths(
-            spleeterDir = null,
+            spleeterDir = spleeterDir,
+            uvrModelFile = uvrModelFile,
+            preferUvrVocalIsolation = readPreferredVocalIsolator() == OnnxModelVariant.UVR_MDXNET_9482,
+            enableStudioVocalPass = readStudioVocalPassEnabled(),
             sileroVadFile = vadFile,
             englishMfaDir = mfaDir,
             omnilingualDir = omniDir,
@@ -313,6 +371,11 @@ class OnnxModelManager(
                     !hasNonEmptyOnnxModel(markerFile.parentFile)
                 ) {
                     throw IllegalStateException("Downloaded archive missing expected ONNX model file.")
+                }
+                if (variant == OnnxModelVariant.SPLEETER_2STEM_FP16 &&
+                    !hasSpleeterFiles(markerFile.parentFile)
+                ) {
+                    throw IllegalStateException("Downloaded archive missing Spleeter vocals or accompaniment ONNX files.")
                 }
                 val shaHex = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
                 if (!shaHex.equals(expectedSha, ignoreCase = true)) {
@@ -580,6 +643,59 @@ class OnnxModelManager(
         return dir.listFiles()?.any { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) && it.length() > 0L } == true
     }
 
+    private fun persistPreferredVocalIsolator(variant: OnnxModelVariant) {
+        runCatching {
+            modelsDirectory.mkdirs()
+            AtomicFileStore.writeUtf8Atomically(
+                directory = modelsDirectory,
+                targetFile = File(modelsDirectory, PREFERRED_VOCAL_ISOLATOR_MARKER),
+                tempPrefix = "vocal_pref",
+                content = variant.id,
+                failureMessage = "Failed to persist preferred vocal isolator",
+            )
+        }
+    }
+
+    private fun readPreferredVocalIsolator(): OnnxModelVariant {
+        val marker = File(modelsDirectory, PREFERRED_VOCAL_ISOLATOR_MARKER)
+        val savedId = runCatching { if (marker.isFile) marker.readText().trim() else null }.getOrNull()
+        return when (savedId) {
+            OnnxModelVariant.UVR_MDXNET_9482.id -> OnnxModelVariant.UVR_MDXNET_9482
+            OnnxModelVariant.SPLEETER_2STEM_FP16.id -> OnnxModelVariant.SPLEETER_2STEM_FP16
+            else -> if (_selectedVariant.value == OnnxModelVariant.UVR_MDXNET_9482) {
+                OnnxModelVariant.UVR_MDXNET_9482
+            } else {
+                OnnxModelVariant.SPLEETER_2STEM_FP16
+            }
+        }
+    }
+
+    private fun persistStudioVocalPassEnabled(enabled: Boolean) {
+        runCatching {
+            modelsDirectory.mkdirs()
+            AtomicFileStore.writeUtf8Atomically(
+                directory = modelsDirectory,
+                targetFile = File(modelsDirectory, STUDIO_VOCAL_PASS_MARKER),
+                tempPrefix = "vocal_pass",
+                content = if (enabled) "1" else "0",
+                failureMessage = "Failed to persist studio vocal pass setting",
+            )
+        }
+    }
+
+    private fun readStudioVocalPassEnabled(): Boolean {
+        val marker = File(modelsDirectory, STUDIO_VOCAL_PASS_MARKER)
+        val raw = runCatching { if (marker.isFile) marker.readText().trim() else null }.getOrNull()
+        return raw == "1" || raw.equals("true", ignoreCase = true)
+    }
+
+    private fun hasSpleeterFiles(dir: File?): Boolean {
+        if (dir == null || !dir.isDirectory) return false
+        val hasVocals = hasNonEmptyNamedFile(dir, "vocals.fp16.onnx", "vocals.onnx")
+        val hasAccompaniment = hasNonEmptyNamedFile(dir, "accompaniment.fp16.onnx", "accompaniment.onnx")
+        return hasVocals && hasAccompaniment
+    }
+
     private fun hasParakeetTransducerFiles(dir: File?): Boolean {
         if (dir == null || !dir.isDirectory) return false
         val hasEncoder = hasNonEmptyNamedFile(dir, "encoder.int8.onnx", "encoder.onnx")
@@ -645,6 +761,8 @@ class OnnxModelManager(
         const val MAX_REDIRECTS = 5
         const val MAX_TAR_ENTRIES = 2_000
         const val SHA256_MARKER = ".sha256"
+        private const val PREFERRED_VOCAL_ISOLATOR_MARKER = ".preferred_vocal_isolator"
+        private const val STUDIO_VOCAL_PASS_MARKER = ".studio_vocal_pass"
         val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
         val ZIPFORMER_UNUSED_FILES = setOf("model.onnx", "HL.fst", "words.txt")
     }
