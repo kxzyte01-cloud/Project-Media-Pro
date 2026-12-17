@@ -38,7 +38,7 @@
     <string name="news_field_tab2">Tab 2 (e.g. LIVE)</string>
     <string name="news_field_location">City / Desk Location</string>
     <string name="news_field_year">Year / Date Tag</string>
-    <string name="news_field_ticker">Ticker Items (separate with |, e.g. NIFTY +1.4% | GOLD -0.3%)</string>
+    <string name="news_field_ticker" formatted="false">Ticker Items (separate with |, e.g. NIFTY +1.4% | GOLD -0.3%)</string>
     <string name="news_field_separator">Separator</string>
     <string name="news_toggle_chevrons">Pulsing Chevrons (&gt;&gt;&gt;)</string>
     <string name="news_toggle_intro_pill">1.5s Intro Pill-to-Bar Reveal</string>
