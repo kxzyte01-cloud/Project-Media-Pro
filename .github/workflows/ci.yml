@@ -485,8 +485,9 @@ jobs:
                   f"Commit: {os.environ.get('GITHUB_SHA', 'unknown')[:12]}",
                   "Failed steps: " + ", ".join(label for label, _ in failed),
               ])
+              task_pat = re.compile(r"^>\s*Task\s+:")
               error_pat = re.compile(
-                  r"(^e:\s|:\d+:\d+:\s*error:|error:|FAIL:|FAILURE:|FAILED|\[ERROR\]|Exception|AssertionError|What went wrong:|^\*\s+Where:|^\*\s+What went wrong:|^\s*>\s+)",
+                  r"(^e:\s|:\d+:\d+:\s*error:|\berror:\s|FAIL:|FAILURE:|FAILED|\[ERROR\]|Exception|AssertionError|What went wrong:|^\*\s+Where:|^\*\s+What went wrong:|Compilation error)",
                   re.IGNORECASE,
               )
               for label, log_name in failed:
@@ -499,7 +500,7 @@ jobs:
                   raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
                   matched = []
                   for i, ln in enumerate(raw_lines):
-                      if error_pat.search(ln):
+                      if not task_pat.match(ln) and error_pat.search(ln):
                           start = max(0, i - 1)
                           end = min(len(raw_lines), i + 3)
                           for j in range(start, end):
