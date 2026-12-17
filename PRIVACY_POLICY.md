@@ -23,9 +23,10 @@ Audio is written directly into app-private storage and is never transmitted. You
 or revoke this permission at any time; the rest of the app continues to work.
 
 
-## The one and only network request
-The app's single optional network feature is downloading an offline Open Whisper speech
-recognition model when **you** tap Download in Settings.
+## The only optional network activity
+The app's only optional network feature is downloading offline AI models (Open Whisper,
+Parakeet/SenseVoice/Omnilingual ASR, Silero VAD, forced aligner, Spleeter 2-Stem, or
+UVR MDX-Net vocal isolation) when **you** explicitly tap Download in Settings.
 
 
 - It is never automatic and never runs in the background.

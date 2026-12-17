@@ -1,85 +1,82 @@
 <div align="center">
 
-<img src="assets/brand/pmp_hero_banner.svg" alt="Project Media Pro — Air-Gapped Signal Forge" width="100%" />
+<img src="assets/brand/pmp_logo_2048.png" alt="Project Media Pro" width="96" />
 
-<br />
+# Project Media Pro
 
-### `// TRANSMISSION 03:12 AM — AIR-GAPPED SIGNAL FORGE`
+**A free, 100% offline-first native Android video editor with on-device vocal isolation, synced lyrics, and OpenGL ES shaders.**  
+No cloud uploads. No subscriptions. No watermarks. No telemetry.
 
-**No cloud. No subscription. No telemetry. No permission to phone home.**  
-*Just silicon, shaders, and raw frames bent to your will.*
+[![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![Android 8–16](https://img.shields.io/badge/Android-8.0--16%20(API%2026--36)-3DDC84?logo=android&logoColor=white)](app/build.gradle.kts)
+[![Kotlin + Compose](https://img.shields.io/badge/Kotlin%20%2B%20Compose-1.9.24-7F52FF?logo=kotlin&logoColor=white)](app/build.gradle.kts)
+[![100% Offline](https://img.shields.io/badge/Network-100%25%20Offline--First-10B981)](PRIVACY_POLICY.md)
 
-![License: GPL v3](https://img.shields.io/badge/LICENSE-GPL--3.0-DC2626?style=for-the-badge)
-![Platform: Android](https://img.shields.io/badge/HOST-ANDROID%208--16%20(API%2026--36)-0F172A?style=for-the-badge&logo=android&logoColor=38BDF8)
-![Engine: Kotlin + Compose](https://img.shields.io/badge/CORE-KOTLIN%20%2B%20COMPOSE-1E293B?style=for-the-badge&logo=kotlin&logoColor=A855F7)
-![Status: Air-Gapped](https://img.shields.io/badge/NETWORK-OFFLINE%20FIRST-059669?style=for-the-badge)
+[Download APK (Releases)](https://github.com/kxzyte01-cloud/Project-Media-Pro/releases) · [Security Policy](SECURITY.md) · [Privacy Policy](PRIVACY_POLICY.md)
 
 </div>
 
 ---
 
-## 01 // WHAT WAS RECOVERED
+## Why Project Media Pro?
 
-Someone built a pocket-sized darkroom that refuses to ask a server for permission.
+Most mobile video editors lock auto-captions behind subscriptions, upload your private footage to cloud servers, and struggle on budget hardware. **Project Media Pro** is built from the ground up to run entirely on your device:
 
-You feed it raw moving pictures and soundwaves. It pulls the audio apart on-device, isolates vocals and aligns every syllable without touching the internet, maps beats and speed ramps in microseconds, bends typography across 3D cameras and rain-soaked glass, and burns the final signal straight back to disk.
-
-Everything happens locally. If you turn on Airplane Mode and walk into a bunker, **Unit PMP-01 doesn't even notice.**
-
----
-
-## 02 // LIVE SUBSYSTEM TELEMETRY
-
-<div align="center">
-  <img src="assets/brand/pmp_feature_timeline.svg" alt="Multi-Track Timeline and Speed Ramps" width="100%" />
-  <br /><br />
-  <img src="assets/brand/pmp_feature_lyrics_ai.svg" alt="Two-Mode Offline Captions and Lyrics AI" width="100%" />
-  <br /><br />
-  <img src="assets/brand/pmp_feature_shaders.svg" alt="41 Kinetic Lyric Engines and OpenGL ES Shaders" width="100%" />
-</div>
+- **100% Local Processing:** Video decoding, vocal separation, speech recognition, lyric alignment, OpenGL shaders, and Media3 hardware export all run locally on your phone—even in Airplane Mode.
+- **Engineered for 4 GB RAM Android Phones:** Chunked ONNX inference, disk-spooled stereo extraction, and strict native memory lifecycles keep peak RAM bounded on entry-level `arm64-v8a` devices.
+- **Deterministic Preview = Export:** Live playback and final Media3 export share the exact same clock, layout math, and renderer—what you see in the editor is what you get in the exported MP4.
+- **Free & Open Source Forever:** Licensed under [GNU GPL v3.0](LICENSE) with zero ads, zero analytics, and zero watermarks.
 
 ---
 
-## 03 // SUBSYSTEM MANIFEST
+## Key Features
 
-| Subsystem | Codename | What It Actually Does |
-| :--- | :--- | :--- |
-| **Multi-Track Deck** | `TIMELINE_CORE` | Center-locked playhead, trim, split, copy, freeze-frame, snapshots, PiP overlays, chroma key, and microsecond-precision speed ramps. |
-| **Typography Reactor** | `41_KINETIC_ENGINES` | **41 lyric & caption engines** — 20 kinetic studio styles + 21 art-directed & 3D cinematic rigs (Apple Music Sing Scroll, 3D follow-cam IDE terminals, crimson duotone cutouts, editorial collage, grunge flash, misty Tetris stacks, transparent RGB monitor walls, Sculta 3D hardware rigs including cassette J-cards, split-flap boards, analog tape reels, transit LED gantries, matte windows, vinyl turntables, chrome monoliths, clockwork gears, and a 28×20 fisheye dome with backlit rain). |
-| **Temporal Lock** | `SYNC_COUPLED_CLOCK` | Animations never drift when you shift timing (`±50ms` / `±0.5s` instant sync over `±10s`), change clip speed, or switch cadence (**Melodic / Speech / Fast**). Preview and export render the exact same frame. |
-| **Offline Ear** | `TWO_MODE_LOCAL_AI` | On-device **Captions Mode** (`whisper.cpp v1.7.5` with anti-hallucination filtering) + **Lyrics Mode** (`sherpa-onnx` vocal isolation, Silero-VAD solo masking, forced alignment, and multilingual CTC), plus instant `.lrc` (including enhanced `<mm:ss.xx>` word tags) and `.srt` import. |
-| **Optics & Atmosphere** | `GL_SHADER_PIPE` | OpenGL ES color grading LUTs, beat-reactive FX, GPU optical-flow slow-mo, and refractive Raindrop Glass rendered behind or over typography via double-buffered Media3 overlays. |
-| **Acoustic Rig** | `AUDIO_DSP_CHAIN` | Live biquad EQ presets, muffled sweep envelopes, soft-knee limiter, silence-cut scanner, voiceover recording, and speed-ramped onset beat detection. |
+### Multi-Track Video & Audio Editor
+- Center-locked timeline with trim, split, duplicate, freeze-frame, snapshots, PiP overlays, chroma key, and microsecond-precision speed ramps.
+- Built-in audio DSP chain: biquad EQ presets, muffled sweep envelopes, soft-knee limiter, automatic silence cutting, voiceover recording, and onset beat detection.
+- Portable `.pmp.zip` project backups stored only where you choose.
 
----
+### On-Device Auto-Captions & Vocal-Isolated Lyrics
+- **Offline Vocal Isolation (Opt-In):** Separates vocals from dense music mixes on-device using **Spleeter 2-Stem (FP16)** or **UVR MDX-Net 9482** with overlapped chunk crossfading, reflection edge padding, gain compensation, and optional Studio Quality polarity-denoise / shift passes.
+- **Two-Mode Offline AI:**
+  - **Captions Mode:** Powered by `whisper.cpp v1.7.5` with streaming chunked decoding and anti-hallucination filtering.
+  - **Lyrics Mode:** Powered by `sherpa-onnx` (Parakeet / SenseVoice / Omnilingual CTC), Silero-VAD instrumental solo masking, and forced word alignment.
+- **Caption & Lyric Import:** Instant `.lrc` (including enhanced `<mm:ss.xx>` word-level timestamps) and `.srt` import, plus `±50 ms` / `±0.5 s` live sync nudging.
 
-## 04 // OPERATING DOCTRINE
-
-```text
-RULE 01 :: ZERO CLOUD DEPENDENCY   -> Your footage never leaves your device.
-RULE 02 :: ZERO PER-FRAME GARBAGE  -> Pre-allocated paints, meshes, and ping-pong buffers.
-RULE 03 :: PREVIEW == EXPORT       -> Same Canvas renderer, same clock, same math.
-RULE 04 :: FREE FOREVER            -> Copyleft under GPL-3.0. Paywall it and you owe the world the code.
-```
+### 41 Kinetic & 3D Lyric Engines + Broadcast Graphics
+- **41 Lyric & Caption Styles:** 20 kinetic studio templates + 21 art-directed and 3D rigs (Sing Scroll, Code IDE follow-cam, duotone cutouts, editorial collage, cassette J-cards, split-flap boards, analog tape reels, vinyl turntables, matte windows, and fisheye rain domes).
+- **OpenGL ES Shaders & News Studio:** Color grading LUTs, beat-reactive FX, GPU optical-flow slow motion, refractive Raindrop Glass overlays, and animated broadcast lower-thirds / tickers.
 
 ---
 
-<details>
-<summary><b>05 // DECLASSIFIED ARCHITECTURE &amp; BUILD SPECS (For Engineers &amp; Recruiters)</b></summary>
+## Privacy & Security
 
-<br>
+Project Media Pro collects **zero user data**:
+- `android:usesCleartextTraffic="false"` app-wide and `ACCESS_NETWORK_STATE` stripped from the merged manifest.
+- `android:allowBackup="false"` with explicit Android 12+ cloud/D2D exclusion rules.
+- The **only** optional network activity is downloading user-selected offline ML models from Hugging Face in **Settings**—strictly over HTTPS with pinned **SHA-256** verification before installation.
 
-**Project Media Pro** is a native, offline-first Android video editor architected from the ground up with clean module separation (`:app`, `:core:model`, `:core:designsystem`) and deterministic rendering across live playback and Media3 export.
+See [`SECURITY.md`](SECURITY.md) and [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) for full details.
 
-- **Language & UI:** Kotlin `1.9.24`, Jetpack Compose (`BOM 2024.06.00`, Material 3), lifecycle-aware `StateFlow` architecture
-- **Media & Export Pipeline:** AndroidX Media3 `1.4.1` (`ExoPlayer`, `Transformer`, `OverlayEffect`, ping-pong `BitmapOverlay`), OpenGL ES shaders, custom software/hardware-parity `Canvas` compositing
-- **Native Offline ML:** `whisper.cpp v1.7.5` + `sherpa-onnx v2.0.2` (`arm64-v8a`, Apache-2.0, ONNX Runtime 1.28.2) verified with automated CI 16 KB (`0x4000`) ELF page-alignment gates for Android 15/16 readiness
-- **SDK Targets:** `minSdk = 26` (Android 8.0) → `compileSdk / targetSdk = 36` (Android 16)
-- **Toolchain:** AGP `8.9.1`, Gradle `8.11.1`, JDK `17`
+---
 
-### Build Locally
+## Architecture & Tech Stack
 
-Native offline ML (`whisper.cpp v1.7.5` + `sherpa-onnx v2.0.2`, `arm64-v8a` only) is fetched via the pinned bootstrap script before building. Running `./gradlew assembleDebug` without running the bootstrap script first builds a reduced stub APK without native Whisper or `sherpa-onnx`.
+| Layer | Implementation |
+| :--- | :--- |
+| **Modules** | `:app`, `:core:model`, `:core:designsystem` |
+| **Language & UI** | Kotlin `1.9.24`, Jetpack Compose (`BOM 2024.06.00`, Material 3), `StateFlow` |
+| **Media & Export** | AndroidX Media3 `1.4.1` (`ExoPlayer`, `Transformer`, `OverlayEffect`), OpenGL ES 3.0 |
+| **Native Offline ML** | `whisper.cpp v1.7.5` + `sherpa-onnx v2.0.2` (`arm64-v8a`, ONNX Runtime `1.28.2`) |
+| **Android Targets** | `minSdk = 26` (Android 8.0) → `compileSdk / targetSdk = 36` (Android 16) |
+| **Binary Packaging** | Uncompressed 16 KB (`0x4000`) ELF page-aligned `.so` libraries + R8 release minification |
+| **Build Toolchain** | AGP `8.9.1`, Gradle `8.11.1`, JDK `17` |
+
+---
+
+## Building from Source
+
+Native ML dependencies (`whisper.cpp v1.7.5` and `sherpa-onnx v2.0.2` for `arm64-v8a`) are fetched via a pinned bootstrap script prior to building:
 
 ```bash
 git clone -b Project-Media-Pro---Application-Code https://github.com/kxzyte01-cloud/Project-Media-Pro.git
@@ -88,12 +85,10 @@ bash scripts/fetch_native_deps.sh
 ./gradlew assembleDebug
 ```
 
-</details>
+> **Note:** Running `./gradlew assembleDebug` without running `scripts/fetch_native_deps.sh` first produces a stub APK without native Whisper transcription.
 
 ---
 
-<div align="center">
+## License
 
-**GNU General Public License v3.0** — See [`LICENSE`](LICENSE) for full copyleft terms.
-
-</div>
+Project Media Pro is licensed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for full terms.
