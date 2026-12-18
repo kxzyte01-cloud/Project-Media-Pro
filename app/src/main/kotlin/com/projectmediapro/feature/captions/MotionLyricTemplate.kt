@@ -497,7 +497,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         if (flashCut > 0.005f) {
             var maxFcT = 0f
             if (unitMode == "LINE") {
-                val lineEntry = max(80f, SyncMath.entryMs(max(120L, line.endMs - line.startMs), mode, spd) * 1.4f)
+                val lineEntry = max(80f, SyncMath.entryMs(max(120L, line.endMs - line.startMs).toFloat(), mode, spd) * 1.4f)
                 val lineEp = SyncMath.clamp01((max(line.startMs, steppedPos) - line.startMs).toFloat() / lineEntry)
                 if (lineEp < 0.18f) maxFcT = 1f - SyncMath.clamp01(lineEp / 0.18f)
             } else {
