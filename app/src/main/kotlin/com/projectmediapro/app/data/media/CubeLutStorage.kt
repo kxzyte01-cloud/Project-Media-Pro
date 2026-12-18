@@ -17,7 +17,7 @@ data class StoredCubeLut(
 )
 
 /**
- * Offline app-private storage for imported `.cube` 3D LUTs (`filesDir/luts/*.pmplut`).
+ * Offline app-private storage for imported `.cube` 3D LUTs under `filesDir/luts/` (`.pmplut`).
  * Enforces strict filename sanitization, canonical path containment, atomic writes, and a
  * bounded 4-entry in-memory LRU cache (`<= 576 KB` total RAM on 4 GB devices).
  */
