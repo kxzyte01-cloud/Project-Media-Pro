@@ -904,6 +904,9 @@ private fun MainStillImageLayer(
             gradeParams.shadows != 0f ||
             gradeParams.vignette > 0f ||
             gradeParams.sharpen > 0f ||
+            gradeParams.filmGrain > 0f ||
+            gradeParams.halation > 0f ||
+            gradeParams.halftone > 0f ||
             gradeParams.motionBlurIntensity > 0f ||
             fx?.rainGlass?.enabled == true ||
             fx?.hasGlow == true ||

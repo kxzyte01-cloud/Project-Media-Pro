@@ -308,6 +308,9 @@ data class ClipVisualEffects(
     val shadows: Float = 0f,
     val vignette: Float = 0f,
     val sharpen: Float = 0f,
+    val filmGrain: Float = 0f,
+    val halation: Float = 0f,
+    val halftone: Float = 0f,
     val transitionIn: ClipTransition = ClipTransition.NONE,
     val fadeInMs: Long = 0L,
     val transitionOut: ClipTransition = ClipTransition.NONE,
@@ -353,6 +356,9 @@ data class ClipVisualEffects(
             shadows == 0f &&
             vignette == 0f &&
             sharpen == 0f &&
+            filmGrain == 0f &&
+            halation == 0f &&
+            halftone == 0f &&
             !hasFades &&
             !hasRainGlass &&
             !hasMotionBlur &&
@@ -393,6 +399,9 @@ data class ClipVisualEffects(
             shadows = clampFloat(shadows, MIN_TONE, MAX_TONE),
             vignette = clampFloat(vignette, 0f, 1f),
             sharpen = clampFloat(sharpen, 0f, 1f),
+            filmGrain = clampFloat(filmGrain, 0f, 1f),
+            halation = clampFloat(halation, 0f, 1f),
+            halftone = clampFloat(halftone, 0f, 1f),
             transitionIn = if (cleanInMs > 0L) transitionIn else ClipTransition.NONE,
             fadeInMs = cleanInMs,
             transitionOut = if (cleanOutMs > 0L) transitionOut else ClipTransition.NONE,

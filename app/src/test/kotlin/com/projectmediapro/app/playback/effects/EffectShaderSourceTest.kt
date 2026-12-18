@@ -59,6 +59,10 @@ class EffectShaderSourceTest {
         assertTrue("missing ripple transition guard", src.contains("if (uRipple > 0.001)"))
         assertTrue("missing pixelate transition guard", src.contains("if (uPixelate > 0.001)"))
         assertTrue("missing prism split guard", src.contains("if (uPrismSplit > 0.001)"))
+        assertTrue("missing film grain guard", src.contains("if (uFilmGrain > 0.001)"))
+        assertTrue("missing halation guard", src.contains("if (uHalation > 0.001)"))
+        assertTrue("missing halftone guard", src.contains("if (uHalftone > 0.001)"))
+        assertTrue("missing soft-light grain blend", src.contains("blendSoftLight("))
     }
 
     @Test

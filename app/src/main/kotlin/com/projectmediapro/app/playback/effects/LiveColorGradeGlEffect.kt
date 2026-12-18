@@ -103,6 +103,9 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uShadows", p.shadows)
                 glProgram.setFloatUniform("uVignette", p.vignette)
                 glProgram.setFloatUniform("uSharpen", p.sharpen)
+                glProgram.setFloatUniform("uFilmGrain", p.filmGrain)
+                glProgram.setFloatUniform("uHalation", p.halation)
+                glProgram.setFloatUniform("uHalftone", p.halftone)
                 glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
                 glProgram.setFloatsUniform(
                     "uBlurVec",
@@ -130,6 +133,8 @@ class LiveColorGradeGlEffect(
                 val glitchPeriodSec = (2.0 * Math.PI) / 40.0
                 val wrappedTimeSec = (((presentationTimeUs.toDouble() / 1_000_000.0) % glitchPeriodSec) + glitchPeriodSec) % glitchPeriodSec
                 glProgram.setFloatUniform("uTimeSec", wrappedTimeSec.toFloat())
+                val frameBucket = ((presentationTimeUs / 16_667L) % 997L + 997L) % 997L
+                glProgram.setFloatUniform("uGrainSeed", frameBucket.toFloat() / 997f)
                 glProgram.bindAttributesAndUniforms()
                 GlUtil.clearFocusedBuffers()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -184,6 +189,9 @@ class LiveColorGradeGlEffect(
                 "uniform float uShadows;\n" +
                 "uniform float uVignette;\n" +
                 "uniform float uSharpen;\n" +
+                "uniform float uFilmGrain;\n" +
+                "uniform float uHalation;\n" +
+                "uniform float uHalftone;\n" +
                 "uniform vec2 uTexelSize;\n" +
                 "uniform vec2 uBlurVec;\n" +
                 "uniform float uBlurIntensity;\n" +
@@ -203,6 +211,19 @@ class LiveColorGradeGlEffect(
                 "uniform float uGlitch;\n" +
                 "uniform float uGlow;\n" +
                 "uniform float uTimeSec;\n" +
+                "uniform float uGrainSeed;\n" +
+                "float hashGrain(vec2 p, float seed) {\n" +
+                "  vec2 k = fract(p * vec2(0.1031, 0.1030) + vec2(seed * 0.713, seed * 0.389));\n" +
+                "  k = fract(k + dot(k, k.yx + vec2(7.13)));\n" +
+                "  return fract((k.x + k.y) * 13.37 + k.x * 7.91);\n" +
+                "}\n" +
+                "vec3 blendSoftLight(vec3 base, vec3 blend) {\n" +
+                "  return mix(\n" +
+                "    2.0 * base * blend + base * base * (1.0 - 2.0 * blend),\n" +
+                "    sqrt(max(base, vec3(0.0))) * (2.0 * blend - 1.0) + 2.0 * base * (1.0 - blend),\n" +
+                "    step(0.5, blend)\n" +
+                "  );\n" +
+                "}\n" +
                 "vec2 resolveUv(vec2 uv) {\n" +
                 "  if (uEdgeMirror > 0.5) {\n" +
                 "    vec2 m = abs(mod(uv + 1.0, 2.0) - 1.0);\n" +
@@ -335,10 +356,47 @@ class LiveColorGradeGlEffect(
                 "  c.r += uWarmth * 0.08 + uTint * 0.04;\n" +
                 "  c.g -= uTint * 0.08;\n" +
                 "  c.b -= uWarmth * 0.08 - uTint * 0.04;\n" +
+                "  if (uHalation > 0.001) {\n" +
+                "    vec2 hRad = uTexelSize * 4.5;\n" +
+                "    vec3 h0 = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + vec2( hRad.x,  hRad.y))).rgb);\n" +
+                "    vec3 h1 = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + vec2(-hRad.x,  hRad.y))).rgb);\n" +
+                "    vec3 h2 = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + vec2( hRad.x, -hRad.y))).rgb);\n" +
+                "    vec3 h3 = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + vec2(-hRad.x, -hRad.y))).rgb);\n" +
+                "    vec3 hAvg = (h0 + h1 + h2 + h3) * 0.25;\n" +
+                "    float hLuma = dot(clamp(hAvg, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\n" +
+                "    float hMask = smoothstep(0.62, 0.98, hLuma);\n" +
+                "    vec3 halCol = vec3(1.0, 0.26, 0.08) * (hMask * clamp(uHalation, 0.0, 1.0) * 0.65);\n" +
+                "    c = 1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - halCol);\n" +
+                "  }\n" +
                 "  if (uVignette > 0.001) {\n" +
                 "    vec2 vDist = vTexCoord - vec2(0.5);\n" +
                 "    float vig = smoothstep(0.32, 0.96, length(vDist) * 1.4142);\n" +
                 "    c *= 1.0 - vig * clamp(uVignette, 0.0, 1.0) * 0.78;\n" +
+                "  }\n" +
+                "  if (uFilmGrain > 0.001) {\n" +
+                "    float grAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
+                "    vec2 grP = vec2(vTexCoord.x * grAspect, vTexCoord.y) * 360.0;\n" +
+                "    float gn = hashGrain(mod(floor(grP), 128.0), uGrainSeed);\n" +
+                "    vec3 baseC = clamp(c, 0.0, 1.0);\n" +
+                "    float gLuma = dot(baseC, vec3(0.299, 0.587, 0.114));\n" +
+                "    float midWeight = 0.35 + 0.65 * (4.0 * gLuma * (1.0 - gLuma));\n" +
+                "    float gStrength = clamp(uFilmGrain, 0.0, 1.0) * midWeight * 0.55;\n" +
+                "    vec3 grainLayer = vec3(mix(0.5, gn, gStrength));\n" +
+                "    c = blendSoftLight(baseC, grainLayer);\n" +
+                "  }\n" +
+                "  if (uHalftone > 0.001) {\n" +
+                "    float htAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
+                "    vec2 htP = vec2((vTexCoord.x - 0.5) * htAspect, vTexCoord.y - 0.5);\n" +
+                "    float c45 = 45.25;\n" +
+                "    vec2 htRot = vec2(htP.x * c45 - htP.y * c45, htP.x * c45 + htP.y * c45);\n" +
+                "    vec2 htCell = fract(htRot) - vec2(0.5);\n" +
+                "    float htDist = length(htCell);\n" +
+                "    vec3 htBase = clamp(c, 0.0, 1.0);\n" +
+                "    float htLuma = dot(htBase, vec3(0.299, 0.587, 0.114));\n" +
+                "    float htRadius = sqrt(clamp(1.0 - htLuma, 0.0, 1.0)) * 0.58;\n" +
+                "    float htDot = smoothstep(htRadius - 0.08, htRadius + 0.08, htDist);\n" +
+                "    vec3 htInk = mix(htBase * 0.16, min(htBase * 1.12 + vec3(0.06), vec3(1.0)), htDot);\n" +
+                "    c = mix(c, htInk, clamp(uHalftone, 0.0, 1.0));\n" +
                 "  }\n" +
                 "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
@@ -361,11 +419,11 @@ class LiveColorGradeGlEffect(
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
             "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uLookIntensity",
             "uBrightness", "uContrast", "uSaturation", "uWarmth", "uTint",
-            "uHighlights", "uShadows", "uVignette", "uSharpen", "uTexelSize",
+            "uHighlights", "uShadows", "uVignette", "uSharpen", "uFilmGrain", "uHalation", "uHalftone", "uTexelSize",
             "uBlurVec", "uBlurIntensity", "uScrimAlpha", "uScrimWhite",
             "uTransScale", "uTransOffset", "uTransRotRad", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
             "uSwirl", "uRipple", "uPixelate", "uPrismSplit",
-            "uFlash", "uGlitch", "uGlow", "uTimeSec",
+            "uFlash", "uGlitch", "uGlow", "uTimeSec", "uGrainSeed",
         )
     }
 }

@@ -801,6 +801,10 @@ internal fun ClipEffectsSheet(
     var tint by remember(clip.id) { mutableFloatStateOf(init.tint) }
     var vignette by remember(clip.id) { mutableFloatStateOf(init.vignette) }
     var sharpen by remember(clip.id) { mutableFloatStateOf(init.sharpen) }
+    var filmGrain by remember(clip.id) { mutableFloatStateOf(init.filmGrain) }
+    var halation by remember(clip.id) { mutableFloatStateOf(init.halation) }
+    var halftone by remember(clip.id) { mutableFloatStateOf(init.halftone) }
+    var deletingLutId by remember { mutableStateOf<String?>(null) }
 
     var rainEnabled by remember(clip.id) { mutableStateOf(initRain.enabled) }
     var rainPreset by remember(clip.id) { mutableStateOf(initRain.preset) }
@@ -847,6 +851,9 @@ internal fun ClipEffectsSheet(
         tint = tint,
         vignette = vignette,
         sharpen = sharpen,
+        filmGrain = filmGrain,
+        halation = halation,
+        halftone = halftone,
         transitionIn = transitionIn,
         fadeInMs = if (transitionIn == ClipTransition.NONE) 0L else fadeInMs.roundToInt().toLong(),
         transitionOut = transitionOut,
@@ -916,6 +923,9 @@ internal fun ClipEffectsSheet(
                     tint = 0f
                     vignette = 0f
                     sharpen = 0f
+                    filmGrain = 0f
+                    halation = 0f
+                    halftone = 0f
                 },
             ) {
                 Text("Reset Color")
@@ -946,7 +956,7 @@ internal fun ClipEffectsSheet(
         ) {
             Text("Custom .cube 3D LUT", style = MaterialTheme.typography.labelMedium)
             TextButton(
-                enabled = !importingLut,
+                enabled = !importingLut && deletingLutId == null,
                 onClick = {
                     importingLut = true
                     try {
@@ -974,12 +984,54 @@ internal fun ClipEffectsSheet(
             items(items = availableLuts, key = { "lut_${it.id}" }) { lut ->
                 FilterChip(
                     selected = customLutId == lut.id,
+                    enabled = deletingLutId != lut.id && !importingLut,
                     onClick = {
                         customLutId = lut.id
                         customLutName = lut.title
                         if (customLutIntensity <= 0.01f) customLutIntensity = 1f
                     },
                     label = { Text(lut.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clickable(enabled = deletingLutId == null && !importingLut) {
+                                    deletingLutId = lut.id
+                                    scope.launch {
+                                        try {
+                                            val deleted = withContext(Dispatchers.IO) {
+                                                CubeLutStorage.deleteLut(context, lut.id)
+                                            }
+                                            if (deleted) {
+                                                if (customLutId == lut.id) {
+                                                    customLutId = ""
+                                                    customLutName = ""
+                                                }
+                                                lutStatusMessage = "Deleted LUT: ${lut.title}"
+                                            } else {
+                                                lutStatusMessage = "Could not delete LUT: ${lut.title}."
+                                            }
+                                            availableLuts = withContext(Dispatchers.IO) {
+                                                CubeLutStorage.listLuts(context)
+                                            }
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            lutStatusMessage = e.message ?: "Could not delete LUT."
+                                        } finally {
+                                            deletingLutId = null
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Delete ${lut.title}",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    },
                 )
             }
         }
@@ -1009,6 +1061,9 @@ internal fun ClipEffectsSheet(
         LabeledSlider("Tint", "${(tint * 200).roundToInt()}%", tint, -0.5f..0.5f) { tint = it }
         LabeledSlider("Vignette", "${(vignette * 100).roundToInt()}%", vignette, 0f..1f) { vignette = it }
         LabeledSlider("Sharpen", "${(sharpen * 100).roundToInt()}%", sharpen, 0f..1f) { sharpen = it }
+        LabeledSlider("Film Grain", "${(filmGrain * 100).roundToInt()}%", filmGrain, 0f..1f) { filmGrain = it }
+        LabeledSlider("Halation", "${(halation * 100).roundToInt()}%", halation, 0f..1f) { halation = it }
+        LabeledSlider("Halftone", "${(halftone * 100).roundToInt()}%", halftone, 0f..1f) { halftone = it }
         LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f) { blurIntensity = it }
 
         Text("Transition In", style = MaterialTheme.typography.labelMedium)

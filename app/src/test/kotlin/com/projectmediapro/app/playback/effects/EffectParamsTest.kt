@@ -37,6 +37,9 @@ class EffectParamsTest {
         assertTrue(!ColorGradeParams(tint = 0.2f).isIdentity)
         assertTrue(!ColorGradeParams(vignette = 0.3f).isIdentity)
         assertTrue(!ColorGradeParams(sharpen = 0.3f).isIdentity)
+        assertTrue(!ColorGradeParams(filmGrain = 0.3f).isIdentity)
+        assertTrue(!ColorGradeParams(halation = 0.3f).isIdentity)
+        assertTrue(!ColorGradeParams(halftone = 0.3f).isIdentity)
         val proClamped = ColorGradeParams(
             lookIntensity = Float.NaN,
             highlights = 5f,
@@ -44,6 +47,9 @@ class EffectParamsTest {
             tint = Float.POSITIVE_INFINITY,
             vignette = 3f,
             sharpen = -2f,
+            filmGrain = 2.5f,
+            halation = Float.NaN,
+            halftone = -1f,
         ).sanitized()
         assertEquals(1f, proClamped.lookIntensity, 0.0001f)
         assertEquals(1f, proClamped.highlights, 0.0001f)
@@ -51,6 +57,9 @@ class EffectParamsTest {
         assertEquals(0f, proClamped.tint, 0.0001f)
         assertEquals(1f, proClamped.vignette, 0.0001f)
         assertEquals(0f, proClamped.sharpen, 0.0001f)
+        assertEquals(1f, proClamped.filmGrain, 0.0001f)
+        assertEquals(0f, proClamped.halation, 0.0001f)
+        assertEquals(0f, proClamped.halftone, 0.0001f)
     }
 
     @Test
@@ -74,6 +83,9 @@ class EffectParamsTest {
             tint = 0.25f,
             vignette = 0.5f,
             sharpen = 0.4f,
+            filmGrain = 0.35f,
+            halation = 0.45f,
+            halftone = 0.25f,
         )
         val mapped = EditorPlaybackMapper.toColorGradeParams(graded)
         assertEquals(StudioLook.CINEMA, mapped.look)
@@ -83,6 +95,9 @@ class EffectParamsTest {
         assertEquals(0.5f, mapped.tint, 0.0001f)
         assertEquals(0.5f, mapped.vignette, 0.0001f)
         assertEquals(0.4f, mapped.sharpen, 0.0001f)
+        assertEquals(0.35f, mapped.filmGrain, 0.0001f)
+        assertEquals(0.45f, mapped.halation, 0.0001f)
+        assertEquals(0.25f, mapped.halftone, 0.0001f)
         assertTrue(!ColorGradeParams(transitionRadialBlur = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionLumaBurn = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionMirrorEdges = true).isIdentity)

@@ -51,6 +51,9 @@ data class ColorGradeParams(
     val shadows: Float = 0f,
     val vignette: Float = 0f,
     val sharpen: Float = 0f,
+    val filmGrain: Float = 0f,
+    val halation: Float = 0f,
+    val halftone: Float = 0f,
     val motionBlurIntensity: Float = 0f,
     val motionBlurAngleDegrees: Float = 0f,
     val fadeScrimAlpha: Float = 0f,
@@ -78,6 +81,9 @@ data class ColorGradeParams(
         shadows = clampSigned(shadows),
         vignette = clamp01(vignette),
         sharpen = clamp01(sharpen),
+        filmGrain = clamp01(filmGrain),
+        halation = clamp01(halation),
+        halftone = clamp01(halftone),
         motionBlurIntensity = clamp01(motionBlurIntensity),
         motionBlurAngleDegrees = if (motionBlurAngleDegrees.isFinite()) {
             ((motionBlurAngleDegrees % 360f) + 360f) % 360f
@@ -145,6 +151,7 @@ data class ColorGradeParams(
                 it.brightness == 0f && it.contrast == 0f && it.saturation == 0f &&
                 it.warmth == 0f && it.tint == 0f && it.highlights == 0f &&
                 it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
+                it.filmGrain == 0f && it.halation == 0f && it.halftone == 0f &&
                 it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
                 it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f && it.transitionRotationDegrees == 0f &&
                 it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges &&
