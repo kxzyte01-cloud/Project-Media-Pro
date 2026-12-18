@@ -40,6 +40,7 @@ data class MotionLyricSpec(
     val reveal: MotionRevealSpec = MotionRevealSpec(),
     val exit: MotionExitSpec = MotionExitSpec(),
     val fx: MotionFxSpec = MotionFxSpec(),
+    val path: MotionPathSpec = MotionPathSpec(),
     val primitives: List<MotionPrimitiveSpec> = emptyList(),
 ) {
     companion object {
@@ -146,6 +147,20 @@ data class MotionFxSpec(
     /** Optional relative path inside pack ZIP, e.g. "textures/paper.png". */
     val bundledTexture: String? = null,
     val bundledTextureAlpha: Float = 0.22f,
+)
+
+@Serializable
+data class MotionPathSpec(
+    /** Baseline curve mode: "NONE", "ARC_UP", "ARC_DOWN", "WAVE", or "S_CURVE". */
+    val mode: String = MotionLyricPathMath.MODE_NONE,
+    /** Curve bend intensity (0..1; 0 = flat). */
+    val curvature: Float = 0.45f,
+    /** Wave cycles across the line when mode == "WAVE" (0.5..4.0). */
+    val waveCycles: Float = 1.25f,
+    /** Animated wave drift speed in cycles/sec when mode == "WAVE" (0 = static). */
+    val phaseSpeed: Float = 0f,
+    /** Rotate words/glyphs to follow the curve tangent. */
+    val followTangent: Boolean = true,
 )
 
 @Serializable

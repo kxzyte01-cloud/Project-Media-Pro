@@ -69,6 +69,9 @@ class MotionLyricTemplate : BaseLyricTemplate() {
     private var cachedRevealMode = "FLASH_SNAP"
     private var cachedEasingMode = "CUBIC"
     private var cachedExitMode = "CAMERA_PAN_LEFT"
+    private var cachedPathMode = MotionLyricPathMath.MODE_NONE
+    private var hasCurvePath = false
+    private val scratchPathSample = MotionLyricPathMath.PathSample()
     private var primitiveCount = 0
     private var hasWordAccentPrimitives = false
     private val primitiveTypes = Array(MAX_PRIMITIVES) { "" }
@@ -116,6 +119,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
     private var wSeed = LongArray(0)
     private var xRel = FloatArray(0)
     private var lineW = FloatArray(MAX_LINES_HARD + 2)
+    private var lineStartX = FloatArray(MAX_LINES_HARD + 2)
     private var lineOf = IntArray(0)
 
     private var linesUsed = 1
@@ -343,6 +347,8 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         cachedRevealMode = newSpec.reveal.mode.uppercase(Locale.ROOT)
         cachedEasingMode = newSpec.reveal.easing.uppercase(Locale.ROOT)
         cachedExitMode = newSpec.exit.mode.uppercase(Locale.ROOT)
+        cachedPathMode = newSpec.path.mode.uppercase(Locale.ROOT)
+        hasCurvePath = MotionLyricPathMath.isActiveMode(cachedPathMode) && newSpec.path.curvature > 0.001f
 
         var anyWordAccent = false
         for (pIdx in 0 until primitiveCount) {
@@ -536,8 +542,32 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                 boilDy = 0f
                 boilTilt = 0f
             }
-            val bx = wx[i] + shiftX + boilDx
-            val by = wy[i] + shiftY + boilDy
+            val rowIdx = lineOf[i].coerceIn(0, lineW.lastIndex)
+            val rowW = max(1f, lineW[rowIdx])
+            val rowX0 = lineStartX[rowIdx]
+            val perCharCurve = hasCurvePath && (unitMode == "CHAR" || revealMode == "TYPEWRITER")
+            var pathDx = 0f
+            var pathDy = 0f
+            var pathTilt = 0f
+            if (hasCurvePath && !perCharCurve) {
+                val uNorm = ((wx[i] + boldW[i] * 0.5f - rowX0) / rowW).coerceIn(0f, 1f)
+                MotionLyricPathMath.sample(
+                    normalizedMode = cachedPathMode,
+                    uNorm = uNorm,
+                    lineWidthPx = rowW,
+                    curvature = spec.path.curvature,
+                    waveCycles = spec.path.waveCycles,
+                    phaseSpeed = spec.path.phaseSpeed,
+                    effSec = effSec,
+                    followTangent = spec.path.followTangent,
+                    out = scratchPathSample,
+                )
+                pathDx = scratchPathSample.xOffset
+                pathDy = scratchPathSample.yOffset
+                pathTilt = scratchPathSample.tangentDeg
+            }
+            val bx = wx[i] + shiftX + boilDx + pathDx
+            val by = wy[i] + shiftY + boilDy + pathDy
 
             val isUpcoming = if (unitMode == "LINE" || isSpotlightSweep) false else pos < w.startMs
             if (isUpcoming) {
@@ -545,7 +575,45 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                 if (upAlpha > 0.004f) {
                     regPaint.color = alphaOf(colUpcoming, upAlpha)
                     val cx = if (spec.boldActive) bx + (boldW[i] - regW[i]) * 0.5f else bx
-                    canvas.drawText(w.text, cx, by, regPaint)
+                    if (perCharCurve && rowW > 1f) {
+                        val rowOrigin = rowX0 + shiftX + boilDx
+                        var ux = cx
+                        for (cIdx in 0 until w.text.length) {
+                            charBuf[0] = w.text[cIdx]
+                            val cw = regPaint.measureText(charBuf, 0, 1)
+                            val uChar = ((ux + cw * 0.5f - rowOrigin) / rowW).coerceIn(0f, 1f)
+                            MotionLyricPathMath.sample(
+                                normalizedMode = cachedPathMode,
+                                uNorm = uChar,
+                                lineWidthPx = rowW,
+                                curvature = spec.path.curvature,
+                                waveCycles = spec.path.waveCycles,
+                                phaseSpeed = spec.path.phaseSpeed,
+                                effSec = effSec,
+                                followTangent = spec.path.followTangent,
+                                out = scratchPathSample,
+                            )
+                            val dxC = ux + scratchPathSample.xOffset
+                            val dyC = by + scratchPathSample.yOffset
+                            val tiltC = scratchPathSample.tangentDeg
+                            if (abs(tiltC) > 0.05f) {
+                                canvas.save()
+                                canvas.rotate(tiltC, dxC + cw * 0.5f, dyC + (fm.ascent + fm.descent) * 0.5f)
+                                canvas.drawText(charBuf, 0, 1, dxC, dyC, regPaint)
+                                canvas.restore()
+                            } else {
+                                canvas.drawText(charBuf, 0, 1, dxC, dyC, regPaint)
+                            }
+                            ux += cw
+                        }
+                    } else if (abs(pathTilt) > 0.05f) {
+                        canvas.save()
+                        canvas.rotate(pathTilt, cx + regW[i] * 0.5f, by + (fm.ascent + fm.descent) * 0.5f)
+                        canvas.drawText(w.text, cx, by, regPaint)
+                        canvas.restore()
+                    } else {
+                        canvas.drawText(w.text, cx, by, regPaint)
+                    }
                 }
                 continue
             }
@@ -603,7 +671,14 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             if (revealMode == "FLASH_SNAP" && snap < 1f) {
                 regPaint.color = alphaOf(colUpcoming, spec.palette.upcomingAlpha * (1f - snap) * fade)
                 val cx = if (spec.boldActive) bx + (boldW[i] - regW[i]) * 0.5f else bx
-                canvas.drawText(w.text, cx, by, regPaint)
+                if (abs(pathTilt) > 0.05f) {
+                    canvas.save()
+                    canvas.rotate(pathTilt, cx + regW[i] * 0.5f, by + (fm.ascent + fm.descent) * 0.5f)
+                    canvas.drawText(w.text, cx, by, regPaint)
+                    canvas.restore()
+                } else {
+                    canvas.drawText(w.text, cx, by, regPaint)
+                }
             }
 
             // Compute unit transform from reveal mode + bindings.
@@ -629,7 +704,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                 scaleY *= (1f / sxMul)
             }
             val clampedEased = SyncMath.clamp01(eased)
-            val tilt = spec.reveal.tiltDeg * (if (i % 2 == 0) 1f else -1f) * (1f - 0.5f * clampedEased) + boilTilt
+            val tilt = spec.reveal.tiltDeg * (if (i % 2 == 0) 1f else -1f) * (1f - 0.5f * clampedEased) + boilTilt + pathTilt
 
             val useBold = if (active) spec.boldActive else spec.boldSpoken
             val paint = if (useBold) boldPaint else regPaint
@@ -655,7 +730,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             // Per-character or reveal-clipped drawing.
             when {
                 unitMode == "CHAR" || revealMode == "TYPEWRITER" -> {
-                    drawByChar(canvas, w.text, bx + dx, by + dy, wp, ep, revealMode, rgbSplit, paint, frontColor, wordAlpha, effSec, i)
+                    drawByChar(canvas, w.text, bx + dx, by + dy, wp, ep, revealMode, rgbSplit, paint, frontColor, wordAlpha, effSec, i, rowX0 + shiftX + boilDx, rowW)
                 }
                 revealMode == "KARAOKE_WIPE" -> {
                     // Draw upcoming base, then clip active wipe over it.
@@ -728,6 +803,8 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         alpha: Float,
         effSec: Float,
         wordIdx: Int,
+        rowOriginX: Float,
+        rowWidth: Float,
     ) {
         val len = text.length
         if (len == 0) return
@@ -742,31 +819,58 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             charBuf[0] = text[c]
             val cw = paint.measureText(charBuf, 0, 1)
             val charPhase = SyncMath.clamp01(ep * 1.6f - c * 0.08f)
-            val cy = y + if (waveAmp > 0.01f) {
+            var charDx = 0f
+            var charDy = 0f
+            var charTilt = 0f
+            if (hasCurvePath && rowWidth > 1f) {
+                val uChar = ((cx + cw * 0.5f - rowOriginX) / rowWidth).coerceIn(0f, 1f)
+                MotionLyricPathMath.sample(
+                    normalizedMode = cachedPathMode,
+                    uNorm = uChar,
+                    lineWidthPx = rowWidth,
+                    curvature = spec.path.curvature,
+                    waveCycles = spec.path.waveCycles,
+                    phaseSpeed = spec.path.phaseSpeed,
+                    effSec = effSec,
+                    followTangent = spec.path.followTangent,
+                    out = scratchPathSample,
+                )
+                charDx = scratchPathSample.xOffset
+                charDy = scratchPathSample.yOffset
+                charTilt = scratchPathSample.tangentDeg
+            }
+            val drawX = cx + charDx
+            val cy = y + charDy + if (waveAmp > 0.01f) {
                 sin(effSec * spec.reveal.waveFreq + wordIdx * 1.3f + c * 0.55f) * waveAmp
             } else {
                 0f
             }
             val ca = alpha * (if (revealMode == "TYPEWRITER") 1f else SyncMath.smoothstep(charPhase))
+            val rotated = abs(charTilt) > 0.05f
+            if (rotated) {
+                canvas.save()
+                canvas.rotate(charTilt, drawX + cw * 0.5f, cy + (fm.ascent + fm.descent) * 0.5f)
+            }
             if (rgbSplit > 0.25f) {
                 paint.color = alphaOf(COL_RED_SPLIT, ca * 0.55f)
-                canvas.drawText(charBuf, 0, 1, cx - rgbSplit, cy, paint)
+                canvas.drawText(charBuf, 0, 1, drawX - rgbSplit, cy, paint)
                 paint.color = alphaOf(COL_CYAN_SPLIT, ca * 0.55f)
-                canvas.drawText(charBuf, 0, 1, cx + rgbSplit, cy, paint)
+                canvas.drawText(charBuf, 0, 1, drawX + rgbSplit, cy, paint)
             }
             if (spec.fx.dropShadowAlpha > 0.01f) {
                 paint.color = alphaOf(colShadow, spec.fx.dropShadowAlpha * ca)
-                canvas.drawText(charBuf, 0, 1, cx + spec.fx.dropShadowOffsetU * u, cy + spec.fx.dropShadowOffsetU * 1.25f * u, paint)
+                canvas.drawText(charBuf, 0, 1, drawX + spec.fx.dropShadowOffsetU * u, cy + spec.fx.dropShadowOffsetU * 1.25f * u, paint)
             }
             val strokeW = spec.fx.strokeWidthU.coerceIn(0f, 8f) * u
             if (strokeW > 0.25f) {
                 strokePaint.typeface = paint.typeface
                 strokePaint.strokeWidth = strokeW * 2f
                 strokePaint.color = alphaOf(colStroke, ca)
-                canvas.drawText(charBuf, 0, 1, cx, cy, strokePaint)
+                canvas.drawText(charBuf, 0, 1, drawX, cy, strokePaint)
             }
             paint.color = alphaOf(color, ca)
-            canvas.drawText(charBuf, 0, 1, cx, cy, paint)
+            canvas.drawText(charBuf, 0, 1, drawX, cy, paint)
+            if (rotated) canvas.restore()
             cx += cw
         }
     }
@@ -1417,6 +1521,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                 "RIGHT" -> x0 + (maxW - rw)
                 else -> x0
             }
+            if (row < lineStartX.size) lineStartX[row] = rowStartX
             wx[i] = rowStartX + xRel[i]
             wy[i] = firstBase + row * lineH
             wSmear[i] = SyncMath.clamp01((vw - (wx[i] + boldW[i])) / roomDiv)
