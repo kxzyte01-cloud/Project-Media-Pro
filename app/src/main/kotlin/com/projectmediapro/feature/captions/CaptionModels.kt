@@ -83,6 +83,7 @@ data class CaptionStyle(
     val yFraction: Float = 0.78f,
     val uppercase: Boolean = false,
     val customFontPath: String? = null,
+    val customMotionPackPath: String? = null,
     val pacingPresetId: String? = null
 )
 

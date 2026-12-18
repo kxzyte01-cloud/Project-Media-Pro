@@ -184,6 +184,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customChapterIndexCard: ChapterIndexCardTemplate? = null
     private var customPulseWaveLyric: PulseWaveLyricTemplate? = null
     private var customShutterDragSerif: ShutterDragLyricTemplate? = null
+    private var customMotionLyric: MotionLyricTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
     private var ambientInterludeRenderer: AmbientInterludeStageRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
@@ -285,6 +286,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customChapterIndexCard?.release(); customChapterIndexCard = null
             customPulseWaveLyric?.release(); customPulseWaveLyric = null
             customShutterDragSerif?.release(); customShutterDragSerif = null
+            customMotionLyric?.release(); customMotionLyric = null
             singScrollRenderer?.release(); singScrollRenderer = null
             ambientInterludeRenderer = null
             cachedLayoutPrimary = null
@@ -349,8 +351,14 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         val style = doc.style
         val resolvedSpeed = (speedResolver?.invoke(positionMs) ?: 1f).coerceIn(0.25f, 4f)
 
+        val hasCustomMotionPack = !style.customMotionPackPath.isNullOrBlank()
+        if (!hasCustomMotionPack && customMotionLyric != null) {
+            customMotionLyric?.release()
+            customMotionLyric = null
+        }
+
         // Multi-line Apple Music Sing vertical scroll renders across inter-line pauses too
-        if (style.templateId == CaptionTemplateId.SING_SCROLL) {
+        if (!hasCustomMotionPack && style.templateId == CaptionTemplateId.SING_SCROLL) {
             val spec = KineticLyricTemplates.specFor(style.templateId)
             val face = resolveFileTypeface(style.customFontPath) ?: fontFaces[spec.font.ordinal]
             val approxIdx = findLineIndex(lines, localUs).let { found ->
@@ -384,6 +392,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
 
         val lineIndex = findLineIndex(lines, localUs)
         if (lineIndex < 0) {
+            if (hasCustomMotionPack) return false
             if (isCustomCinematicTemplate(style.templateId)) {
                 val idleMs = (localUs / 1_000L).coerceAtLeast(0L)
                 val previousLines = collectPreviousLines(lines, localUs)
@@ -412,6 +421,28 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         val localMedianWordMs = LyricTempoResolver.estimateMedianWordMs(lines, lineIndex)
         val pacingMode = LyricTempoResolver.resolveEffectivePacingMode(style, detectedBpm, localMedianWordMs)
         val tempoScale = LyricTempoResolver.tempoScale(detectedBpm, localMedianWordMs, resolvedSpeed)
+
+        val motionPackPath = style.customMotionPackPath
+        if (!motionPackPath.isNullOrBlank()) {
+            val t = customMotionLyric ?: MotionLyricTemplate().also { customMotionLyric = it }
+            if (t.loadPackIfNeeded(motionPackPath)) {
+                val preparedLine = ensureWordsForLine(line)
+                val localMs = localUs / 1_000L
+                val previousLines = collectPreviousLines(lines, localUs)
+                return t.draw(
+                    canvas = canvas,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    positionMs = localMs,
+                    beatGlow = beatGlow,
+                    line = preparedLine,
+                    playbackSpeed = resolvedSpeed,
+                    pacingMode = pacingMode,
+                    previousLines = previousLines,
+                    fallbackTypeface = resolveFileTypeface(style.customFontPath),
+                )
+            }
+        }
 
         if (isCustomCinematicTemplate(style.templateId)) {
             val preparedLine = ensureWordsForLine(line)

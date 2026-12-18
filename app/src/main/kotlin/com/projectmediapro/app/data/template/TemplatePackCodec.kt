@@ -196,8 +196,8 @@ object TemplatePackCodec {
         if (raw.isNullOrBlank()) return raw
         return runCatching {
             val obj = styleJson.parseToJsonElement(raw).jsonObject
-            if (!obj.containsKey("customFontPath")) return@runCatching raw
-            JsonObject(obj.filterKeys { it != "customFontPath" }).toString()
+            if (!obj.containsKey("customFontPath") && !obj.containsKey("customMotionPackPath")) return@runCatching raw
+            JsonObject(obj.filterKeys { it != "customFontPath" && it != "customMotionPackPath" }).toString()
         }.getOrNull()
     }
 }

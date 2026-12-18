@@ -78,6 +78,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.CustomFontStorage
+import com.projectmediapro.app.data.media.MotionLyricPackStorage
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import kotlinx.coroutines.CancellationException
@@ -107,6 +108,7 @@ fun EditorScreen(
     attachPlaybackEngine: ((StudioPlaybackEngine, Lifecycle) -> Unit)? = null,
     registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
     customFontStorage: CustomFontStorage? = null,
+    motionLyricPackStorage: MotionLyricPackStorage? = null,
     onClearError: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -192,11 +194,15 @@ fun EditorScreen(
         if (uri != null) {
             coroutineScope.launch {
                 val srtText = withContext(Dispatchers.IO) {
-                    runCatching {
+                    try {
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             readBoundedUtf8Text(input)
                         }
-                    }.getOrNull()
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
                 if (!srtText.isNullOrBlank()) {
                     onEvent(EditorEvent.ImportSrtCaptions(srtText))
@@ -244,6 +250,28 @@ fun EditorScreen(
         }
     }
 
+    val importMotionPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val storage = motionLyricPackStorage
+            if (storage == null) {
+                onEvent(EditorEvent.ReportMotionPackError)
+            } else {
+                coroutineScope.launch {
+                    try {
+                        val imported = storage.importPackFromUri(context, uri.toString())
+                        onEvent(EditorEvent.MotionPackImported(imported.packJsonPath, imported.displayName))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        onEvent(EditorEvent.ReportMotionPackError)
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(effects) {
         effects.collect { effect ->
             when (effect) {
@@ -258,6 +286,15 @@ fun EditorScreen(
                         "font/otf",
                         "application/x-font-ttf",
                         "application/x-font-opentype",
+                        "application/octet-stream",
+                    ),
+                )
+                EditorEffect.RequestMotionPackImport -> importMotionPackLauncher.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/json",
+                        "text/plain",
                         "application/octet-stream",
                     ),
                 )

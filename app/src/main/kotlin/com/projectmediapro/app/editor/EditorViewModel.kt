@@ -9,6 +9,7 @@ import com.projectmediapro.app.data.export.FrameSnapshotSaver
 import com.projectmediapro.app.data.export.VideoExporter
 import com.projectmediapro.app.data.media.AudioImporter
 import com.projectmediapro.app.data.media.CustomFontStorage
+import com.projectmediapro.app.data.media.MotionLyricPackStorage
 import com.projectmediapro.app.data.media.FreezeFrameExtractor
 import com.projectmediapro.app.data.media.OverlayImporter
 import com.projectmediapro.app.data.media.ProjectMediaStorage
@@ -63,6 +64,7 @@ class EditorViewModel(
     val projectTemplateSaver: ProjectTemplateSaver? = null,
     val templateRepository: TemplateRepository? = null,
     val customFontStorage: CustomFontStorage? = null,
+    val motionLyricPackStorage: MotionLyricPackStorage? = null,
     val newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
     private val registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
 ) : ViewModel() {
@@ -90,6 +92,7 @@ class EditorViewModel(
         viewModelScope.launch {
             store.load(projectId)
             refreshCustomFonts()
+            refreshCustomMotionPacks()
         }
         viewModelScope.launch {
             store.uiState
@@ -178,7 +181,10 @@ class EditorViewModel(
             }
             EditorEvent.OpenCaptions -> {
                 openGlobalDialog(EditorDialog.Captions)
-                viewModelScope.launch { refreshCustomFonts() }
+                viewModelScope.launch {
+                    refreshCustomFonts()
+                    refreshCustomMotionPacks()
+                }
             }
             EditorEvent.OpenNewsStudio -> openGlobalDialog(EditorDialog.NewsStudio)
             EditorEvent.OpenBeats -> openGlobalDialog(EditorDialog.Beats)
@@ -466,6 +472,28 @@ class EditorViewModel(
             EditorEvent.ReportCustomFontError -> {
                 store.updateLoaded { it.copy(error = EditorError.CUSTOM_FONT_FAILED) }
             }
+            EditorEvent.RequestImportMotionPack -> {
+                effectChannel.trySend(EditorEffect.RequestMotionPackImport)
+            }
+            is EditorEvent.MotionPackImported -> launchSerial {
+                refreshCustomMotionPacks()
+                val baseStyle = store.loadedOrNull?.captionDocument?.style ?: CaptionStyle()
+                captionsAndBeatsCoordinator.updateCaptionStyle(baseStyle.copy(customMotionPackPath = event.packJsonPath))
+                effectChannel.trySend(EditorEffect.ShowMessage("Motion pack imported: ${event.displayName}"))
+            }
+            is EditorEvent.DeleteMotionPack -> launchSerial {
+                if (store.loadedOrNull?.isBusy == true) return@launchSerial
+                val storage = motionLyricPackStorage ?: return@launchSerial
+                withContext(Dispatchers.IO) { storage.deletePack(File(event.packJsonPath)) }
+                refreshCustomMotionPacks()
+                val currentStyle = store.loadedOrNull?.captionDocument?.style
+                if (currentStyle?.customMotionPackPath == event.packJsonPath) {
+                    captionsAndBeatsCoordinator.updateCaptionStyle(currentStyle.copy(customMotionPackPath = null))
+                }
+            }
+            EditorEvent.ReportMotionPackError -> {
+                effectChannel.trySend(EditorEffect.ShowMessage("Could not import motion pack (.zip / .json)."))
+            }
 
             // ---- Templates ----
             is EditorEvent.SaveProjectAsTemplate -> saveProjectAsTemplate(event.name, event.description)
@@ -537,6 +565,14 @@ class EditorViewModel(
             storage.listInstalledFonts().map { it.absolutePath }
         }
         store.updateLoaded { it.copy(customFontPaths = fonts) }
+    }
+
+    private suspend fun refreshCustomMotionPacks() {
+        val storage = motionLyricPackStorage ?: return
+        val packs = withContext(Dispatchers.IO) {
+            storage.listInstalledPacks()
+        }
+        store.updateLoaded { it.copy(customMotionPacks = packs) }
     }
 
     private fun saveProjectAsTemplate(rawName: String, rawDescription: String) {
@@ -619,6 +655,7 @@ class EditorViewModel(
             projectTemplateSaver: ProjectTemplateSaver? = null,
             templateRepository: TemplateRepository? = null,
             customFontStorage: CustomFontStorage? = null,
+            motionLyricPackStorage: MotionLyricPackStorage? = null,
             registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
             newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
             onnxModelManager: OnnxModelManager? = null,
@@ -711,6 +748,7 @@ class EditorViewModel(
                     projectTemplateSaver = projectTemplateSaver,
                     templateRepository = templateRepository,
                     customFontStorage = customFontStorage,
+                    motionLyricPackStorage = motionLyricPackStorage,
                     newVoiceoverRecorder = newVoiceoverRecorder,
                     registerCacheTrimmer = registerCacheTrimmer,
                 ) as T

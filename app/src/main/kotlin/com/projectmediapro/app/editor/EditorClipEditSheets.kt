@@ -1164,8 +1164,11 @@ internal fun CaptionsSheet(
                     beatGlow = 0.45f,
                 )
             }
+            val activePackName = activeStyle.customMotionPackPath?.let { path ->
+                loaded.customMotionPacks.firstOrNull { it.packJsonPath == path }?.displayName
+            }
             Text(
-                text = formatCaptionTemplateTitle(activeStyle.templateId),
+                text = activePackName ?: formatCaptionTemplateTitle(activeStyle.templateId),
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFF94A3B8),
                 modifier = Modifier
@@ -1179,8 +1182,14 @@ internal fun CaptionsSheet(
             items(items = CaptionTemplateId.entries, key = { it.name }) { templateId ->
                 CaptionStylePreviewCard(
                     templateId = templateId,
-                    selected = activeStyle.templateId == templateId,
-                    onClick = { onEvent(EditorEvent.SelectCaptionTemplate(templateId)) },
+                    selected = activeStyle.customMotionPackPath == null && activeStyle.templateId == templateId,
+                    onClick = {
+                        if (activeStyle.customMotionPackPath != null) {
+                            onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(templateId = templateId, customMotionPackPath = null)))
+                        } else {
+                            onEvent(EditorEvent.SelectCaptionTemplate(templateId))
+                        }
+                    },
                 )
             }
         }
@@ -1211,8 +1220,46 @@ internal fun CaptionsSheet(
             }
         }
 
+        // Custom Motion Lyric Packs (.zip / .json via SAF — always available regardless of active template)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Custom Motion Packs", style = MaterialTheme.typography.labelMedium)
+            OutlinedButton(
+                onClick = { onEvent(EditorEvent.RequestImportMotionPack) },
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) {
+                Text("Import .zip / .json")
+            }
+        }
+        if (loaded.customMotionPacks.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(items = loaded.customMotionPacks, key = { it.packJsonPath }) { pack ->
+                    FilterChip(
+                        selected = activeStyle.customMotionPackPath == pack.packJsonPath,
+                        onClick = {
+                            onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(customMotionPackPath = pack.packJsonPath)))
+                        },
+                        label = { Text(pack.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Delete ${pack.displayName}",
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { onEvent(EditorEvent.DeleteMotionPack(pack.packJsonPath)) },
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+            }
+        }
+
         // Style Customization Controls (art-directed cinematic templates lock their own framing/case/font)
-        val isArtDirectedTemplate = isArtDirectedCaptionTemplate(activeStyle.templateId)
+        val isArtDirectedTemplate = activeStyle.customMotionPackPath == null && isArtDirectedCaptionTemplate(activeStyle.templateId)
         if (isArtDirectedTemplate) {
             Text(
                 text = "Art-directed cinematic layout — typography, pacing, and sync offset adapt automatically.",

@@ -204,6 +204,10 @@ sealed interface EditorEvent {
     data class CustomFontImported(val fontPath: String) : EditorEvent
     data class DeleteCustomFont(val fontPath: String) : EditorEvent
     data object ReportCustomFontError : EditorEvent
+    data object RequestImportMotionPack : EditorEvent
+    data class MotionPackImported(val packJsonPath: String, val displayName: String) : EditorEvent
+    data class DeleteMotionPack(val packJsonPath: String) : EditorEvent
+    data object ReportMotionPackError : EditorEvent
 
     // ---- Templates ----
     data class SaveProjectAsTemplate(val name: String, val description: String = "") : EditorEvent

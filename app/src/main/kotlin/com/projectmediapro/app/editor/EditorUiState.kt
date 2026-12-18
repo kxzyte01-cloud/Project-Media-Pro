@@ -97,6 +97,7 @@ sealed interface EditorUiState {
         val exportFinishedAtEpochMs: Long = 0L,
         val missingMediaCount: Int = 0,
         val customFontPaths: List<String> = emptyList(),
+        val customMotionPacks: List<com.projectmediapro.app.data.media.InstalledMotionLyricPack> = emptyList(),
         val isSavingTemplate: Boolean = false,
         val error: EditorError? = null,
     ) : EditorUiState {

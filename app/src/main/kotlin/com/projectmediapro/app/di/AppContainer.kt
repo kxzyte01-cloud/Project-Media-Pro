@@ -18,6 +18,7 @@ import com.projectmediapro.app.data.media.AndroidVideoAudioExtractor
 import com.projectmediapro.app.data.media.AndroidVideoImporter
 import com.projectmediapro.app.data.media.AudioImporter
 import com.projectmediapro.app.data.media.CustomFontStorage
+import com.projectmediapro.app.data.media.MotionLyricPackStorage
 import com.projectmediapro.app.data.media.FreezeFrameExtractor
 import com.projectmediapro.app.data.media.OverlayImporter
 import com.projectmediapro.app.data.media.ProjectMediaStorage
@@ -72,6 +73,8 @@ class AppContainer(appContext: Context) {
     )
     val fontsDirectory: File = File(context.filesDir, "fonts")
     val customFontStorage: CustomFontStorage by lazy { CustomFontStorage(fontsDirectory = fontsDirectory) }
+    val motionPacksDirectory: File = File(context.filesDir, "motion_lyric_packs")
+    val motionLyricPackStorage: MotionLyricPackStorage by lazy { MotionLyricPackStorage(packsDirectory = motionPacksDirectory) }
 
 
     val videoImporter: VideoImporter = AndroidVideoImporter(context = context, storage = mediaStorage)
@@ -160,6 +163,7 @@ class AppContainer(appContext: Context) {
             File(context.filesDir, "templates"),
             File(context.filesDir, "template_media"),
             fontsDirectory,
+            motionPacksDirectory,
         ),
         modelDirs = listOf(modelsDirectory, onnxModelsDirectory),
         exportCacheDir = exportTempDirectory,
