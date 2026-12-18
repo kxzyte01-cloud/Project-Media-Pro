@@ -24,7 +24,7 @@ class CaptionsEngineTest {
     @Test
     fun registryHasAllFortySevenTemplatesInEnumOrder() {
         val ids = KineticLyricTemplates.all.map { it.id }
-        assertEquals(47, ids.size)
+        assertEquals(48, ids.size)
         assertEquals(CaptionTemplateId.values().toList(), ids)
     }
 

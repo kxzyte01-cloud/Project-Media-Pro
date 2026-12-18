@@ -53,7 +53,8 @@ enum class CaptionTemplateId {
     WIRE_DESK_DISPATCH,
     KINETIC_REDACT_REVEAL,
     CHAPTER_INDEX_CARD,
-    PULSE_WAVE_LYRIC
+    PULSE_WAVE_LYRIC,
+    SHUTTER_DRAG_SERIF
 }
 
 @Serializable
@@ -291,6 +292,10 @@ object CaptionPresets {
         CaptionTemplateId.PULSE_WAVE_LYRIC -> CaptionStyle(
             templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFF8FAFCL,
             accentColorArgb = 0xFF34D399L, yFraction = 0.78f
+        )
+        CaptionTemplateId.SHUTTER_DRAG_SERIF -> CaptionStyle(
+            templateId = id, fontSizeScale = 1.0f, primaryColorArgb = 0xFFFFF6E5L,
+            accentColorArgb = 0xFFFFB443L, yFraction = 0.80f
         )
     }
 }

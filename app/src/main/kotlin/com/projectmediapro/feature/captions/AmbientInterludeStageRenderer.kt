@@ -301,6 +301,7 @@ internal class AmbientInterludeStageRenderer {
         CaptionTemplateId.KINETIC_REDACT_REVEAL -> StagePalette(0xFF101012.toInt(), 0xFFF8FAFC.toInt(), 0xFFEF4444.toInt(), false, false)
         CaptionTemplateId.CHAPTER_INDEX_CARD -> StagePalette(0xFF171513.toInt(), 0xFFFDE68A.toInt(), 0xFFD6D3D1.toInt(), false, false)
         CaptionTemplateId.PULSE_WAVE_LYRIC -> StagePalette(0xFF0B0F1A.toInt(), 0xFF38BDF8.toInt(), 0xFFA855F7.toInt(), false, false)
+        CaptionTemplateId.SHUTTER_DRAG_SERIF -> StagePalette(0xFF050A14.toInt(), 0xFFFFB443.toInt(), 0xFFE84838.toInt(), false, false)
         else -> StagePalette(0xFF0C0E14.toInt(), 0xFFE2E8F0.toInt(), 0xFF38BDF8.toInt(), false, false)
     }
 

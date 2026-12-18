@@ -40,7 +40,8 @@ internal object KineticLyricTemplatesB {
         wireDeskDispatch(),
         kineticRedactReveal(),
         chapterIndexCard(),
-        pulseWaveLyric()
+        pulseWaveLyric(),
+        shutterDragSerif()
     )
 
     /** 11. Monospace progressive character reveal with a blinking cursor bar at the active tip. */
@@ -804,6 +805,23 @@ internal object KineticLyricTemplatesB {
         pastAlpha = 0.87f,
         entranceCurve = KineticCurve.SPRING,
         fxMask = KineticFx.maskOf(KineticFx.WAVE, KineticFx.SINE_FLOAT)
+    )
+
+    private fun shutterDragSerif() = KineticTemplateSpec(
+        id = CaptionTemplateId.SHUTTER_DRAG_SERIF,
+        displayName = "Shutter Drag Serif",
+        font = KineticFont.SERIF,
+        sizeFraction = 0.052f,
+        letterSpacingEm = 0.015f,
+        signaturePrimaryArgb = 0xFFFFF6E5L,
+        signatureAccentArgb = 0xFFFFB443L,
+        entranceMs = 185f,
+        exitMs = 165f,
+        activePop = 1.05f,
+        upcomingAlpha = 0.34f,
+        pastAlpha = 0.94f,
+        entranceCurve = KineticCurve.CUBIC,
+        fxMask = KineticFx.maskOf(KineticFx.MOTION_ECHO, KineticFx.HARD_SHADOW)
     )
 }
 

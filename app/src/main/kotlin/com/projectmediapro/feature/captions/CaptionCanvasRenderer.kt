@@ -183,6 +183,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     private var customKineticRedactReveal: KineticRedactRevealTemplate? = null
     private var customChapterIndexCard: ChapterIndexCardTemplate? = null
     private var customPulseWaveLyric: PulseWaveLyricTemplate? = null
+    private var customShutterDragSerif: ShutterDragLyricTemplate? = null
     private var singScrollRenderer: SingScrollLyricRenderer? = null
     private var ambientInterludeRenderer: AmbientInterludeStageRenderer? = null
     private var cachedPreparedLineRef: CaptionLine? = null
@@ -283,6 +284,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             customKineticRedactReveal?.release(); customKineticRedactReveal = null
             customChapterIndexCard?.release(); customChapterIndexCard = null
             customPulseWaveLyric?.release(); customPulseWaveLyric = null
+            customShutterDragSerif?.release(); customShutterDragSerif = null
             singScrollRenderer?.release(); singScrollRenderer = null
             ambientInterludeRenderer = null
             cachedLayoutPrimary = null
@@ -1385,6 +1387,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.KINETIC_REDACT_REVEAL,
         CaptionTemplateId.CHAPTER_INDEX_CARD,
         CaptionTemplateId.PULSE_WAVE_LYRIC,
+        CaptionTemplateId.SHUTTER_DRAG_SERIF,
         CaptionTemplateId.ANALOG_TAPE -> true
         else -> false
     }
@@ -1521,6 +1524,10 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         CaptionTemplateId.PULSE_WAVE_LYRIC -> {
             val t = customPulseWaveLyric ?: PulseWaveLyricTemplate().also { customPulseWaveLyric = it }
             t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, style, resolveFileTypeface(style.customFontPath), playbackSpeed, pacingMode)
+        }
+        CaptionTemplateId.SHUTTER_DRAG_SERIF -> {
+            val t = customShutterDragSerif ?: ShutterDragLyricTemplate().also { customShutterDragSerif = it }
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
         }
         else -> false
     }
