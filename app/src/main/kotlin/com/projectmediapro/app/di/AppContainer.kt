@@ -26,7 +26,6 @@ import com.projectmediapro.app.data.media.VideoImporter
 import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.app.data.project.ProjectCaptionBridge
 import com.projectmediapro.app.data.project.FileProjectRepository
-import com.projectmediapro.app.data.project.PortableProjectBackupCodec
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.app.data.template.FileTemplateRepository
 import com.projectmediapro.app.data.template.ProjectTemplateSaver
@@ -132,16 +131,6 @@ class AppContainer(appContext: Context) {
             captionBackupBridge.copyCaptions(sourceProjectId, targetProjectId)
         },
     )
-
-
-    val portableProjectBackupCodec: PortableProjectBackupCodec by lazy {
-        PortableProjectBackupCodec(
-            projectRepository = projectRepository,
-            mediaStorage = mediaStorage,
-            fontsDirectory = fontsDirectory,
-            captionBridge = captionBackupBridge,
-        )
-    }
 
 
     val templateMediaStorage: ProjectMediaStorage = ProjectMediaStorage(

@@ -33,6 +33,12 @@ enum class ClipTransition {
     WHIP_LEFT,
     WHIP_RIGHT,
     SLIDE_UP,
+    SLIDE_DOWN,
+    SPIN_CW,
+    SPIN_CCW,
+    FLASH_ZOOM,
+    DREAM_BLUR,
+    GLITCH_WHIP,
     MORPH_CUT,
     LUMA_BURN,
 }
@@ -422,6 +428,55 @@ data class ClipVisualEffects(
                 scrimAlpha = (eased * 0.14f).coerceIn(0f, 0.20f),
                 blurIntensity = (eased * 0.90f).coerceIn(0f, 1f),
                 blurAngleDegrees = 90f,
+                mirrorEdges = eased > 0.001f,
+            )
+            ClipTransition.SLIDE_DOWN -> ClipTransitionTransform(
+                scale = 1f + 0.08f * eased,
+                translationYFraction = 0.32f * eased * dir,
+                scrimAlpha = (eased * 0.14f).coerceIn(0f, 0.20f),
+                blurIntensity = (eased * 0.90f).coerceIn(0f, 1f),
+                blurAngleDegrees = 90f,
+                mirrorEdges = eased > 0.001f,
+            )
+            ClipTransition.SPIN_CW -> ClipTransitionTransform(
+                scale = 1f + 0.20f * eased,
+                rotationDegrees = 28f * eased * dir,
+                scrimAlpha = (eased * 0.15f).coerceIn(0f, 0.22f),
+                radialBlur = (eased * 0.78f).coerceIn(0f, 1f),
+                mirrorEdges = eased > 0.001f,
+            )
+            ClipTransition.SPIN_CCW -> ClipTransitionTransform(
+                scale = 1f + 0.20f * eased,
+                rotationDegrees = -28f * eased * dir,
+                scrimAlpha = (eased * 0.15f).coerceIn(0f, 0.22f),
+                radialBlur = (eased * 0.78f).coerceIn(0f, 1f),
+                mirrorEdges = eased > 0.001f,
+            )
+            ClipTransition.FLASH_ZOOM -> ClipTransitionTransform(
+                scale = 1f + 0.32f * eased,
+                scrimAlpha = (eased * 0.42f).coerceIn(0f, 0.50f),
+                scrimIsWhite = true,
+                radialBlur = (eased * 0.72f).coerceIn(0f, 1f),
+                lumaBurn = (eased * 0.65f).coerceIn(0f, 1f),
+            )
+            ClipTransition.DREAM_BLUR -> ClipTransitionTransform(
+                scale = 1f + 0.05f * eased,
+                scrimAlpha = (eased * 0.18f).coerceIn(0f, 0.25f),
+                blurIntensity = (eased * 0.55f).coerceIn(0f, 1f),
+                blurAngleDegrees = 45f,
+                radialBlur = (eased * 0.92f).coerceIn(0f, 1f),
+                mirrorEdges = eased > 0.001f,
+            )
+            ClipTransition.GLITCH_WHIP -> ClipTransitionTransform(
+                scale = 1f + 0.14f * eased,
+                translationXFraction = 0.24f * eased * dir,
+                translationYFraction = -0.14f * eased * dir,
+                rotationDegrees = 8f * eased * dir,
+                scrimAlpha = (eased * 0.16f).coerceIn(0f, 0.25f),
+                scrimIsWhite = true,
+                blurIntensity = eased.coerceIn(0f, 1f),
+                blurAngleDegrees = 32f,
+                lumaBurn = (eased * 0.48f).coerceIn(0f, 1f),
                 mirrorEdges = eased > 0.001f,
             )
             // Morph Cut is rendered by MorphCutGlEffect (optical-flow pixel warp), never via color-grade scrim/zoom.

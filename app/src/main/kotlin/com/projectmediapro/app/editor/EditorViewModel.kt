@@ -132,10 +132,6 @@ class EditorViewModel(
             EditorEvent.JumpToEnd -> playback.jumpToEnd()
             EditorEvent.ToggleMasterMute -> playback.toggleMasterMute()
             EditorEvent.ClearPlaybackDiagnostic -> playback.clearDiagnostic()
-            EditorEvent.ToggleAuditionSelected -> {
-                store.loadedOrNull?.let { playback.toggleAuditionSelected(it) }
-            }
-            EditorEvent.StopAudition -> playback.stopAudition()
 
             // ---- Selection ----
             is EditorEvent.SelectClip -> {
@@ -158,7 +154,6 @@ class EditorViewModel(
 
             // ---- Dialog open / dismiss ----
             EditorEvent.OpenTrim -> openClipDialog(TrackType.VIDEO) { EditorDialog.Trim(it) }
-            EditorEvent.OpenSplit -> openClipDialog(TrackType.VIDEO) { EditorDialog.Split(it) }
             EditorEvent.OpenSpeed -> openClipDialog(TrackType.VIDEO, TrackType.AUDIO, TrackType.OVERLAY) { EditorDialog.Speed(it) }
             EditorEvent.OpenVolume -> openClipDialog(TrackType.VIDEO, TrackType.AUDIO) { EditorDialog.Volume(it) }
             EditorEvent.OpenTransform -> openClipDialog(TrackType.VIDEO) { EditorDialog.Transform(it) }
@@ -231,7 +226,6 @@ class EditorViewModel(
             EditorEvent.DuplicateSelected -> launchSerial { timelineCoordinator.duplicateSelected() }
             is EditorEvent.CopyFromHere -> launchSerial { timelineCoordinator.copyFromHere(event.playheadMs) }
             is EditorEvent.CopyTillHere -> launchSerial { timelineCoordinator.copyTillHere(event.playheadMs) }
-            is EditorEvent.CopyToHere -> launchSerial { timelineCoordinator.copyTillHere(event.playheadMs) }
             is EditorEvent.RequestRemoveClip -> {
                 store.updateLoaded { it.copy(pendingRemoveClipId = event.clipId) }
             }
@@ -273,7 +267,6 @@ class EditorViewModel(
                 )
             }
             EditorEvent.ToggleSelectedMute -> launchSerial { timelineCoordinator.toggleSelectedMute() }
-            EditorEvent.ToggleMuteAllVideos -> launchSerial { timelineCoordinator.toggleMuteAllVideos() }
             is EditorEvent.SplitSelectedAudioAtPlayhead -> launchSerial {
                 timelineCoordinator.splitSelectedAudioAtPlayhead(event.timelinePositionMs)
             }
@@ -422,9 +415,6 @@ class EditorViewModel(
                 captionJob = null
                 captionsAndBeatsCoordinator.cancelActiveCaptions()
             }
-            is EditorEvent.SelectCaptionPreset -> launchSerial {
-                captionsAndBeatsCoordinator.selectCaptionPreset(event.presetId)
-            }
             is EditorEvent.SelectCaptionTemplate -> launchSerial {
                 captionsAndBeatsCoordinator.selectCaptionTemplate(event.templateId)
             }
@@ -564,7 +554,7 @@ class EditorViewModel(
                     replaceableClipIds = replaceableIds,
                     captionDocument = loaded.captionDocument,
                 )
-                effectChannel.trySend(EditorEffect.ShowMessage("Saved template "${saved.name}""))
+                effectChannel.trySend(EditorEffect.ShowMessage("Saved template \"${saved.name}\""))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

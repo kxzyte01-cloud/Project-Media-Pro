@@ -46,8 +46,6 @@ sealed interface EditorEvent {
     data object JumpToEnd : EditorEvent
     data object ToggleMasterMute : EditorEvent
     data object ClearPlaybackDiagnostic : EditorEvent
-    data object ToggleAuditionSelected : EditorEvent
-    data object StopAudition : EditorEvent
 
 
     // ---- Selection ----
@@ -64,7 +62,6 @@ sealed interface EditorEvent {
 
     // ---- Dialog open / dismiss ----
     data object OpenTrim : EditorEvent
-    data object OpenSplit : EditorEvent
     data object OpenSpeed : EditorEvent
     data object OpenVolume : EditorEvent
     data object OpenTransform : EditorEvent
@@ -110,7 +107,6 @@ sealed interface EditorEvent {
     data object DuplicateSelected : EditorEvent
     data class CopyFromHere(val playheadMs: Long) : EditorEvent
     data class CopyTillHere(val playheadMs: Long) : EditorEvent
-    data class CopyToHere(val playheadMs: Long) : EditorEvent
     data class RequestRemoveClip(val clipId: String) : EditorEvent
     data object ConfirmRemoveClip : EditorEvent
     data object CancelRemoveClip : EditorEvent
@@ -135,7 +131,6 @@ sealed interface EditorEvent {
         val audioEnhance: AudioEnhanceConfig? = null,
     ) : EditorEvent
     data object ToggleSelectedMute : EditorEvent
-    data object ToggleMuteAllVideos : EditorEvent
     data class SplitSelectedAudioAtPlayhead(val timelinePositionMs: Long) : EditorEvent
     data class InsertVoiceover(val relativePath: String, val durationMs: Long, val startTimeMs: Long) : EditorEvent
 
@@ -199,7 +194,6 @@ sealed interface EditorEvent {
         val languageHint: String = "auto",
     ) : EditorEvent
     data object CancelCaptions : EditorEvent
-    data class SelectCaptionPreset(val presetId: String) : EditorEvent
     data class SelectCaptionTemplate(val templateId: CaptionTemplateId) : EditorEvent
     data class UpdateCaptionOffsetUs(val offsetUs: Long) : EditorEvent
     data class UpdateCaptionStyle(val style: CaptionStyle) : EditorEvent

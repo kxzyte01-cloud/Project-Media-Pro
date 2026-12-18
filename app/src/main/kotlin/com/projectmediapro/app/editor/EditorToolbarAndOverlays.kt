@@ -102,6 +102,14 @@ import com.projectmediapro.core.designsystem.theme.MediaProTimecodeLargeStyle
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TrackType
 
+private enum class VideoToolCategory(val label: String) {
+    CUT("Cut"),
+    FX("FX"),
+    FRAME("Frame"),
+    AUDIO("Audio"),
+    STUDIO("Studio"),
+}
+
 private data class ToolbarActionItem(
     val id: String,
     val label: String,
@@ -131,12 +139,25 @@ fun EditorBottomToolbar(
     onReplaceClip: () -> Unit,
 ) {
     val selected = loaded.selectedLocation()
+    val isVideoSelected = selected?.trackType == TrackType.VIDEO
+    val isStillVideoClip = isVideoSelected && selected?.clip?.isStillImage == true
+    val videoCategories = remember(isStillVideoClip) {
+        if (isStillVideoClip) {
+            listOf(VideoToolCategory.CUT, VideoToolCategory.FX, VideoToolCategory.FRAME, VideoToolCategory.STUDIO)
+        } else {
+            VideoToolCategory.entries
+        }
+    }
+    var activeCategory by remember(selected?.clip?.id) { mutableStateOf(VideoToolCategory.CUT) }
+    val resolvedCategory = if (activeCategory in videoCategories) activeCategory else VideoToolCategory.CUT
+
     val actions = remember(
         selected?.clip?.id,
         selected?.clip?.isVideo,
         selected?.clip?.isStillImage,
         selected?.clip?.muted,
         selected?.trackType,
+        resolvedCategory,
         loaded.isBusy,
     ) {
         buildList {
@@ -150,47 +171,46 @@ fun EditorBottomToolbar(
                 add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })
                 add(ToolbarActionItem("voiceover", "Voiceover", Icons.Rounded.Mic, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVoiceover) })
                 add(ToolbarActionItem("canvas", "Canvas", Icons.Rounded.AspectRatio) { onEvent(EditorEvent.OpenCanvas) })
-            } else {
-                add(
-                    ToolbarActionItem("clear_sel", "Done", Icons.Rounded.Close, Color(0xFFCBD5E1)) {
-                        onEvent(EditorEvent.ClearSelection)
-                    },
-                )
-                val isStillVideoClip = selected.trackType == TrackType.VIDEO && selected.clip.isStillImage
-                if (!isStillVideoClip) {
-                    add(
-                        ToolbarActionItem("from_here", "From Here", Icons.Rounded.FirstPage, Color(0xFF38BDF8)) {
-                            onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider()))
-                        },
-                    )
-                    add(
-                        ToolbarActionItem("till_here", "Till Here", Icons.Rounded.LastPage, Color(0xFF38BDF8)) {
-                            onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider()))
-                        },
-                    )
-                }
-                if (selected.trackType == TrackType.VIDEO) {
-                    if (isStillVideoClip) {
-                        add(ToolbarActionItem("duration", "Duration", Icons.Rounded.Schedule, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenTrim) })
-                        add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
+            } else if (selected.trackType == TrackType.VIDEO) {
+                when (resolvedCategory) {
+                    VideoToolCategory.CUT -> {
+                        if (isStillVideoClip) {
+                            add(ToolbarActionItem("duration", "Duration", Icons.Rounded.Schedule, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenTrim) })
+                            add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
+                        } else {
+                            add(ToolbarActionItem("split", "Split", Icons.Rounded.ContentCut, Color(0xFF38BDF8)) { onEvent(EditorEvent.SplitAtPlayhead(playheadProvider())) })
+                            add(ToolbarActionItem("trim", "Trim", Icons.Rounded.Tune) { onEvent(EditorEvent.OpenTrim) })
+                            add(ToolbarActionItem("from_here", "From Here", Icons.Rounded.FirstPage, Color(0xFF38BDF8)) { onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider())) })
+                            add(ToolbarActionItem("till_here", "Till Here", Icons.Rounded.LastPage, Color(0xFF38BDF8)) { onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider())) })
+                            add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
+                            add(ToolbarActionItem("copy_from", "Copy From", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyFromHere(playheadProvider())) })
+                            add(ToolbarActionItem("copy_till", "Copy Till", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyTillHere(playheadProvider())) })
+                            add(ToolbarActionItem("silence", "Silence Cut", Icons.Rounded.GraphicEq) { onEvent(EditorEvent.OpenSilenceCut) })
+                        }
+                        add(
+                            ToolbarActionItem("delete", "Delete", Icons.Rounded.Delete, Color(0xFFFB7185)) {
+                                onEvent(EditorEvent.RequestRemoveClip(selected.clip.id))
+                            },
+                        )
+                    }
+                    VideoToolCategory.FX -> {
                         add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
                         add(ToolbarActionItem("animate", "Animate", Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)) { onEvent(EditorEvent.OpenClipAnimation) })
                         add(ToolbarActionItem("mask", "Mask", Icons.Rounded.CropFree, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenClipMask) })
+                        if (!isStillVideoClip) {
+                            add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
+                            add(ToolbarActionItem("freeze", "Freeze", Icons.Rounded.AcUnit) { onEvent(EditorEvent.OpenFreezeFrame) })
+                        }
+                    }
+                    VideoToolCategory.FRAME -> {
                         add(ToolbarActionItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
                         add(ToolbarActionItem("crop", "Crop", Icons.Rounded.Crop) { onEvent(EditorEvent.OpenCrop) })
-                        add(ToolbarActionItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
                         add(ToolbarActionItem("earlier", "Earlier", Icons.AutoMirrored.Rounded.ArrowBack) { onEvent(EditorEvent.MoveSelected(-1)) })
                         add(ToolbarActionItem("later", "Later", Icons.AutoMirrored.Rounded.ArrowForward) { onEvent(EditorEvent.MoveSelected(1)) })
                         add(ToolbarActionItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
-                    } else {
-                        add(ToolbarActionItem("split", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitAtPlayhead(playheadProvider())) })
-                        add(ToolbarActionItem("copy", "Copy", Icons.Rounded.ContentCopy, Color(0xFF38BDF8)) { onEvent(EditorEvent.DuplicateSelected) })
-                        add(ToolbarActionItem("copy_from", "Copy From", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyFromHere(playheadProvider())) })
-                        add(ToolbarActionItem("copy_till", "Copy Till", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyTillHere(playheadProvider())) })
-                        add(ToolbarActionItem("effects", "Effects", Icons.Rounded.AutoFixHigh, Color(0xFF818CF8)) { onEvent(EditorEvent.OpenClipEffects) })
-                        add(ToolbarActionItem("animate", "Animate", Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)) { onEvent(EditorEvent.OpenClipAnimation) })
-                        add(ToolbarActionItem("mask", "Mask", Icons.Rounded.CropFree, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenClipMask) })
-                        add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
+                        add(ToolbarActionItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
+                    }
+                    VideoToolCategory.AUDIO -> {
                         add(ToolbarActionItem("volume", "Audio", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
                         add(
                             ToolbarActionItem(
@@ -199,18 +219,32 @@ fun EditorBottomToolbar(
                                 icon = if (selected.clip.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                             ) { onEvent(EditorEvent.ToggleSelectedMute) },
                         )
-                        add(ToolbarActionItem("extract_audio", "Extract Audio", Icons.Rounded.AudioFile, Color(0xFF34D399)) { onEvent(EditorEvent.ExtractAudioFromSelected) })
-                        add(ToolbarActionItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
-                        add(ToolbarActionItem("crop", "Crop", Icons.Rounded.Crop) { onEvent(EditorEvent.OpenCrop) })
-                        add(ToolbarActionItem("trim", "Trim", Icons.Rounded.Tune) { onEvent(EditorEvent.OpenTrim) })
-                        add(ToolbarActionItem("freeze", "Freeze", Icons.Rounded.AcUnit) { onEvent(EditorEvent.OpenFreezeFrame) })
-                        add(ToolbarActionItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
-                        add(ToolbarActionItem("silence", "Silence Cut", Icons.Rounded.GraphicEq) { onEvent(EditorEvent.OpenSilenceCut) })
-                        add(ToolbarActionItem("earlier", "Earlier", Icons.AutoMirrored.Rounded.ArrowBack) { onEvent(EditorEvent.MoveSelected(-1)) })
-                        add(ToolbarActionItem("later", "Later", Icons.AutoMirrored.Rounded.ArrowForward) { onEvent(EditorEvent.MoveSelected(1)) })
-                        add(ToolbarActionItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
+                        add(ToolbarActionItem("extract_audio", "Extract", Icons.Rounded.AudioFile, Color(0xFF34D399)) { onEvent(EditorEvent.ExtractAudioFromSelected) })
+                        add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
                     }
-                } else if (selected.trackType == TrackType.AUDIO) {
+                    VideoToolCategory.STUDIO -> {
+                        add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
+                        add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })
+                        add(ToolbarActionItem("beats_studio", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
+                    }
+                }
+            } else {
+                add(
+                    ToolbarActionItem("clear_sel", "Done", Icons.Rounded.Close, Color(0xFFCBD5E1)) {
+                        onEvent(EditorEvent.ClearSelection)
+                    },
+                )
+                add(
+                    ToolbarActionItem("from_here", "From Here", Icons.Rounded.FirstPage, Color(0xFF38BDF8)) {
+                        onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider()))
+                    },
+                )
+                add(
+                    ToolbarActionItem("till_here", "Till Here", Icons.Rounded.LastPage, Color(0xFF38BDF8)) {
+                        onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider()))
+                    },
+                )
+                if (selected.trackType == TrackType.AUDIO) {
                     add(ToolbarActionItem("split_audio", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitSelectedAudioAtPlayhead(playheadProvider())) })
                     add(ToolbarActionItem("volume", "Audio Mix", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
                     add(
@@ -238,10 +272,6 @@ fun EditorBottomToolbar(
                     add(ToolbarActionItem("animate", "Animate", Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)) { onEvent(EditorEvent.OpenClipAnimation) })
                     add(ToolbarActionItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh) { onEvent(EditorEvent.OpenKeyframes) })
                 }
-
-                add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
-                add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
-                add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })
                 add(
                     ToolbarActionItem("delete", "Delete", Icons.Rounded.Delete, Color(0xFFFB7185)) {
                         onEvent(EditorEvent.RequestRemoveClip(selected.clip.id))
@@ -254,21 +284,87 @@ fun EditorBottomToolbar(
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 3.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(68.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        key(selected != null) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (isVideoSelected) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !loaded.isBusy, role = Role.Button) {
+                                onEvent(EditorEvent.ClearSelection)
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Done",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Done",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    videoCategories.forEach { cat ->
+                        val isActive = cat == resolvedCategory
+                        Surface(
+                            color = if (isActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !loaded.isBusy, role = Role.Tab) {
+                                    activeCategory = cat
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = cat.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            key(selected != null, resolvedCategory) {
             val listState = rememberLazyListState()
             val canScrollForward by remember(listState) {
                 derivedStateOf { listState.canScrollForward }
             }
             val surfaceColor = MaterialTheme.colorScheme.surface
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+            ) {
                 LazyRow(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = 6.dp, bottom = 6.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = 4.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -327,6 +423,7 @@ fun EditorBottomToolbar(
                         )
                     }
                 }
+            }
             }
         }
     }

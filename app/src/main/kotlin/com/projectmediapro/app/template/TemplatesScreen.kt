@@ -213,7 +213,7 @@ class TemplatesViewModel(
                 }
                 refreshJob?.cancel()
                 refreshInternal()
-                _uiState.update { it.copy(statusMessage = "Imported "${imported.name}"") }
+                _uiState.update { it.copy(statusMessage = "Imported \"${imported.name}\"") }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -246,7 +246,7 @@ class TemplatesViewModel(
                     }
                     template.name
                 }
-                _uiState.update { it.copy(statusMessage = "Exported "$exportedName"") }
+                _uiState.update { it.copy(statusMessage = "Exported \"$exportedName\"") }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

@@ -16,10 +16,7 @@ class TemplateEngineTest {
         assertEquals(30_000L, project.audioClips().single().startTimeMs)
         for (clip in project.videoClips()) assertTrue(clip.trimEndMs <= 4_000L)
     }
-    @Test fun remixPresetsNeverTouchAudioPositionsAndStarterNamesAreClean() {
-        var project = VideoTrackEngine.appendClip(Project(id = "p", title = "T"), Clip(id = "v1", mediaUri = "a.mp4", startTimeMs = 0L, durationMs = 4_000L, trimStartMs = 0L, trimEndMs = 4_000L, sourceDurationMs = 4_000L, isVideo = true), "t-v")
-        project = AudioTrackEngine.addPositionedClip(project, Clip(id = "m1", mediaUri = "m.mp3", startTimeMs = 22_000L, durationMs = 8_000L, trimStartMs = 0L, trimEndMs = 8_000L, sourceDurationMs = 8_000L), "t-a")
-        for (preset in RemixPreset.entries) assertEquals(22_000L, ProjectRemixEngine.buildRemix(project, preset).audioClips().single().startTimeMs)
+    @Test fun starterTemplateNamesAreUnique() {
         val names = StarterTemplates.all().map { it.name }
         assertEquals(names.size, names.distinct().size)
     }
