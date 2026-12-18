@@ -556,12 +556,11 @@ class OnnxModelManager(
                                     totalExtracted += n
                                     if (totalExtracted > maxExtractedBytes) {
                                         throw SecurityException("Archive exceeded max allowed extracted size.")
-        
-                                        out.write(copyBuf, 0, n)
                                     }
-                                    out.flush()
-                                    out.fd.sync()
+                                    out.write(copyBuf, 0, n)
                                 }
+                                out.flush()
+                                out.fd.sync()
                             }
                         }
                     }

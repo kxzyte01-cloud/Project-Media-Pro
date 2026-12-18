@@ -816,10 +816,10 @@ internal object KineticLyricTemplatesB {
         signaturePrimaryArgb = 0xFFFFF6E5L,
         signatureAccentArgb = 0xFFFFB443L,
         entranceMs = 185f,
-        exitMs = 165f,
-        activePop = 1.05f,
-        upcomingAlpha = 0.34f,
-        pastAlpha = 0.94f,
+        exitMs = 160f,
+        activePop = 1.12f,
+        upcomingAlpha = 0.45f,
+        pastAlpha = 0.92f,
         entranceCurve = KineticCurve.CUBIC,
         fxMask = KineticFx.maskOf(KineticFx.MOTION_ECHO, KineticFx.HARD_SHADOW)
     )
