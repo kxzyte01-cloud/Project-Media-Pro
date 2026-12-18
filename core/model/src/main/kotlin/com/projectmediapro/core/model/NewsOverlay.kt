@@ -61,15 +61,6 @@ enum class NewsClockMode {
 }
 
 @Serializable
-enum class NewsSfxCue {
-    NONE,
-    NEWSROOM_HIT,
-    TRANSITION_WHOOSH,
-    MARKER_SCRATCH,
-    TELETYPE_TICK,
-}
-
-@Serializable
 enum class TrendDirection {
     UP,
     DOWN,
@@ -133,8 +124,6 @@ data class NewsMotionConfig(
     val anchorX: Float = 0.5f,
     val anchorY: Float = 0.5f,
     val scale: Float = 1f,
-    val sfxCue: NewsSfxCue = NewsSfxCue.NONE,
-    val sfxVolume: Float = 0.75f,
     val safeZoneLock: Boolean = true,
 )
 

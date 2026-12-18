@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
@@ -86,6 +87,7 @@ import com.projectmediapro.feature.captions.CaptionWord
 import com.projectmediapro.feature.captions.LyricsPipelineMode
 import com.projectmediapro.feature.captions.LyricsPresetRegistry
 import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -1100,7 +1102,7 @@ internal fun CaptionsSheet(
                     text = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
                         "Captions Mode uses offline Sherpa-ONNX (Parakeet EN or Omnilingual 1,600+ in Settings). You can also paste a script above or tap Import LRC / SRT."
                     } else {
-                        "Lyrics Mode uses offline sherpa-onnx models. For English songs, download Parakeet EN (highest accuracy) or Zipformer EN in Settings → Offline Lyrics AI Models, or paste lyrics above (Omnilingual 1600+ has no language lock and can drift on loud instrumentals)."
+                        "Lyrics Mode uses offline sherpa-onnx models. For English songs, download Parakeet EN (highest accuracy) in Settings → Offline Lyrics AI Models, or paste lyrics above (Omnilingual 1600+ has no language lock and can drift on loud instrumentals)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),
@@ -1177,6 +1179,60 @@ internal fun CaptionsSheet(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp),
+                )
+            }
+        }
+
+        // Custom Font Picker (.ttf / .otf via SAF)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Caption Font", style = MaterialTheme.typography.labelMedium)
+            OutlinedButton(
+                onClick = { onEvent(EditorEvent.RequestImportCustomFont) },
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) {
+                Text("Import .ttf / .otf")
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "font_default") {
+                FilterChip(
+                    selected = activeStyle.customFontPath == null,
+                    onClick = {
+                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(customFontPath = null)))
+                    },
+                    label = { Text("Default", maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+            items(items = loaded.customFontPaths, key = { it }) { fontPath ->
+                val fontFile = File(fontPath)
+                val fontIndex = loaded.customFontPaths.indexOf(fontPath) + 1
+                val rawName = fontFile.nameWithoutExtension
+                val label = if (rawName.startsWith("custom_")) {
+                    "Font $fontIndex (${fontFile.extension.uppercase(Locale.US)})"
+                } else {
+                    rawName.take(16)
+                }
+                FilterChip(
+                    selected = activeStyle.customFontPath == fontPath,
+                    onClick = {
+                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(customFontPath = fontPath)))
+                    },
+                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Delete $label",
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { onEvent(EditorEvent.DeleteCustomFont(fontPath)) },
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
         }

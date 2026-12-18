@@ -96,6 +96,8 @@ sealed interface EditorUiState {
         val exportElapsedMs: Long = 0L,
         val exportFinishedAtEpochMs: Long = 0L,
         val missingMediaCount: Int = 0,
+        val customFontPaths: List<String> = emptyList(),
+        val isSavingTemplate: Boolean = false,
         val error: EditorError? = null,
     ) : EditorUiState {
         val isImporting: Boolean get() = importingTrack != null
@@ -118,7 +120,8 @@ sealed interface EditorUiState {
         val isBusy: Boolean
             get() = importingTrack != null ||
                 export is ExportUiState.Running ||
-                isBackgroundProcessing
+                isBackgroundProcessing ||
+                isSavingTemplate
     }
 }
 

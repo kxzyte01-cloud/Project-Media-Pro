@@ -17,4 +17,5 @@ sealed interface EditorEffect {
     data object RequestSrtImport : EditorEffect
     data class RequestSrtExport(val suggestedName: String) : EditorEffect
     data object RequestCustomFontImport : EditorEffect
+    data class ShowMessage(val message: String) : EditorEffect
 }

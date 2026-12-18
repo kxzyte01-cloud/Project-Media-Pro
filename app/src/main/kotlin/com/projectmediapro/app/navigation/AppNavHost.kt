@@ -1,5 +1,7 @@
 package com.projectmediapro.app.navigation
 
+import android.net.Uri
+
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -110,10 +112,13 @@ fun AppNavHost(
 
 
         composable(route = AppRoutes.TEMPLATES) {
+            val appContext = LocalContext.current.applicationContext
             val viewModel: TemplatesViewModel = viewModel(
                 factory = TemplatesViewModel.provideFactory(
                     templateRepository = container.templateRepository,
                     templateMediaStorage = container.templateMediaStorage,
+                    openInputStream = { uri -> appContext.contentResolver.openInputStream(Uri.parse(uri)) },
+                    openOutputStream = { uri -> appContext.contentResolver.openOutputStream(Uri.parse(uri)) },
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -265,6 +270,7 @@ fun AppNavHost(
                 effects = viewModel.effects,
                 attachPlaybackEngine = viewModel::attachPlaybackEngine,
                 registerCacheTrimmer = container::registerCacheTrimmer,
+                customFontStorage = container.customFontStorage,
                 onClearError = viewModel::clearError,
             )
         }

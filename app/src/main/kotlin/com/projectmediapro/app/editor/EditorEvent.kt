@@ -207,6 +207,13 @@ sealed interface EditorEvent {
     data class ImportSrtCaptions(val srtText: String) : EditorEvent
     data object ClearCaptions : EditorEvent
     data object ReportCaptionError : EditorEvent
+    data object RequestImportCustomFont : EditorEvent
+    data class CustomFontImported(val fontPath: String) : EditorEvent
+    data class DeleteCustomFont(val fontPath: String) : EditorEvent
+    data object ReportCustomFontError : EditorEvent
+
+    // ---- Templates ----
+    data class SaveProjectAsTemplate(val name: String, val description: String = "") : EditorEvent
 
     // ---- Broadcast News Studio ----
     data class AddNewsOverlay(val item: NewsOverlayItem) : EditorEvent

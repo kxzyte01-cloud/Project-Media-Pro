@@ -1,5 +1,8 @@
 package com.projectmediapro.app.template
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,9 +62,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.template.TemplatePackCodec
 import com.projectmediapro.app.data.template.TemplateRepository
 import com.projectmediapro.core.model.StarterTemplates
 import com.projectmediapro.core.model.Template
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -81,21 +90,27 @@ sealed interface TemplatesEffect {
 sealed interface TemplatesEvent {
     data class CreateTemplate(val name: String) : TemplatesEvent
     data class DeleteTemplate(val templateId: String) : TemplatesEvent
+    data class ImportTemplatePack(val sourceUri: String) : TemplatesEvent
+    data class ExportTemplatePack(val templateId: String, val destinationUri: String) : TemplatesEvent
     data object Refresh : TemplatesEvent
     data object DismissError : TemplatesEvent
+    data object DismissStatus : TemplatesEvent
 }
 
 data class TemplatesUiState(
     val starterTemplates: List<Template> = emptyList(),
     val userTemplates: List<Template> = emptyList(),
     val isLoading: Boolean = true,
+    val isTransferringPack: Boolean = false,
+    val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
 
 class TemplatesViewModel(
     private val templateRepository: TemplateRepository,
-    @Suppress("UNUSED_PARAMETER")
     private val templateMediaStorage: ProjectMediaStorage,
+    private val openInputStream: (String) -> InputStream? = { null },
+    private val openOutputStream: (String) -> OutputStream? = { null },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -115,8 +130,11 @@ class TemplatesViewModel(
         when (event) {
             is TemplatesEvent.CreateTemplate -> createTemplate(event.name)
             is TemplatesEvent.DeleteTemplate -> deleteTemplate(event.templateId)
+            is TemplatesEvent.ImportTemplatePack -> importTemplatePack(event.sourceUri)
+            is TemplatesEvent.ExportTemplatePack -> exportTemplatePack(event.templateId, event.destinationUri)
             TemplatesEvent.Refresh -> refresh()
             TemplatesEvent.DismissError -> _uiState.update { it.copy(errorMessage = null) }
+            TemplatesEvent.DismissStatus -> _uiState.update { it.copy(statusMessage = null) }
         }
     }
 
@@ -176,6 +194,69 @@ class TemplatesViewModel(
         }
     }
 
+    private fun importTemplatePack(sourceUri: String) {
+        if (_uiState.value.isTransferringPack) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPack = true, errorMessage = null) }
+            try {
+                val imported = withContext(ioDispatcher) {
+                    val input = openInputStream(sourceUri)
+                        ?: throw IOException("Could not open selected template pack.")
+                    input.use { stream ->
+                        val template = TemplatePackCodec.importTemplatePack(
+                            inputStream = stream,
+                            mediaStorage = templateMediaStorage,
+                        )
+                        templateRepository.saveTemplate(template)
+                        template
+                    }
+                }
+                refreshJob?.cancel()
+                refreshInternal()
+                _uiState.update { it.copy(statusMessage = "Imported "${imported.name}"") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = "Could not import template pack. Select a valid .pmptemplate.zip file.")
+                }
+            } finally {
+                _uiState.update { it.copy(isTransferringPack = false) }
+            }
+        }
+    }
+
+    private fun exportTemplatePack(templateId: String, destinationUri: String) {
+        if (_uiState.value.isTransferringPack) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPack = true, errorMessage = null) }
+            try {
+                val exportedName = withContext(ioDispatcher) {
+                    val template = templateRepository.getTemplate(templateId)
+                        ?: StarterTemplates.all().firstOrNull { it.id == templateId }
+                        ?: throw IOException("Template not found.")
+                    val output = openOutputStream(destinationUri)
+                        ?: throw IOException("Could not open destination file.")
+                    output.use { stream ->
+                        TemplatePackCodec.exportTemplatePack(
+                            template = template,
+                            mediaStorage = templateMediaStorage,
+                            outputStream = stream,
+                        )
+                    }
+                    template.name
+                }
+                _uiState.update { it.copy(statusMessage = "Exported "$exportedName"") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not export template pack.") }
+            } finally {
+                _uiState.update { it.copy(isTransferringPack = false) }
+            }
+        }
+    }
+
     override fun onCleared() {
         refreshJob?.cancel()
         _effects.close()
@@ -186,6 +267,8 @@ class TemplatesViewModel(
         fun provideFactory(
             templateRepository: TemplateRepository,
             templateMediaStorage: ProjectMediaStorage,
+            openInputStream: (String) -> InputStream? = { null },
+            openOutputStream: (String) -> OutputStream? = { null },
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -193,6 +276,8 @@ class TemplatesViewModel(
                 TemplatesViewModel(
                     templateRepository = templateRepository,
                     templateMediaStorage = templateMediaStorage,
+                    openInputStream = openInputStream,
+                    openOutputStream = openOutputStream,
                     ioDispatcher = ioDispatcher,
                 ) as T
         }
@@ -211,7 +296,25 @@ fun TemplatesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingExportTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
     val deleteTarget = deleteTargetId?.let { id -> uiState.userTemplates.firstOrNull { it.id == id } }
+
+    val importPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            onEvent(TemplatesEvent.ImportTemplatePack(uri.toString()))
+        }
+    }
+    val exportPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri: Uri? ->
+        val targetId = pendingExportTemplateId
+        pendingExportTemplateId = null
+        if (uri != null && targetId != null) {
+            onEvent(TemplatesEvent.ExportTemplatePack(targetId, uri.toString()))
+        }
+    }
 
     // Refresh when returning from TemplateBuilderScreen so edited metadata & slots appear immediately.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -225,6 +328,17 @@ fun TemplatesScreen(
                 snackbarHostState.showSnackbar(msg)
             } finally {
                 onEvent(TemplatesEvent.DismissError)
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (msg != null) {
+            try {
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                onEvent(TemplatesEvent.DismissStatus)
             }
         }
     }
@@ -244,6 +358,19 @@ fun TemplatesScreen(
                     }
                 },
                 title = { Text("Project Templates") },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            importPackLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                        },
+                        enabled = !uiState.isTransferringPack,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = "Import template pack",
+                        )
+                    }
+                },
             )
         },
         floatingActionButton = {
@@ -284,8 +411,13 @@ fun TemplatesScreen(
                             TemplateCard(
                                 template = template,
                                 editable = false,
+                                exportEnabled = !uiState.isTransferringPack,
                                 onUse = { onUseTemplate(template.id) },
                                 onEdit = {},
+                                onExport = {
+                                    pendingExportTemplateId = template.id
+                                    exportPackLauncher.launch("${sanitizeTemplateFilename(template.name)}.pmptemplate.zip")
+                                },
                                 onDelete = {},
                             )
                         }
@@ -325,8 +457,13 @@ fun TemplatesScreen(
                             TemplateCard(
                                 template = template,
                                 editable = true,
+                                exportEnabled = !uiState.isTransferringPack,
                                 onUse = { onUseTemplate(template.id) },
                                 onEdit = { onOpenTemplate(template.id) },
+                                onExport = {
+                                    pendingExportTemplateId = template.id
+                                    exportPackLauncher.launch("${sanitizeTemplateFilename(template.name)}.pmptemplate.zip")
+                                },
                                 onDelete = { deleteTargetId = template.id },
                             )
                         }
@@ -392,12 +529,21 @@ fun TemplatesScreen(
     }
 }
 
+private fun sanitizeTemplateFilename(name: String): String =
+    name.trim()
+        .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+        .trim('_')
+        .ifBlank { "template" }
+        .take(40)
+
 @Composable
 private fun TemplateCard(
     template: Template,
     editable: Boolean,
+    exportEnabled: Boolean,
     onUse: () -> Unit,
     onEdit: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Surface(
@@ -449,6 +595,12 @@ private fun TemplateCard(
                         tint = MaterialTheme.colorScheme.error,
                     )
                 }
+            }
+            IconButton(onClick = onExport, enabled = exportEnabled) {
+                Icon(
+                    imageVector = Icons.Rounded.FileUpload,
+                    contentDescription = "Export template pack",
+                )
             }
             IconButton(onClick = onUse) {
                 Icon(

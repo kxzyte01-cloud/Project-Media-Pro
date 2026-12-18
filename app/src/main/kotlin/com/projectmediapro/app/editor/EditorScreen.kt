@@ -29,7 +29,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.runtime.mutableStateOf
@@ -74,8 +77,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import com.projectmediapro.app.R
+import com.projectmediapro.app.data.media.CustomFontStorage
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.playback.StudioPlaybackEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -102,6 +107,7 @@ fun EditorScreen(
     effects: Flow<EditorEffect> = emptyFlow(),
     attachPlaybackEngine: ((StudioPlaybackEngine, Lifecycle) -> Unit)? = null,
     registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
+    customFontStorage: CustomFontStorage? = null,
     onClearError: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -217,6 +223,27 @@ fun EditorScreen(
             onEvent(EditorEvent.SaveFrameSnapshot(pendingSnapshotMs, uri.toString()))
         }
     }
+    val importFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val storage = customFontStorage
+            if (storage == null) {
+                onEvent(EditorEvent.ReportCustomFontError)
+            } else {
+                coroutineScope.launch {
+                    try {
+                        val imported = storage.importFontFromUri(context, uri.toString())
+                        onEvent(EditorEvent.CustomFontImported(imported.absolutePath))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        onEvent(EditorEvent.ReportCustomFontError)
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(effects) {
         effects.collect { effect ->
@@ -228,7 +255,21 @@ fun EditorScreen(
                 }
                 EditorEffect.RequestSrtImport -> importSrtLauncher.launch(arrayOf("text/*", "application/x-subrip"))
                 is EditorEffect.RequestSrtExport -> Unit
-                EditorEffect.RequestCustomFontImport -> Unit
+                EditorEffect.RequestCustomFontImport -> importFontLauncher.launch(
+                    arrayOf(
+                        "font/ttf",
+                        "font/otf",
+                        "application/x-font-ttf",
+                        "application/x-font-opentype",
+                        "application/octet-stream",
+                    ),
+                )
+                is EditorEffect.ShowMessage -> {
+                    snackbarHostState.showSnackbar(
+                        message = effect.message,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
             }
         }
     }
@@ -277,6 +318,7 @@ fun EditorScreen(
     // User-draggable timeline share (default 44% so Video + Audio + Overlay + Text are immediately visible)
     var timelineFraction by rememberSaveable { mutableFloatStateOf(0.44f) }
     var pendingDeletedClipCount by remember { mutableStateOf<Int?>(null) }
+    var showSaveTemplateDialog by rememberSaveable { mutableStateOf(false) }
     val currentClipCount = loadedState?.project?.tracks?.sumOf { it.clips.size } ?: 0
     val currentProjectSnapshot = loadedState?.project
 
@@ -327,6 +369,7 @@ fun EditorScreen(
                 onNavigateBack = onNavigateBack,
                 onUndo = { dispatchEvent(EditorEvent.Undo) },
                 onRedo = { dispatchEvent(EditorEvent.Redo) },
+                onSaveAsTemplate = { showSaveTemplateDialog = true },
                 onExport = { dispatchEvent(EditorEvent.OpenExportQuality) },
             )
         },
@@ -465,6 +508,17 @@ fun EditorScreen(
                             onDismissDone = { dispatchEvent(EditorEvent.DismissExportDone) },
                         )
                     }
+
+                    if (showSaveTemplateDialog) {
+                        SaveProjectAsTemplateDialog(
+                            initialName = uiState.project.title,
+                            onConfirm = { name, description ->
+                                showSaveTemplateDialog = false
+                                dispatchEvent(EditorEvent.SaveProjectAsTemplate(name = name, description = description))
+                            },
+                            onDismiss = { showSaveTemplateDialog = false },
+                        )
+                    }
                 }
             }
         }
@@ -511,6 +565,7 @@ private fun EditorTopAppBar(
     onNavigateBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onSaveAsTemplate: () -> Unit,
     onExport: () -> Unit,
 ) {
     val loaded = uiState as? EditorUiState.Loaded
@@ -550,6 +605,12 @@ private fun EditorTopAppBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Redo,
                         contentDescription = stringResource(R.string.cd_redo),
+                    )
+                }
+                IconButton(onClick = onSaveAsTemplate, enabled = !loaded.isBusy) {
+                    Icon(
+                        imageVector = Icons.Rounded.DashboardCustomize,
+                        contentDescription = "Save as Template",
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -667,6 +728,58 @@ private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.SNAPSHOT_FAILED -> "Could not save frame snapshot."
     EditorError.VOICEOVER_PERMISSION_DENIED -> "Microphone permission is required for voiceover."
     EditorError.VOICEOVER_FAILED -> "Voiceover recording failed."
+    EditorError.CUSTOM_FONT_FAILED -> "Could not import font. Select a valid .ttf or .otf file under 20 MB."
+    EditorError.TEMPLATE_SAVE_FAILED -> "Could not save project as a template."
+}
+
+@Composable
+private fun SaveProjectAsTemplateDialog(
+    initialName: String,
+    onConfirm: (name: String, description: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var nameDraft by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    var descriptionDraft by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save as Template") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Video clips become replaceable slots while overlays, text, audio, and caption styles stay ready to reuse.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text("Template name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = descriptionDraft,
+                    onValueChange = { descriptionDraft = it },
+                    label = { Text("Description (optional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(nameDraft, descriptionDraft) },
+                enabled = nameDraft.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

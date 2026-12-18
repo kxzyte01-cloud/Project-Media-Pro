@@ -22,6 +22,9 @@ import com.projectmediapro.app.data.template.ProjectTemplateSaver
 import com.projectmediapro.app.data.template.TemplateRepository
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.model.TrackType
+import com.projectmediapro.core.model.videoClips
+import com.projectmediapro.feature.captions.CaptionStyle
+import kotlinx.coroutines.withContext
 import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.LyricsIsolationAndAlignEngine
@@ -86,6 +89,7 @@ class EditorViewModel(
         }
         viewModelScope.launch {
             store.load(projectId)
+            refreshCustomFonts()
         }
         viewModelScope.launch {
             store.uiState
@@ -176,7 +180,10 @@ class EditorViewModel(
             EditorEvent.OpenClipMask -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY) {
                 EditorDialog.ClipMask(it)
             }
-            EditorEvent.OpenCaptions -> openGlobalDialog(EditorDialog.Captions)
+            EditorEvent.OpenCaptions -> {
+                openGlobalDialog(EditorDialog.Captions)
+                viewModelScope.launch { refreshCustomFonts() }
+            }
             EditorEvent.OpenNewsStudio -> openGlobalDialog(EditorDialog.NewsStudio)
             EditorEvent.OpenBeats -> openGlobalDialog(EditorDialog.Beats)
             EditorEvent.OpenSilenceCut -> openSilenceCutDialog()
@@ -443,6 +450,30 @@ class EditorViewModel(
             EditorEvent.ReportCaptionError -> {
                 store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }
             }
+            EditorEvent.RequestImportCustomFont -> {
+                effectChannel.trySend(EditorEffect.RequestCustomFontImport)
+            }
+            is EditorEvent.CustomFontImported -> launchSerial {
+                refreshCustomFonts()
+                val baseStyle = store.loadedOrNull?.captionDocument?.style ?: CaptionStyle()
+                captionsAndBeatsCoordinator.updateCaptionStyle(baseStyle.copy(customFontPath = event.fontPath))
+                effectChannel.trySend(EditorEffect.ShowMessage("Custom font imported."))
+            }
+            is EditorEvent.DeleteCustomFont -> launchSerial {
+                val storage = customFontStorage ?: return@launchSerial
+                withContext(Dispatchers.IO) { storage.deleteFont(File(event.fontPath)) }
+                refreshCustomFonts()
+                val currentStyle = store.loadedOrNull?.captionDocument?.style
+                if (currentStyle?.customFontPath == event.fontPath) {
+                    captionsAndBeatsCoordinator.updateCaptionStyle(currentStyle.copy(customFontPath = null))
+                }
+            }
+            EditorEvent.ReportCustomFontError -> {
+                store.updateLoaded { it.copy(error = EditorError.CUSTOM_FONT_FAILED) }
+            }
+
+            // ---- Templates ----
+            is EditorEvent.SaveProjectAsTemplate -> saveProjectAsTemplate(event.name, event.description)
 
             // ---- Export ----
             is EditorEvent.SelectExportQuality -> launchSerial {
@@ -503,6 +534,45 @@ class EditorViewModel(
 
     private fun launchSerial(block: suspend () -> Unit) {
         serialEvents.trySend(block)
+    }
+
+    private suspend fun refreshCustomFonts() {
+        val storage = customFontStorage ?: return
+        val fonts = withContext(Dispatchers.IO) {
+            storage.listInstalledFonts().map { it.absolutePath }
+        }
+        store.updateLoaded { it.copy(customFontPaths = fonts) }
+    }
+
+    private fun saveProjectAsTemplate(rawName: String, rawDescription: String) {
+        val saver = projectTemplateSaver
+        val loaded = store.loadedOrNull ?: return
+        if (loaded.isBusy) return
+        if (saver == null) {
+            store.updateLoaded { it.copy(error = EditorError.TEMPLATE_SAVE_FAILED) }
+            return
+        }
+        viewModelScope.launch {
+            store.updateLoaded { it.copy(isSavingTemplate = true, error = null) }
+            try {
+                val cleanName = rawName.trim().ifBlank { loaded.project.title }
+                val replaceableIds = loaded.project.videoClips().map { it.id }.toSet()
+                val saved = saver.saveProjectAsTemplate(
+                    project = loaded.project,
+                    templateName = cleanName,
+                    description = rawDescription.trim(),
+                    replaceableClipIds = replaceableIds,
+                    captionDocument = loaded.captionDocument,
+                )
+                effectChannel.trySend(EditorEffect.ShowMessage("Saved template "${saved.name}""))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                store.updateLoaded { it.copy(error = EditorError.TEMPLATE_SAVE_FAILED) }
+            } finally {
+                store.updateLoaded { it.copy(isSavingTemplate = false) }
+            }
+        }
     }
 
     private fun openGlobalDialog(dialog: EditorDialog) {
