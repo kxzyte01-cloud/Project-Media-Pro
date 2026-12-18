@@ -181,4 +181,18 @@ class EffectShaderSourceTest {
         assertTrue("must blend back to linear cross-fade on occlusion or scene cut", src.contains("mix(rawBlend, warped, conf)"))
         assertTrue("must not use GLSL ES 3.00 array constructors", !src.contains("vec2[]("))
     }
+
+    @Test
+    fun `cube lut shader is GLES2 safe with uniform parity and trilinear strip sampling`() {
+        assertGles2Safe(
+            CubeLutGlEffect.FRAGMENT_SHADER,
+            CubeLutGlEffect.FRAGMENT_UNIFORMS,
+            "CubeLut",
+        )
+        val src = CubeLutGlEffect.FRAGMENT_SHADER
+        assertTrue("must sample uLutSampler", src.contains("texture2D(uLutSampler"))
+        assertTrue("must guard disabled LUT", src.contains("uLutSize < 2.0"))
+        assertTrue("must blend by uIntensity", src.contains("mix(baseTex.rgb, graded"))
+        assertTrue("must preserve alpha", src.contains("baseTex.a"))
+    }
 }

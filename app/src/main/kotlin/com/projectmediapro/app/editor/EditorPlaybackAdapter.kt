@@ -19,6 +19,7 @@ import com.projectmediapro.app.playback.effects.ChromaKeyParams
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutMath
+import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
@@ -40,6 +41,7 @@ import com.projectmediapro.core.model.MuffledSweepConfig
 import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.CustomLutConfig
 import com.projectmediapro.core.model.GlowConfig
 import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.SpeechWindowMs
@@ -109,6 +111,7 @@ object EditorPlaybackMapper {
                 animation = clip.animation,
                 mask = ShapeMaskParams.fromStack(clip.mask),
                 glow = toGlowParams(clip.visualEffects?.glow),
+                lut = toCubeLutParams(clip.visualEffects?.customLut),
             )
         }
 
@@ -276,6 +279,17 @@ object EditorPlaybackMapper {
             threshold = safe.threshold,
             intensity = safe.intensity,
             glowColorArgb = safe.glowColorArgb,
+        ).sanitized()
+    }
+
+    fun toCubeLutParams(config: CustomLutConfig?): CubeLutParams {
+        if (config == null) return CubeLutParams.DISABLED
+        val safe = config.sanitized()
+        if (safe.isIdentity) return CubeLutParams.DISABLED
+        return CubeLutParams(
+            enabled = true,
+            lutId = safe.lutId,
+            intensity = safe.intensity,
         ).sanitized()
     }
 

@@ -48,8 +48,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.projectmediapro.app.data.media.CubeLutStorage
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
@@ -70,6 +75,7 @@ import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.MotionBlurConfig
 import com.projectmediapro.core.model.RainGlassConfig
+import com.projectmediapro.core.model.CustomLutConfig
 import com.projectmediapro.core.model.GlowConfig
 import com.projectmediapro.core.model.RainBlurType
 import com.projectmediapro.core.model.TrackType
@@ -78,7 +84,11 @@ import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.feature.news.NewsStudioSheet
 import com.projectmediapro.core.model.VideoFilterPreset
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -731,13 +741,57 @@ internal fun ClipEffectsSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val init = (clip.visualEffects ?: ClipVisualEffects()).sanitized()
     val initRain = init.rainGlass ?: RainGlassConfig()
     val initGlow = init.glow ?: GlowConfig()
     val initBlur = init.motionBlur ?: MotionBlurConfig()
+    val initLut = init.customLut ?: CustomLutConfig()
 
     var filter by remember(clip.id) { mutableStateOf(init.filter) }
     var lookIntensity by remember(clip.id) { mutableFloatStateOf(init.lookIntensity) }
+    var customLutId by remember(clip.id) { mutableStateOf(initLut.lutId) }
+    var customLutName by remember(clip.id) { mutableStateOf(initLut.displayName) }
+    var customLutIntensity by remember(clip.id) { mutableFloatStateOf(initLut.intensity) }
+    var availableLuts by remember { mutableStateOf<List<com.projectmediapro.app.data.media.StoredCubeLut>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        availableLuts = withContext(Dispatchers.IO) { CubeLutStorage.listLuts(context) }
+    }
+    var lutStatusMessage by remember(clip.id) { mutableStateOf<String?>(null) }
+    var importingLut by remember { mutableStateOf(false) }
+
+    val lutPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) {
+            importingLut = false
+            return@rememberLauncherForActivityResult
+        }
+        importingLut = true
+        lutStatusMessage = null
+        scope.launch {
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    CubeLutStorage.importFromUri(context, uri)
+                }
+                val refreshed = withContext(Dispatchers.IO) {
+                    CubeLutStorage.listLuts(context)
+                }
+                availableLuts = refreshed
+                customLutId = imported.id
+                customLutName = imported.title
+                if (customLutIntensity <= 0.01f) customLutIntensity = 1f
+                lutStatusMessage = "Imported \"${imported.title}\" (${imported.size}³)"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lutStatusMessage = e.message ?: "Could not import .cube LUT."
+            } finally {
+                importingLut = false
+            }
+        }
+    }
     var brightness by remember(clip.id) { mutableFloatStateOf(init.brightness) }
     var contrast by remember(clip.id) { mutableFloatStateOf(init.contrast) }
     var highlights by remember(clip.id) { mutableFloatStateOf(init.highlights) }
@@ -819,6 +873,15 @@ internal fun ClipEffectsSheet(
             intensity = blurIntensity,
             angleDegrees = initBlur.angleDegrees,
         ),
+        customLut = if (customLutId.isNotBlank()) {
+            CustomLutConfig(
+                lutId = customLutId,
+                displayName = customLutName,
+                intensity = customLutIntensity,
+            )
+        } else {
+            null
+        },
     )
 
     Column(
@@ -841,6 +904,9 @@ internal fun ClipEffectsSheet(
                 onClick = {
                     filter = VideoFilterPreset.NONE
                     lookIntensity = 1f
+                    customLutId = ""
+                    customLutName = ""
+                    customLutIntensity = 1f
                     brightness = 0f
                     contrast = 0f
                     highlights = 0f
@@ -871,6 +937,66 @@ internal fun ClipEffectsSheet(
         }
         if (filter != VideoFilterPreset.NONE) {
             LabeledSlider("Look Strength", "${(lookIntensity * 100).roundToInt()}%", lookIntensity, 0f..1f) { lookIntensity = it }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Custom .cube 3D LUT", style = MaterialTheme.typography.labelMedium)
+            TextButton(
+                enabled = !importingLut,
+                onClick = {
+                    importingLut = true
+                    try {
+                        lutPickerLauncher.launch(arrayOf("*/*"))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        importingLut = false
+                        lutStatusMessage = "No file picker available on this device."
+                    }
+                },
+            ) {
+                Text(if (importingLut) "Importing..." else "Import .cube")
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item(key = "lut_none") {
+                FilterChip(
+                    selected = customLutId.isBlank(),
+                    onClick = {
+                        customLutId = ""
+                        customLutName = ""
+                    },
+                    label = { Text("None") },
+                )
+            }
+            items(items = availableLuts, key = { "lut_${it.id}" }) { lut ->
+                FilterChip(
+                    selected = customLutId == lut.id,
+                    onClick = {
+                        customLutId = lut.id
+                        customLutName = lut.title
+                        if (customLutIntensity <= 0.01f) customLutIntensity = 1f
+                    },
+                    label = { Text(lut.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+        if (customLutId.isNotBlank()) {
+            LabeledSlider(
+                label = "LUT Strength",
+                valueText = "${(customLutIntensity * 100).roundToInt()}%",
+                value = customLutIntensity,
+                range = 0f..1f,
+            ) { customLutIntensity = it }
+        }
+        lutStatusMessage?.let { msg ->
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // Ranges aligned 1:1 with EditorPlaybackMapper.toColorGradeParams

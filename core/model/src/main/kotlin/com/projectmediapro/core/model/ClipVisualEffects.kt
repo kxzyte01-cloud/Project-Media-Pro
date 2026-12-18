@@ -193,6 +193,32 @@ data class MotionBlurConfig(
     }
 }
 
+@Serializable
+data class CustomLutConfig(
+    val lutId: String = "",
+    val displayName: String = "",
+    val intensity: Float = 1f,
+) {
+    val isIdentity: Boolean
+        get() = lutId.isBlank() || intensity <= 0.001f
+
+    fun sanitized(): CustomLutConfig {
+        val trimmedId = lutId.trim()
+        val safeId = if (SAFE_LUT_ID_REGEX.matches(trimmedId)) trimmedId else ""
+        val safeName = displayName.trim().take(48)
+        val safeIntensity = if (intensity.isNaN() || intensity.isInfinite()) 1f else intensity.coerceIn(0f, 1f)
+        return copy(
+            lutId = if (safeIntensity <= 0.001f) "" else safeId,
+            displayName = if (safeId.isEmpty() || safeIntensity <= 0.001f) "" else safeName,
+            intensity = safeIntensity,
+        )
+    }
+
+    companion object {
+        private val SAFE_LUT_ID_REGEX = Regex("^[a-z0-9_-]{1,64}$")
+    }
+}
+
 data class ClipTransitionTransform(
     val scale: Float = 1f,
     val translationXFraction: Float = 0f,
@@ -289,6 +315,7 @@ data class ClipVisualEffects(
     val rainGlass: RainGlassConfig? = null,
     val motionBlur: MotionBlurConfig? = null,
     val glow: GlowConfig? = null,
+    val customLut: CustomLutConfig? = null,
 ) {
     val hasFades: Boolean
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
@@ -312,6 +339,9 @@ data class ClipVisualEffects(
     val hasGlow: Boolean
         get() = glow != null && !glow.sanitized().isIdentity
 
+    val hasCustomLut: Boolean
+        get() = customLut != null && !customLut.sanitized().isIdentity
+
     val isIdentity: Boolean
         get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
@@ -326,7 +356,8 @@ data class ClipVisualEffects(
             !hasFades &&
             !hasRainGlass &&
             !hasMotionBlur &&
-            !hasGlow
+            !hasGlow &&
+            !hasCustomLut
 
     fun sanitized(maxClipDurationMs: Long? = null): ClipVisualEffects {
         val maxFadeMs = if (maxClipDurationMs != null && maxClipDurationMs > 0L) {
@@ -347,6 +378,7 @@ data class ClipVisualEffects(
         val cleanRain = rainGlass?.sanitized()?.takeUnless { it.isIdentity }
         val cleanBlur = motionBlur?.sanitized()?.takeUnless { it.isIdentity }
         val cleanGlow = glow?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanLut = customLut?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
         val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
@@ -368,6 +400,7 @@ data class ClipVisualEffects(
             rainGlass = cleanRain,
             motionBlur = cleanBlur,
             glow = cleanGlow,
+            customLut = cleanLut,
         )
     }
 

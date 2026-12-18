@@ -26,6 +26,8 @@ import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutGlEffect
 import com.projectmediapro.app.playback.effects.MorphCutLiveState
 import com.projectmediapro.app.playback.effects.MorphCutMath
+import com.projectmediapro.app.playback.effects.CubeLutGlEffect
+import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowGlEffect
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
@@ -66,6 +68,7 @@ class StudioPlaybackEngine(
         maxWorkingDimension = memoryBudget.maxWorkingDimension,
     )
     private val gradeEffect = LiveColorGradeGlEffect()
+    private val cubeLutEffect = CubeLutGlEffect(appContext)
     private val rainEffect = RainGlassGlEffect()
     private val glowEffect = GlowGlEffect()
     private val maskEffect = ShapeMaskGlEffect()
@@ -123,6 +126,7 @@ class StudioPlaybackEngine(
     private var hasActiveBeatFx = false
     private var mountedMorphCut = false
     private var mountedGrade = false
+    private var mountedLut = false
     private var mountedRain = false
     private var mountedGlow = false
     private var mountedMask = false
@@ -132,6 +136,7 @@ class StudioPlaybackEngine(
     private var lastVideoDspConfig: AudioDspConfig? = null
     private var lastAppliedMorphCut: MorphCutLiveState? = null
     private var lastAppliedGrade: ColorGradeParams? = null
+    private var lastAppliedLut: CubeLutParams? = null
     private var lastAppliedRain: RainGlassParams? = null
     private var lastAppliedGlow: GlowParams? = null
     private var lastAppliedMask: ShapeMaskParams? = null
@@ -359,16 +364,19 @@ class StudioPlaybackEngine(
         }
         val visualParamsChanged = activeAtPreserve != null && (
             resolvedGradeAtPreserve != lastAppliedGrade ||
+                activeAtPreserve.lut != lastAppliedLut ||
                 activeAtPreserve.rain != lastAppliedRain ||
                 activeAtPreserve.glow != lastAppliedGlow ||
                 activeAtPreserve.mask != lastAppliedMask
             )
         if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
             gradeEffect.update(resolvedGradeAtPreserve)
+            cubeLutEffect.update(activeAtPreserve.lut)
             rainEffect.update(activeAtPreserve.rain)
             glowEffect.update(activeAtPreserve.glow)
             maskEffect.update(activeAtPreserve.mask)
             lastAppliedGrade = resolvedGradeAtPreserve
+            lastAppliedLut = activeAtPreserve.lut
             lastAppliedRain = activeAtPreserve.rain
             lastAppliedGlow = activeAtPreserve.glow
             lastAppliedMask = activeAtPreserve.mask
@@ -734,17 +742,20 @@ class StudioPlaybackEngine(
     private fun rebuildVideoEffects(force: Boolean, deferPrepare: Boolean = false): Boolean {
         val anyMorphCut = MorphCutMath.buildExportWindows(morphCutSpans).isNotEmpty()
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity || it.hasTransitions }
+        val anyLut = timeline.videoSegments.any { it.lut.isActive }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         val anyGlow = timeline.videoSegments.any { it.glow.isActive }
         val anyMask = timeline.videoSegments.any { !it.isStillImage && it.mask.enabled }
         val wantMorphCut = anyMorphCut
         val wantGrade = anyGrade
+        val wantLut = anyLut
         val wantRain = anyRain
         val wantGlow = anyGlow
         val wantMask = anyMask
         if (!force &&
             wantMorphCut == mountedMorphCut &&
             wantGrade == mountedGrade &&
+            wantLut == mountedLut &&
             wantRain == mountedRain &&
             wantGlow == mountedGlow &&
             wantMask == mountedMask
@@ -757,6 +768,11 @@ class StudioPlaybackEngine(
             lastAppliedMorphCut = null
         }
         mountedGrade = wantGrade
+        mountedLut = wantLut
+        if (!wantLut) {
+            cubeLutEffect.update(CubeLutParams.DISABLED)
+            lastAppliedLut = null
+        }
         mountedRain = wantRain
         mountedGlow = wantGlow
         if (!wantGlow) {
@@ -771,6 +787,7 @@ class StudioPlaybackEngine(
         val effects = buildList {
             if (wantMorphCut) add(morphCutEffect)
             if (wantGrade) add(gradeEffect)
+            if (wantLut) add(cubeLutEffect)
             if (wantRain) add(rainEffect)
             if (wantGlow) add(glowEffect)
             if (wantMask) add(maskEffect)
@@ -949,6 +966,10 @@ class StudioPlaybackEngine(
                 morphCutEffect.updateLiveState(morphState)
                 lastAppliedMorphCut = morphState
             }
+        }
+        if (segment.lut != lastAppliedLut) {
+            cubeLutEffect.update(segment.lut)
+            lastAppliedLut = segment.lut
         }
         if (segment.rain != lastAppliedRain) {
             rainEffect.update(segment.rain)

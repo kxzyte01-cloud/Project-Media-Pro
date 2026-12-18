@@ -907,6 +907,7 @@ private fun MainStillImageLayer(
             gradeParams.motionBlurIntensity > 0f ||
             fx?.rainGlass?.enabled == true ||
             fx?.hasGlow == true ||
+            fx?.hasCustomLut == true ||
             hasGpuTransition
     }
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath, key2 = activeCrop) {

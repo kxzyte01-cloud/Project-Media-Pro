@@ -346,6 +346,32 @@ data class GlowParams(
     }
 }
 
+/** Immutable GPU 3D `.cube` LUT snapshot shared 1:1 between preview and export. */
+data class CubeLutParams(
+    val enabled: Boolean = false,
+    val lutId: String = "",
+    val intensity: Float = 1f,
+) {
+    val isActive: Boolean
+        get() = enabled && lutId.isNotBlank() && intensity > 0.001f
+
+    fun sanitized(): CubeLutParams {
+        val trimmed = lutId.trim()
+        val safeId = if (SAFE_LUT_ID_REGEX.matches(trimmed)) trimmed else ""
+        val safeIntensity = clamp01(intensity)
+        return copy(
+            enabled = enabled && safeId.isNotEmpty() && safeIntensity > 0.001f,
+            lutId = safeId,
+            intensity = safeIntensity,
+        )
+    }
+
+    companion object {
+        private val SAFE_LUT_ID_REGEX = Regex("^[a-z0-9_-]{1,64}$")
+        val DISABLED = CubeLutParams(enabled = false)
+    }
+}
+
 /** Deterministic shader timebase helpers shared by preview and export. */
 object RainGlassTimeline {
     private const val WRAP_US: Long = 3_600_000_000L // 1 h wrap keeps mediump float precision
