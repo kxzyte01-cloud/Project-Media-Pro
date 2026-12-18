@@ -474,7 +474,7 @@ internal fun OverlayPositionSheet(
                     cornerRadiusFraction = cornerRadius,
                     borderWidthFraction = borderWidth,
                     blendMode = blendMode,
-                ).takeUnless { it.isDefault }
+                ).takeUnless { it.isIdentity }
                 onEvent(EditorEvent.ApplyOverlayPosition(cx, cy, wf, updatedStyle))
             },
             modifier = Modifier.fillMaxWidth(),

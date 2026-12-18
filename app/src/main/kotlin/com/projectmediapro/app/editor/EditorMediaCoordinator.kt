@@ -330,7 +330,7 @@ class EditorMediaCoordinator(
             store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
             return
         }
-        if (!claimImportSlot(TrackType.VIDEO)) return
+        claimImportSlot(TrackType.VIDEO) ?: return
         try {
             freezeFrameExtractor.extractFrame(videoFile, sourceTimeMs.coerceAtLeast(0L) * 1_000L, outFile)
             val outcome = store.transition(preferredSelectedClipId = newClipId, undoable = true, allowBusy = true) { project ->
@@ -347,7 +347,7 @@ class EditorMediaCoordinator(
             withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
         } finally {
-            releaseImportSlot()
+            store.updateLoaded { it.copy(importingTrack = null, importProgressPercent = null) }
         }
     }
 
@@ -367,7 +367,7 @@ class EditorMediaCoordinator(
             store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
             return
         }
-        if (!claimImportSlot(TrackType.AUDIO)) return
+        claimImportSlot(TrackType.AUDIO) ?: return
         try {
             val extracted = videoAudioExtractor.extractAudio(
                 videoFile = videoFile,
@@ -395,7 +395,7 @@ class EditorMediaCoordinator(
             withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
         } finally {
-            releaseImportSlot()
+            store.updateLoaded { it.copy(importingTrack = null, importProgressPercent = null) }
         }
     }
 

@@ -525,7 +525,7 @@ class MorphCutGlEffect(
             val newOut = allocateTexture(glObjectsProvider, width, height)
             if (hadCaptured && prevOutgoing != null) {
                 // Resample captured outgoing frame into the new resolution so mixed-res clips still morph in preview.
-                copyTexture(prevOutgoing.texId, newOutgoing, width, height)
+                copyTexture(prevOutgoing.texId, newOutgoing)
             } else {
                 capturedJunctionKey = ""
                 lockedJunctionKey = ""

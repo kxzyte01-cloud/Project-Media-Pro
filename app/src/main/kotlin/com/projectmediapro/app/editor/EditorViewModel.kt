@@ -456,7 +456,7 @@ class EditorViewModel(
             is EditorEvent.DeleteCustomFont -> launchSerial {
                 if (store.loadedOrNull?.isBusy == true) return@launchSerial
                 val storage = customFontStorage ?: return@launchSerial
-                withContext(ioDispatcher) { storage.deleteFont(File(event.fontPath)) }
+                withContext(Dispatchers.IO) { storage.deleteFont(File(event.fontPath)) }
                 refreshCustomFonts()
                 val currentStyle = store.loadedOrNull?.captionDocument?.style
                 if (currentStyle?.customFontPath == event.fontPath) {

@@ -416,6 +416,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         if (isCustomCinematicTemplate(style.templateId)) {
             val preparedLine = ensureWordsForLine(line)
             val localMs = localUs / 1_000L
+            val previousLines = collectPreviousLines(lines, localUs)
             val drawn = renderCustomTemplateLocked(
                 templateId = style.templateId,
                 canvas = canvas,
@@ -427,6 +428,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 style = style,
                 playbackSpeed = resolvedSpeed,
                 pacingMode = pacingMode,
+                previousLines = previousLines,
             )
             if (drawn) return true
             return renderCustomIdleLocked(
@@ -436,7 +438,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 heightPx = heightPx,
                 localMs = localMs.coerceAtLeast(0L),
                 beatGlow = beatGlow,
-                previousLines = collectPreviousLines(lines, localUs),
+                previousLines = previousLines,
                 playbackSpeed = resolvedSpeed,
                 pacingMode = pacingMode,
             )
@@ -1416,6 +1418,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         style: CaptionStyle,
         playbackSpeed: Float,
         pacingMode: LyricsPacingMode,
+        previousLines: List<CaptionLine>,
     ): Boolean = when (templateId) {
         CaptionTemplateId.CODE_IDE_SPOTLIGHT -> {
             val t = customIdeSpotlight ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.SPOTLIGHT_TUNNEL).also { customIdeSpotlight = it }

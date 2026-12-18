@@ -28,6 +28,7 @@ import com.projectmediapro.app.home.HomeViewModel
 import com.projectmediapro.app.qa.QaLabDemoProjectBuilder
 import com.projectmediapro.app.qa.QaLabScreen
 import com.projectmediapro.app.qa.QaLabSuiteRunner
+import com.projectmediapro.app.settings.SettingsEvent
 import com.projectmediapro.app.settings.SettingsScreen
 import com.projectmediapro.app.settings.SettingsViewModel
 import com.projectmediapro.app.template.TemplateBuilderScreen
