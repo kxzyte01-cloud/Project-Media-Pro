@@ -120,6 +120,10 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uRadialBlur", p.transitionRadialBlur)
                 glProgram.setFloatUniform("uLumaBurn", p.transitionLumaBurn)
                 glProgram.setFloatUniform("uEdgeMirror", if (p.transitionMirrorEdges) 1f else 0f)
+                glProgram.setFloatUniform("uSwirl", p.transitionSwirl)
+                glProgram.setFloatUniform("uRipple", p.transitionRipple)
+                glProgram.setFloatUniform("uPixelate", p.transitionPixelate)
+                glProgram.setFloatUniform("uPrismSplit", p.transitionPrismSplit)
                 glProgram.setFloatUniform("uFlash", fx.flashAlpha)
                 glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
                 glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
@@ -191,6 +195,10 @@ class LiveColorGradeGlEffect(
                 "uniform float uRadialBlur;\n" +
                 "uniform float uLumaBurn;\n" +
                 "uniform float uEdgeMirror;\n" +
+                "uniform float uSwirl;\n" +
+                "uniform float uRipple;\n" +
+                "uniform float uPixelate;\n" +
+                "uniform float uPrismSplit;\n" +
                 "uniform float uFlash;\n" +
                 "uniform float uGlitch;\n" +
                 "uniform float uGlow;\n" +
@@ -243,17 +251,51 @@ class LiveColorGradeGlEffect(
                 "void main() {\n" +
                 "  vec2 centered = (vTexCoord - vec2(0.5) - uTransOffset) / max(uTransScale, 0.001);\n" +
                 "  if (abs(uTransRotRad) > 0.0005) {\n" +
-                "    float rotAspect = uTexelSize.y / max(uTexelSize.x, 0.00001);\n" +
+                "    float rotAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
                 "    float cRot = cos(uTransRotRad);\n" +
                 "    float sRot = sin(uTransRotRad);\n" +
                 "    vec2 ap = vec2(centered.x * rotAspect, centered.y);\n" +
                 "    centered = vec2((ap.x * cRot - ap.y * sRot) / max(rotAspect, 0.001), ap.x * sRot + ap.y * cRot);\n" +
                 "  }\n" +
                 "  vec2 uv = centered + vec2(0.5);\n" +
+                "  if (abs(uSwirl) > 0.001) {\n" +
+                "    float swAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
+                "    vec2 swD = uv - vec2(0.5);\n" +
+                "    vec2 swDa = vec2(swD.x * swAspect, swD.y);\n" +
+                "    float swR = length(swDa);\n" +
+                "    float swMaxR = 0.72;\n" +
+                "    if (swR < swMaxR) {\n" +
+                "      float swPct = (swMaxR - swR) / swMaxR;\n" +
+                "      float swTheta = swPct * swPct * uSwirl * 3.8;\n" +
+                "      float swCs = cos(swTheta);\n" +
+                "      float swSn = sin(swTheta);\n" +
+                "      vec2 swRot = vec2(swDa.x * swCs - swDa.y * swSn, swDa.x * swSn + swDa.y * swCs);\n" +
+                "      uv = vec2(swRot.x / max(swAspect, 0.001), swRot.y) + vec2(0.5);\n" +
+                "    }\n" +
+                "  }\n" +
+                "  if (uRipple > 0.001) {\n" +
+                "    float rpAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
+                "    vec2 rpD = uv - vec2(0.5);\n" +
+                "    vec2 rpDa = vec2(rpD.x * rpAspect, rpD.y);\n" +
+                "    float rpDist = length(rpDa);\n" +
+                "    if (rpDist > 0.0005) {\n" +
+                "      float rpWave = sin(rpDist * 26.0 - uRipple * 10.5) * uRipple * 0.032 * (1.0 - smoothstep(0.0, 0.95, rpDist));\n" +
+                "      vec2 rpDir = rpDa / rpDist;\n" +
+                "      uv += vec2(rpDir.x / max(rpAspect, 0.001), rpDir.y) * rpWave;\n" +
+                "    }\n" +
+                "  }\n" +
                 "  float inBounds = (uEdgeMirror > 0.5) ? 1.0 : step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
+                "  if (uPixelate > 0.001) {\n" +
+                "    float pxAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
+                "    float pxAmt = clamp(uPixelate, 0.0, 1.0);\n" +
+                "    float pxCellsY = mix(140.0, 14.0, sqrt(pxAmt));\n" +
+                "    vec2 pxGrid = floor(vec2(max(pxCellsY * pxAspect, 4.0), max(pxCellsY, 4.0)));\n" +
+                "    vec2 pxUv = (floor(uv * pxGrid) + vec2(0.5)) / pxGrid;\n" +
+                "    uv = mix(uv, pxUv, smoothstep(0.0, 0.12, pxAmt));\n" +
+                "  }\n" +
                 "  vec2 glitchOff = vec2(sin(uv.y * 90.0 + uTimeSec * 40.0) * uGlitch * 0.012, 0.0);\n" +
                 "  vec3 c = sampleScene(uv);\n" +
-                "  float effSharpen = uSharpen * (1.0 - clamp(max(uBlurIntensity, uRadialBlur), 0.0, 1.0));\n" +
+                "  float effSharpen = uSharpen * (1.0 - clamp(max(max(uBlurIntensity, uRadialBlur), uPixelate), 0.0, 1.0));\n" +
                 "  if (effSharpen > 0.001) {\n" +
                 "    vec2 dx = vec2(uTexelSize.x, 0.0);\n" +
                 "    vec2 dy = vec2(0.0, uTexelSize.y);\n" +
@@ -272,6 +314,15 @@ class LiveColorGradeGlEffect(
                 "    vec3 gB = applyLookGrade(texture2D(uTexSampler, resolveUv(uv - glitchOff)).rgb);\n" +
                 "    c.r = mix(c.r, gR.r, glitchMix);\n" +
                 "    c.b = mix(c.b, gB.b, glitchMix);\n" +
+                "  }\n" +
+                "  if (uPrismSplit > 0.001) {\n" +
+                "    vec2 prDir = (uv - vec2(0.5)) * (uPrismSplit * 0.075);\n" +
+                "    vec2 prShift = prDir + vec2(uPrismSplit * 0.012, -uPrismSplit * 0.006);\n" +
+                "    vec3 prR = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + prShift)).rgb);\n" +
+                "    vec3 prB = applyLookGrade(texture2D(uTexSampler, resolveUv(uv - prShift)).rgb);\n" +
+                "    float prMix = clamp(uPrismSplit * 1.15, 0.0, 1.0);\n" +
+                "    c.r = mix(c.r, prR.r, prMix);\n" +
+                "    c.b = mix(c.b, prB.b, prMix);\n" +
                 "  }\n" +
                 "  c += uBrightness * 0.35;\n" +
                 "  c = (c - 0.5) * (1.0 + uContrast) + 0.5;\n" +
@@ -313,6 +364,7 @@ class LiveColorGradeGlEffect(
             "uHighlights", "uShadows", "uVignette", "uSharpen", "uTexelSize",
             "uBlurVec", "uBlurIntensity", "uScrimAlpha", "uScrimWhite",
             "uTransScale", "uTransOffset", "uTransRotRad", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
+            "uSwirl", "uRipple", "uPixelate", "uPrismSplit",
             "uFlash", "uGlitch", "uGlow", "uTimeSec",
         )
     }

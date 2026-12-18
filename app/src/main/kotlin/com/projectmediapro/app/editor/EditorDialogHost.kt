@@ -1189,4 +1189,8 @@ private fun formatTransitionLabel(transition: ClipTransition): String = when (tr
     ClipTransition.GLITCH_WHIP -> "Glitch Whip"
     ClipTransition.MORPH_CUT -> "Morph Cut"
     ClipTransition.LUMA_BURN -> "Luma Burn"
+    ClipTransition.SWIRL_TWIST -> "Swirl Twist"
+    ClipTransition.RIPPLE_WAVE -> "Ripple Wave"
+    ClipTransition.PIXEL_MOSAIC -> "Pixel Mosaic"
+    ClipTransition.PRISM_SPLIT -> "Prism Split"
 }

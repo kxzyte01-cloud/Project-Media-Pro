@@ -41,6 +41,10 @@ enum class ClipTransition {
     GLITCH_WHIP,
     MORPH_CUT,
     LUMA_BURN,
+    SWIRL_TWIST,
+    RIPPLE_WAVE,
+    PIXEL_MOSAIC,
+    PRISM_SPLIT,
 }
 
 @Serializable
@@ -201,6 +205,10 @@ data class ClipTransitionTransform(
     val radialBlur: Float = 0f,
     val lumaBurn: Float = 0f,
     val mirrorEdges: Boolean = false,
+    val swirlStrength: Float = 0f,
+    val rippleStrength: Float = 0f,
+    val pixelateStrength: Float = 0f,
+    val prismSplit: Float = 0f,
 ) {
     val isIdentity: Boolean
         get() = scale == 1f &&
@@ -211,7 +219,11 @@ data class ClipTransitionTransform(
             blurIntensity <= 0.001f &&
             radialBlur <= 0.001f &&
             lumaBurn <= 0.001f &&
-            !mirrorEdges
+            !mirrorEdges &&
+            kotlin.math.abs(swirlStrength) <= 0.001f &&
+            rippleStrength <= 0.001f &&
+            pixelateStrength <= 0.001f &&
+            prismSplit <= 0.001f
 
     fun combine(other: ClipTransitionTransform): ClipTransitionTransform {
         if (other.isIdentity) return this
@@ -219,6 +231,20 @@ data class ClipTransitionTransform(
         val a1 = scrimAlpha.coerceIn(0f, 1f)
         val a2 = other.scrimAlpha.coerceIn(0f, 1f)
         val combinedAlpha = (1f - (1f - a1) * (1f - a2)).coerceIn(0f, 1f)
+        val safeSwirl = (if (swirlStrength.isFinite()) swirlStrength else 0f) +
+            (if (other.swirlStrength.isFinite()) other.swirlStrength else 0f)
+        val safeRipple = maxOf(
+            if (rippleStrength.isFinite()) rippleStrength else 0f,
+            if (other.rippleStrength.isFinite()) other.rippleStrength else 0f,
+        )
+        val safePixelate = maxOf(
+            if (pixelateStrength.isFinite()) pixelateStrength else 0f,
+            if (other.pixelateStrength.isFinite()) other.pixelateStrength else 0f,
+        )
+        val safePrism = maxOf(
+            if (prismSplit.isFinite()) prismSplit else 0f,
+            if (other.prismSplit.isFinite()) other.prismSplit else 0f,
+        )
         return ClipTransitionTransform(
             scale = (scale * other.scale).coerceIn(0.35f, 2.0f),
             translationXFraction = (translationXFraction + other.translationXFraction).coerceIn(-1f, 1f),
@@ -231,6 +257,10 @@ data class ClipTransitionTransform(
             radialBlur = maxOf(radialBlur, other.radialBlur),
             lumaBurn = maxOf(lumaBurn, other.lumaBurn),
             mirrorEdges = mirrorEdges || other.mirrorEdges,
+            swirlStrength = safeSwirl.coerceIn(-1f, 1f),
+            rippleStrength = safeRipple.coerceIn(0f, 1f),
+            pixelateStrength = safePixelate.coerceIn(0f, 1f),
+            prismSplit = safePrism.coerceIn(0f, 1f),
         )
     }
 
@@ -464,6 +494,30 @@ data class ClipVisualEffects(
                 scrimAlpha = (eased * eased * 0.22f).coerceIn(0f, 0.25f),
                 scrimIsWhite = true,
                 lumaBurn = eased,
+            )
+            ClipTransition.SWIRL_TWIST -> ClipTransitionTransform(
+                scale = 1f + 0.14f * eased,
+                scrimAlpha = (eased * eased * 0.22f).coerceIn(0f, 0.25f),
+                radialBlur = (eased * 0.35f).coerceIn(0f, 1f),
+                mirrorEdges = eased > 0.001f,
+                swirlStrength = (eased * dir).coerceIn(-1f, 1f),
+            )
+            ClipTransition.RIPPLE_WAVE -> ClipTransitionTransform(
+                scale = 1f + 0.06f * eased,
+                scrimAlpha = (eased * eased * 0.20f).coerceIn(0f, 0.25f),
+                mirrorEdges = eased > 0.001f,
+                rippleStrength = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.PIXEL_MOSAIC -> ClipTransitionTransform(
+                scrimAlpha = (eased * eased * 0.24f).coerceIn(0f, 0.28f),
+                pixelateStrength = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.PRISM_SPLIT -> ClipTransitionTransform(
+                scale = 1f + 0.18f * eased,
+                scrimAlpha = (eased * eased * 0.20f).coerceIn(0f, 0.25f),
+                scrimIsWhite = true,
+                mirrorEdges = eased > 0.001f,
+                prismSplit = eased.coerceIn(0f, 1f),
             )
         }
     }

@@ -62,6 +62,10 @@ data class ColorGradeParams(
     val transitionRadialBlur: Float = 0f,
     val transitionLumaBurn: Float = 0f,
     val transitionMirrorEdges: Boolean = false,
+    val transitionSwirl: Float = 0f,
+    val transitionRipple: Float = 0f,
+    val transitionPixelate: Float = 0f,
+    val transitionPrismSplit: Float = 0f,
 ) {
     fun sanitized(): ColorGradeParams = copy(
         lookIntensity = if (lookIntensity.isFinite()) lookIntensity.coerceIn(0f, 1f) else 1f,
@@ -87,6 +91,10 @@ data class ColorGradeParams(
         transitionRotationDegrees = if (transitionRotationDegrees.isFinite()) transitionRotationDegrees.coerceIn(-180f, 180f) else 0f,
         transitionRadialBlur = clamp01(transitionRadialBlur),
         transitionLumaBurn = clamp01(transitionLumaBurn),
+        transitionSwirl = clampSigned(transitionSwirl),
+        transitionRipple = clamp01(transitionRipple),
+        transitionPixelate = clamp01(transitionPixelate),
+        transitionPrismSplit = clamp01(transitionPrismSplit),
     )
 
     /** Applies an evaluated per-frame clip transition identically for preview and export. */
@@ -123,6 +131,10 @@ data class ColorGradeParams(
             transitionRadialBlur = trans.radialBlur,
             transitionLumaBurn = trans.lumaBurn,
             transitionMirrorEdges = trans.mirrorEdges,
+            transitionSwirl = trans.swirlStrength,
+            transitionRipple = trans.rippleStrength,
+            transitionPixelate = trans.pixelateStrength,
+            transitionPrismSplit = trans.prismSplit,
         ).sanitized()
     }
 
@@ -135,7 +147,9 @@ data class ColorGradeParams(
                 it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
                 it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
                 it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f && it.transitionRotationDegrees == 0f &&
-                it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges
+                it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges &&
+                it.transitionSwirl == 0f && it.transitionRipple == 0f &&
+                it.transitionPixelate == 0f && it.transitionPrismSplit == 0f
         }
 
 

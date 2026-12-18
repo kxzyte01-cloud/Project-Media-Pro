@@ -86,12 +86,24 @@ class EffectParamsTest {
         assertTrue(!ColorGradeParams(transitionRadialBlur = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionLumaBurn = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionMirrorEdges = true).isIdentity)
+        assertTrue(!ColorGradeParams(transitionSwirl = -0.4f).isIdentity)
+        assertTrue(!ColorGradeParams(transitionRipple = 0.4f).isIdentity)
+        assertTrue(!ColorGradeParams(transitionPixelate = 0.4f).isIdentity)
+        assertTrue(!ColorGradeParams(transitionPrismSplit = 0.4f).isIdentity)
         val clamped = ColorGradeParams(
             transitionRadialBlur = 4f,
             transitionLumaBurn = Float.NaN,
+            transitionSwirl = -5f,
+            transitionRipple = Float.POSITIVE_INFINITY,
+            transitionPixelate = 3f,
+            transitionPrismSplit = Float.NaN,
         ).sanitized()
         assertEquals(1f, clamped.transitionRadialBlur)
         assertEquals(0f, clamped.transitionLumaBurn)
+        assertEquals(-1f, clamped.transitionSwirl)
+        assertEquals(0f, clamped.transitionRipple)
+        assertEquals(1f, clamped.transitionPixelate)
+        assertEquals(0f, clamped.transitionPrismSplit)
     }
 
     @Test
@@ -117,6 +129,19 @@ class EffectParamsTest {
         )
         assertEquals(0.25f, blended.motionBlurIntensity, 0.001f)
         assertEquals(67.5f, blended.motionBlurAngleDegrees, 0.5f)
+
+        val glslForwarded = base.withTransition(
+            ClipTransitionTransform(
+                swirlStrength = -0.6f,
+                rippleStrength = 0.45f,
+                pixelateStrength = 0.55f,
+                prismSplit = 0.75f,
+            ),
+        )
+        assertEquals(-0.6f, glslForwarded.transitionSwirl, 0.001f)
+        assertEquals(0.45f, glslForwarded.transitionRipple, 0.001f)
+        assertEquals(0.55f, glslForwarded.transitionPixelate, 0.001f)
+        assertEquals(0.75f, glslForwarded.transitionPrismSplit, 0.001f)
     }
 
 

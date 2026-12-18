@@ -54,6 +54,11 @@ class EffectShaderSourceTest {
             LiveColorGradeGlEffect.FRAGMENT_UNIFORMS,
             "LiveColorGrade",
         )
+        val src = LiveColorGradeGlEffect.FRAGMENT_SHADER
+        assertTrue("missing swirl transition guard", src.contains("if (abs(uSwirl) > 0.001)"))
+        assertTrue("missing ripple transition guard", src.contains("if (uRipple > 0.001)"))
+        assertTrue("missing pixelate transition guard", src.contains("if (uPixelate > 0.001)"))
+        assertTrue("missing prism split guard", src.contains("if (uPrismSplit > 0.001)"))
     }
 
     @Test

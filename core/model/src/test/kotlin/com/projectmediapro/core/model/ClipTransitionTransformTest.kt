@@ -127,11 +127,78 @@ class ClipTransitionTransformTest {
     }
 
     @Test
+    fun `glsl optical transitions emit bounded swirl ripple pixelate and prism channels`() {
+        val swirlIn = ClipVisualEffects(
+            transitionIn = ClipTransition.SWIRL_TWIST,
+            fadeInMs = 600L,
+        ).transitionTransformAt(positionInClipMs = 150L, clipDurationMs = 3_000L)
+        assertTrue(swirlIn.swirlStrength > 0.5f)
+        assertTrue(swirlIn.mirrorEdges)
+        assertFalse(swirlIn.isIdentity)
+
+        val swirlOut = ClipVisualEffects(
+            transitionOut = ClipTransition.SWIRL_TWIST,
+            fadeOutMs = 600L,
+        ).transitionTransformAt(positionInClipMs = 2_850L, clipDurationMs = 3_000L)
+        assertTrue(swirlOut.swirlStrength < -0.5f)
+
+        val ripple = ClipVisualEffects(
+            transitionIn = ClipTransition.RIPPLE_WAVE,
+            fadeInMs = 600L,
+        ).transitionTransformAt(positionInClipMs = 300L, clipDurationMs = 3_000L)
+        assertEquals(0.5f, ripple.rippleStrength, 0.01f)
+        assertTrue(ripple.mirrorEdges)
+        assertFalse(ripple.isIdentity)
+
+        val mosaic = ClipVisualEffects(
+            transitionIn = ClipTransition.PIXEL_MOSAIC,
+            fadeInMs = 600L,
+        ).transitionTransformAt(positionInClipMs = 300L, clipDurationMs = 3_000L)
+        assertEquals(0.5f, mosaic.pixelateStrength, 0.01f)
+        assertFalse(mosaic.mirrorEdges)
+        assertFalse(mosaic.isIdentity)
+
+        val prism = ClipVisualEffects(
+            transitionIn = ClipTransition.PRISM_SPLIT,
+            fadeInMs = 600L,
+        ).transitionTransformAt(positionInClipMs = 300L, clipDurationMs = 3_000L)
+        assertEquals(0.5f, prism.prismSplit, 0.01f)
+        assertTrue(prism.scrimIsWhite)
+        assertTrue(prism.mirrorEdges)
+        assertFalse(prism.isIdentity)
+    }
+
+    @Test
     fun `transform isIdentity checks all GPU transition channels`() {
         assertTrue(ClipTransitionTransform.IDENTITY.isIdentity)
         assertFalse(ClipTransitionTransform(blurIntensity = 0.2f).isIdentity)
         assertFalse(ClipTransitionTransform(radialBlur = 0.2f).isIdentity)
         assertFalse(ClipTransitionTransform(lumaBurn = 0.2f).isIdentity)
         assertFalse(ClipTransitionTransform(mirrorEdges = true).isIdentity)
+        assertFalse(ClipTransitionTransform(swirlStrength = -0.25f).isIdentity)
+        assertFalse(ClipTransitionTransform(rippleStrength = 0.25f).isIdentity)
+        assertFalse(ClipTransitionTransform(pixelateStrength = 0.25f).isIdentity)
+        assertFalse(ClipTransitionTransform(prismSplit = 0.25f).isIdentity)
+    }
+
+    @Test
+    fun `combine merges new glsl transition channels safely with clamping and NaN guards`() {
+        val a = ClipTransitionTransform(
+            swirlStrength = 0.7f,
+            rippleStrength = 0.3f,
+            pixelateStrength = Float.NaN,
+            prismSplit = 0.4f,
+        )
+        val b = ClipTransitionTransform(
+            swirlStrength = 0.6f,
+            rippleStrength = 0.8f,
+            pixelateStrength = 0.65f,
+            prismSplit = Float.POSITIVE_INFINITY,
+        )
+        val merged = a.combine(b)
+        assertEquals(1f, merged.swirlStrength, 0.001f)
+        assertEquals(0.8f, merged.rippleStrength, 0.001f)
+        assertEquals(0.65f, merged.pixelateStrength, 0.001f)
+        assertEquals(0.4f, merged.prismSplit, 0.001f)
     }
 }
