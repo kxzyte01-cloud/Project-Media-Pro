@@ -105,14 +105,6 @@ class LyricsIsolationAndAlignEngineTest {
                     TimedAcousticToken("highway", 1.3, 2.0),
                 )
 
-                override suspend fun forceAlignEnglish(
-                    mono16k: FloatArray,
-                    cleanedText: String,
-                    mfaModelDir: File,
-                ) = listOf(
-                    TimedAcousticToken("Midnight", 0.52, 1.15),
-                    TimedAcousticToken("highway", 1.22, 1.94),
-                )
             }
 
             val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
@@ -124,16 +116,15 @@ class LyricsIsolationAndAlignEngineTest {
                 modelPaths = SherpaModelPaths(
                     spleeterDir = fakeDir,
                     sileroVadFile = vadFile,
-                    englishMfaDir = fakeDir,
                     omnilingualDir = fakeDir,
                 ),
             )
 
             assertTrue(result.usedVocalSeparation)
             assertTrue(result.usedSileroVad)
-            assertEquals("two_pass_omnilingual_ctc_plus_mfa", result.alignmentMethod)
+            assertEquals("asr_omnilingual_ctc", result.alignmentMethod)
             assertEquals(2, result.document.rawWords.size)
-            assertEquals(520_000L, result.document.rawWords[0].startUs)
+            assertEquals(500_000L, result.document.rawWords[0].startUs)
         } finally {
             fakeDir.deleteRecursively()
         }
@@ -143,16 +134,10 @@ class LyricsIsolationAndAlignEngineTest {
     fun engine_pastedHindiLyrics_routesToOmnilingualCtcAnchorInsteadOfEnglishMfa() = runBlocking {
         val fakeDir = createTempDirCompat("sherpa_hindi_models")
         try {
-            var mfaCalled = false
             val backend = object : SherpaBackend {
                 override fun isNativeRuntimeAvailable() = true
                 override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = stereo
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) = null
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File): List<TimedAcousticToken>? {
-                    mfaCalled = true
-                    return null
-                }
-
                 override suspend fun transcribeOffline(
                     mono16k: FloatArray,
                     modelDir: File,
@@ -175,12 +160,10 @@ class LyricsIsolationAndAlignEngineTest {
                     pastedLyrics = "[Chorus]\nतुम्हारी यादें ×2",
                 ),
                 modelPaths = SherpaModelPaths(
-                    englishMfaDir = fakeDir,
                     omnilingualDir = fakeDir,
                 ),
             )
 
-            assertTrue("English MFA must not be called for Devanagari lyrics", !mfaCalled)
             assertEquals("pasted_ctc_anchor_omnilingual_ctc", result.alignmentMethod)
             assertEquals(listOf("तुम्हारी", "यादें"), result.document.rawWords.map { it.text })
         } finally {
@@ -199,7 +182,6 @@ class LyricsIsolationAndAlignEngineTest {
                 }
 
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) = null
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
                 override suspend fun transcribeOffline(mono16k: FloatArray, modelDir: File, modelKind: SherpaAsrModelKind, voicedSegments: List<VoicedSampleSegment>, onChunkProgress: ((Int) -> Unit)?) = null
             }
             val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
@@ -217,10 +199,9 @@ class LyricsIsolationAndAlignEngineTest {
     }
 
     @Test
-    fun engine_lyricsAuto_englishHintPrefersZipformerOverOmnilingual() = runBlocking {
+    fun engine_lyricsAuto_englishHintFallsBackToOmnilingualWhenParakeetMissing() = runBlocking {
         val fakeRoot = createTempDirCompat("sherpa_lang_pref")
         val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
-        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
         try {
             var usedKind: SherpaAsrModelKind? = null
             val backend = object : SherpaBackend {
@@ -228,7 +209,6 @@ class LyricsIsolationAndAlignEngineTest {
                 override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
                     listOf(VoicedSampleSegment(0, mono16k.size))
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
                 override suspend fun transcribeOffline(
                     mono16k: FloatArray,
                     modelDir: File,
@@ -246,9 +226,9 @@ class LyricsIsolationAndAlignEngineTest {
                 projectId = "p-en",
                 stereo = stereo,
                 config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
-                modelPaths = SherpaModelPaths(omnilingualDir = omniDir, zipformerDir = zipDir),
+                modelPaths = SherpaModelPaths(omnilingualDir = omniDir),
             )
-            assertEquals(SherpaAsrModelKind.ZIPFORMER_CTC, usedKind)
+            assertEquals(SherpaAsrModelKind.OMNILINGUAL_CTC, usedKind)
             assertEquals(listOf("hello", "world"), result.document.rawWords.map { it.text })
         } finally {
             fakeRoot.deleteRecursively()
@@ -256,11 +236,10 @@ class LyricsIsolationAndAlignEngineTest {
     }
 
     @Test
-    fun engine_lyricsAuto_englishHintPrefersParakeetOverZipformerAndOmnilingual() = runBlocking {
+    fun engine_lyricsAuto_englishHintPrefersParakeetOverOmnilingual() = runBlocking {
         val fakeRoot = createTempDirCompat("sherpa_parakeet_pref")
         val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
         val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
-        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
         try {
             var usedKind: SherpaAsrModelKind? = null
             val backend = object : SherpaBackend {
@@ -268,7 +247,6 @@ class LyricsIsolationAndAlignEngineTest {
                 override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
                     listOf(VoicedSampleSegment(0, mono16k.size))
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
                 override suspend fun transcribeOffline(
                     mono16k: FloatArray,
                     modelDir: File,
@@ -286,7 +264,7 @@ class LyricsIsolationAndAlignEngineTest {
                 projectId = "p-parakeet",
                 stereo = stereo,
                 config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
-                modelPaths = SherpaModelPaths(omnilingualDir = omniDir, zipformerDir = zipDir, parakeetEnDir = parakeetDir),
+                modelPaths = SherpaModelPaths(omnilingualDir = omniDir, parakeetEnDir = parakeetDir),
             )
             assertEquals(SherpaAsrModelKind.PARAKEET_TDT_EN, usedKind)
             assertEquals("asr_parakeet_tdt_en", result.alignmentMethod)
@@ -297,10 +275,10 @@ class LyricsIsolationAndAlignEngineTest {
     }
 
     @Test
-    fun engine_lyricsAuto_fallsBackToZipformerWhenParakeetReturnsNullOnOom() = runBlocking {
+    fun engine_lyricsAuto_fallsBackToOmnilingualWhenParakeetReturnsNullOnOom() = runBlocking {
         val fakeRoot = createTempDirCompat("sherpa_parakeet_fallback")
         val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
-        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
+        val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
         try {
             val attempted = mutableListOf<SherpaAsrModelKind>()
             val backend = object : SherpaBackend {
@@ -308,7 +286,6 @@ class LyricsIsolationAndAlignEngineTest {
                 override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
                     listOf(VoicedSampleSegment(0, mono16k.size))
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
                 override suspend fun transcribeOffline(
                     mono16k: FloatArray,
                     modelDir: File,
@@ -330,10 +307,10 @@ class LyricsIsolationAndAlignEngineTest {
                 projectId = "p-fallback",
                 stereo = stereo,
                 config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
-                modelPaths = SherpaModelPaths(zipformerDir = zipDir, parakeetEnDir = parakeetDir),
+                modelPaths = SherpaModelPaths(omnilingualDir = omniDir, parakeetEnDir = parakeetDir),
             )
-            assertEquals(listOf(SherpaAsrModelKind.PARAKEET_TDT_EN, SherpaAsrModelKind.ZIPFORMER_CTC), attempted)
-            assertEquals("asr_zipformer_ctc", result.alignmentMethod)
+            assertEquals(listOf(SherpaAsrModelKind.PARAKEET_TDT_EN, SherpaAsrModelKind.OMNILINGUAL_CTC), attempted)
+            assertEquals("asr_omnilingual_ctc", result.alignmentMethod)
             assertEquals(listOf("backup", "lyrics"), result.document.rawWords.map { it.text })
         } finally {
             fakeRoot.deleteRecursively()
@@ -357,22 +334,15 @@ class LyricsIsolationAndAlignEngineTest {
     @Test
     fun engine_pastedHindiLyricsWithEnglishDefaultHint_routesToOmnilingualInsteadOfEnglishMfa() = runBlocking {
         val fakeRoot = createTempDirCompat("sherpa_pasted_hindi")
-        val mfaDir = File(fakeRoot, "mfa").apply { mkdirs() }
         val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
         val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
-        val zipDir = File(fakeRoot, "zip").apply { mkdirs() }
         try {
-            var mfaCalled = false
             var usedKind: SherpaAsrModelKind? = null
             val backend = object : SherpaBackend {
                 override fun isNativeRuntimeAvailable() = true
                 override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
                     listOf(VoicedSampleSegment(0, mono16k.size))
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File): List<TimedAcousticToken>? {
-                    mfaCalled = true
-                    return null
-                }
                 override suspend fun transcribeOffline(
                     mono16k: FloatArray,
                     modelDir: File,
@@ -394,9 +364,8 @@ class LyricsIsolationAndAlignEngineTest {
                     pastedLyrics = "तुम्हारी यादें",
                     languageHint = "en",
                 ),
-                modelPaths = SherpaModelPaths(englishMfaDir = mfaDir, omnilingualDir = omniDir, zipformerDir = zipDir, parakeetEnDir = parakeetDir),
+                modelPaths = SherpaModelPaths(omnilingualDir = omniDir, parakeetEnDir = parakeetDir),
             )
-            assertTrue("English MFA must not run on Devanagari lyrics", !mfaCalled)
             assertEquals(SherpaAsrModelKind.OMNILINGUAL_CTC, usedKind)
             assertEquals(listOf("तुम्हारी", "यादें"), result.document.rawWords.map { it.text })
         } finally {
@@ -451,7 +420,6 @@ class LyricsIsolationAndAlignEngineTest {
                 // Simulate speech-only Silero VAD returning only 10% of an active 4-second song
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
                     listOf(VoicedSampleSegment(0, 1_600))
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
                 override suspend fun transcribeOffline(
                     mono16k: FloatArray,
                     modelDir: File,
@@ -573,7 +541,6 @@ class LyricsIsolationAndAlignEngineTest {
                     return stereo
                 }
                 override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) = null
-                override suspend fun forceAlignEnglish(mono16k: FloatArray, cleanedText: String, mfaModelDir: File) = null
                 override suspend fun transcribeOffline(
                     mono16k: FloatArray,
                     modelDir: File,

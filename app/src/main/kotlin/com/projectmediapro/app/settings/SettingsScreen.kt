@@ -50,12 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.projectmediapro.feature.captions.WhisperModelManager
-import com.projectmediapro.feature.captions.WhisperModelState
 import com.projectmediapro.feature.captions.OnnxModelManager
 import com.projectmediapro.feature.captions.OnnxModelState
 import com.projectmediapro.feature.captions.OnnxModelVariant
-import com.projectmediapro.feature.captions.WhisperModelVariant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -71,10 +68,6 @@ import java.util.Locale
 
 sealed interface SettingsEvent {
     data class SelectThemePreference(val preference: ThemePreference) : SettingsEvent
-    data class SelectWhisperVariant(val variant: WhisperModelVariant) : SettingsEvent
-    data object DownloadWhisperModel : SettingsEvent
-    data object CancelWhisperDownload : SettingsEvent
-    data object DeleteWhisperModel : SettingsEvent
     data class SelectOnnxVariant(val variant: OnnxModelVariant) : SettingsEvent
     data object DownloadOnnxModel : SettingsEvent
     data object CancelOnnxDownload : SettingsEvent
@@ -87,9 +80,6 @@ sealed interface SettingsEvent {
 
 data class SettingsUiState(
     val themePreference: ThemePreference = ThemePreference.DARK,
-    val selectedWhisperVariant: WhisperModelVariant = WhisperModelVariant.TINY,
-    val installedVariants: Set<WhisperModelVariant> = emptySet(),
-    val whisperState: WhisperModelState = WhisperModelState.NotInstalled,
     val selectedOnnxVariant: OnnxModelVariant = OnnxModelVariant.PARAKEET_TDT_V2_EN,
     val installedOnnxVariants: Set<OnnxModelVariant> = emptySet(),
     val onnxState: OnnxModelState = OnnxModelState.NotInstalled,
@@ -101,18 +91,10 @@ data class SettingsUiState(
     val lastStatusMessage: String? = null,
 )
 
-private data class ReactiveSettingsSnapshot(
-    val themePreference: ThemePreference,
-    val selectedVariant: WhisperModelVariant,
-    val installedVariants: Set<WhisperModelVariant>,
-    val whisperState: WhisperModelState,
-)
-
 class SettingsViewModel(
     private val themePreferencesStore: ThemePreferencesStore,
     private val privacyPolicyDataSource: PrivacyPolicyDataSource,
     private val appVersionName: String,
-    private val whisperModelManager: WhisperModelManager,
     private val storageInspector: AppStorageInspector,
     private val onnxModelManager: OnnxModelManager? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -120,11 +102,9 @@ class SettingsViewModel(
 
     private val _uiState = MutableStateFlow(SettingsUiState(appVersionName = appVersionName))
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
-    private var whisperDownloadJob: Job? = null
     private var onnxDownloadJob: Job? = null
 
     init {
-        whisperModelManager.refreshState()
         onnxModelManager?.refreshStateAsync()
         val activeOnnx = onnxModelManager
         if (activeOnnx != null) {
@@ -158,22 +138,8 @@ class SettingsViewModel(
             }
         }
         viewModelScope.launch {
-            combine(
-                themePreferencesStore.themePreference,
-                whisperModelManager.selectedVariant,
-                whisperModelManager.installedVariants,
-                whisperModelManager.state,
-            ) { pref, variant, installed, wState ->
-                ReactiveSettingsSnapshot(pref, variant, installed, wState)
-            }.collect { snap ->
-                _uiState.update { current ->
-                    current.copy(
-                        themePreference = snap.themePreference,
-                        selectedWhisperVariant = snap.selectedVariant,
-                        installedVariants = snap.installedVariants,
-                        whisperState = snap.whisperState,
-                    )
-                }
+            themePreferencesStore.themePreference.collect { pref ->
+                _uiState.update { current -> current.copy(themePreference = pref) }
             }
         }
         viewModelScope.launch {
@@ -193,39 +159,6 @@ class SettingsViewModel(
         when (event) {
             is SettingsEvent.SelectThemePreference -> viewModelScope.launch {
                 themePreferencesStore.setThemePreference(event.preference)
-            }
-            is SettingsEvent.SelectWhisperVariant -> {
-                whisperModelManager.selectVariant(event.variant)
-            }
-            SettingsEvent.DownloadWhisperModel -> {
-                if (whisperDownloadJob?.isActive == true ||
-                    whisperModelManager.state.value is WhisperModelState.Downloading
-                ) return
-                whisperDownloadJob = viewModelScope.launch {
-                    val variant = whisperModelManager.selectedVariant.value
-                    try {
-                        withContext(ioDispatcher) { whisperModelManager.downloadModel(variant) }
-                        refreshStorageInternal()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (ignored: Exception) {
-                        _uiState.update { it.copy(lastStatusMessage = "Model download failed.") }
-                    }
-                }
-            }
-            SettingsEvent.CancelWhisperDownload -> {
-                whisperModelManager.cancelActiveDownload()
-            }
-            SettingsEvent.DeleteWhisperModel -> viewModelScope.launch {
-                val variant = whisperModelManager.selectedVariant.value
-                try {
-                    withContext(ioDispatcher) { whisperModelManager.deleteModelAwait(variant) }
-                    refreshStorageInternal()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (ignored: Exception) {
-                    _uiState.update { it.copy(lastStatusMessage = "Could not delete model.") }
-                }
             }
             is SettingsEvent.SelectOnnxVariant -> {
                 onnxModelManager?.selectVariant(event.variant)
@@ -303,7 +236,6 @@ class SettingsViewModel(
             themePreferencesStore: ThemePreferencesStore,
             privacyPolicyDataSource: PrivacyPolicyDataSource,
             appVersionName: String,
-            whisperModelManager: WhisperModelManager,
             storageInspector: AppStorageInspector,
             onnxModelManager: OnnxModelManager? = null,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -314,7 +246,6 @@ class SettingsViewModel(
                     themePreferencesStore = themePreferencesStore,
                     privacyPolicyDataSource = privacyPolicyDataSource,
                     appVersionName = appVersionName,
-                    whisperModelManager = whisperModelManager,
                     storageInspector = storageInspector,
                     onnxModelManager = onnxModelManager,
                     ioDispatcher = ioDispatcher,
@@ -331,7 +262,6 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenQaLab: (() -> Unit)? = null,
 ) {
-    val isDownloading = uiState.whisperState is WhisperModelState.Downloading
     var confirmDeleteOnnx by remember { mutableStateOf(false) }
 
     if (confirmDeleteOnnx) {
@@ -393,85 +323,6 @@ fun SettingsScreen(
                             onClick = { onEvent(SettingsEvent.SelectThemePreference(pref)) },
                             label = { Text(pref.label) },
                         )
-                    }
-                }
-            }
-
-            // 2. Offline Whisper Speech Model
-            SettingsSectionCard(title = "Offline Speech Recognition (Whisper)") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(items = WhisperModelVariant.entries, key = { it.name }) { variant ->
-                        val installedTag = if (variant in uiState.installedVariants) " ✓" else ""
-                        FilterChip(
-                            selected = uiState.selectedWhisperVariant == variant,
-                            enabled = !isDownloading,
-                            onClick = { onEvent(SettingsEvent.SelectWhisperVariant(variant)) },
-                            label = { Text("${variant.name}$installedTag") },
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                when (val ws = uiState.whisperState) {
-                    WhisperModelState.NotInstalled -> {
-                        Text(
-                            text = "Model not downloaded. Captions work offline using local fallback until installed.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { onEvent(SettingsEvent.DownloadWhisperModel) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Download ${uiState.selectedWhisperVariant.name}")
-                        }
-                    }
-                    is WhisperModelState.Downloading -> {
-                        Text("Downloading model... ${ws.percent}%", style = MaterialTheme.typography.bodySmall)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            progress = { (ws.percent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = { onEvent(SettingsEvent.CancelWhisperDownload) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Cancel Download")
-                        }
-                    }
-                    is WhisperModelState.Installed -> {
-                        Text(
-                            text = "Installed locally (${formatBytes(ws.sizeBytes)}) · SHA-256 verified",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = { onEvent(SettingsEvent.DeleteWhisperModel) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Delete Model")
-                        }
-                    }
-                    is WhisperModelState.Error -> {
-                        Text(
-                            text = ws.detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { onEvent(SettingsEvent.DownloadWhisperModel) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Retry Download")
-                        }
                     }
                 }
             }

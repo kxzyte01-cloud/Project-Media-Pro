@@ -17,7 +17,6 @@ import kotlin.math.min
 enum class SherpaAsrModelKind {
     OMNILINGUAL_CTC,
     SENSE_VOICE,
-    ZIPFORMER_CTC,
     PARAKEET_TDT_EN,
 }
 
@@ -60,12 +59,6 @@ interface SherpaBackend {
         minSilenceDurationSec: Float,
     ): List<VoicedSampleSegment>? = detectVoicedSegments(mono16k, sileroVadFile)
 
-    suspend fun forceAlignEnglish(
-        mono16k: FloatArray,
-        cleanedText: String,
-        mfaModelDir: File,
-    ): List<TimedAcousticToken>?
-
     suspend fun transcribeOffline(
         mono16k: FloatArray,
         modelDir: File,
@@ -100,7 +93,9 @@ object SherpaNativeLock {
     fun <T> withModelMutationLock(block: () -> T): T = rwLock.write(block)
 }
 
-class ReflectiveSherpaBackend : SherpaBackend {
+class ReflectiveSherpaBackend(
+    private val intraOpThreads: Int = 2,
+) : SherpaBackend {
 
     private val nativeLoaded: Boolean by lazy {
         try {
@@ -145,7 +140,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
                 SherpaSourceSeparationNativeBridge.createSpleeter(
                     vocalsModelFile = vocalsFile,
                     accompanimentModelFile = accompanimentFile,
-                    numThreads = 2,
+                    numThreads = intraOpThreads.coerceIn(1, 4),
                 )
             }
             if (handle == 0L) return null
@@ -196,7 +191,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             handle = SherpaNativeLock.withInferenceLock {
                 SherpaSourceSeparationNativeBridge.createUvr(
                     uvrModelFile = uvrModelFile,
-                    numThreads = 2,
+                    numThreads = intraOpThreads.coerceIn(1, 4),
                 )
             }
             if (handle == 0L) return null
@@ -314,88 +309,6 @@ class ReflectiveSherpaBackend : SherpaBackend {
         } }
     }
 
-    override suspend fun forceAlignEnglish(
-        mono16k: FloatArray,
-        cleanedText: String,
-        mfaModelDir: File,
-    ): List<TimedAcousticToken>? {
-        val lexiconFile = File(mfaModelDir, "lexicon.txt")
-        if (!File(mfaModelDir, "meta.json").isFile ||
-            !lexiconFile.isFile ||
-            mono16k.isEmpty() ||
-            mono16k.size > MAX_MFA_SAMPLES ||
-            cleanedText.isBlank() ||
-            !nativeLoaded
-        ) {
-            return null
-        }
-        val ctx = coroutineContext
-        ctx.ensureActive()
-
-        return SherpaNativeLock.withInferenceLock {
-            var aligner: Any? = null
-            var stream: Any? = null
-            try {
-            val cfgCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAlignerConfig") ?: return@withInferenceLock null
-            val alignerCls = loadClass("com.k2fsa.sherpa.onnx.ForcedAligner") ?: return@withInferenceLock null
-
-            val cfg = cfgCls.getDeclaredConstructor().newInstance()
-            cfgCls.getMethod("setModelDir", String::class.java).invoke(cfg, mfaModelDir.absolutePath)
-            cfgCls.getMethod("setLexicon", String::class.java).invoke(cfg, lexiconFile.absolutePath)
-            cfgCls.getMethod("setDebug", Boolean::class.javaPrimitiveType).invoke(cfg, false)
-
-            val createdAligner: Any = alignerCls.getConstructor(AssetManager::class.java, cfgCls).newInstance(null, cfg)
-                ?: return@withInferenceLock null
-            aligner = createdAligner
-            val createdStream: Any = alignerCls.getMethod("createStream").invoke(createdAligner) ?: return@withInferenceLock null
-            stream = createdStream
-            val streamCls = createdStream.javaClass
-            streamCls.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
-                .invoke(createdStream, mono16k, SAMPLE_RATE_HZ)
-
-            ctx.ensureActive()
-            val result = alignerCls.getMethod("compute", streamCls, String::class.java)
-                .invoke(createdAligner, createdStream, cleanedText) ?: return@withInferenceLock null
-
-            val tiers = result.javaClass.getMethod("getTiers").invoke(result) as? List<*> ?: return@withInferenceLock null
-            val wordTier = tiers.firstOrNull { tier ->
-                val name = tier?.javaClass?.getMethod("getName")?.invoke(tier) as? String
-                name.equals("words", ignoreCase = true)
-            } ?: tiers.firstOrNull() ?: return@withInferenceLock null
-
-            val intervals = wordTier.javaClass.getMethod("getIntervals").invoke(wordTier) as? List<*> ?: return@withInferenceLock null
-            intervals.mapNotNull { interval ->
-                if (interval == null) return@mapNotNull null
-                val start = (interval.javaClass.getMethod("getStart").invoke(interval) as? Number)?.toDouble() ?: return@mapNotNull null
-                val end = (interval.javaClass.getMethod("getEnd").invoke(interval) as? Number)?.toDouble() ?: return@mapNotNull null
-                val text = (interval.javaClass.getMethod("getText").invoke(interval) as? String)?.trim().orEmpty()
-                if (text.isEmpty() || text == "<eps>" || text == "sil" || text == "spn") {
-                    null
-                } else {
-                    TimedAcousticToken(text = text, startSec = start, endSec = end)
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (oom: OutOfMemoryError) {
-            Log.w(TAG, "ForcedAligner OOM: ${oom.message}")
-            null
-        } catch (e: UnsatisfiedLinkError) {
-            Log.w(TAG, "ForcedAligner native link failure: ${e.message}")
-            null
-        } catch (e: InvocationTargetException) {
-            val cause = e.targetException ?: e
-            Log.w(TAG, "ForcedAligner native invocation failed: ${cause.javaClass.simpleName}: ${cause.message}")
-            null
-        } catch (e: Exception) {
-            Log.w(TAG, "ForcedAligner inference failed: ${e.javaClass.simpleName}")
-            null
-        } finally {
-            safeRelease(stream)
-            safeRelease(aligner)
-        } }
-    }
-
     override suspend fun transcribeOffline(
         mono16k: FloatArray,
         modelDir: File,
@@ -444,7 +357,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return@withInferenceLock null
             val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return@withInferenceLock null
 
-            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC || modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) 1 else 2
+            val threads = intraOpThreads.coerceIn(1, 4)
             val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
             modelCfgCls.getMethod("setTokens", String::class.java).invoke(modelCfg, tokensFile.absolutePath)
             modelCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(modelCfg, threads)
@@ -467,16 +380,6 @@ class ReflectiveSherpaBackend : SherpaBackend {
                     subCls.getMethod("setLanguage", String::class.java).invoke(sub, "auto")
                     subCls.getMethod("setUseInverseTextNormalization", Boolean::class.javaPrimitiveType).invoke(sub, true)
                     modelCfgCls.getMethod("setSenseVoice", subCls).invoke(modelCfg, sub)
-                }
-                SherpaAsrModelKind.ZIPFORMER_CTC -> {
-                    val modelFile = singleModelFile ?: return@withInferenceLock null
-                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig") ?: return@withInferenceLock null
-                    val sub = subCls.getDeclaredConstructor().newInstance()
-                    subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
-                    val setter = modelCfgCls.methods.firstOrNull { m ->
-                        m.parameterCount == 1 && m.parameterTypes[0] == subCls
-                    } ?: return@withInferenceLock null
-                    setter.invoke(modelCfg, sub)
                 }
                 SherpaAsrModelKind.PARAKEET_TDT_EN -> {
                     val encoderFile = parakeetEncoder ?: return@withInferenceLock null

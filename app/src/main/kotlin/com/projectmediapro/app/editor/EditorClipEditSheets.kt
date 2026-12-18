@@ -1098,7 +1098,7 @@ internal fun CaptionsSheet(
             ) {
                 Text(
                     text = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
-                        "Captions Mode uses offline Open Whisper (download in Settings). You can also paste a script above or tap Import LRC / SRT."
+                        "Captions Mode uses offline Sherpa-ONNX (Parakeet EN or Omnilingual 1,600+ in Settings). You can also paste a script above or tap Import LRC / SRT."
                     } else {
                         "Lyrics Mode uses offline sherpa-onnx models. For English songs, download Parakeet EN (highest accuracy) or Zipformer EN in Settings → Offline Lyrics AI Models, or paste lyrics above (Omnilingual 1600+ has no language lock and can drift on loud instrumentals)."
                     },

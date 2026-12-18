@@ -43,10 +43,8 @@ data class SherpaModelPaths(
     val preferUvrVocalIsolation: Boolean = false,
     val enableStudioVocalPass: Boolean = false,
     val sileroVadFile: File? = null,
-    val englishMfaDir: File? = null,
     val omnilingualDir: File? = null,
     val senseVoiceDir: File? = null,
-    val zipformerDir: File? = null,
     val parakeetEnDir: File? = null,
 )
 
@@ -378,16 +376,6 @@ class LyricsIsolationAndAlignEngine(
             return emptyList<CaptionWord>() to "empty_lyrics"
         }
 
-        val mfaDir = modelPaths.englishMfaDir
-        if (mfaDir != null && mfaDir.isDirectory && isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
-            onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 55, "Aligning English phonemes (MFA)"))
-            coroutineContext.ensureActive()
-            val mfaSpans = sherpaBackend.forceAlignEnglish(mono16k, normalized.cleanedText, mfaDir)
-            if (!mfaSpans.isNullOrEmpty()) {
-                return SoloMaskingAndAlignmentMath.toCaptionWords(mfaSpans) to "english_mfa_forced_alignment"
-            }
-        }
-
         val effectivePastedLang = if (isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
             "en"
         } else {
@@ -488,21 +476,6 @@ class LyricsIsolationAndAlignEngine(
             return emptyList<CaptionWord>() to method
         }
 
-        val mfaDir = modelPaths.englishMfaDir
-        if (config.enablePass2MfaSnap && mfaDir != null && mfaDir.isDirectory) {
-            val joinedText = rawTokens.joinToString(" ") { it.text.trim() }.trim()
-            val normalized = LyricTextNormalizer.normalizeForAlignment(joinedText)
-            if (normalized.tokens.isNotEmpty() && isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
-                onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.ALIGNING_WORDS, 90, "Pass 2: snapping words with MFA"))
-                coroutineContext.ensureActive()
-                val snapped = sherpaBackend.forceAlignEnglish(mono16k, normalized.cleanedText, mfaDir)
-                if (!snapped.isNullOrEmpty()) {
-                    return SoloMaskingAndAlignmentMath.toCaptionWords(snapped) to
-                        "two_pass_${asrKind.name.lowercase(Locale.ROOT)}_plus_mfa"
-                }
-            }
-        }
-
         return SoloMaskingAndAlignmentMath.toCaptionWords(rawTokens) to "asr_${asrKind.name.lowercase(Locale.ROOT)}"
     }
 
@@ -527,7 +500,6 @@ class LyricsIsolationAndAlignEngine(
         val ordered = if (isEnglishHint(languageHint)) {
             listOf(
                 paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
-                paths.zipformerDir to SherpaAsrModelKind.ZIPFORMER_CTC,
                 paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
                 paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
             )
@@ -536,7 +508,6 @@ class LyricsIsolationAndAlignEngine(
                 paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
                 paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
                 paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
-                paths.zipformerDir to SherpaAsrModelKind.ZIPFORMER_CTC,
             )
         }
         return ordered.mapNotNull { (dir, kind) ->

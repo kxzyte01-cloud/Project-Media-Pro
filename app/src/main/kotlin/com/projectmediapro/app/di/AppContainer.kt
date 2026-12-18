@@ -47,10 +47,10 @@ import com.projectmediapro.feature.captions.MediaCodecStereoPcmAudioExtractor
 import com.projectmediapro.feature.captions.OfflineHeuristicTranscriptionEngine
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.TranscriptionEngine
+import com.projectmediapro.app.playback.DeviceMemoryBudget
 import com.projectmediapro.feature.captions.LyricsIsolationAndAlignEngine
 import com.projectmediapro.feature.captions.OnnxModelManager
-import com.projectmediapro.feature.captions.WhisperModelManager
-import com.projectmediapro.feature.captions.WhisperTranscriptionEngine
+import com.projectmediapro.feature.captions.ReflectiveSherpaBackend
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.serialization.json.Json
@@ -189,17 +189,15 @@ class AppContainer(appContext: Context) {
     val pcmSpoolDirectory: File = File(context.cacheDir, "pcm_spool")
     val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory)
     val modelsDirectory: File = File(context.filesDir, "whisper_models")
-    val whisperModelManager: WhisperModelManager = WhisperModelManager(modelsDirectory = modelsDirectory)
     val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
     val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory)
+    private val aiIntraOpThreads: Int by lazy { DeviceMemoryBudget.resolve(context).aiIntraOpThreads }
     val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine = LyricsIsolationAndAlignEngine(
         stereoExtractor = MediaCodecStereoPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory),
         monoExtractor = pcmAudioExtractor,
+        sherpaBackend = ReflectiveSherpaBackend(intraOpThreads = aiIntraOpThreads),
     )
-    val transcriptionEngine: TranscriptionEngine = WhisperTranscriptionEngine(
-        modelManager = whisperModelManager,
-        fallbackEngine = OfflineHeuristicTranscriptionEngine(),
-    )
+    val transcriptionEngine: TranscriptionEngine = OfflineHeuristicTranscriptionEngine()
 
 
     val storageInspector: AppStorageInspector = AppStorageInspector(

@@ -44,7 +44,6 @@ import com.projectmediapro.feature.captions.ReflectiveSherpaBackend
 import com.projectmediapro.feature.captions.SoloMaskingAndAlignmentMath
 import com.projectmediapro.feature.captions.SrtCaptionCodec
 import com.projectmediapro.feature.captions.TimedAcousticToken
-import com.projectmediapro.feature.captions.WhisperModelVariant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -544,13 +543,11 @@ object QaLabSuiteRunner {
             container.onnxModelManager.refreshState()
             val sherpaLoaded = ReflectiveSherpaBackend().isNativeRuntimeAvailable()
             val onnxInstalled = OnnxModelVariant.entries.filter { container.onnxModelManager.isInstalled(it) }
-            val whisperInstalled = WhisperModelVariant.entries.filter { container.whisperModelManager.isInstalled(it) }
             val onnxSummary = if (onnxInstalled.isEmpty()) "none" else onnxInstalled.joinToString { it.name }
-            val whisperSummary = if (whisperInstalled.isEmpty()) "none" else whisperInstalled.joinToString { it.name }
-            val detail = "caps=OK | sherpa-jni=${if (sherpaLoaded) "OK" else "MISSING"} | ONNX=[$onnxSummary] | Whisper=[$whisperSummary]"
+            val detail = "caps=OK | sherpa-jni=${if (sherpaLoaded) "OK" else "MISSING"} | ONNX=[$onnxSummary]"
             when {
                 !sherpaLoaded -> QaProbeStatus.FAIL to detail
-                onnxInstalled.isEmpty() && whisperInstalled.isEmpty() -> QaProbeStatus.WARN to "$detail (download Parakeet EN in Settings)"
+                onnxInstalled.isEmpty() -> QaProbeStatus.WARN to "$detail (download Parakeet EN or Omnilingual in Settings)"
                 else -> QaProbeStatus.PASS to detail
             }
         }

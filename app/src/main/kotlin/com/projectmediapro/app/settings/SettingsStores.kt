@@ -91,7 +91,7 @@ class RawResourcePrivacyPolicyDataSource(
                 "• Zero analytics, telemetry, ads, or cloud uploads.\n" +
                 "• All video editing, audio DSP, shaders, beat detection, and exports run locally on your device.\n" +
                 "• The only optional network requests are user-initiated HTTPS downloads of open-source offline models " +
-                "in Settings (Open Whisper from huggingface.co and sherpa-onnx Lyrics AI models from github.com), " +
+                "in Settings (sherpa-onnx Lyrics AI models from github.com), " +
                 "which you can delete anytime.\n" +
                 "• Optional English Lyrics model uses NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0, NVIDIA Corporation) " +
                 "exported via sherpa-onnx (Apache-2.0)."

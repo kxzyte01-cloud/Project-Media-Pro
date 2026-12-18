@@ -46,7 +46,6 @@ import com.projectmediapro.feature.captions.SherpaModelPaths
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.SrtCaptionCodec
 import com.projectmediapro.feature.captions.TranscriptionEngine
-import com.projectmediapro.feature.captions.WhisperNativeBridge
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -80,7 +79,6 @@ class EditorCaptionsAndBeatsCoordinator(
 
     fun cancelActiveCaptions() {
         activeCaptionRunId.incrementAndGet()
-        runCatching { WhisperNativeBridge.requestAbort() }
         store.updateLoaded {
             it.copy(
                 isTranscribingCaptions = false,

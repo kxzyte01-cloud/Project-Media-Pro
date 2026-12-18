@@ -57,19 +57,6 @@ enum class OnnxModelVariant(
         requiredMarkerFile = "tokens.txt",
         expectedSha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
     ),
-    ZIPFORMER_EN(
-        id = "zipformer-en-ctc-int8",
-        shortLabel = "Zipformer EN · 365 MB",
-        displayName = "Zipformer EN CTC Int8 (Lightweight English)",
-        roleLabel = "Lightweight English fallback (English-only, ~70 MB kept on disk)",
-        approxSizeMb = 365.4,
-        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-en-2023-10-02.tar.bz2",
-        isTarBz2 = true,
-        expectedArchiveBytes = 383_165_059L,
-        maxAllowedBytes = 650_000_000L,
-        requiredMarkerFile = "tokens.txt",
-        expectedSha256 = "8e695f9e6609f82d826742f71bbb6c4693950abdb5f06f6938a1dbaa0dcdb60e",
-    ),
     SILERO_VAD(
         id = "silero-vad",
         shortLabel = "Silero VAD · 1 MB",
@@ -82,19 +69,6 @@ enum class OnnxModelVariant(
         maxAllowedBytes = 10_000_000L,
         requiredMarkerFile = "silero_vad.onnx",
         expectedSha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
-    ),
-    ENGLISH_MFA(
-        id = "english-mfa-v3.1.0",
-        shortLabel = "English MFA · 45 MB",
-        displayName = "English MFA v3.1.0 (Forced Alignment)",
-        roleLabel = "~10 ms word timing snap (best with pasted English lyrics)",
-        approxSizeMb = 45.4,
-        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2",
-        isTarBz2 = true,
-        expectedArchiveBytes = 47_559_669L,
-        maxAllowedBytes = 120_000_000L,
-        requiredMarkerFile = "meta.json",
-        expectedSha256 = "945eb4c4a7e620c10ec26d85976b8c9a4221c5d739e01260893acecc0fa81f1f",
     ),
     OMNILINGUAL_300M(
         id = "omnilingual-300m-ctc-int8",
@@ -248,7 +222,6 @@ class OnnxModelManager(
         val marker = findMarkerFile(dir, variant.requiredMarkerFile) ?: return false
         return when (variant) {
             OnnxModelVariant.PARAKEET_TDT_V2_EN -> hasParakeetTransducerFiles(marker.parentFile)
-            OnnxModelVariant.ZIPFORMER_EN,
             OnnxModelVariant.OMNILINGUAL_300M -> hasNonEmptyOnnxModel(marker.parentFile)
             OnnxModelVariant.SPLEETER_2STEM_FP16 -> hasSpleeterFiles(marker.parentFile)
             OnnxModelVariant.UVR_MDXNET_9482 -> marker.isFile && marker.length() > 0L
@@ -262,10 +235,7 @@ class OnnxModelManager(
         val uvrModelFile = findMarkerFile(variantDir(OnnxModelVariant.UVR_MDXNET_9482), OnnxModelVariant.UVR_MDXNET_9482.requiredMarkerFile)
             ?.takeIf { it.isFile && it.length() > 0L }
         val vadFile = findMarkerFile(variantDir(OnnxModelVariant.SILERO_VAD), OnnxModelVariant.SILERO_VAD.requiredMarkerFile)
-        val mfaDir = findMarkerFile(variantDir(OnnxModelVariant.ENGLISH_MFA), OnnxModelVariant.ENGLISH_MFA.requiredMarkerFile)?.parentFile
         val omniDir = findMarkerFile(variantDir(OnnxModelVariant.OMNILINGUAL_300M), OnnxModelVariant.OMNILINGUAL_300M.requiredMarkerFile)?.parentFile
-            ?.takeIf { hasNonEmptyOnnxModel(it) }
-        val zipDir = findMarkerFile(variantDir(OnnxModelVariant.ZIPFORMER_EN), OnnxModelVariant.ZIPFORMER_EN.requiredMarkerFile)?.parentFile
             ?.takeIf { hasNonEmptyOnnxModel(it) }
         val parakeetDir = findMarkerFile(variantDir(OnnxModelVariant.PARAKEET_TDT_V2_EN), OnnxModelVariant.PARAKEET_TDT_V2_EN.requiredMarkerFile)?.parentFile
             ?.takeIf { hasParakeetTransducerFiles(it) }
@@ -275,10 +245,8 @@ class OnnxModelManager(
             preferUvrVocalIsolation = readPreferredVocalIsolator() == OnnxModelVariant.UVR_MDXNET_9482,
             enableStudioVocalPass = readStudioVocalPassEnabled(),
             sileroVadFile = vadFile,
-            englishMfaDir = mfaDir,
             omnilingualDir = omniDir,
             senseVoiceDir = null,
-            zipformerDir = zipDir,
             parakeetEnDir = parakeetDir,
         )
     }
@@ -334,11 +302,7 @@ class OnnxModelManager(
                 val totalBytes = if (contentLength > 0L) contentLength else variant.expectedArchiveBytes
                 val digest = MessageDigest.getInstance("SHA-256")
 
-                val excludedEntries = if (variant == OnnxModelVariant.ZIPFORMER_EN) {
-                    ZIPFORMER_UNUSED_FILES
-                } else {
-                    emptySet()
-                }
+                val excludedEntries = emptySet<String>()
                 if (variant.isTarBz2) {
                     extractTarBz2Stream(
                         rawStream = connection.inputStream,
@@ -367,7 +331,7 @@ class OnnxModelManager(
                 ) {
                     throw IllegalStateException("Downloaded archive missing Parakeet encoder, decoder, or joiner ONNX files.")
                 }
-                if ((variant == OnnxModelVariant.ZIPFORMER_EN || variant == OnnxModelVariant.OMNILINGUAL_300M) &&
+                if (variant == OnnxModelVariant.OMNILINGUAL_300M &&
                     !hasNonEmptyOnnxModel(markerFile.parentFile)
                 ) {
                     throw IllegalStateException("Downloaded archive missing expected ONNX model file.")
@@ -766,6 +730,5 @@ class OnnxModelManager(
         private const val PREFERRED_VOCAL_ISOLATOR_MARKER = ".preferred_vocal_isolator"
         private const val STUDIO_VOCAL_PASS_MARKER = ".studio_vocal_pass"
         val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
-        val ZIPFORMER_UNUSED_FILES = setOf("model.onnx", "HL.fst", "words.txt")
     }
 }

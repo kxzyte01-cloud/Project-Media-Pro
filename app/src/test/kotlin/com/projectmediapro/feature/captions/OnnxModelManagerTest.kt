@@ -84,7 +84,6 @@ class OnnxModelManagerTest {
             val paths = manager.resolveModelPaths()
             assertNotNull(paths.sileroVadFile)
             assertNotNull(paths.omnilingualDir)
-            assertNull(paths.englishMfaDir)
             assertTrue(OnnxModelVariant.SILERO_VAD in manager.installedVariants.value)
             assertTrue(OnnxModelVariant.OMNILINGUAL_300M in manager.installedVariants.value)
 
@@ -200,16 +199,12 @@ class OnnxModelManagerTest {
     }
 
     @Test
-    fun downloadModel_zipformerSkipsUnusedLargeFilesAndInstallsInt8Only() = runBlocking {
-        val root = File(System.getProperty("java.io.tmpdir"), "onnx_zip_skip_${System.nanoTime()}").apply { mkdirs() }
+    fun downloadModel_omnilingualRejectsArchiveMissingOnnxModelFile() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_omni_missing_${System.nanoTime()}").apply { mkdirs() }
         try {
             val archive = buildTarBz2(
                 mapOf(
-                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/tokens.txt" to "a 1\n".toByteArray(),
-                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/model.int8.onnx" to "int8-weights".toByteArray(),
-                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/model.onnx" to "fp32-unused".toByteArray(),
-                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/HL.fst" to "fst-unused".toByteArray(),
-                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/words.txt" to "words-unused".toByteArray(),
+                    "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8/tokens.txt" to "a 1\n".toByteArray(),
                 ),
             )
             val manager = OnnxModelManager(
@@ -217,39 +212,9 @@ class OnnxModelManagerTest {
                 connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
                 expectedSha256Provider = { sha256Hex(archive) },
             )
-            manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
-            val state = manager.state.value
-            assertTrue("Expected Installed state, got $state", state is OnnxModelState.Installed)
-            assertTrue((state as OnnxModelState.Installed).pinnedShaVerified)
-            val zipDir = manager.resolveModelPaths().zipformerDir
-            assertNotNull(zipDir)
-            assertTrue(File(zipDir, "tokens.txt").isFile)
-            assertTrue(File(zipDir, "model.int8.onnx").isFile)
-            assertFalse("Unused FP32 model.onnx must be skipped", File(zipDir, "model.onnx").exists())
-            assertFalse("Unused HL.fst must be skipped", File(zipDir, "HL.fst").exists())
-            assertFalse("Unused words.txt must be skipped", File(zipDir, "words.txt").exists())
-        } finally {
-            root.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun downloadModel_zipformerRejectsArchiveMissingOnnxModelFile() = runBlocking {
-        val root = File(System.getProperty("java.io.tmpdir"), "onnx_zip_missing_${System.nanoTime()}").apply { mkdirs() }
-        try {
-            val archive = buildTarBz2(
-                mapOf(
-                    "sherpa-onnx-zipformer-ctc-en-2023-10-02/tokens.txt" to "a 1\n".toByteArray(),
-                ),
-            )
-            val manager = OnnxModelManager(
-                modelsDirectory = root,
-                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
-                expectedSha256Provider = { sha256Hex(archive) },
-            )
-            manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
+            manager.downloadModel(OnnxModelVariant.OMNILINGUAL_300M)
             assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
-            assertFalse(manager.isInstalled(OnnxModelVariant.ZIPFORMER_EN))
+            assertFalse(manager.isInstalled(OnnxModelVariant.OMNILINGUAL_300M))
         } finally {
             root.deleteRecursively()
         }
@@ -257,7 +222,7 @@ class OnnxModelManagerTest {
 
     @Test
     fun downloadModel_rejectsDeclaredContentLengthAboveMaxAllowedBytes() = runBlocking {
-        val root = File(System.getProperty("java.io.tmpdir"), "onnx_zip_cap_${System.nanoTime()}").apply { mkdirs() }
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_omni_cap_${System.nanoTime()}").apply { mkdirs() }
         try {
             val manager = OnnxModelManager(
                 modelsDirectory = root,
@@ -265,11 +230,11 @@ class OnnxModelManagerTest {
                     FakePayloadConnection(
                         url = URL(urlStr),
                         payload = ByteArray(0),
-                        declaredLength = OnnxModelVariant.ZIPFORMER_EN.maxAllowedBytes + 1L,
+                        declaredLength = OnnxModelVariant.OMNILINGUAL_300M.maxAllowedBytes + 1L,
                     )
                 },
             )
-            manager.downloadModel(OnnxModelVariant.ZIPFORMER_EN)
+            manager.downloadModel(OnnxModelVariant.OMNILINGUAL_300M)
             assertTrue("Expected Error state, got ${manager.state.value}", manager.state.value is OnnxModelState.Error)
         } finally {
             root.deleteRecursively()
