@@ -111,9 +111,10 @@ class EditorViewModel(
     }
 
     fun attachPlaybackEngine(engine: StudioPlaybackEngine, lifecycle: Lifecycle? = null) {
+        val hadPreviousSync = playback.hasCachedState
         val alreadySynced = playback.attachedEngine === engine
         playback.attachEngine(engine, lifecycle)
-        if (!alreadySynced) {
+        if (!alreadySynced && !hadPreviousSync) {
             store.loadedOrNull?.let { playback.syncFromState(it) }
         }
     }
@@ -198,7 +199,6 @@ class EditorViewModel(
             is EditorEvent.SetStillImageDuration -> launchSerial {
                 timelineCoordinator.setStillImageDuration(event.clipId, event.durationMs)
             }
-            is EditorEvent.ApplySplit -> launchSerial { timelineCoordinator.applySplit(event.offsetMs) }
             is EditorEvent.SplitAtPlayhead -> launchSerial {
                 timelineCoordinator.splitAtPlayhead(event.timelinePositionMs)
             }
@@ -291,7 +291,7 @@ class EditorViewModel(
                 timelineCoordinator.applyClipMask(event.mask)
             }
             is EditorEvent.ApplyCanvas -> launchSerial {
-                timelineCoordinator.applyCanvas(event.aspect, event.background)
+                timelineCoordinator.applyCanvas(event.aspect, event.background, event.customColorArgb)
             }
             is EditorEvent.ApplyChromaKey -> launchSerial {
                 timelineCoordinator.applyChromaKey(event.config)
@@ -309,12 +309,16 @@ class EditorViewModel(
             is EditorEvent.ApplyOverlayTiming -> launchSerial {
                 timelineCoordinator.applyOverlayTiming(event.startTimeMs, event.durationMs)
             }
-            is EditorEvent.ApplyText -> launchSerial {
-                timelineCoordinator.applyText(
-                    text = event.text,
-                    style = event.style,
-                    playheadMs = playback.currentPositionMs(),
-                )
+            is EditorEvent.ApplyText -> {
+                val targetClipId = event.clipId ?: (store.loadedOrNull?.activeDialog as? EditorDialog.TextEdit)?.clipId
+                launchSerial {
+                    timelineCoordinator.applyText(
+                        text = event.text,
+                        style = event.style,
+                        playheadMs = playback.currentPositionMs(),
+                        editingClipId = targetClipId,
+                    )
+                }
             }
             is EditorEvent.ApplyTextPosition -> launchSerial {
                 timelineCoordinator.applyTextPosition(event.centerX, event.centerY, event.widthFraction)
@@ -450,8 +454,9 @@ class EditorViewModel(
                 effectChannel.trySend(EditorEffect.ShowMessage("Custom font imported."))
             }
             is EditorEvent.DeleteCustomFont -> launchSerial {
+                if (store.loadedOrNull?.isBusy == true) return@launchSerial
                 val storage = customFontStorage ?: return@launchSerial
-                withContext(Dispatchers.IO) { storage.deleteFont(File(event.fontPath)) }
+                withContext(ioDispatcher) { storage.deleteFont(File(event.fontPath)) }
                 refreshCustomFonts()
                 val currentStyle = store.loadedOrNull?.captionDocument?.style
                 if (currentStyle?.customFontPath == event.fontPath) {

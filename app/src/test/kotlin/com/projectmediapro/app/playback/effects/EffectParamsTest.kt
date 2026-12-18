@@ -6,7 +6,6 @@ import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.RainBlurType
 import com.projectmediapro.core.model.RainGlassPreset
 import com.projectmediapro.core.model.VideoFilterPreset
-import com.projectmediapro.app.playback.PingPongSelector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -213,20 +212,6 @@ class EffectParamsTest {
         assertEquals(0f, fx.reactiveGlow)
     }
 
-
-    @Test
-    fun `ping-pong selector alternates and never redraws the in-flight buffer`() {
-        val selector = PingPongSelector()
-        val drawn = ArrayList<Int>()
-        for (i in 0 until 6) {
-            val index = selector.beginDraw()
-            assertNotEquals(selector.frontIndex, index)
-            drawn.add(index)
-            selector.commitSubmitted()
-            assertEquals(index, selector.frontIndex)
-        }
-        assertEquals(listOf(0, 1, 0, 1, 0, 1), drawn)
-    }
 
     @Test
     fun `glow params sanitize scattering threshold high-range intensity and rgb tint`() {

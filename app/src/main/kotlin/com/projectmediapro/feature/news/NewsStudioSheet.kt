@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -134,7 +135,12 @@ fun NewsStudioSheet(
     var corner by remember { mutableStateOf(NewsCorner.TOP_LEFT) }
     var calloutMode by remember { mutableStateOf(NewsCalloutMode.CIRCLE) }
     var clockMode by remember { mutableStateOf(NewsClockMode.SYSTEM_TIME) }
+    var customClockStartMinutes by remember { mutableIntStateOf(540) }
     var showLiveDot by remember { mutableStateOf(true) }
+    var anchorX by remember { mutableFloatStateOf(0.5f) }
+    var anchorY by remember { mutableFloatStateOf(0.5f) }
+    var calloutScale by remember { mutableFloatStateOf(1.0f) }
+    var strokeWidthDp by remember { mutableFloatStateOf(5.0f) }
     var startMs by remember { mutableLongStateOf(playheadFlow.value.coerceAtLeast(0L)) }
     var durationMs by remember { mutableLongStateOf(NewsOverlayItem.defaultDurationMsFor(NewsTemplateId.BREAKING_DESK_16_9)) }
     var previewPortrait by remember { mutableStateOf(false) }
@@ -167,6 +173,7 @@ fun NewsStudioSheet(
                 yearTag = yearTag,
                 calloutMode = calloutMode,
                 clockMode = clockMode,
+                customClockStartMinutes = customClockStartMinutes,
                 systemClockStartMinutes = snappedMinutes,
                 tickerItems = effectiveTickerItems,
                 showLiveDot = showLiveDot,
@@ -175,10 +182,13 @@ fun NewsStudioSheet(
                 dualBoxRightLabel = dualBoxRightLabel,
                 sidebarHeadline = sidebarHeadline,
             ),
-            style = styleConfig,
+            style = styleConfig.copy(strokeWidthDp = strokeWidthDp),
             motion = baseMotion.copy(
                 inOutStyle = motionStyle,
                 corner = corner,
+                anchorX = anchorX,
+                anchorY = anchorY,
+                scale = calloutScale,
             ),
         )
     }
@@ -202,7 +212,12 @@ fun NewsStudioSheet(
         corner = item.motion.corner
         calloutMode = item.content.calloutMode
         clockMode = item.content.clockMode
+        customClockStartMinutes = item.content.customClockStartMinutes
         showLiveDot = item.content.showLiveDot
+        anchorX = item.motion.anchorX
+        anchorY = item.motion.anchorY
+        calloutScale = item.motion.scale
+        strokeWidthDp = item.style.strokeWidthDp
         startMs = item.startTimeMs
         durationMs = item.durationMs
         activeTab = NewsStudioTab.EDIT
@@ -343,7 +358,9 @@ fun NewsStudioSheet(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(items = NewsBrandPreset.BUILT_IN_PRESETS, key = { it.id }) { preset ->
                             FilterChip(
-                                selected = theme == preset.themeVariant,
+                                selected = theme == preset.themeVariant &&
+                                    styleConfig.primaryColorArgb == preset.primaryColorArgb &&
+                                    styleConfig.secondaryColorArgb == preset.secondaryColorArgb,
                                 onClick = {
                                     theme = preset.themeVariant
                                     styleConfig = styleConfig.copy(
@@ -351,7 +368,6 @@ fun NewsStudioSheet(
                                         secondaryColorArgb = preset.secondaryColorArgb,
                                         textColorArgb = preset.textColorArgb,
                                         highlightColorArgb = preset.highlightColorArgb,
-                                        cornerRadiusDp = preset.cornerRadiusDp,
                                         useCustomColors = true,
                                     )
                                 },
@@ -446,14 +462,16 @@ fun NewsStudioSheet(
                         )
                     }
 
-                    Text("Motion Style", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(items = NewsMotionStyle.entries, key = { it.name }) { m ->
-                            FilterChip(
-                                selected = motionStyle == m,
-                                onClick = { motionStyle = m },
-                                label = { Text(m.name) },
-                            )
+                    if (templateId != NewsTemplateId.STINGER_WIPE && templateId != NewsTemplateId.CALLOUT_ANNOTATOR) {
+                        Text("Motion Style", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(items = NewsMotionStyle.entries, key = { it.name }) { m ->
+                                FilterChip(
+                                    selected = motionStyle == m,
+                                    onClick = { motionStyle = m },
+                                    label = { Text(m.name) },
+                                )
+                            }
                         }
                     }
 
@@ -480,8 +498,36 @@ fun NewsStudioSheet(
                                 )
                             }
                         }
+                        NewsSliderRow(
+                            label = "Target X",
+                            valueText = "${(anchorX * 100f).roundToInt()}%",
+                            value = anchorX,
+                            range = 0.08f..0.92f,
+                            onValueChange = { anchorX = it },
+                        )
+                        NewsSliderRow(
+                            label = "Target Y",
+                            valueText = "${(anchorY * 100f).roundToInt()}%",
+                            value = anchorY,
+                            range = 0.08f..0.92f,
+                            onValueChange = { anchorY = it },
+                        )
+                        NewsSliderRow(
+                            label = "Callout Size",
+                            valueText = "${(calloutScale * 100f).roundToInt()}%",
+                            value = calloutScale,
+                            range = 0.5f..2.0f,
+                            onValueChange = { calloutScale = it },
+                        )
+                        NewsSliderRow(
+                            label = "Stroke Width",
+                            valueText = String.format(Locale.US, "%.1f dp", strokeWidthDp),
+                            value = strokeWidthDp,
+                            range = 2f..12f,
+                            onValueChange = { strokeWidthDp = it },
+                        )
                     }
-                    if (templateId == NewsTemplateId.LIVE_BUG_CLOCK) {
+                    if (templateId == NewsTemplateId.LIVE_BUG_CLOCK || templateId == NewsTemplateId.L_BAR_STUDIO_FRAME) {
                         Text("Clock Mode", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(items = NewsClockMode.entries, key = { it.name }) { mode ->
@@ -492,6 +538,19 @@ fun NewsStudioSheet(
                                 )
                             }
                         }
+                        if (clockMode == NewsClockMode.CUSTOM_START) {
+                            val hh = (customClockStartMinutes / 60).coerceIn(0, 23)
+                            val mm = (customClockStartMinutes % 60).coerceIn(0, 59)
+                            NewsSliderRow(
+                                label = "Custom Start Time",
+                                valueText = String.format(Locale.US, "%02d:%02d", hh, mm),
+                                value = customClockStartMinutes.toFloat(),
+                                range = 0f..1439f,
+                                onValueChange = { customClockStartMinutes = it.roundToInt().coerceIn(0, 1439) },
+                            )
+                        }
+                    }
+                    if (templateId == NewsTemplateId.LIVE_BUG_CLOCK || templateId == NewsTemplateId.BREAKING_DESK_16_9) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -545,13 +604,15 @@ fun NewsStudioSheet(
                         range = 0.75f..1.5f,
                         onValueChange = { styleConfig = styleConfig.copy(fontScale = it) },
                     )
-                    NewsSliderRow(
-                        label = "Background Opacity",
-                        valueText = "${(styleConfig.backgroundOpacity * 100f).roundToInt()}%",
-                        value = styleConfig.backgroundOpacity,
-                        range = 0.35f..1.0f,
-                        onValueChange = { styleConfig = styleConfig.copy(backgroundOpacity = it) },
-                    )
+                    if (templateId != NewsTemplateId.STINGER_WIPE && templateId != NewsTemplateId.CALLOUT_ANNOTATOR) {
+                        NewsSliderRow(
+                            label = "Background Opacity",
+                            valueText = "${(styleConfig.backgroundOpacity * 100f).roundToInt()}%",
+                            value = styleConfig.backgroundOpacity,
+                            range = 0.35f..1.0f,
+                            onValueChange = { styleConfig = styleConfig.copy(backgroundOpacity = it) },
+                        )
+                    }
                 }
 
                 NewsStudioTab.LAYERS -> {
@@ -743,7 +804,9 @@ private fun NewsLivePreviewStage(
                     .fillMaxHeight()
                     .aspectRatio(9f / 16f)
             } else {
-                Modifier.fillMaxSize()
+                Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(16f / 9f)
             },
         ) {
             Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {

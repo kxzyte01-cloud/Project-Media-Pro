@@ -519,11 +519,20 @@ class MorphCutGlEffect(
             ) {
                 return
             }
+            val prevOutgoing = outgoingFrame
+            val hadCaptured = prevOutgoing != null && capturedJunctionKey.isNotEmpty()
+            val newOutgoing = allocateTexture(glObjectsProvider, width, height)
+            val newOut = allocateTexture(glObjectsProvider, width, height)
+            if (hadCaptured && prevOutgoing != null) {
+                // Resample captured outgoing frame into the new resolution so mixed-res clips still morph in preview.
+                copyTexture(prevOutgoing.texId, newOutgoing, width, height)
+            } else {
+                capturedJunctionKey = ""
+                lockedJunctionKey = ""
+            }
             releaseInternalTextures()
-            capturedJunctionKey = ""
-            lockedJunctionKey = ""
-            outgoingFrame = allocateTexture(glObjectsProvider, width, height)
-            outFrame = allocateTexture(glObjectsProvider, width, height)
+            outgoingFrame = newOutgoing
+            outFrame = newOut
             allocatedWidth = width
             allocatedHeight = height
         }

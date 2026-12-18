@@ -6,9 +6,6 @@ import tempfile
 from pathlib import Path
 
 ALLOWED_FILES = {
-    "app/src/main/kotlin/com/projectmediapro/feature/captions/WhisperModelDownloader.kt",
-    "app/src/main/kotlin/com/projectmediapro/feature/captions/WhisperModelManager.kt",
-    "app/src/main/kotlin/com/projectmediapro/feature/captions/WhisperModelVariant.kt",
     "app/src/main/kotlin/com/projectmediapro/feature/captions/OnnxModelManager.kt",
 }
 

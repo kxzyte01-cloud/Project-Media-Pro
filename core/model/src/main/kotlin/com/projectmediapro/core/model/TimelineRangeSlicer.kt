@@ -281,7 +281,7 @@ object TimelineRangeSlicer {
         }
         val slicedAudioEnhance = clip.audioEnhance?.let { enhance ->
             val sweep = enhance.muffledSweep
-            if (sweep != null && sweep.isActive && (localStartMs > 0L || clippedEnd)) {
+            if (sweep != null && sweep.isActive && sweep.mode != MuffledSweepMode.FULL && (localStartMs > 0L || clippedEnd)) {
                 val shiftedStart = (sweep.startMs - localStartMs).coerceIn(0L, overlapDurMs)
                 val shiftedEnd = (sweep.endMs - localStartMs).coerceIn(shiftedStart, overlapDurMs)
                 val updatedSweep = if (shiftedEnd <= shiftedStart) {

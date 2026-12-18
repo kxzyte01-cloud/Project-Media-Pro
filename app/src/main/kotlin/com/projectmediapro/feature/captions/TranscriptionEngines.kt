@@ -1,11 +1,7 @@
 package com.projectmediapro.feature.captions
 
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -21,74 +17,6 @@ interface TranscriptionEngine {
         providedScript: String? = null,
         onProgress: ((Int) -> Unit)? = null
     ): CaptionDocument
-}
-
-/**
- * Pure-Kotlin vocal pre-conditioning for Whisper 16 kHz mono PCM:
- * removes DC offset, filters to the human vocal band (100 Hz HPF + 7.5 kHz LPF),
- * and normalizes peak loudness to -3 dB (capped at +18 dB so quiet noise is never boosted).
- */
-internal object VocalPreFilter {
-    private const val SAMPLE_RATE = 16_000.0
-    private const val TARGET_PEAK = 0.708f
-    private const val MAX_GAIN = 8.0f
-
-    fun prepareForWhisper(pcm16k: ShortArray): FloatArray {
-        val n = pcm16k.size
-        if (n == 0) return FloatArray(0)
-        val out = FloatArray(n)
-        var sum = 0.0
-        for (i in 0 until n) sum += pcm16k[i] / 32768.0
-        val dc = (sum / n).toFloat()
-
-        // 2nd-order Butterworth 100 Hz high-pass at 16 kHz
-        val hpW0 = 2.0 * PI * 100.0 / SAMPLE_RATE
-        val hpCos = cos(hpW0)
-        val hpAlpha = sin(hpW0) / 1.41421356237
-        val hpA0 = 1.0 + hpAlpha
-        val hpB0 = ((1.0 + hpCos) * 0.5 / hpA0).toFloat()
-        val hpB1 = (-(1.0 + hpCos) / hpA0).toFloat()
-        val hpB2 = hpB0
-        val hpA1 = (-2.0 * hpCos / hpA0).toFloat()
-        val hpA2 = ((1.0 - hpAlpha) / hpA0).toFloat()
-
-        // 2nd-order Butterworth 7.5 kHz low-pass at 16 kHz
-        val lpW0 = 2.0 * PI * 7500.0 / SAMPLE_RATE
-        val lpCos = cos(lpW0)
-        val lpAlpha = sin(lpW0) / 1.41421356237
-        val lpA0 = 1.0 + lpAlpha
-        val lpB0 = ((1.0 - lpCos) * 0.5 / lpA0).toFloat()
-        val lpB1 = ((1.0 - lpCos) / lpA0).toFloat()
-        val lpB2 = lpB0
-        val lpA1 = (-2.0 * lpCos / lpA0).toFloat()
-        val lpA2 = ((1.0 - lpAlpha) / lpA0).toFloat()
-
-        var hx1 = 0f; var hx2 = 0f; var hy1 = 0f; var hy2 = 0f
-        var lx1 = 0f; var lx2 = 0f; var ly1 = 0f; var ly2 = 0f
-        var peak = 0f
-
-        for (i in 0 until n) {
-            val x = (pcm16k[i] / 32768f) - dc
-            val hy = hpB0 * x + hpB1 * hx1 + hpB2 * hx2 - hpA1 * hy1 - hpA2 * hy2
-            hx2 = hx1; hx1 = x; hy2 = hy1; hy1 = hy
-
-            val ly = lpB0 * hy + lpB1 * lx1 + lpB2 * lx2 - lpA1 * ly1 - lpA2 * ly2
-            lx2 = lx1; lx1 = hy; ly2 = ly1; ly1 = ly
-
-            val safe = if (ly.isFinite()) ly else 0f
-            out[i] = safe
-            val a = abs(safe)
-            if (a > peak) peak = a
-        }
-
-        if (peak > 0.005f) {
-            val gain = (TARGET_PEAK / peak).coerceIn(0.25f, MAX_GAIN)
-            for (i in 0 until n) {
-                out[i] = (out[i] * gain).coerceIn(-1f, 1f)
-            }
-        }
-        return out
-    }
 }
 
 internal object EnergyVoicedSegmentDetector {
@@ -177,7 +105,7 @@ internal object EnergyVoicedSegmentDetector {
 class OfflineHeuristicTranscriptionEngine : TranscriptionEngine {
 
     // Without a script there is no text to time, so the result is an empty document;
-    // callers should prompt the user for lyrics/script or a Whisper model in that case.
+    // callers should prompt the user for lyrics/script or an offline Sherpa-ONNX model in that case.
     override suspend fun transcribe(
         projectId: String,
         pcm16k: ShortArray,

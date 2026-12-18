@@ -445,7 +445,7 @@ fun MissingMediaBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.Warning,
                     contentDescription = null,
@@ -588,11 +588,11 @@ fun EditorExportOverlay(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = stringResource(R.string.editor_export_stopwatch_elapsed, TimeFormat.standard(loaded.exportElapsedMs)),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MediaProTimecodeStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(20.dp))
-                        OutlinedButton(onClick = onCancel) {
+                        OutlinedButton(onClick = { showCancelConfirm = true }) {
                             Text(stringResource(R.string.editor_export_cancel_confirm))
                         }
                     }

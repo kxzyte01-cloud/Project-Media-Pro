@@ -8,7 +8,6 @@ package com.projectmediapro.app.editor
  */
 sealed interface EditorDialog {
     data class Trim(val clipId: String) : EditorDialog
-    data class Split(val clipId: String) : EditorDialog
     data class Speed(val clipId: String) : EditorDialog
     data class Volume(val clipId: String) : EditorDialog
     data class Transform(val clipId: String) : EditorDialog

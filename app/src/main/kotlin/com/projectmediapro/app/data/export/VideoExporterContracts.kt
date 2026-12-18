@@ -1,5 +1,6 @@
 package com.projectmediapro.app.data.export
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -95,11 +96,14 @@ class AndroidExportSaver(
             throw IOException("Export source file is missing or empty")
         }
         val parsedUri = Uri.parse(destinationUri)
+        if (parsedUri.scheme != ContentResolver.SCHEME_CONTENT) {
+            throw IOException("Only content:// destination URIs are supported")
+        }
         val out = appContext.contentResolver.openOutputStream(parsedUri, "wt")
             ?: throw IOException("Could not open SAF destination URI")
         out.use { outputStream ->
             FileInputStream(sourceFile).use { inputStream ->
-                inputStream.copyTo(outputStream, bufferSize = 64 * 1024)
+                copyCancellable(inputStream, outputStream)
             }
         }
     }
@@ -121,7 +125,7 @@ class AndroidExportSaver(
                 ?: throw IOException("Failed to open MediaStore output stream")
             out.use { outputStream ->
                 FileInputStream(sourceFile).use { inputStream ->
-                    inputStream.copyTo(outputStream, bufferSize = 64 * 1024)
+                    copyCancellable(inputStream, outputStream)
                 }
             }
             val publish = ContentValues().apply {
@@ -138,6 +142,19 @@ class AndroidExportSaver(
             runCatching { resolver.delete(itemUri, null, null) }
             throw err
         }
+    }
+
+    private fun copyCancellable(inputStream: FileInputStream, outputStream: java.io.OutputStream) {
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("Export save cancelled")
+            }
+            val read = inputStream.read(buffer)
+            if (read < 0) break
+            outputStream.write(buffer, 0, read)
+        }
+        outputStream.flush()
     }
 
     private fun saveViaLegacyMoviesDir(sourceFile: File, displayName: String): SavedExport {

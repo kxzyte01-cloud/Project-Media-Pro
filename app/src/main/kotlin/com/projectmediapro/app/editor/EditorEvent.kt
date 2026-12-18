@@ -91,7 +91,6 @@ sealed interface EditorEvent {
     // ---- Sequential timeline edits ----
     data class ApplyTrim(val startMs: Long, val endMs: Long) : EditorEvent
     data class SetStillImageDuration(val clipId: String? = null, val durationMs: Long) : EditorEvent
-    data class ApplySplit(val offsetMs: Long) : EditorEvent
     data class SplitAtPlayhead(val timelinePositionMs: Long) : EditorEvent
     data class TrimLeftToPlayhead(val timelinePositionMs: Long) : EditorEvent
     data class TrimRightToPlayhead(val timelinePositionMs: Long) : EditorEvent
@@ -141,7 +140,7 @@ sealed interface EditorEvent {
     data class ApplyKeyframes(val keyframes: List<OverlayKeyframe>) : EditorEvent
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
     data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent
-    data class ApplyCanvas(val aspect: CanvasAspect, val background: CanvasBackground) : EditorEvent
+    data class ApplyCanvas(val aspect: CanvasAspect, val background: CanvasBackground, val customColorArgb: Long? = null) : EditorEvent
     data class ApplyChromaKey(val config: ChromaKeyConfig) : EditorEvent
 
 
@@ -153,7 +152,7 @@ sealed interface EditorEvent {
         val style: OverlayVisualStyle? = null,
     ) : EditorEvent
     data class ApplyOverlayTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
-    data class ApplyText(val text: String, val style: TextOverlayStyle) : EditorEvent
+    data class ApplyText(val text: String, val style: TextOverlayStyle, val clipId: String? = null) : EditorEvent
     data class ApplyTextPosition(val centerX: Float, val centerY: Float, val widthFraction: Float) : EditorEvent
     data class ApplyTextTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ResizeTimedClip(val clipId: String, val startTimeMs: Long, val durationMs: Long) : EditorEvent

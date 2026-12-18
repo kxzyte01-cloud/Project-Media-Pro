@@ -18,7 +18,6 @@ object LrcCaptionCodec {
     private val lineTagRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val wordTagRegex = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
     private val offsetTagRegex = Regex("""\[offset\s*:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
-    private val metaTagRegex = Regex("""^\[[a-zA-Z]{2,12}\s*:[^]]*]\s*${'$'}""")
     private val whitespaceRegex = Regex("\\s+")
 
     private const val MIN_LINE_US = 450_000L
@@ -39,25 +38,23 @@ object LrcCaptionCodec {
         val rows = normalized.split('\n')
 
         var fileOffsetUs = 0L
-        val events = ArrayList<RawLrcEvent>()
-
         for (rawRow in rows) {
-            val trimmed = rawRow.trim()
-            if (trimmed.isEmpty()) continue
-
-            val offsetMatch = offsetTagRegex.find(trimmed)
+            val offsetMatch = offsetTagRegex.find(rawRow)
             if (offsetMatch != null) {
                 val ms = offsetMatch.groupValues[1].toLongOrNull() ?: 0L
                 // LRC spec: positive [offset:+500] shifts lyrics earlier by 500ms
                 fileOffsetUs = -ms * 1_000L
-                continue
+                break
             }
+        }
+        val events = ArrayList<RawLrcEvent>()
+
+        for (rawRow in rows) {
+            val trimmed = offsetTagRegex.replace(rawRow, "").trim()
+            if (trimmed.isEmpty()) continue
 
             val tagMatches = lineTagRegex.findAll(trimmed).toList()
-            if (tagMatches.isEmpty()) {
-                if (metaTagRegex.matches(trimmed)) continue
-                continue
-            }
+            if (tagMatches.isEmpty()) continue
 
             val body = lineTagRegex.replace(trimmed, "").trim()
             for (m in tagMatches) {

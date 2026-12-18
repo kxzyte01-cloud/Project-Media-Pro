@@ -1,5 +1,6 @@
 package com.projectmediapro.app.data.export
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -68,7 +69,11 @@ class AndroidFrameSnapshotSaver(
                 throw IOException("Snapshot PNG file is missing or empty")
             }
             try {
-                copyPngToUri(sourcePng, Uri.parse(destinationUri), mode = "wt")
+                val parsedUri = Uri.parse(destinationUri)
+                if (parsedUri.scheme != ContentResolver.SCHEME_CONTENT) {
+                    throw IOException("Only content:// destination URIs are supported")
+                }
+                copyPngToUri(sourcePng, parsedUri, mode = "wt")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: IOException) {

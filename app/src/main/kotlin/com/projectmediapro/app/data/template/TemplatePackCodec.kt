@@ -6,6 +6,9 @@ import com.projectmediapro.app.data.project.BackupArchiveIo
 import com.projectmediapro.core.model.Template
 import com.projectmediapro.core.model.TemplateSerializer
 import com.projectmediapro.core.model.TemplateVariable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -122,7 +125,11 @@ object TemplatePackCodec {
                                 minOf(MAX_JSON_BYTES, MAX_PACK_BYTES - totalBytes),
                             )
                             totalBytes += bytes.size
-                            parsedTemplate = TemplateSerializer.deserialize(bytes.toString(Charsets.UTF_8))
+                            val decoded = TemplateSerializer.deserialize(bytes.toString(Charsets.UTF_8))
+                            if (decoded.schemaVersion != Template.CURRENT_SCHEMA_VERSION) {
+                                throw IOException("Unsupported template schema version: ${decoded.schemaVersion}")
+                            }
+                            parsedTemplate = decoded
                         }
                         entryName.startsWith(MEDIA_PREFIX) -> {
                             val rawName = entryName.removePrefix(MEDIA_PREFIX)
@@ -167,6 +174,7 @@ object TemplatePackCodec {
                 id = newTemplateId,
                 slots = remappedSlots,
                 variables = TemplateVariable.sanitizeAll(source.variables),
+                captionStyleJson = sanitizeCaptionStyleJson(source.captionStyleJson),
                 updatedAt = now,
             )
         } catch (cancelled: CancellationException) {
@@ -179,5 +187,17 @@ object TemplatePackCodec {
             mediaStorage.deleteProjectMedia(newTemplateId)
             throw IOException("Invalid or corrupted template pack", error)
         }
+    }
+
+    private val styleJson = Json { ignoreUnknownKeys = true }
+
+    /** Strip device-local customFontPath when importing untrusted template packs. */
+    private fun sanitizeCaptionStyleJson(raw: String?): String? {
+        if (raw.isNullOrBlank()) return raw
+        return runCatching {
+            val obj = styleJson.parseToJsonElement(raw).jsonObject
+            if (!obj.containsKey("customFontPath")) return@runCatching raw
+            JsonObject(obj.filterKeys { it != "customFontPath" }).toString()
+        }.getOrNull()
     }
 }

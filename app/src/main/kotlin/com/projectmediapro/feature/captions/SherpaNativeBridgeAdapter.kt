@@ -16,7 +16,6 @@ import kotlin.math.min
 
 enum class SherpaAsrModelKind {
     OMNILINGUAL_CTC,
-    SENSE_VOICE,
     PARAKEET_TDT_EN,
 }
 
@@ -372,15 +371,6 @@ class ReflectiveSherpaBackend(
                     subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
                     modelCfgCls.getMethod("setOmnilingual", subCls).invoke(modelCfg, sub)
                 }
-                SherpaAsrModelKind.SENSE_VOICE -> {
-                    val modelFile = singleModelFile ?: return@withInferenceLock null
-                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig") ?: return@withInferenceLock null
-                    val sub = subCls.getDeclaredConstructor().newInstance()
-                    subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
-                    subCls.getMethod("setLanguage", String::class.java).invoke(sub, "auto")
-                    subCls.getMethod("setUseInverseTextNormalization", Boolean::class.javaPrimitiveType).invoke(sub, true)
-                    modelCfgCls.getMethod("setSenseVoice", subCls).invoke(modelCfg, sub)
-                }
                 SherpaAsrModelKind.PARAKEET_TDT_EN -> {
                     val encoderFile = parakeetEncoder ?: return@withInferenceLock null
                     val decoderFile = parakeetDecoder ?: return@withInferenceLock null
@@ -555,8 +545,6 @@ class ReflectiveSherpaBackend(
         private const val SPLIT_SEARCH_TAIL_SAMPLES = (SAMPLE_RATE_HZ * 25) / 10 // 2.5s trough search
         private const val TROUGH_FRAME_SAMPLES = (SAMPLE_RATE_HZ * 80) / 1000 // 80 ms energy frame
 
-        // 8-minute cap for English MFA (matches MAX_LYRICS_MONO_SAMPLES so 5-8 min songs align cleanly).
-        private const val MAX_MFA_SAMPLES = SAMPLE_RATE_HZ * 60 * 8
 
         /**
          * Coalesces voiced segments separated by short breaths (< 1s) when the combined span

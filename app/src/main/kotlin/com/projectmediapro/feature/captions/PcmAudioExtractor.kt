@@ -275,22 +275,16 @@ class MediaCodecPcmAudioExtractor(
             } finally {
                 val activeCodec = codec
                 if (activeCodec != null) {
-                    try {
-                        activeCodec.stop()
-                    } catch (e: IllegalStateException) {
-                        // Codec was never started or already stopped.
-                    }
-                    try {
-                        activeCodec.release()
-                    } catch (e: IllegalStateException) {
-                        // Already released.
-                    }
+                    runCatching { activeCodec.stop() }
+                    runCatching { activeCodec.release() }
                 }
-                extractor.release()
+                runCatching { extractor.release() }
             }
             try {
                 accumulator.toShortArray()
             } catch (_: IOException) {
+                ShortArray(0)
+            } catch (_: OutOfMemoryError) {
                 ShortArray(0)
             }
         }

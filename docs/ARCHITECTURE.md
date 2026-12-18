@@ -11,8 +11,8 @@ Project Media Pro uses a clean, modular, unidirectional-data-flow (UDF) architec
   - `data/export/` — Media3 1.4.1 `Transformer` export pipeline (`ExportPlan`, `Media3VideoExporter`, shared `AudioDspChain`, `SoftClipAudioProcessor`, `OpticalFlowGlEffect`, `VideoEffectFactory`).
   - `data/project/` & `data/media/` — Atomic file persistence (`AtomicFileStore`, `FileProjectRepository`), path-traversal-safe `ProjectMediaStorage`, and `ProjectMediaHealthChecker`.
   - `data/template/` & `template/` — Rich custom templates (`ProjectTemplateSaver`, `TemplateProjectCreator`, `TemplatePackCodec`, `TemplatesScreen`, `TemplatePreviewBanner`, `UseTemplateScreen`).
-  - `feature/captions/` — On-device Open Whisper JNI bridge (`whisper.cpp`), `WhisperModelManager`, `LyricsPacingEngine`, `CaptionCanvasRenderer`, `SrtCaptionCodec`, and `CaptionsSheet`.
-  - `settings/` — Theme persistence (`DataStore`), `AppStorageInspector` (storage usage & 1-tap export cache cleanup), Whisper model manager UI, and bundled offline privacy policy.
+  - `feature/captions/` — On-device `sherpa-onnx` Lyrics AI (`OnnxModelManager`, `SherpaNativeBridgeAdapter`, `LyricsIsolationAndAlignEngine`), `LyricsPacingEngine`, `CaptionCanvasRenderer`, `SrtCaptionCodec`, `LrcCaptionCodec`, and `CaptionsSheet`.
+  - `settings/` — Theme persistence (`DataStore`), `AppStorageInspector` (storage usage & 1-tap export cache cleanup), offline Lyrics AI model manager UI, and bundled offline privacy policy.
 - **`:core:model`** (Pure Kotlin/JVM — zero Android imports):
   - `schemaVersion = 1` backward-compatible `@Serializable` models (`Project`, `Track`, `Clip`, `Template`, `Slot`, `TemplateTextClip`, `AudioEnhanceConfig`, `ClipVisualEffects`, `OverlayVisualStyle`, `SpeedRampPreset`).
   - Pure domain engines (`ProjectTimeline`, `UndoRedoManager`, `TemplateApplier`, `ProjectToTemplateConverter`, `ProjectRemixEngine`, `StarterTemplates`).

@@ -73,7 +73,6 @@ fun AppNavHost(
             val viewModel: HomeViewModel = viewModel(
                 factory = HomeViewModel.provideFactory(
                     projectRepository = container.projectRepository,
-                    mediaStorage = container.mediaStorage,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -118,7 +117,7 @@ fun AppNavHost(
                     templateRepository = container.templateRepository,
                     templateMediaStorage = container.templateMediaStorage,
                     openInputStream = { uri -> appContext.contentResolver.openInputStream(Uri.parse(uri)) },
-                    openOutputStream = { uri -> appContext.contentResolver.openOutputStream(Uri.parse(uri)) },
+                    openOutputStream = { uri -> appContext.contentResolver.openOutputStream(Uri.parse(uri), "wt") },
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -164,10 +163,6 @@ fun AppNavHost(
                 factory = TemplateBuilderViewModel.provideFactory(
                     templateId = templateId,
                     repository = container.templateRepository,
-                    mediaStorage = container.templateMediaStorage,
-                    videoImporter = container.templateVideoImporter,
-                    audioImporter = container.templateAudioImporter,
-                    overlayImporter = container.templateOverlayImporter,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -261,11 +256,6 @@ fun AppNavHost(
                 onNavigateBack = {
                     if (navController.previousBackStackEntry != null) navController.popBackStack()
                 },
-                onOpenProject = { nextProjectId ->
-                    navController.navigate(AppRoutes.editorRoute(nextProjectId)) {
-                        launchSingleTop = true
-                    }
-                },
                 playback = viewModel.playback,
                 effects = viewModel.effects,
                 attachPlaybackEngine = viewModel::attachPlaybackEngine,
@@ -287,6 +277,9 @@ fun AppNavHost(
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                viewModel.onEvent(SettingsEvent.RefreshStorage)
+            }
             SettingsScreen(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,

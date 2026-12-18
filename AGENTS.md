@@ -13,11 +13,8 @@ captions, transcription, and export run entirely on-device.
 
 
 **The sole permitted runtime network paths** are optional, user-initiated **HTTPS**
-downloads of offline transcription/alignment models (Open Whisper and `sherpa-onnx`) in
+downloads of offline transcription/alignment models (`sherpa-onnx`) in
 Settings, implemented only in:
-- `feature/captions/WhisperModelDownloader.kt`
-- `feature/captions/WhisperModelManager.kt`
-- `feature/captions/WhisperModelVariant.kt`
 - `feature/captions/OnnxModelManager.kt`
 
 
@@ -33,14 +30,14 @@ The only permissions allowed in the built APK are `INTERNET`, `RECORD_AUDIO`, an
 
 
 ## 3. Model download integrity
-Every download specification — built-in Whisper, user-supplied Whisper, or built-in
+Every download specification — built-in
 `sherpa-onnx` — MUST pin a verified 64-hex SHA-256. A mismatched, truncated, or
 structurally invalid file/archive is deleted, never installed. Redirects are HTTPS-only,
 capped at exactly 5 hops, and the live socket must be disconnectable mid-hop.
 
 
 ## 4. Native deletion / transcription safety
-`WhisperNativeBridge` holds one shared native monitor for the whole native transcription.
+`SherpaNativeBridgeAdapter` holds one shared native monitor for offline transcription.
 Model deletion MUST request a lock-free native abort and then acquire that **same** monitor
 via `withNativeLock { ... }` on `Dispatchers.IO`. Never delete a model on the main thread,
 and never use a separate manager mutex in place of the native lock. A genuine two-thread

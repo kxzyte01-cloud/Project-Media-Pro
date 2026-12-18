@@ -1416,19 +1416,19 @@ class CaptionCanvasRenderer : CaptionFrameSource {
     ): Boolean = when (templateId) {
         CaptionTemplateId.CODE_IDE_SPOTLIGHT -> {
             val t = customIdeSpotlight ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.SPOTLIGHT_TUNNEL).also { customIdeSpotlight = it }
-            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode, previousLines)
         }
         CaptionTemplateId.CODE_IDE_MULTIPLAYER -> {
             val t = customIdeMultiplayer ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.MULTIPLAYER_FLIP).also { customIdeMultiplayer = it }
-            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode, previousLines)
         }
         CaptionTemplateId.CODE_IDE_MACRO -> {
             val t = customIdeMacro ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.MACRO_NOIR).also { customIdeMacro = it }
-            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode, previousLines)
         }
         CaptionTemplateId.CODE_IDE_BRIDGE -> {
             val t = customIdeBridge ?: CodeIdeKineticTemplate(CodeIdeKineticTemplate.Variant.BRIDGE_3D).also { customIdeBridge = it }
-            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode)
+            t.draw(canvas, widthPx, heightPx, localMs, beatGlow, line, playbackSpeed, pacingMode, previousLines)
         }
         CaptionTemplateId.CRIMSON_CUTOUT -> {
             val t = customCrimsonCutout ?: CrimsonCutoutDuotoneTemplate().also { customCrimsonCutout = it }

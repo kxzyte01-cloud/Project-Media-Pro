@@ -24,7 +24,7 @@ or revoke this permission at any time; the rest of the app continues to work.
 
 
 ## The only optional network activity
-The app's only optional network feature is downloading offline AI models (Open Whisper,
+The app's only optional network feature is downloading offline AI models (`sherpa-onnx`,
 Parakeet/SenseVoice/Omnilingual ASR, Silero VAD, forced aligner, Spleeter 2-Stem, or
 UVR MDX-Net vocal isolation) when **you** explicitly tap Download in Settings.
 
@@ -33,7 +33,7 @@ UVR MDX-Net vocal isolation) when **you** explicitly tap Download in Settings.
 - It uses **HTTPS only**; plain HTTP and HTTPS→HTTP downgrades are rejected.
 - The downloaded file is verified against a pinned **SHA-256** checksum. A mismatched or
   incomplete file is deleted immediately and never used.
-- The request goes to the model host (huggingface.co). No user data, media, identifiers,
+- The request goes to the model host (github.com). No user data, media, identifiers,
   or project information is sent — it is a plain file GET.
 - Once downloaded, **all transcription runs 100% on-device**. Your audio is never uploaded.
 - You can delete the model at any time from Settings.

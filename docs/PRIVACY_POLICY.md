@@ -6,7 +6,7 @@ Project Media Pro is designed from the ground up to protect your privacy. Video 
 Project Media Pro does not collect, store on external servers, or transmit any personal data, device identifiers, usage analytics, telemetry, ads, or crash reports.
 
 ## 2. Optional HTTPS Model Downloads Only
-Editing, preview, and export work completely offline. The Android `INTERNET` permission is used **exclusively** when you explicitly choose to download an optional Open Whisper speech-to-text model in Settings over encrypted HTTPS (`usesCleartextTraffic="false"`). The app never performs background network requests or uploads user media.
+Editing, preview, and export work completely offline. The Android `INTERNET` permission is used **exclusively** when you explicitly choose to download optional `sherpa-onnx` offline Lyrics AI models in Settings over encrypted HTTPS (`usesCleartextTraffic="false"`). The app never performs background network requests or uploads user media.
 
 ## 3. Your Media Stays on Your Device
 All videos, audio clips, images, captions, templates, and project files you create or edit remain strictly on your device's local storage under your control.

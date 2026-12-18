@@ -138,10 +138,12 @@ object AudioTrackEngine {
                 val durMs = TimelineSanitizer.effectiveDurationMs(clip)
                 val cleanIn = TimelineSanitizer.sanitizeAudioFadeMs(fadeInMs, durMs)
                 val cleanOut = TimelineSanitizer.sanitizeAudioFadeMs(fadeOutMs, durMs)
-                if (clip.volume == safeVolume && clip.audioBoost == safeBoost && clip.audioFadeInMs == cleanIn && clip.audioFadeOutMs == cleanOut && clip.audioEnhance == resolvedEnhance) clip
+                val nextMuted = if (safeVolume > 0f) false else clip.muted
+                val nextBeforeMute = if (safeVolume > 0f) safeVolume else clip.volumeBeforeMute
+                if (clip.volume == safeVolume && clip.muted == nextMuted && clip.volumeBeforeMute == nextBeforeMute && clip.audioBoost == safeBoost && clip.audioFadeInMs == cleanIn && clip.audioFadeOutMs == cleanOut && clip.audioEnhance == resolvedEnhance) clip
                 else {
                     changed = true
-                    clip.copy(volume = safeVolume, muted = false, audioBoost = safeBoost, audioFadeInMs = cleanIn, audioFadeOutMs = cleanOut, audioEnhance = resolvedEnhance)
+                    clip.copy(volume = safeVolume, muted = nextMuted, volumeBeforeMute = nextBeforeMute, audioBoost = safeBoost, audioFadeInMs = cleanIn, audioFadeOutMs = cleanOut, audioEnhance = resolvedEnhance)
                 }
             }
             if (updatedClips == track.clips) track else track.copy(clips = updatedClips)

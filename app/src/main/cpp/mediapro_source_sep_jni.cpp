@@ -5,8 +5,9 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <memory>
 #include <mutex>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace {
 
@@ -79,8 +80,22 @@ struct SourceSepCApi {
 
 std::mutex g_apiMutex;
 SourceSepCApi g_api;
+struct HandleEntry {
+    const SherpaOnnxOfflineSourceSeparation *ptr;
+    explicit HandleEntry(const SherpaOnnxOfflineSourceSeparation *p) : ptr(p) {}
+    ~HandleEntry() {
+        if (ptr != nullptr && g_api.destroy != nullptr) {
+            try {
+                g_api.destroy(ptr);
+            } catch (...) {
+                __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception destroying separator handle");
+            }
+        }
+    }
+};
+
 std::mutex g_handlesMutex;
-std::unordered_set<uintptr_t> g_activeHandles;
+std::unordered_map<uintptr_t, std::shared_ptr<HandleEntry>> g_activeHandles;
 
 bool ensureCApiLoaded() {
     std::lock_guard<std::mutex> lock(g_apiMutex);
@@ -192,7 +207,7 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     }
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
-        g_activeHandles.insert(reinterpret_cast<uintptr_t>(ss));
+        g_activeHandles.emplace(reinterpret_cast<uintptr_t>(ss), std::make_shared<HandleEntry>(ss));
     }
     return reinterpret_cast<jlong>(ss);
 }
@@ -234,7 +249,7 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     }
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
-        g_activeHandles.insert(reinterpret_cast<uintptr_t>(ss));
+        g_activeHandles.emplace(reinterpret_cast<uintptr_t>(ss), std::make_shared<HandleEntry>(ss));
     }
     return reinterpret_cast<jlong>(ss);
 }
@@ -268,16 +283,19 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
         return nullptr;
     }
 
+    std::shared_ptr<HandleEntry> handleRef;
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
-        if (g_activeHandles.find(static_cast<uintptr_t>(handle)) == g_activeHandles.end()) {
+        auto it = g_activeHandles.find(static_cast<uintptr_t>(handle));
+        if (it == g_activeHandles.end()) {
             env->ReleaseFloatArrayElements(rightArr, rightPtr, JNI_ABORT);
             env->ReleaseFloatArrayElements(leftArr, leftPtr, JNI_ABORT);
             return nullptr;
         }
+        handleRef = it->second;
     }
     const float *channels[2] = {leftPtr, rightPtr};
-    const auto *ss = reinterpret_cast<const SherpaOnnxOfflineSourceSeparation *>(handle);
+    const auto *ss = handleRef->ptr;
     const SherpaOnnxSourceSeparationOutput *out = nullptr;
     try {
         out = g_api.process(ss, channels, 2, static_cast<int32_t>(leftLen), static_cast<int32_t>(sampleRate));
@@ -334,18 +352,18 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     if (handle == 0L || !ensureCApiLoaded()) {
         return;
     }
+    std::shared_ptr<HandleEntry> removed;
     {
         std::lock_guard<std::mutex> lock(g_handlesMutex);
-        if (g_activeHandles.erase(static_cast<uintptr_t>(handle)) == 0) {
+        auto it = g_activeHandles.find(static_cast<uintptr_t>(handle));
+        if (it == g_activeHandles.end()) {
             return;
         }
+        removed = std::move(it->second);
+        g_activeHandles.erase(it);
     }
-    const auto *ss = reinterpret_cast<const SherpaOnnxOfflineSourceSeparation *>(handle);
-    try {
-        g_api.destroy(ss);
-    } catch (...) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception destroying separator handle");
-    }
+    // Destruction happens outside g_handlesMutex when the last shared_ptr ref drops.
+    removed.reset();
 }
 
 } // extern "C"

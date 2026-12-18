@@ -52,7 +52,6 @@ class HomeViewModelDraftRecoveryTest {
 
         val viewModel = HomeViewModel(
             projectRepository = repository,
-            mediaStorage = mediaStorage,
             ioDispatcher = testDispatcher,
         )
         advanceUntilIdle()
@@ -87,7 +86,6 @@ class HomeViewModelDraftRecoveryTest {
         val committed = repository.createProject("To Delete")
         val viewModel = HomeViewModel(
             projectRepository = repository,
-            mediaStorage = mediaStorage,
             ioDispatcher = testDispatcher,
         )
         advanceUntilIdle()

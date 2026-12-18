@@ -65,16 +65,6 @@ class EditorTimelineCoordinator(
         }
     }
 
-    suspend fun applySplit(offsetMs: Long): EditorEditOutcome {
-        val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
-        if (selected.trackType != TrackType.VIDEO) return EditorEditOutcome.NO_CHANGE
-        val newId = idProvider()
-        return store.transition(preferredSelectedClipId = newId, undoable = true) { project ->
-            val updated = VideoTrackEngine.splitClip(project, selected.clip.id, offsetMs, newId)
-            updated.takeIf { it != project }
-        }
-    }
-
     suspend fun splitAtPlayhead(timelinePositionMs: Long): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation()
         val targetId = selected?.takeIf { it.trackType == TrackType.VIDEO }?.clip?.id
@@ -273,39 +263,6 @@ class EditorTimelineCoordinator(
         }
     }
 
-    suspend fun toggleMuteAllVideos(): EditorEditOutcome =
-        store.transition(undoable = true) { project ->
-            val trackIdx = project.tracks.indexOfFirst { it.type == TrackType.VIDEO }
-            if (trackIdx < 0) return@transition null
-            val clips = project.tracks[trackIdx].clips
-            val eligible = clips.filter { !it.isStillImage }
-            if (eligible.isEmpty()) return@transition null
-            val shouldMute = eligible.any { !it.muted }
-            val updatedClips = clips.map { clip ->
-                if (clip.isStillImage) {
-                    clip
-                } else if (shouldMute) {
-                    if (clip.muted) clip else clip.copy(
-                        muted = true,
-                        volumeBeforeMute = TimelineSanitizer.sanitizeVolume(clip.volume),
-                        volume = 0f,
-                    )
-                } else {
-                    if (!clip.muted) clip else clip.copy(
-                        muted = false,
-                        volume = TimelineSanitizer.sanitizeVolume(clip.volumeBeforeMute).let { if (it <= 0f) 1f else it },
-                    )
-                }
-            }
-            if (updatedClips == clips) {
-                null
-            } else {
-                val updatedTracks = project.tracks.toMutableList().apply {
-                    set(trackIdx, project.tracks[trackIdx].copy(clips = updatedClips))
-                }
-                project.copy(tracks = updatedTracks)
-            }
-        }
 
     suspend fun splitSelectedAudioAtPlayhead(timelinePositionMs: Long): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
@@ -360,12 +317,24 @@ class EditorTimelineCoordinator(
         }
     }
 
-    suspend fun applyCanvas(aspect: CanvasAspect, background: CanvasBackground): EditorEditOutcome =
+    suspend fun applyCanvas(
+        aspect: CanvasAspect,
+        background: CanvasBackground,
+        customColorArgb: Long? = null,
+    ): EditorEditOutcome =
         store.transition(undoable = true) { project ->
-            if (project.canvasAspect == aspect && project.canvasBackground == background) {
+            val nextColor = customColorArgb ?: project.canvasBackgroundColorArgb
+            if (project.canvasAspect == aspect &&
+                project.canvasBackground == background &&
+                project.canvasBackgroundColorArgb == nextColor
+            ) {
                 null
             } else {
-                project.copy(canvasAspect = aspect, canvasBackground = background)
+                project.copy(
+                    canvasAspect = aspect,
+                    canvasBackground = background,
+                    canvasBackgroundColorArgb = nextColor,
+                )
             }
         }
 
@@ -406,9 +375,14 @@ class EditorTimelineCoordinator(
         }
     }
 
-    suspend fun applyText(text: String, style: TextOverlayStyle, playheadMs: Long): EditorEditOutcome {
+    suspend fun applyText(
+        text: String,
+        style: TextOverlayStyle,
+        playheadMs: Long,
+        editingClipId: String? = null,
+    ): EditorEditOutcome {
         val dialog = store.loadedOrNull?.activeDialog as? EditorDialog.TextEdit
-        val editingId = dialog?.clipId
+        val editingId = editingClipId ?: dialog?.clipId
         if (editingId != null) {
             return store.transition(preferredSelectedClipId = editingId, undoable = true) { project ->
                 val updated = TextTrackEngine.updateClip(project, editingId, text, style)

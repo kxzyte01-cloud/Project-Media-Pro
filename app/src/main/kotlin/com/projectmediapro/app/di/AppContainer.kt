@@ -24,7 +24,6 @@ import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.media.VideoAudioExtractor
 import com.projectmediapro.app.data.media.VideoImporter
 import com.projectmediapro.app.data.media.VoiceoverRecorder
-import com.projectmediapro.app.data.project.ProjectCaptionBridge
 import com.projectmediapro.app.data.project.FileProjectRepository
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.app.data.template.FileTemplateRepository
@@ -38,7 +37,6 @@ import com.projectmediapro.app.settings.DataStoreThemePreferencesStore
 import com.projectmediapro.app.settings.PrivacyPolicyDataSource
 import com.projectmediapro.app.settings.RawResourcePrivacyPolicyDataSource
 import com.projectmediapro.app.settings.ThemePreferencesStore
-import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.FileCaptionRepository
 import com.projectmediapro.feature.captions.MediaCodecPcmAudioExtractor
@@ -52,7 +50,6 @@ import com.projectmediapro.feature.captions.OnnxModelManager
 import com.projectmediapro.feature.captions.ReflectiveSherpaBackend
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.serialization.json.Json
 
 
 /**
@@ -87,48 +84,14 @@ class AppContainer(appContext: Context) {
     )
 
 
-    private val captionBackupJson = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-
-
-    /**
-     * Binds the Part 2B [ProjectCaptionBridge] contract to the rebuilt caption repository
-     * so `.pmp.zip` backup/restore carries caption JSON without the data layer owning
-     * caption rendering logic.
-     */
-    val captionBackupBridge: ProjectCaptionBridge = object : ProjectCaptionBridge {
-        override suspend fun loadCaptionJson(projectId: String): String? =
-            captionRepository.loadCaptions(projectId)?.let { document ->
-                captionBackupJson.encodeToString(CaptionDocument.serializer(), document)
-            }
-
-
-        override suspend fun saveCaptionJson(projectId: String, json: String) {
-            val decoded = captionBackupJson.decodeFromString(CaptionDocument.serializer(), json)
-            captionRepository.saveCaptions(decoded.copy(projectId = projectId))
-        }
-
-
-        override suspend fun deleteCaptions(projectId: String) {
-            captionRepository.deleteCaptions(projectId)
-        }
-
-        override suspend fun copyCaptions(sourceProjectId: String, targetProjectId: String) {
-            captionRepository.loadCaptions(sourceProjectId)?.let { document ->
-                captionRepository.saveCaptions(document.copy(projectId = targetProjectId))
-            }
-        }
-    }
-
-
     val projectRepository: ProjectRepository = FileProjectRepository(
         directory = File(context.filesDir, "projects"),
         mediaStorage = mediaStorage,
         onProjectDeleted = { projectId -> captionRepository.deleteCaptions(projectId) },
         onProjectDuplicated = { sourceProjectId, targetProjectId ->
-            captionBackupBridge.copyCaptions(sourceProjectId, targetProjectId)
+            captionRepository.loadCaptions(sourceProjectId)?.let { document ->
+                captionRepository.saveCaptions(document.copy(projectId = targetProjectId))
+            }
         },
     )
 
@@ -198,9 +161,8 @@ class AppContainer(appContext: Context) {
             File(context.filesDir, "template_media"),
             fontsDirectory,
         ),
-        whisperModelsDir = modelsDirectory,
+        modelDirs = listOf(modelsDirectory, onnxModelsDirectory),
         exportCacheDir = exportTempDirectory,
-        extraModelDirs = listOf(onnxModelsDirectory),
     )
 
 

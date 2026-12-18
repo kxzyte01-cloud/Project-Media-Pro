@@ -34,11 +34,11 @@ object MediaProLaneColors {
     val NewsLight = Color(0xFFDC2626)
 
     val BeatMarkerDark = Color(0xFFFACC15)
-    val BeatMarkerLight = Color(0xFFCA8A04)
+    val BeatMarkerLight = Color(0xFFA16207)
     val PlayheadDark = Color(0xFFF8FAFC)
     val PlayheadLight = Color(0xFF0F172A)
     val PlayheadGlowDark = Color(0xFF22D3EE)
-    val PlayheadGlowLight = Color(0xFF0EA5E9)
+    val PlayheadGlowLight = Color(0xFF0284C7)
     val SilenceHighlightDark = Color(0xFFEF4444)
     val SilenceHighlightLight = Color(0xFFB91C1C)
 

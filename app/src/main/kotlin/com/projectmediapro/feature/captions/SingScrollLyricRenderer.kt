@@ -50,6 +50,7 @@ internal class SingScrollLyricRenderer {
     private var cachedTextSize: Float = 0f
     private var cachedUpper: Boolean = false
     private var cachedFace: Typeface? = null
+    private var cachedLetterSpacingEm: Float = 0f
     private var cachedWrapped: Array<WrappedLine>? = null
     private var cachedCumY: FloatArray? = null
     private var cachedLineStepPx: Float = 0f
@@ -90,7 +91,7 @@ internal class SingScrollLyricRenderer {
         val textSize = (minDim * spec.sizeFraction * fontScale).coerceIn(20f, minDim * 0.14f)
         val upper = style.uppercase || spec.forceUppercase
 
-        val wrapped = ensureWrapped(lines, widthPx, heightPx, textSize, upper, face)
+        val wrapped = ensureWrapped(lines, widthPx, heightPx, textSize, upper, face, spec.letterSpacingEm)
         val cumY = cachedCumY ?: return false
         val leftMargin = widthPx * SAFE_LEFT_FRAC
         val focalY = heightPx * (if (style.yFraction.isFinite()) style.yFraction else 0.42f).coerceIn(0.18f, 0.78f)
@@ -348,6 +349,7 @@ internal class SingScrollLyricRenderer {
         textSize: Float,
         upper: Boolean,
         face: Typeface,
+        letterSpacingEm: Float,
     ): Array<WrappedLine> {
         val existing = cachedWrapped
         if (existing != null &&
@@ -357,13 +359,15 @@ internal class SingScrollLyricRenderer {
             cachedHeightPx == heightPx &&
             abs(cachedTextSize - textSize) < 0.25f &&
             cachedUpper == upper &&
-            cachedFace === face
+            cachedFace === face &&
+            abs(cachedLetterSpacingEm - letterSpacingEm) < 0.001f
         ) {
             return existing
         }
 
         basePaint.typeface = face
         basePaint.textSize = textSize
+        basePaint.letterSpacing = letterSpacingEm
         basePaint.getFontMetrics(metrics)
         cachedAscent = metrics.ascent
         cachedLineStepPx = (metrics.descent - metrics.ascent) * 1.16f
@@ -432,6 +436,7 @@ internal class SingScrollLyricRenderer {
         cachedTextSize = textSize
         cachedUpper = upper
         cachedFace = face
+        cachedLetterSpacingEm = letterSpacingEm
         cachedWrapped = result
         cachedCumY = cumY
         return result

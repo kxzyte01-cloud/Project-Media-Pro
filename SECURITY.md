@@ -10,7 +10,7 @@ Security fixes are released on the active `1.0.x` codebase (`arm64-v8a`).
 
 | Version / Branch | Android Support | Native ML Runtime | Security Support |
 | :--- | :--- | :--- | :--- |
-| **`1.0.x`** (`Project-Media-Pro---Application-Code`) | Android 8.0 – 16 (`API 26 – 36`) | `whisper.cpp v1.7.5` + `sherpa-onnx v2.0.2` | **Supported** |
+| **`1.0.x`** (`Project-Media-Pro---Application-Code`) | Android 8.0 – 16 (`API 26 – 36`) | `sherpa-onnx v2.0.2` | **Supported** |
 | Pre-rebuild legacy `main` builds | Legacy | Deprecated | Not supported |
 
 ---
@@ -52,7 +52,7 @@ The following controls are enforced in code and verified by automated CI gates o
 | Area | Enforced Control |
 | :--- | :--- |
 | **Network Isolation** | `android:usesCleartextTraffic="false"` app-wide; `ACCESS_NETWORK_STATE` removed from merged manifest (`tools:node="remove"`). Automated CI scans verify no analytics, telemetry, or unauthorized HTTP clients exist. |
-| **Model Download Integrity** | Opt-in Whisper and `sherpa-onnx` model downloads enforce HTTPS-only (rejecting plain HTTP and HTTPS-to-HTTP downgrades), verify pinned **SHA-256** checksums in an isolated staging directory before atomic promotion, and delete mismatched files immediately. |
+| **Model Download Integrity** | Opt-in `sherpa-onnx` model downloads enforce HTTPS-only (rejecting plain HTTP and HTTPS-to-HTTP downgrades), verify pinned **SHA-256** checksums in an isolated staging directory before atomic promotion, and delete mismatched files immediately. |
 | **Local Storage & Backups** | All clips, projects, fonts, voiceovers, and models are stored in app-private storage. `android:allowBackup="false"` and `@xml/data_extraction_rules` disable cloud backups and Android 12+ device-to-device transfers. |
 | **Least-Privilege Permissions** | `RECORD_AUDIO` is requested at runtime only when recording a voiceover. Gallery saves and exports use Android `MediaStore` and the system share sheet. |
 | **Untrusted Input Validation** | `.pmp.zip` backups, template packs, model archives, and `.lrc` / `.srt` caption files enforce canonical path validation (Zip-Slip protection), filename sanitization, and strict size/entry bounds. |
@@ -65,7 +65,7 @@ The following controls are enforced in code and verified by automated CI gates o
 | In Scope | Out of Scope |
 | :--- | :--- |
 | Zip-Slip path traversal, symlink escapes, or resource exhaustion in `.pmp.zip`, model archive, or `.lrc` / `.srt` parsing. | Attacks requiring physical access to an unlocked device, root/ADB privileges, or a compromised OS. |
-| HTTPS downgrade or SHA-256 verification bypasses in the Whisper or ONNX model downloaders. | Upstream defects in AndroidX Media3, `whisper.cpp`, `sherpa-onnx`, or ONNX Runtime unrelated to our configuration (reports to trigger version bumps are still welcome). |
+| HTTPS downgrade or SHA-256 verification bypasses in the ONNX model downloader. | Upstream defects in AndroidX Media3, `sherpa-onnx`, or ONNX Runtime unrelated to our configuration (reports to trigger version bumps are still welcome). |
 | Unexpected outbound network activity, leaks outside app-private storage, or backup-exclusion regressions. | Stub debug builds compiled without running `scripts/fetch_native_deps.sh`. |
 | Memory-safety flaws or native crashes triggered by malformed media or audio in JNI bridges or custom renderers. | Social engineering, phishing, or unofficial third-party APK redistributions. |
 

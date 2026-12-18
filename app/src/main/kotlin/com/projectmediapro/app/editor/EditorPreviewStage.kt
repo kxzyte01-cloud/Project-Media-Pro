@@ -147,8 +147,14 @@ fun EditorPreviewStage(
     val masterMuted by masterMutedFlow.collectAsStateWithLifecycle()
     val diagnostic by diagnosticFlow.collectAsStateWithLifecycle()
 
+    val videoSize = engine?.videoPlayer?.videoSize
+    val originalRatio = if (videoSize != null && videoSize.width > 0 && videoSize.height > 0) {
+        (videoSize.width.toFloat() / videoSize.height.toFloat()).coerceIn(0.4f, 2.5f)
+    } else {
+        16f / 9f
+    }
     val canvasRatio = when (project.canvasAspect) {
-        CanvasAspect.ORIGINAL -> 16f / 9f
+        CanvasAspect.ORIGINAL -> originalRatio
         CanvasAspect.RATIO_16_9 -> 16f / 9f
         CanvasAspect.RATIO_9_16 -> 9f / 16f
         CanvasAspect.RATIO_1_1 -> 1f
@@ -974,24 +980,35 @@ private fun MainStillImageLayer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(stillMaskModifier),
+                    .graphicsLayer {
+                        rotationZ = transitionTransform.rotationDegrees
+                        scaleX = transitionTransform.scale
+                        scaleY = transitionTransform.scale
+                        translationX = transitionTransform.translationXFraction * stageWidthPx
+                        translationY = -transitionTransform.translationYFraction * stageHeightPx
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                Image(
-                    bitmap = img,
-                    contentDescription = "Photo clip preview",
-                    contentScale = ContentScale.Fit,
-                    colorFilter = colorFilter,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            rotationZ = activeClip.rotationDegrees.toFloat() + transitionTransform.rotationDegrees
-                            scaleX = (if (activeClip.flipHorizontal) -1f else 1f) * transitionTransform.scale
-                            scaleY = (if (activeClip.flipVertical) -1f else 1f) * transitionTransform.scale
-                            translationX = transitionTransform.translationXFraction * stageWidthPx
-                            translationY = -transitionTransform.translationYFraction * stageHeightPx
-                        },
-                )
+                        .then(stillMaskModifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        bitmap = img,
+                        contentDescription = "Photo clip preview",
+                        contentScale = ContentScale.Fit,
+                        colorFilter = colorFilter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = activeClip.rotationDegrees.toFloat()
+                                scaleX = if (activeClip.flipHorizontal) -1f else 1f
+                                scaleY = if (activeClip.flipVertical) -1f else 1f
+                            },
+                    )
+                }
             }
         }
         if (transitionTransform.lumaBurn > 0.001f) {

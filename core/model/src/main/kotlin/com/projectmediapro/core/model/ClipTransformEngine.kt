@@ -94,10 +94,12 @@ object ClipTransformEngine {
                     val safeFadeIn = TimelineSanitizer.sanitizeAudioFadeMs(fadeInMs, clipDurationMs)
                     val safeFadeOut = TimelineSanitizer.sanitizeAudioFadeMs(fadeOutMs, clipDurationMs)
                     val sanitizedEnhance = audioEnhance?.copy(autoDuckMusicEnabled = false)?.takeUnless { it.isIdentity }
-                    if (clip.volume == safeVolume && clip.audioBoost == safeBoost && clip.audioFadeInMs == safeFadeIn && clip.audioFadeOutMs == safeFadeOut && clip.audioEnhance == sanitizedEnhance) clip
+                    val nextMuted = if (safeVolume > 0f) false else clip.muted
+                    val nextBeforeMute = if (safeVolume > 0f) safeVolume else clip.volumeBeforeMute
+                    if (clip.volume == safeVolume && clip.muted == nextMuted && clip.volumeBeforeMute == nextBeforeMute && clip.audioBoost == safeBoost && clip.audioFadeInMs == safeFadeIn && clip.audioFadeOutMs == safeFadeOut && clip.audioEnhance == sanitizedEnhance) clip
                     else {
                         changed = true
-                        clip.copy(volume = safeVolume, muted = false, audioBoost = safeBoost, audioFadeInMs = safeFadeIn, audioFadeOutMs = safeFadeOut, audioEnhance = sanitizedEnhance)
+                        clip.copy(volume = safeVolume, muted = nextMuted, volumeBeforeMute = nextBeforeMute, audioBoost = safeBoost, audioFadeInMs = safeFadeIn, audioFadeOutMs = safeFadeOut, audioEnhance = sanitizedEnhance)
                     }
                 }
             }

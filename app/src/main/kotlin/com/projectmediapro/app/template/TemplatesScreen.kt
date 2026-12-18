@@ -207,7 +207,12 @@ class TemplatesViewModel(
                             inputStream = stream,
                             mediaStorage = templateMediaStorage,
                         )
-                        templateRepository.saveTemplate(template)
+                        try {
+                            templateRepository.saveTemplate(template)
+                        } catch (t: Throwable) {
+                            runCatching { templateMediaStorage.deleteProjectMedia(template.id) }
+                            throw t
+                        }
                         template
                     }
                 }
@@ -361,7 +366,7 @@ fun TemplatesScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            importPackLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                            importPackLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                         },
                         enabled = !uiState.isTransferringPack,
                     ) {

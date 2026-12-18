@@ -102,7 +102,6 @@ fun EditorScreen(
     onEvent: (EditorEvent) -> Unit,
     mediaStorage: ProjectMediaStorage,
     onNavigateBack: () -> Unit,
-    onOpenProject: (String) -> Unit,
     playback: EditorPlaybackCoordinator? = null,
     effects: Flow<EditorEffect> = emptyFlow(),
     attachPlaybackEngine: ((StudioPlaybackEngine, Lifecycle) -> Unit)? = null,
@@ -253,8 +252,6 @@ fun EditorScreen(
                     pendingSnapshotMs = effect.timelinePositionMs
                     createSnapshotDocLauncher.launch(effect.suggestedName)
                 }
-                EditorEffect.RequestSrtImport -> importSrtLauncher.launch(arrayOf("text/*", "application/x-subrip"))
-                is EditorEffect.RequestSrtExport -> Unit
                 EditorEffect.RequestCustomFontImport -> importFontLauncher.launch(
                     arrayOf(
                         "font/ttf",
@@ -711,7 +708,6 @@ private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.IMPORT_NOT_AUDIO -> "Selected file is not a valid audio clip."
     EditorError.IMPORT_NOT_IMAGE -> "Selected file is not a supported overlay."
     EditorError.IMPORT_NO_SPACE -> "Not enough free storage to import media."
-    EditorError.IMPORT_NOT_MEDIA -> "Unsupported media format."
     EditorError.SAVE_FAILED -> "Could not save project changes."
     EditorError.EXPORT_FAILED -> "Export failed. Try lowering resolution or codec."
     EditorError.EXPORT_UNSUPPORTED -> "Export settings unsupported on this device."
@@ -720,14 +716,10 @@ private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.EXPORT_NOTHING -> "Add at least one video or image clip before exporting."
     EditorError.CAPTIONS_FAILED -> "No captions generated. Download a model in Settings or paste lyrics to align."
     EditorError.CAPTIONS_NON_ENGLISH_DRIFT -> "Omnilingual drifted to non-English on this song. Download Parakeet EN in Settings or paste the lyrics to sync."
-    EditorError.CAPTIONS_TRUNCATED -> "Captions were truncated due to clip length."
-    EditorError.CAPTIONS_PLACEHOLDER_FALLBACK -> "Used offline timing fallback for captions."
     EditorError.FREEZE_FRAME_FAILED -> "Could not extract freeze frame."
     EditorError.EXTRACT_AUDIO_FAILED -> "Could not extract audio from this clip."
     EditorError.BEATS_DETECT_FAILED -> "No clear beats detected in audio."
     EditorError.SNAPSHOT_FAILED -> "Could not save frame snapshot."
-    EditorError.VOICEOVER_PERMISSION_DENIED -> "Microphone permission is required for voiceover."
-    EditorError.VOICEOVER_FAILED -> "Voiceover recording failed."
     EditorError.CUSTOM_FONT_FAILED -> "Could not import font. Select a valid .ttf or .otf file under 20 MB."
     EditorError.TEMPLATE_SAVE_FAILED -> "Could not save project as a template."
 }

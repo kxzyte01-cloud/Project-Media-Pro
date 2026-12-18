@@ -383,6 +383,7 @@ class EditorPlaybackCoordinator {
     val auditionClipId: StateFlow<String?> get() = engine?.auditionClipId ?: fallbackAuditionIdReadOnly
 
     val attachedEngine: StudioPlaybackEngine? get() = engine
+    val hasCachedState: Boolean get() = lastLoaded != null
 
     fun attachEngine(playbackEngine: StudioPlaybackEngine, lifecycle: Lifecycle? = null) {
         if (playbackEngine.isReleased) return

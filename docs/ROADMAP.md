@@ -2,7 +2,7 @@
 
 ## v1.0.0 — Completed (Steps 0–42)
 - **Foundations & Shell (Steps 0–4):** Multi-module Gradle setup (`:app`, `:core:model`, `:core:designsystem`), `schemaVersion = 1` JSON storage, Media3 preview & hardware MP4 export.
-- **Core Editing & Templates (Steps 5–18):** Trim, split, reorder, speed, transform, crop, freeze frame, audio extraction, multi-track audio, PiP/GIF overlays, text overlays, beat detection, and offline Open Whisper (`whisper.cpp`).
+- **Core Editing & Templates (Steps 5–18):** Trim, split, reorder, speed, transform, crop, freeze frame, audio extraction, multi-track audio, PiP/GIF overlays, text overlays, beat detection, and offline `sherpa-onnx` Lyrics AI alignment.
 - **Pro Motion, Audio Studio & Viral Visualizers (Steps 19–32):** Sound-reactive beats, custom fonts, frame snapshots, portable `.zip` Template Packs, GLES 2.0 Optical Flow, speed ramps, pro motion transitions, overlay blend modes, RBJ biquad Audio Studio with live ExoPlayer preview and auto-ducking, 6 viral lyric templates, Rain-Glass font, and 3 viral LUTs.
 - **Custom Template Studio & 1.0 Release Hardening (Steps 33–42):**
   - R8/ProGuard hardening (`isMinifyEnabled = true`, `isShrinkResources = true`) and 1-tap Project Duplicate (with media & caption cloning).

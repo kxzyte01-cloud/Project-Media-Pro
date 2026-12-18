@@ -66,7 +66,6 @@ class EditorProjectStore(
 
 
     /** Serializes multi-step flows (import, export pre-flight) against persisted edits. */
-    suspend fun <T> withProjectLock(block: suspend () -> T): T = changeMutex.withLock { block() }
 
 
     /** Non-persisted structural update (selection, dialog open, scan state, banners). */
@@ -162,7 +161,13 @@ class EditorProjectStore(
             throw cancelled
         } catch (ignored: Exception) {
             onSaveFailure()
-            val rollbackIndex = withContext(ioDispatcher) { media.index(previousProject) }
+            val rollbackIndex = runCatching { withContext(ioDispatcher) { media.index(previousProject) } }.getOrElse {
+                EditorMediaIndex(
+                    clipFilePaths = latest.clipFilePaths,
+                    overlayFilePaths = latest.overlayFilePaths,
+                    missingClipIds = List(latest.missingMediaCount) { "" },
+                )
+            }
             _uiState.update { state -> (state as? EditorUiState.Loaded ?: latest).rolledBack(previousProject, rollbackIndex) }
             return@withLock EditorEditOutcome.FAILED
         }
@@ -293,6 +298,7 @@ class EditorProjectStore(
             exportQuality = previousProject.exportQuality,
             exportFrameRate = previousProject.exportFrameRate,
             exportBitrate = previousProject.exportBitrate,
+            exportCodec = previousProject.exportCodec,
         )
         val targetCaptions = stepped.captionDocument
         val projectChanged = targetProject != previousProject

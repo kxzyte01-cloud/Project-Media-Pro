@@ -330,21 +330,24 @@ class EditorMediaCoordinator(
             store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
             return
         }
+        if (!claimImportSlot(TrackType.VIDEO)) return
         try {
             freezeFrameExtractor.extractFrame(videoFile, sourceTimeMs.coerceAtLeast(0L) * 1_000L, outFile)
-            val outcome = store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+            val outcome = store.transition(preferredSelectedClipId = newClipId, undoable = true, allowBusy = true) { project ->
                 VideoTrackEngine.insertFreezeFrame(project, selected.clip.id, newClipId, relPath, durationMs)
                     .takeIf { it != project }
             }
             if (outcome != EditorEditOutcome.APPLIED) {
-                mediaStorage.deleteClipFile(relPath)
+                withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             }
         } catch (cancelled: CancellationException) {
-            mediaStorage.deleteClipFile(relPath)
+            withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             throw cancelled
         } catch (ignored: Exception) {
-            mediaStorage.deleteClipFile(relPath)
+            withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             store.updateLoaded { it.copy(error = EditorError.FREEZE_FRAME_FAILED) }
+        } finally {
+            releaseImportSlot()
         }
     }
 
@@ -364,6 +367,7 @@ class EditorMediaCoordinator(
             store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
             return
         }
+        if (!claimImportSlot(TrackType.AUDIO)) return
         try {
             val extracted = videoAudioExtractor.extractAudio(
                 videoFile = videoFile,
@@ -371,7 +375,7 @@ class EditorMediaCoordinator(
                 trimEndMs = TimelineSanitizer.effectiveTrimEndMs(selected.clip),
                 outputFile = outFile,
             )
-            val outcome = store.transition(preferredSelectedClipId = newAudioId, undoable = true) { project ->
+            val outcome = store.transition(preferredSelectedClipId = newAudioId, undoable = true, allowBusy = true) { project ->
                 AudioTrackEngine.extractFromVideoClip(
                     project = project,
                     sourceClipId = selected.clip.id,
@@ -382,14 +386,16 @@ class EditorMediaCoordinator(
                 ).takeIf { it != project }
             }
             if (outcome != EditorEditOutcome.APPLIED) {
-                mediaStorage.deleteClipFile(relPath)
+                withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             }
         } catch (cancelled: CancellationException) {
-            mediaStorage.deleteClipFile(relPath)
+            withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             throw cancelled
         } catch (ignored: Exception) {
-            mediaStorage.deleteClipFile(relPath)
+            withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(relPath) } }
             store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
+        } finally {
+            releaseImportSlot()
         }
     }
 

@@ -300,7 +300,8 @@ internal class SpeechCadenceEssayTemplate {
 
         val lineHeight = baseSize * 1.28f
         val blockHeight = rowCount * lineHeight
-        val startY = centerY - blockHeight * 0.5f + baseSize * 0.85f
+        val safeCenterY = centerY.coerceIn(blockHeight * 0.5f + baseSize * 0.4f, (heightPx - blockHeight * 0.5f - baseSize * 0.4f).coerceAtLeast(blockHeight * 0.5f + baseSize * 0.4f))
+        val startY = safeCenterY - blockHeight * 0.5f + baseSize * 0.85f
 
         canvas.save()
         val speedDamp = playbackSpeed.coerceIn(0.5f, 2f)

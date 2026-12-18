@@ -93,7 +93,7 @@ class PipPreviewPool(
         val span = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(1L)
         val sourcePos = (localTimelineMs * speed).roundToLong().coerceIn(0L, span)
         val drift = abs(entry.player.currentPosition - sourcePos)
-        if (!playing || drift > SEEK_DRIFT_THRESHOLD_MS) {
+        if ((!playing && drift > 0L) || drift > SEEK_DRIFT_THRESHOLD_MS) {
             if (now - entry.lastSeekAtMs >= SEEK_MIN_INTERVAL_MS || !playing) {
                 entry.lastSeekAtMs = now
                 entry.player.seekTo(sourcePos)

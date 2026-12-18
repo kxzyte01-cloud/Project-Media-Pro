@@ -135,7 +135,7 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
                 var y = c[1]
                 var tries = 0
                 while (overlaps(x, y, w, h, -1) && tries < 8) {
-                    x += c[2] * (h + gutter)
+                    x += c[2] * (w + gutter)
                     y += c[3] * (h + gutter)
                     tries++
                 }
@@ -193,6 +193,7 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
         val es = SyncMath.effSec(positionMs, sp)
         val beat = SyncMath.clamp01(beatGlow)
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
+        if (fade <= 0.001f) return false
         if (lineChanged(line) || resized) buildLayout(line)
 
         var minX = Float.MAX_VALUE

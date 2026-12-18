@@ -1,8 +1,6 @@
 package com.projectmediapro.feature.captions
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -18,8 +16,6 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
 
     private val wash = OffscreenLayer()
     private val textLayer = OffscreenLayer()
-    private var subjectMask: Bitmap? = null
-    private val maskM = Matrix()
 
     private val blackItalic = Typeface.create("sans-serif-black", Typeface.ITALIC)
     private val black = Typeface.create("sans-serif-black", Typeface.BOLD)
@@ -51,14 +47,6 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
     private var heroFit = 0f
     private var heroUpper = ""
 
-    fun setSubjectMask(mask: Bitmap?) {
-        subjectMask = mask
-        if (mask != null && vw > 0 && mask.width > 0 && mask.height > 0) {
-            maskM.reset()
-            maskM.postScale(vw.toFloat() / mask.width, vh.toFloat() / mask.height)
-        }
-    }
-
     override fun onSize(w: Int, h: Int) {
         wash.ensure(w, h)
         textLayer.ensure(w, h)
@@ -68,12 +56,6 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
             floatArrayOf(0f, 0.66f, 1f),
             Shader.TileMode.CLAMP,
         )
-        subjectMask?.let {
-            if (it.width > 0 && it.height > 0) {
-                maskM.reset()
-                maskM.postScale(w.toFloat() / it.width, h.toFloat() / it.height)
-            }
-        }
     }
 
     private fun buildLayout(line: CaptionLine) {
@@ -200,10 +182,8 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
             wc.restore()
             overP.alpha = (255 * 0.78f * fade).toInt()
             wash.bitmap?.let { canvas.drawBitmap(it, 0f, 0f, overP) }
-            if (subjectMask == null) {
-                vignetteP.alpha = (255 * fade).toInt()
-                canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), vignetteP)
-            }
+            vignetteP.alpha = (255 * fade).toInt()
+            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), vignetteP)
         } else {
             val tc = textLayer.ensure(vw, vh)
             textLayer.clear()
@@ -237,15 +217,10 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
                 tc.restore()
             }
             inkP.clearShadowLayer()
-            subjectMask?.let {
-                if (!it.isRecycled) tc.drawBitmap(it, maskM, maskP)
-            }
             overP.alpha = 255
             textLayer.bitmap?.let { canvas.drawBitmap(it, 0f, 0f, overP) }
-            if (subjectMask == null) {
-                vignetteP.alpha = 140
-                canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), vignetteP)
-            }
+            vignetteP.alpha = 140
+            canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), vignetteP)
         }
         return true
     }
@@ -254,7 +229,6 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
         wash.release()
         textLayer.release()
         vignetteP.shader = null
-        subjectMask = null
         resetBaseState()
     }
 }

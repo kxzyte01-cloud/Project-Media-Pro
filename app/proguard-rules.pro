@@ -2,8 +2,6 @@
 # CI runs `assembleRelease` with isMinifyEnabled = true to verify R8 shrinking + serialization.
 
 
-# Keep the native JNI bridge for offline Open Whisper (whisper.cpp) — names must match C++ symbols.
--keep class com.projectmediapro.feature.captions.WhisperNativeBridge { *; }
 # Keep the native JNI bridge for offline vocal source separation (Spleeter / UVR MDX-Net).
 -keep class com.projectmediapro.feature.captions.SherpaSourceSeparationNativeBridge { *; }
 

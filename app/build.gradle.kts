@@ -17,7 +17,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            // Single-ABI arm64-v8a build keeps native .so budget (~20-35 MB for sherpa-onnx + whisper.cpp)
+            // Single-ABI arm64-v8a build keeps native .so budget lean for sherpa-onnx
             // lean while preserving standard app-debug.apk / app-release.apk paths.
             abiFilters += listOf("arm64-v8a")
         }

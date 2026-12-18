@@ -70,7 +70,23 @@ object SilenceCutEngine {
                 null
             }
             val segFx = rawSegFx?.sanitized(segDurationMs)?.takeUnless { it.isIdentity }
-            clip.copy(id = if (isFirst) clip.id else idProvider(), trimStartMs = segStart, trimEndMs = segEnd, durationMs = segDurationMs, speedRamp = SpeedRampPreset.NONE, visualEffects = segFx)
+            val segFadeIn = if (isFirst) TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, segDurationMs) else 0L
+            val segFadeOut = if (isLast) TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, segDurationMs) else 0L
+            val segAnim = clip.animation?.copy(
+                inPreset = if (isFirst) clip.animation.inPreset else ClipInAnimation.NONE,
+                outPreset = if (isLast) clip.animation.outPreset else ClipOutAnimation.NONE,
+            )?.sanitized(segDurationMs)?.takeUnless { it.isIdentity }
+            clip.copy(
+                id = if (isFirst) clip.id else idProvider(),
+                trimStartMs = segStart,
+                trimEndMs = segEnd,
+                durationMs = segDurationMs,
+                speedRamp = SpeedRampPreset.NONE,
+                audioFadeInMs = segFadeIn,
+                audioFadeOutMs = segFadeOut,
+                visualEffects = segFx,
+                animation = segAnim,
+            )
         }
         val updatedClips = buildList(videoClips.size - 1 + replacementClips.size) {
             addAll(videoClips.subList(0, clipIndex))

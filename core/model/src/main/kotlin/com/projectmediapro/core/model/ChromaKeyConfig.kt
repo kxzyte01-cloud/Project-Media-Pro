@@ -89,35 +89,4 @@ object ChromaKeyMath {
     fun keyAlpha(distance: Float, similarity: Float, smoothness: Float): Float =
         smoothstep(similarity, similarity + max(smoothness, 1e-4f), distance)
 
-    fun applyToPixels(
-        pixels: IntArray,
-        keyCb: Float,
-        keyCr: Float,
-        similarity: Float,
-        smoothness: Float,
-        spill: Float,
-    ) {
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            val a = (p ushr 24) and 0xFF
-            if (a == 0) continue
-            val r = ((p ushr 16) and 0xFF) / 255f
-            val g = ((p ushr 8) and 0xFF) / 255f
-            val b = (p and 0xFF) / 255f
-            val (cb, cr) = rgbToCbCr(r, g, b)
-            val dist = chromaDistance(cb, cr, keyCb, keyCr)
-            val alpha = keyAlpha(dist, similarity, smoothness)
-            val keyness = 1f - smoothstep(similarity, similarity + smoothness + 0.20f, dist)
-            val luma = 0.299f * r + 0.587f * g + 0.114f * b
-            val despill = spill * keyness * 0.85f
-            val nr = r + (luma - r) * despill
-            val ng = g + (luma - g) * despill
-            val nb = b + (luma - b) * despill
-            val outA = (a * alpha).toInt().coerceIn(0, 255)
-            val outR = (nr * 255f).toInt().coerceIn(0, 255)
-            val outG = (ng * 255f).toInt().coerceIn(0, 255)
-            val outB = (nb * 255f).toInt().coerceIn(0, 255)
-            pixels[i] = (outA shl 24) or (outR shl 16) or (outG shl 8) or outB
-        }
-    }
 }

@@ -5,7 +5,7 @@
 
     <!--
       Offline-first permission contract (CI-enforced via aapt2 on debug AND release):
-      - INTERNET: strictly for the optional, user-initiated HTTPS Whisper model download in Settings.
+      - INTERNET: strictly for optional, user-initiated HTTPS sherpa-onnx Lyrics AI model downloads in Settings.
       - RECORD_AUDIO: runtime-requested, user-initiated voiceover recording only.
       - ACCESS_NETWORK_STATE is pulled in transitively by Media3 and MUST stay removed.
       No analytics, telemetry, or background networking exists anywhere in the app.
@@ -24,6 +24,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         tools:targetApi="31"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.ProjectMediaPro"

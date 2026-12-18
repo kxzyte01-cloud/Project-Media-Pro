@@ -62,10 +62,11 @@ object SrtCaptionCodec {
                 )
             )
         }
+        val sortedLines = lines.sortedBy { it.startTimeUs }
         return CaptionDocument(
             projectId = projectId,
-            rawWords = rawWords.toList(),
-            lines = lines.sortedBy { it.startTimeUs },
+            rawWords = sortedLines.flatMap { it.words },
+            lines = sortedLines,
             style = style,
             globalOffsetUs = 0L
         )

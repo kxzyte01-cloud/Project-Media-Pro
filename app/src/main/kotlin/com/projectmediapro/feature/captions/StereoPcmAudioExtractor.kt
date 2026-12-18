@@ -419,22 +419,16 @@ class MediaCodecStereoPcmAudioExtractor(
             } finally {
                 val activeCodec = codec
                 if (activeCodec != null) {
-                    try {
-                        activeCodec.stop()
-                    } catch (_: IllegalStateException) {
-                        // Already stopped or never started.
-                    }
-                    try {
-                        activeCodec.release()
-                    } catch (_: IllegalStateException) {
-                        // Already released.
-                    }
+                    runCatching { activeCodec.stop() }
+                    runCatching { activeCodec.release() }
                 }
-                extractor.release()
+                runCatching { extractor.release() }
             }
             try {
                 accumulator.toStereoBuffer(StereoLinearResampler.TARGET_STEREO_RATE_HZ)
             } catch (_: IOException) {
+                StereoAudioBuffer.EMPTY
+            } catch (_: OutOfMemoryError) {
                 StereoAudioBuffer.EMPTY
             }
         }

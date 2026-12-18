@@ -61,7 +61,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.projectmediapro.app.R
-import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.Project
@@ -102,8 +101,6 @@ data class HomeUiState(
 
 class HomeViewModel(
     private val projectRepository: ProjectRepository,
-    @Suppress("UNUSED_PARAMETER")
-    private val mediaStorage: ProjectMediaStorage,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -236,14 +233,12 @@ class HomeViewModel(
     companion object {
         fun provideFactory(
             projectRepository: ProjectRepository,
-            mediaStorage: ProjectMediaStorage,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
                 HomeViewModel(
                     projectRepository = projectRepository,
-                    mediaStorage = mediaStorage,
                     ioDispatcher = ioDispatcher,
                 ) as T
         }

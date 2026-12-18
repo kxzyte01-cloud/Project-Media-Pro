@@ -170,6 +170,7 @@ class UseTemplateViewModel(
         var varsSnapshot: Map<String, String> = emptyMap()
         _uiState.update { current ->
             if (current.template == null || current.isBuilding) {
+                templateToBuild = null
                 current
             } else {
                 templateToBuild = current.template
@@ -436,6 +437,14 @@ fun UseTemplateScreen(
 
                     item(key = "build_btn") {
                         Spacer(modifier = Modifier.height(8.dp))
+                        if (requiredSlots.isNotEmpty() && filledCount in 1 until requiredSlots.size) {
+                            Text(
+                                text = "Missing ${requiredSlots.size - filledCount} slot(s) — unfilled slots will be skipped.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
                         Button(
                             enabled = !uiState.isBuilding && (requiredSlots.isEmpty() || filledCount > 0),
                             onClick = { onEvent(UseTemplateEvent.BuildProject(projectTitle)) },

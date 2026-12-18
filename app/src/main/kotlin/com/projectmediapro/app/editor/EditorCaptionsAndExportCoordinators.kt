@@ -31,7 +31,6 @@ import com.projectmediapro.core.model.hasVideoContent
 import com.projectmediapro.core.model.timelineDurationMs
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
-import com.projectmediapro.feature.captions.CaptionPresets
 import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
@@ -308,17 +307,6 @@ class EditorCaptionsAndBeatsCoordinator(
         }
     }
 
-    suspend fun selectCaptionPreset(presetId: String) {
-        val presetStyle = CaptionPresets.styleForId(presetId) ?: return
-        updateCaptionDocument { doc ->
-            val repaced = if (doc.rawWords.isNotEmpty()) {
-                LyricsPacingEngine.buildLines(doc.rawWords, presetStyle)
-            } else {
-                doc.lines
-            }
-            doc.copy(style = presetStyle, lines = repaced)
-        }
-    }
 
     suspend fun selectCaptionTemplate(templateId: CaptionTemplateId) {
         updateCaptionDocument { doc ->
@@ -730,6 +718,7 @@ class EditorExportCoordinator(
     private val foregroundController: ExportForegroundController = NoOpExportForegroundController,
 ) {
     private var exportJob: Job? = null
+    private var cancellingExportJob: Job? = null
     private val activeExportRunId = AtomicLong(0L)
 
     suspend fun selectExportQuality(
@@ -753,6 +742,8 @@ class EditorExportCoordinator(
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
     ) {
+        cancellingExportJob?.join()
+        cancellingExportJob = null
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
         if (!loaded.project.hasVideoContent()) {
@@ -935,6 +926,8 @@ class EditorExportCoordinator(
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
     ) {
+        cancellingExportJob?.join()
+        cancellingExportJob = null
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
         if (!loaded.project.hasVideoContent()) {
@@ -1132,7 +1125,9 @@ class EditorExportCoordinator(
     fun cancelExport() {
         activeExportRunId.incrementAndGet()
         foregroundController.stop()
-        exportJob?.cancel()
+        val active = exportJob
+        cancellingExportJob = active
+        active?.cancel()
         exportJob = null
         store.updateLoaded { it.copy(export = ExportUiState.Idle) }
     }

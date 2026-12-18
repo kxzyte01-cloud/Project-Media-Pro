@@ -10,22 +10,3 @@ fun interface CaptionFrameSource {
     fun drawFrame(canvas: Canvas, widthPx: Int, heightPx: Int, positionMs: Long): Boolean
 }
 
-/** Pure ping-pong index state machine: the buffer just submitted is never the next draw target. */
-class PingPongSelector {
-    var frontIndex: Int = -1
-        private set
-    var nextIndex: Int = 0
-        private set
-
-    fun beginDraw(): Int = nextIndex
-
-    fun commitSubmitted() {
-        frontIndex = nextIndex
-        nextIndex = 1 - nextIndex
-    }
-
-    fun reset() {
-        frontIndex = -1
-        nextIndex = 0
-    }
-}

@@ -116,7 +116,8 @@ class AudioLanePlayer(
                     val safeStart = clip.trimStartMs.coerceAtLeast(0L)
                     val endMs = PlaybackSanitize.saturatingAdd(safeStart, placeholderMs)
                     val hasStartTrim = safeStart > 0L
-                    val hasEndTrim = (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) ||
+                    val hasEndTrim = (clip.sourceDurationMs <= 0L && endMs > safeStart) ||
+                        (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) ||
                         slot.playerDurationMs < clip.sourceSpanMs
                     val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
                     if (hasStartTrim || hasEndTrim) {

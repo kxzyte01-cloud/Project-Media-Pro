@@ -411,6 +411,7 @@ class CodeIdeKineticTemplate(
         line: CaptionLine?,
         playbackSpeed: Float = 1f,
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
+        previousLines: List<CaptionLine> = emptyList(),
     ): Boolean {
         if (widthPx <= 0 || heightPx <= 0 || line == null || line.words.isEmpty()) return false
         ensureViewport(widthPx, heightPx)
@@ -421,13 +422,27 @@ class CodeIdeKineticTemplate(
         val fade = SyncMath.exitFade(positionMs, line, pacingMode, sp)
 
         if (lineChanged(line)) {
-            val prev = active
-            if (prev != null && line.startTimeUs >= (prev.words.firstOrNull()?.startUs ?: 0L)) {
-                prevLineEndX = x0 + prev.width
-                history.add(prev)
-                if (history.size > 5) history.removeAt(0)
-            } else {
+            if (previousLines.isNotEmpty()) {
                 history.clear()
+                val tailStart = max(0, previousLines.size - 5)
+                for (idx in tailStart until previousLines.size) {
+                    val src = previousLines[idx]
+                    if (src.words.isNotEmpty()) {
+                        val built = buildLine(src)
+                        measureLine(built)
+                        history.add(built)
+                    }
+                }
+                history.lastOrNull()?.let { prevLineEndX = x0 + it.width }
+            } else {
+                val prev = active
+                if (prev != null && line.startTimeUs >= (prev.words.firstOrNull()?.startUs ?: 0L)) {
+                    prevLineEndX = x0 + prev.width
+                    history.add(prev)
+                    if (history.size > 5) history.removeAt(0)
+                } else {
+                    history.clear()
+                }
                 prevLineEndX = x0
             }
             val built = buildLine(line)

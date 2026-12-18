@@ -63,7 +63,13 @@ object QaCrashBlackBox {
     fun readLastCrash(context: Context): String? {
         val file = File(context.applicationContext.filesDir, CRASH_FILE_NAME)
         if (!file.isFile) return null
-        return runCatching { file.readText(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() } }.getOrNull()
+        return runCatching {
+            file.inputStream().use { input ->
+                val buf = ByteArray(MAX_CRASH_BYTES)
+                val read = input.read(buf)
+                if (read <= 0) null else String(buf, 0, read, Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
     }
 
     fun clearLastCrash(context: Context) {
@@ -82,27 +88,33 @@ object QaCrashBlackBox {
         val stackLines = sanitizeForShare(
             sw.toString().lineSequence().take(MAX_STACK_LINES).joinToString("\n"),
         )
-        val safeMessage = sanitizeForShare(throwable.message.orEmpty())
+        val safeMessage = sanitizeForShare(throwable.message.orEmpty().take(MAX_MESSAGE_CHARS))
+        val safeThread = sanitizeForShare(thread.name)
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
         val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
-        val trail = recentBreadcrumbsSnapshot()
+        val trail = sanitizeForShare(recentBreadcrumbsSnapshot())
         val payload = buildString {
             appendLine("=== Project Media Pro Crash Black Box ===")
             appendLine("Time: $timestamp")
             appendLine("App: $appVersionName | Device: ${Build.MANUFACTURER} ${Build.MODEL} | API ${Build.VERSION.SDK_INT} | MaxHeap: ${maxHeapMb}MB")
-            appendLine("Thread: ${thread.name}")
+            appendLine("Thread: $safeThread")
             appendLine("Breadcrumbs: $trail")
             appendLine("Exception: ${throwable.javaClass.name}: $safeMessage")
             appendLine("--- Stack Trace (top $MAX_STACK_LINES lines) ---")
             append(stackLines)
-        }
+        }.take(MAX_CRASH_BYTES)
         val outFile = File(context.filesDir, CRASH_FILE_NAME)
         outFile.writeText(payload, Charsets.UTF_8)
     }
+
+    private const val MAX_CRASH_BYTES = 32 * 1024
+    private const val MAX_MESSAGE_CHARS = 2_048
 
     private fun sanitizeForShare(raw: String): String = raw
         .replace(Regex("content://\\S+"), "<content-uri>")
         .replace(Regex("file://\\S+"), "<file-uri>")
         .replace(Regex("/storage/\\S+"), "<storage-path>")
+        .replace(Regex("/sdcard/\\S+"), "<storage-path>")
+        .replace(Regex("/mnt/\\S+"), "<storage-path>")
         .replace(Regex("/data/\\S+"), "<app-data-path>")
 }

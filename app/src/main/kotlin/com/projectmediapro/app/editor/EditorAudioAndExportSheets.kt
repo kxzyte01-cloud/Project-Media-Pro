@@ -89,6 +89,7 @@ import kotlin.math.roundToLong
 @Composable
 internal fun VolumeSheet(
     clip: Clip,
+    isAudioTrack: Boolean = true,
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -193,13 +194,15 @@ internal fun VolumeSheet(
             Text("Noise Gate", style = MaterialTheme.typography.bodyMedium)
             Switch(checked = noiseGate, onCheckedChange = { noiseGate = it })
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Auto-Duck Music Under Speech", style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = autoDuck, onCheckedChange = { autoDuck = it })
+        if (isAudioTrack) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Auto-Duck Music Under Speech", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = autoDuck, onCheckedChange = { autoDuck = it })
+            }
         }
 
         Text("Muffled Audio Sweep", style = MaterialTheme.typography.labelMedium)
@@ -937,6 +940,7 @@ internal fun CanvasSheet(
     val project = loaded.project
     var aspect by remember(project.canvasAspect) { mutableStateOf(project.canvasAspect) }
     var bg by remember(project.canvasBackground) { mutableStateOf(project.canvasBackground) }
+    var customColorArgb by remember(project.canvasBackgroundColorArgb) { mutableLongStateOf(project.canvasBackgroundColorArgb) }
 
     Column(
         modifier = Modifier
@@ -969,8 +973,31 @@ internal fun CanvasSheet(
             }
         }
 
+        if (bg == CanvasBackground.CUSTOM) {
+            val palette = remember {
+                listOf(
+                    "Obsidian" to 0xFF0B0F17L,
+                    "Slate" to 0xFF1E293BL,
+                    "Navy" to 0xFF0F172AL,
+                    "Crimson" to 0xFF7F1D1DL,
+                    "Emerald" to 0xFF064E3BL,
+                    "Cream" to 0xFFF8FAFCL,
+                )
+            }
+            Text("Custom Canvas Color", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = palette, key = { it.first }) { (label, argb) ->
+                    FilterChip(
+                        selected = customColorArgb == argb,
+                        onClick = { customColorArgb = argb },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
+
         Button(
-            onClick = { onEvent(EditorEvent.ApplyCanvas(aspect, bg)) },
+            onClick = { onEvent(EditorEvent.ApplyCanvas(aspect, bg, customColorArgb)) },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Apply Canvas")

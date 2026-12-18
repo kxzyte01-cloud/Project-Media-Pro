@@ -71,7 +71,9 @@ import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.KeyframeEasing
 import com.projectmediapro.core.model.KeyframeInterpolator
+import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayKeyframe
+import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.RationalTime
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextOverlayStyle
@@ -243,43 +245,6 @@ private fun formatSecondsInput(ms: Long): String {
         (ms / 1_000L).toString()
     } else {
         String.format(Locale.US, "%.1f", sec)
-    }
-}
-
-@Composable
-internal fun SplitSheet(
-    clip: Clip,
-    onEvent: (EditorEvent) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val minDur = TimelineSanitizer.MIN_CLIP_DURATION_MS
-    val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
-    val canSplit = !clip.isStillImage && sourceSpanMs >= minDur * 2L
-    val maxSplit = (sourceSpanMs - minDur).coerceAtLeast(minDur + 1L)
-    var offsetMs by remember(clip.id) { mutableLongStateOf((sourceSpanMs / 2L).coerceIn(minDur, maxSplit)) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        SheetHeaderRow(title = "Split Clip", onDismiss = onDismiss)
-        LabeledSlider(
-            label = "Split Point",
-            valueText = TimeFormat.precise(offsetMs),
-            value = offsetMs.toFloat(),
-            range = minDur.toFloat()..maxSplit.toFloat(),
-            onValueChange = { offsetMs = it.toLong().coerceIn(minDur, maxSplit) },
-        )
-        Button(
-            onClick = { onEvent(EditorEvent.ApplySplit(offsetMs)) },
-            enabled = canSplit,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Split Here")
-        }
     }
 }
 
@@ -468,26 +433,53 @@ internal fun OverlayPositionSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val initStyle = clip.overlayStyle ?: OverlayVisualStyle()
     var cx by remember(clip.id) { mutableFloatStateOf(clip.overlayCenterX) }
     var cy by remember(clip.id) { mutableFloatStateOf(clip.overlayCenterY) }
     var wf by remember(clip.id) { mutableFloatStateOf(clip.overlayWidthFraction) }
+    var opacity by remember(clip.id) { mutableFloatStateOf(initStyle.opacity) }
+    var cornerRadius by remember(clip.id) { mutableFloatStateOf(initStyle.cornerRadiusFraction) }
+    var borderWidth by remember(clip.id) { mutableFloatStateOf(initStyle.borderWidthFraction) }
+    var blendMode by remember(clip.id) { mutableStateOf(initStyle.blendMode) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SheetHeaderRow(title = "Overlay Position & Size", onDismiss = onDismiss)
+        SheetHeaderRow(title = "Overlay Position & Style", onDismiss = onDismiss)
         LabeledSlider("Horizontal X", "${(cx * 100).roundToInt()}%", cx, 0.05f..0.95f) { cx = it }
         LabeledSlider("Vertical Y", "${(cy * 100).roundToInt()}%", cy, 0.05f..0.95f) { cy = it }
         LabeledSlider("Width", "${(wf * 100).roundToInt()}%", wf, 0.15f..1.0f) { wf = it }
+        LabeledSlider("Opacity", "${(opacity * 100).roundToInt()}%", opacity, 0.05f..1.0f) { opacity = it }
+        LabeledSlider("Corner Radius", "${(cornerRadius * 100).roundToInt()}%", cornerRadius, 0f..0.5f) { cornerRadius = it }
+        LabeledSlider("Border Width", "${(borderWidth * 100).roundToInt()}%", borderWidth, 0f..0.1f) { borderWidth = it }
+        Text("Blend Mode", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = OverlayBlendMode.entries, key = { it.name }) { mode ->
+                FilterChip(
+                    selected = blendMode == mode,
+                    onClick = { blendMode = mode },
+                    label = { Text(mode.name) },
+                )
+            }
+        }
         Button(
-            onClick = { onEvent(EditorEvent.ApplyOverlayPosition(cx, cy, wf, clip.overlayStyle)) },
+            onClick = {
+                val updatedStyle = initStyle.copy(
+                    opacity = opacity,
+                    cornerRadiusFraction = cornerRadius,
+                    borderWidthFraction = borderWidth,
+                    blendMode = blendMode,
+                ).takeUnless { it.isDefault }
+                onEvent(EditorEvent.ApplyOverlayPosition(cx, cy, wf, updatedStyle))
+            },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Apply Position")
+            Text("Apply Position & Style")
         }
     }
 }
@@ -537,10 +529,15 @@ internal fun TextEditSheet(
     val initStyle = existing?.textStyle ?: TextOverlayStyle()
     var text by remember(existing?.id) { mutableStateOf(existing?.textContent.orEmpty()) }
     var fontSize by remember(existing?.id) { mutableFloatStateOf(initStyle.fontSizeSp) }
+    var textColorArgb by remember(existing?.id) { mutableLongStateOf(initStyle.textColorArgb) }
+    var isBold by remember(existing?.id) { mutableStateOf(initStyle.isBold) }
+    var isItalic by remember(existing?.id) { mutableStateOf(initStyle.isItalic) }
+    var hasBackground by remember(existing?.id) { mutableStateOf(initStyle.hasBackground) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -553,9 +550,42 @@ internal fun TextEditSheet(
             modifier = Modifier.fillMaxWidth(),
         )
         LabeledSlider("Font Size", "${fontSize.roundToInt()} sp", fontSize, 14f..48f) { fontSize = it }
+        val textPalette = remember {
+            listOf(
+                "White" to 0xFFFFFFFFL,
+                "Gold" to 0xFFFACC15L,
+                "Cyan" to 0xFF38BDF8L,
+                "Rose" to 0xFFFB7185L,
+                "Black" to 0xFF000000L,
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = textPalette, key = { it.first }) { (label, argb) ->
+                FilterChip(
+                    selected = textColorArgb == argb,
+                    onClick = { textColorArgb = argb },
+                    label = { Text(label) },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = isBold, onClick = { isBold = !isBold }, label = { Text("Bold") })
+            FilterChip(selected = isItalic, onClick = { isItalic = !isItalic }, label = { Text("Italic") })
+            FilterChip(selected = hasBackground, onClick = { hasBackground = !hasBackground }, label = { Text("Pill BG") })
+        }
         Button(
             onClick = {
-                onEvent(EditorEvent.ApplyText(text.trim(), initStyle.copy(textSizeFraction = (fontSize / 360f).coerceIn(TextOverlayStyle.MIN_TEXT_SIZE_FRACTION, TextOverlayStyle.MAX_TEXT_SIZE_FRACTION))))
+                val updatedStyle = initStyle.copy(
+                    textSizeFraction = (fontSize / 360f).coerceIn(
+                        TextOverlayStyle.MIN_TEXT_SIZE_FRACTION,
+                        TextOverlayStyle.MAX_TEXT_SIZE_FRACTION,
+                    ),
+                    textColorArgb = textColorArgb,
+                    isBold = isBold,
+                    isItalic = isItalic,
+                    hasBackground = hasBackground,
+                )
+                onEvent(EditorEvent.ApplyText(text.trim(), updatedStyle, clipId = existing?.id))
             },
             enabled = text.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
@@ -745,11 +775,9 @@ internal fun KeyframesSheet(
         }
 
         if (normalizedExisting.isNotEmpty()) {
+            val indexedKeyframes = remember(normalizedExisting) { normalizedExisting.withIndex().toList() }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(
-                    items = normalizedExisting.withIndex().toList(),
-                    key = { (idx, kf) -> "${idx}_${kf.timeOffsetMs}" },
-                ) { (idx, kf) ->
+                items(items = indexedKeyframes, key = { (idx, kf) -> "${idx}_${kf.timeOffsetMs}" }) { (idx, kf) ->
                     FilterChip(
                         selected = safeSelectedIndex == idx,
                         onClick = { selectedIndex = idx },
@@ -1183,69 +1211,68 @@ internal fun CaptionsSheet(
             }
         }
 
-        // Custom Font Picker (.ttf / .otf via SAF)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Caption Font", style = MaterialTheme.typography.labelMedium)
-            OutlinedButton(
-                onClick = { onEvent(EditorEvent.RequestImportCustomFont) },
-                modifier = Modifier.heightIn(min = 40.dp),
-            ) {
-                Text("Import .ttf / .otf")
-            }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item(key = "font_default") {
-                FilterChip(
-                    selected = activeStyle.customFontPath == null,
-                    onClick = {
-                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(customFontPath = null)))
-                    },
-                    label = { Text("Default", maxLines = 1) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            }
-            items(items = loaded.customFontPaths, key = { it }) { fontPath ->
-                val fontFile = File(fontPath)
-                val fontIndex = loaded.customFontPaths.indexOf(fontPath) + 1
-                val rawName = fontFile.nameWithoutExtension
-                val label = if (rawName.startsWith("custom_")) {
-                    "Font $fontIndex (${fontFile.extension.uppercase(Locale.US)})"
-                } else {
-                    rawName.take(16)
-                }
-                FilterChip(
-                    selected = activeStyle.customFontPath == fontPath,
-                    onClick = {
-                        onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(customFontPath = fontPath)))
-                    },
-                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Delete $label",
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable { onEvent(EditorEvent.DeleteCustomFont(fontPath)) },
-                        )
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            }
-        }
-
-        // Style Customization Controls (art-directed cinematic templates lock their own framing/case)
+        // Style Customization Controls (art-directed cinematic templates lock their own framing/case/font)
         val isArtDirectedTemplate = isArtDirectedCaptionTemplate(activeStyle.templateId)
         if (isArtDirectedTemplate) {
             Text(
-                text = "Art-directed cinematic layout — pacing and sync offset adapt automatically.",
+                text = "Art-directed cinematic layout — typography, pacing, and sync offset adapt automatically.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
+            // Custom Font Picker (.ttf / .otf via SAF)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Caption Font", style = MaterialTheme.typography.labelMedium)
+                OutlinedButton(
+                    onClick = { onEvent(EditorEvent.RequestImportCustomFont) },
+                    modifier = Modifier.heightIn(min = 40.dp),
+                ) {
+                    Text("Import .ttf / .otf")
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "font_default") {
+                    FilterChip(
+                        selected = activeStyle.customFontPath == null,
+                        onClick = {
+                            onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(customFontPath = null)))
+                        },
+                        label = { Text("Default", maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+                items(items = loaded.customFontPaths, key = { it }) { fontPath ->
+                    val fontFile = File(fontPath)
+                    val fontIndex = loaded.customFontPaths.indexOf(fontPath) + 1
+                    val rawName = fontFile.nameWithoutExtension
+                    val label = if (rawName.startsWith("custom_")) {
+                        "Font $fontIndex (${fontFile.extension.uppercase(Locale.US)})"
+                    } else {
+                        rawName.take(16)
+                    }
+                    FilterChip(
+                        selected = activeStyle.customFontPath == fontPath,
+                        onClick = {
+                            onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(customFontPath = fontPath)))
+                        },
+                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Delete $label",
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { onEvent(EditorEvent.DeleteCustomFont(fontPath)) },
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+            }
             LabeledSlider(
                 label = "Caption Size",
                 valueText = "${(localFontScale * 100f).roundToInt()}%",

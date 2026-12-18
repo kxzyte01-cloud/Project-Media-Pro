@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="editor_keyframes_preset_ken_burns_zoom">Ken Burns Zoom</string>
-    <string name="editor_keyframes_preset_ken_burns_pan_left">Ken Burns Pan L</string>
-    <string name="editor_keyframes_preset_ken_burns_pan_right">Ken Burns Pan R</string>
-    <string name="editor_export_share_video">Share Video</string>
-    <string name="editor_export_share_chooser_title">Share exported video</string>
-    <string name="editor_export_share_failed">Couldn\'t open the share sheet.</string>
-</resources>

@@ -84,7 +84,8 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             } else {
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
             }
-            val activeMuxer = MediaMuxer(outputFile.absolutePath, muxerFormat)
+            val partFile = File(outputFile.parentFile, "${outputFile.name}.part")
+            val activeMuxer = MediaMuxer(partFile.absolutePath, muxerFormat)
             muxer = activeMuxer
             val muxerTrackIndex = activeMuxer.addTrack(audioFormat)
             activeMuxer.start()
@@ -129,6 +130,9 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
                 activeMuxer.stop()
                 muxerStarted = false
             }
+            activeMuxer.release()
+            muxer = null
+            AtomicFileStore.atomicMove(partFile, outputFile)
             completed = true
             ExtractedAudioResult(durationMs = measuredDurationMs.coerceAtLeast(MIN_EXTRACTED_DURATION_MS))
         } catch (cancelled: CancellationException) {
@@ -142,6 +146,7 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
             if (!completed || !outputFile.exists() || outputFile.length() == 0L) {
+                runCatching { File(outputFile.parentFile, "${outputFile.name}.part").delete() }
                 runCatching { outputFile.delete() }
             }
         }

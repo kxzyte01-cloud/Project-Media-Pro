@@ -35,6 +35,7 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
             operationName = "freeze-frame extraction",
         )
         val retriever = MediaMetadataRetriever()
+        val partFile = File(outputFile.parentFile, "${outputFile.name}.part")
         var frame: Bitmap? = null
         try {
             retriever.setDataSource(videoFile.absolutePath)
@@ -43,20 +44,24 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
                 ?: retriever.getFrameAtTime(clampedTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.frameAtTime
                 ?: throw IOException("Could not decode video frame")
-            FileOutputStream(outputFile).use { stream ->
+            FileOutputStream(partFile).use { stream ->
                 if (!frame.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
                     throw IOException("Could not encode freeze-frame PNG")
                 }
                 stream.flush()
                 stream.fd.sync()
             }
+            AtomicFileStore.atomicMove(partFile, outputFile)
         } catch (cancelled: CancellationException) {
+            partFile.delete()
             outputFile.delete()
             throw cancelled
         } catch (error: IOException) {
+            partFile.delete()
             outputFile.delete()
             throw error
         } catch (error: RuntimeException) {
+            partFile.delete()
             outputFile.delete()
             throw IOException("Failed to extract freeze frame", error)
         } finally {

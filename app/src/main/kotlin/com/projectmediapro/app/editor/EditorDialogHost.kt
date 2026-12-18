@@ -83,7 +83,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Exhaustive modal sheet router for all 21 [EditorDialog] states.
+ * Exhaustive modal sheet router for all [EditorDialog] states.
  * - Resolves clip-scoped targets BEFORE rendering [ModalBottomSheet] so a deleted clip never
  *   leaves an empty ghost sheet on screen.
  * - Passes live [playheadFlow] into sheets that need up-to-date playhead tracking.
@@ -109,7 +109,6 @@ fun EditorDialogHost(
         is EditorDialog.ClipEffects -> dialog.clipId
         is EditorDialog.Volume -> dialog.clipId
         is EditorDialog.Trim -> dialog.clipId
-        is EditorDialog.Split -> dialog.clipId
         is EditorDialog.Speed -> dialog.clipId
         is EditorDialog.Transform -> dialog.clipId
         is EditorDialog.Crop -> dialog.clipId
@@ -168,6 +167,7 @@ fun EditorDialogHost(
             )
             is EditorDialog.Volume -> VolumeSheet(
                 clip = requireNotNull(resolvedClip),
+                isAudioTrack = loaded.project.findClipLocation(dialog.clipId)?.trackType == TrackType.AUDIO,
                 onEvent = onEvent,
                 onDismiss = dismiss,
             )
@@ -196,11 +196,6 @@ fun EditorDialogHost(
                 onDismiss = dismiss,
             )
             is EditorDialog.Trim -> TrimSheet(
-                clip = requireNotNull(resolvedClip),
-                onEvent = onEvent,
-                onDismiss = dismiss,
-            )
-            is EditorDialog.Split -> SplitSheet(
                 clip = requireNotNull(resolvedClip),
                 onEvent = onEvent,
                 onDismiss = dismiss,
@@ -823,7 +818,6 @@ internal fun ClipEffectsSheet(
         motionBlur = MotionBlurConfig(
             intensity = blurIntensity,
             angleDegrees = initBlur.angleDegrees,
-            adaptiveDirection = initBlur.adaptiveDirection,
         ),
     )
 

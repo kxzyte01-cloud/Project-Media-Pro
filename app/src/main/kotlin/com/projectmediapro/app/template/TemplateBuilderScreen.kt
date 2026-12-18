@@ -48,10 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.projectmediapro.app.data.media.AudioImporter
-import com.projectmediapro.app.data.media.OverlayImporter
-import com.projectmediapro.app.data.media.ProjectMediaStorage
-import com.projectmediapro.app.data.media.VideoImporter
 import com.projectmediapro.app.data.template.TemplateRepository
 import com.projectmediapro.core.model.AudioLane
 import com.projectmediapro.core.model.CanvasAspect
@@ -90,10 +86,6 @@ data class TemplateBuilderUiState(
 class TemplateBuilderViewModel(
     private val templateId: String,
     private val repository: TemplateRepository,
-    @Suppress("UNUSED_PARAMETER") private val mediaStorage: ProjectMediaStorage,
-    @Suppress("UNUSED_PARAMETER") private val videoImporter: VideoImporter,
-    @Suppress("UNUSED_PARAMETER") private val audioImporter: AudioImporter,
-    @Suppress("UNUSED_PARAMETER") private val overlayImporter: OverlayImporter,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val idProvider: () -> String = { UUID.randomUUID().toString().take(8) },
 ) : ViewModel() {
@@ -155,12 +147,7 @@ class TemplateBuilderViewModel(
                         role = SlotRole.OVERLAY,
                         durationMs = 3_000L,
                     )
-                    TrackType.TEXT -> Slot(
-                        id = "slot_txt_${idProvider()}",
-                        label = "Text $count",
-                        requiredType = TrackType.TEXT,
-                        durationMs = 3_000L,
-                    )
+                    TrackType.TEXT -> return@persist t
                 }
                 t.copy(slots = t.slots + newSlot)
             }
@@ -200,10 +187,6 @@ class TemplateBuilderViewModel(
         fun provideFactory(
             templateId: String,
             repository: TemplateRepository,
-            mediaStorage: ProjectMediaStorage,
-            videoImporter: VideoImporter,
-            audioImporter: AudioImporter,
-            overlayImporter: OverlayImporter,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -211,10 +194,6 @@ class TemplateBuilderViewModel(
                 TemplateBuilderViewModel(
                     templateId = templateId,
                     repository = repository,
-                    mediaStorage = mediaStorage,
-                    videoImporter = videoImporter,
-                    audioImporter = audioImporter,
-                    overlayImporter = overlayImporter,
                     ioDispatcher = ioDispatcher,
                 ) as T
         }

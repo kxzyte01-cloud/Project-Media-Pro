@@ -473,9 +473,8 @@ class StudioPlaybackEngine(
         player.volume = if (_masterMuted.value) 0f else focusDuckGain
         val safeStart = clip.trimStartMs.coerceAtLeast(0L)
         val hasStartTrim = safeStart > 0L
-        val hasEndTrim = clip.sourceDurationMs > 0L &&
-            clip.trimEndMs > safeStart &&
-            clip.trimEndMs < clip.sourceDurationMs
+        val hasEndTrim = clip.trimEndMs > safeStart &&
+            (clip.sourceDurationMs <= 0L || clip.trimEndMs < clip.sourceDurationMs)
         val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
         if (hasStartTrim || hasEndTrim) {
             val clipBuilder = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(safeStart)
@@ -673,7 +672,11 @@ class StudioPlaybackEngine(
 
     private fun seekInternal(timelineMs: Long, isScrubbing: Boolean) {
         val clamped = timelineMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
-        if (isScrubbing) setTransport(false)
+        if (isScrubbing) {
+            resumeAfterTransientLoss = false
+            setTransport(false)
+            focus.abandon()
+        }
         pendingSeekTargetMs = clamped
         pendingSeekDeadlineMs = nowMs() + SEEK_SETTLE_TIMEOUT_MS
         videoPlayer.setSeekParameters(
@@ -703,9 +706,8 @@ class StudioPlaybackEngine(
             } else {
                 val safeStart = segment.trimStartMs.coerceAtLeast(0L)
                 val hasStartTrim = safeStart > 0L
-                val hasEndTrim = segment.sourceDurationMs > 0L &&
-                    segment.trimEndMs > safeStart &&
-                    segment.trimEndMs < segment.sourceDurationMs
+                val hasEndTrim = segment.trimEndMs > safeStart &&
+                    (segment.sourceDurationMs <= 0L || segment.trimEndMs < segment.sourceDurationMs)
                 val builder = MediaItem.Builder().setUri(uri)
                 if (hasStartTrim || hasEndTrim) {
                     val clipBuilder = MediaItem.ClippingConfiguration.Builder()
@@ -821,7 +823,9 @@ class StudioPlaybackEngine(
             master.playWhenReady &&
             audioTailLane == null
         ) {
+            resumeAfterTransientLoss = false
             setTransport(false)
+            focus.abandon()
             val endMs = masterEndTimelineMs(master).coerceAtMost(totalTimelineMs)
             _playheadMs.value = endMs
             return
@@ -862,7 +866,9 @@ class StudioPlaybackEngine(
             else -> masterTimelineMs()
         }
         if (audioTailLane != null && t >= totalTimelineMs) {
+            resumeAfterTransientLoss = false
             setTransport(false)
+            focus.abandon()
             _playheadMs.value = totalTimelineMs
             return
         }
@@ -1043,7 +1049,9 @@ class StudioPlaybackEngine(
         val isMasterLane = label.startsWith("Lane ") &&
             AudioLaneKind.entries.firstOrNull { label == "Lane $it" }?.let { lanes[it]?.player === masterPlayer() } == true
         if (label == "Video" || isMasterLane) {
+            resumeAfterTransientLoss = false
             setTransport(false)
+            focus.abandon()
         }
         return true
     }

@@ -112,7 +112,7 @@ class LyricsIsolationAndAlignEngineTest {
             val result = engine.processStereoBuffer(
                 projectId = "p1",
                 stereo = stereo,
-                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, enablePass2MfaSnap = true),
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO),
                 modelPaths = SherpaModelPaths(
                     spleeterDir = fakeDir,
                     sileroVadFile = vadFile,
@@ -225,7 +225,7 @@ class LyricsIsolationAndAlignEngineTest {
             val result = engine.processStereoBuffer(
                 projectId = "p-en",
                 stereo = stereo,
-                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en"),
                 modelPaths = SherpaModelPaths(omnilingualDir = omniDir),
             )
             assertEquals(SherpaAsrModelKind.OMNILINGUAL_CTC, usedKind)
@@ -263,7 +263,7 @@ class LyricsIsolationAndAlignEngineTest {
             val result = engine.processStereoBuffer(
                 projectId = "p-parakeet",
                 stereo = stereo,
-                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en"),
                 modelPaths = SherpaModelPaths(omnilingualDir = omniDir, parakeetEnDir = parakeetDir),
             )
             assertEquals(SherpaAsrModelKind.PARAKEET_TDT_EN, usedKind)
@@ -306,7 +306,7 @@ class LyricsIsolationAndAlignEngineTest {
             val result = engine.processStereoBuffer(
                 projectId = "p-fallback",
                 stereo = stereo,
-                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en"),
                 modelPaths = SherpaModelPaths(omnilingualDir = omniDir, parakeetEnDir = parakeetDir),
             )
             assertEquals(listOf(SherpaAsrModelKind.PARAKEET_TDT_EN, SherpaAsrModelKind.OMNILINGUAL_CTC), attempted)
@@ -440,7 +440,7 @@ class LyricsIsolationAndAlignEngineTest {
             val result = engine.processStereoBuffer(
                 projectId = "p-vad-guard",
                 stereo = stereo,
-                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en", enablePass2MfaSnap = false),
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en"),
                 modelPaths = SherpaModelPaths(sileroVadFile = vadFile, parakeetEnDir = parakeetDir),
             )
             assertTrue("Should fall back when Silero VAD drops >65% of active song", !result.usedSileroVad)

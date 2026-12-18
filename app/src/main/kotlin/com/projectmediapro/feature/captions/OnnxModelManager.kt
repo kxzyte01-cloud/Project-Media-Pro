@@ -235,6 +235,7 @@ class OnnxModelManager(
         val uvrModelFile = findMarkerFile(variantDir(OnnxModelVariant.UVR_MDXNET_9482), OnnxModelVariant.UVR_MDXNET_9482.requiredMarkerFile)
             ?.takeIf { it.isFile && it.length() > 0L }
         val vadFile = findMarkerFile(variantDir(OnnxModelVariant.SILERO_VAD), OnnxModelVariant.SILERO_VAD.requiredMarkerFile)
+            ?.takeIf { it.isFile && it.length() > 0L }
         val omniDir = findMarkerFile(variantDir(OnnxModelVariant.OMNILINGUAL_300M), OnnxModelVariant.OMNILINGUAL_300M.requiredMarkerFile)?.parentFile
             ?.takeIf { hasNonEmptyOnnxModel(it) }
         val parakeetDir = findMarkerFile(variantDir(OnnxModelVariant.PARAKEET_TDT_V2_EN), OnnxModelVariant.PARAKEET_TDT_V2_EN.requiredMarkerFile)?.parentFile
@@ -246,7 +247,6 @@ class OnnxModelManager(
             enableStudioVocalPass = readStudioVocalPassEnabled(),
             sileroVadFile = vadFile,
             omnilingualDir = omniDir,
-            senseVoiceDir = null,
             parakeetEnDir = parakeetDir,
         )
     }
@@ -302,7 +302,6 @@ class OnnxModelManager(
                 val totalBytes = if (contentLength > 0L) contentLength else variant.expectedArchiveBytes
                 val digest = MessageDigest.getInstance("SHA-256")
 
-                val excludedEntries = emptySet<String>()
                 if (variant.isTarBz2) {
                     extractTarBz2Stream(
                         rawStream = connection.inputStream,
@@ -311,7 +310,6 @@ class OnnxModelManager(
                         maxCompressedBytes = variant.maxAllowedBytes,
                         maxExtractedBytes = variant.maxAllowedBytes * 3L,
                         targetDir = stagingDir,
-                        excludedEntryNames = excludedEntries,
                     )
                 } else {
                     val outFile = File(stagingDir, variant.requiredMarkerFile)
@@ -494,7 +492,6 @@ class OnnxModelManager(
         maxCompressedBytes: Long,
         maxExtractedBytes: Long,
         targetDir: File,
-        excludedEntryNames: Set<String> = emptySet(),
     ) {
         val canonicalTarget = targetDir.canonicalFile
         var downloaded = 0L
@@ -550,8 +547,8 @@ class OnnxModelManager(
                         if (entry.isDirectory) {
                             dest.mkdirs()
                         } else if (entry.isFile) {
-                            val skipToDiscard = dest.name in excludedEntryNames
-                            if (skipToDiscard) {
+                            dest.parentFile?.mkdirs()
+                            FileOutputStream(dest).use { out ->
                                 while (true) {
                                     currentCoroutineContext().ensureActive()
                                     val n = tarIn.read(copyBuf)
@@ -559,19 +556,7 @@ class OnnxModelManager(
                                     totalExtracted += n
                                     if (totalExtracted > maxExtractedBytes) {
                                         throw SecurityException("Archive exceeded max allowed extracted size.")
-                                    }
-                                }
-                            } else {
-                                dest.parentFile?.mkdirs()
-                                FileOutputStream(dest).use { out ->
-                                    while (true) {
-                                        currentCoroutineContext().ensureActive()
-                                        val n = tarIn.read(copyBuf)
-                                        if (n < 0) break
-                                        totalExtracted += n
-                                        if (totalExtracted > maxExtractedBytes) {
-                                            throw SecurityException("Archive exceeded max allowed extracted size.")
-                                        }
+        
                                         out.write(copyBuf, 0, n)
                                     }
                                     out.flush()

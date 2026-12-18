@@ -34,7 +34,6 @@ data class LyricsEngineConfig(
     val mode: LyricsPipelineMode = LyricsPipelineMode.LYRICS_AUTO,
     val pastedLyrics: String? = null,
     val languageHint: String = "auto",
-    val enablePass2MfaSnap: Boolean = true,
 )
 
 data class SherpaModelPaths(
@@ -44,7 +43,6 @@ data class SherpaModelPaths(
     val enableStudioVocalPass: Boolean = false,
     val sileroVadFile: File? = null,
     val omnilingualDir: File? = null,
-    val senseVoiceDir: File? = null,
     val parakeetEnDir: File? = null,
 )
 
@@ -157,15 +155,17 @@ class LyricsIsolationAndAlignEngine(
         }
         if (stereo == null || stereo.isEmpty) return FloatArray(0) to false
         return withContext(Dispatchers.Default) {
-            val inputStereo = stereo ?: return@withContext FloatArray(0) to false
-            val (workingStereo, usedVocalSeparation) = isolateVocalsIfAvailable(
-                stereo = inputStereo,
-                config = config,
-                modelPaths = modelPaths,
-                onProgress = onProgress,
-            )
+            val (workingStereo, usedVocalSeparation) = run {
+                val initial = stereo ?: return@withContext FloatArray(0) to false
+                isolateVocalsIfAvailable(
+                    stereo = initial,
+                    config = config,
+                    modelPaths = modelPaths,
+                    onProgress = onProgress,
+                )
+            }
             // Release original full-song stereo buffer before allocating mono16k to cut 4 GB RAM heap peak.
-            if (workingStereo !== inputStereo) {
+            if (workingStereo !== stereo) {
                 stereo = null
             }
             val mono16k = StereoPcmResampler.downmixToMono16k(
@@ -501,12 +501,10 @@ class LyricsIsolationAndAlignEngine(
             listOf(
                 paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
                 paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
-                paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
             )
         } else {
             listOf(
                 paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
-                paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
                 paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
             )
         }

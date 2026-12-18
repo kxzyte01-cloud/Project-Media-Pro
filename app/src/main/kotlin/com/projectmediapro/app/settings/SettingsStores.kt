@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Matches MainActivity.kt contract (`ThemePreference.SYSTEM / LIGHT / DARK`). */
 enum class ThemePreference(val label: String) {
@@ -38,17 +39,21 @@ class DataStoreThemePreferencesStore(
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val _themePreference = MutableStateFlow(ThemePreference.DARK)
     override val themePreference: StateFlow<ThemePreference> = _themePreference.asStateFlow()
+    private val userOverrodePreference = AtomicBoolean(false)
 
     init {
         scope.launch {
             val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val raw = prefs.getString(KEY_THEME_PREF, ThemePreference.DARK.name)
             val parsed = ThemePreference.entries.firstOrNull { it.name == raw } ?: ThemePreference.DARK
-            _themePreference.value = parsed
+            if (!userOverrodePreference.get()) {
+                _themePreference.value = parsed
+            }
         }
     }
 
     override suspend fun setThemePreference(preference: ThemePreference) {
+        userOverrodePreference.set(true)
         _themePreference.value = preference
         withContext(ioDispatcher) {
             appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -100,22 +105,21 @@ class RawResourcePrivacyPolicyDataSource(
 
 data class StorageBreakdown(
     val projectsAndMediaBytes: Long = 0L,
-    val whisperModelsBytes: Long = 0L,
+    val offlineModelsBytes: Long = 0L,
     val exportCacheBytes: Long = 0L,
 ) {
-    val totalBytes: Long get() = projectsAndMediaBytes + whisperModelsBytes + exportCacheBytes
+    val totalBytes: Long get() = projectsAndMediaBytes + offlineModelsBytes + exportCacheBytes
 }
 
 /** Inspects local private storage usage and clears temporary export cache files. */
 class AppStorageInspector(
     private val projectsMediaDirs: List<File>,
-    private val whisperModelsDir: File,
+    private val modelDirs: List<File>,
     private val exportCacheDir: File,
-    private val extraModelDirs: List<File> = emptyList(),
 ) {
     fun inspect(): StorageBreakdown = StorageBreakdown(
         projectsAndMediaBytes = projectsMediaDirs.sumOf { directoryBytes(it) },
-        whisperModelsBytes = directoryBytes(whisperModelsDir) + extraModelDirs.sumOf { directoryBytes(it) },
+        offlineModelsBytes = modelDirs.sumOf { directoryBytes(it) },
         exportCacheBytes = directoryBytes(exportCacheDir),
     )
 

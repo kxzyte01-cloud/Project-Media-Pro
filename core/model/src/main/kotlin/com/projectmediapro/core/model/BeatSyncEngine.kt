@@ -11,7 +11,7 @@ object BeatSyncEngine {
         val existingIndex = project.beatMarkers.indexOfFirst { kotlin.math.abs(it.timeMs - safe.timeMs) <= DEDUP_WINDOW_MS }
         val updated = if (existingIndex >= 0) {
             val existing = project.beatMarkers[existingIndex]
-            val merged = existing.copy(effect = if (safe.effect != BeatEffectKind.NONE) safe.effect else existing.effect, durationMs = safe.durationMs, intensity = safe.intensity)
+            val merged = existing.copy(effect = if (safe.effect != BeatEffectKind.NONE) safe.effect else existing.effect, durationMs = safe.durationMs, intensity = safe.intensity, strength = safe.strength)
             project.beatMarkers.toMutableList().apply { set(existingIndex, merged) }
         } else {
             (project.beatMarkers + safe).sortedBy { it.timeMs }

@@ -178,7 +178,6 @@ data class GlowConfig(
 data class MotionBlurConfig(
     val intensity: Float = 0f,
     val angleDegrees: Float = 0f,
-    val adaptiveDirection: Boolean = true,
 ) {
     val isIdentity: Boolean
         get() = intensity <= 0.001f
@@ -342,26 +341,6 @@ data class ClipVisualEffects(
         )
     }
 
-    fun fadeOverlayAt(
-        positionInClipMs: Long,
-        clipDurationMs: Long,
-    ): Pair<ClipTransition, Float>? {
-        if (clipDurationMs <= 0L) return null
-        val safe = sanitized(clipDurationMs)
-        val posMs = positionInClipMs.coerceIn(0L, clipDurationMs)
-        if (safe.transitionIn != ClipTransition.NONE && safe.fadeInMs > 0L && posMs < safe.fadeInMs) {
-            val progress = (posMs.toFloat() / safe.fadeInMs.toFloat()).coerceIn(0f, 1f)
-            return safe.transitionIn to (1f - progress)
-        }
-        if (safe.transitionOut != ClipTransition.NONE && safe.fadeOutMs > 0L) {
-            val fadeOutStartMs = clipDurationMs - safe.fadeOutMs
-            if (posMs >= fadeOutStartMs) {
-                val progress = ((posMs - fadeOutStartMs).toFloat() / safe.fadeOutMs.toFloat()).coerceIn(0f, 1f)
-                return safe.transitionOut to progress
-            }
-        }
-        return null
-    }
 
     fun transitionTransformAt(
         positionInClipMs: Long,
