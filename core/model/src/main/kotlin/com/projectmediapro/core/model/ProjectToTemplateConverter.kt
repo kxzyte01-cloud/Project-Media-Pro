@@ -6,12 +6,16 @@ object ProjectToTemplateConverter {
         project.videoClips().forEachIndexed { index, clip ->
             val isReplaceable = clip.id in replaceableClipIds
             val lockedPath = if (isReplaceable) null else lockedMediaPathsByClipId[clip.id]
-            slots.add(Slot(id = idProvider(), label = "Clip ${index + 1}", requiredType = TrackType.VIDEO, filledMediaUri = lockedPath, role = SlotRole.MAIN_VIDEO, isReplaceable = isReplaceable || lockedPath == null, durationMs = clip.durationMs.coerceAtLeast(0L), visualEffects = clip.visualEffects, playbackSpeed = clip.playbackSpeed, speedRamp = clip.speedRamp, volume = clip.volume, audioBoost = clip.audioBoost, audioFadeInMs = clip.audioFadeInMs, audioFadeOutMs = clip.audioFadeOutMs, audioEnhance = clip.audioEnhance, rotationDegrees = clip.rotationDegrees, flipHorizontal = clip.flipHorizontal, flipVertical = clip.flipVertical, crop = clip.crop, animation = clip.animation?.takeUnless { it.isIdentity }, mask = clip.mask?.sanitized()?.takeUnless { it.isIdentity }))
+            slots.add(Slot(id = idProvider(), label = "Clip ${index + 1}", requiredType = TrackType.VIDEO, filledMediaUri = lockedPath, role = SlotRole.MAIN_VIDEO, isReplaceable = isReplaceable || lockedPath == null, durationMs = clip.durationMs.coerceAtLeast(0L), visualEffects = clip.visualEffects, playbackSpeed = clip.playbackSpeed, speedRamp = clip.speedRamp, volume = clip.volume, muted = clip.muted, audioBoost = clip.audioBoost, audioFadeInMs = clip.audioFadeInMs, audioFadeOutMs = clip.audioFadeOutMs, audioEnhance = clip.audioEnhance, rotationDegrees = clip.rotationDegrees, flipHorizontal = clip.flipHorizontal, flipVertical = clip.flipVertical, crop = clip.crop, animation = clip.animation?.takeUnless { it.isIdentity }, mask = clip.mask?.sanitized()?.takeUnless { it.isIdentity }))
         }
-        project.audioClips().forEachIndexed { index, clip ->
-            val isReplaceable = clip.id in replaceableClipIds
-            val lockedPath = if (isReplaceable) null else lockedMediaPathsByClipId[clip.id]
-            slots.add(Slot(id = idProvider(), label = "Audio ${index + 1}", requiredType = TrackType.AUDIO, filledMediaUri = lockedPath, role = SlotRole.AUDIO, isReplaceable = isReplaceable || lockedPath == null, durationMs = clip.durationMs.coerceAtLeast(0L), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), playbackSpeed = clip.playbackSpeed, speedRamp = clip.speedRamp, volume = clip.volume, audioBoost = clip.audioBoost, audioFadeInMs = clip.audioFadeInMs, audioFadeOutMs = clip.audioFadeOutMs, audioEnhance = clip.audioEnhance))
+        var audioIndex = 0
+        project.tracksOf(TrackType.AUDIO).forEach { track ->
+            track.clips.forEach { clip ->
+                audioIndex += 1
+                val isReplaceable = clip.id in replaceableClipIds
+                val lockedPath = if (isReplaceable) null else lockedMediaPathsByClipId[clip.id]
+                slots.add(Slot(id = idProvider(), label = "Audio $audioIndex", requiredType = TrackType.AUDIO, filledMediaUri = lockedPath, role = SlotRole.AUDIO, isReplaceable = isReplaceable || lockedPath == null, durationMs = clip.durationMs.coerceAtLeast(0L), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), audioLane = track.audioLane, playbackSpeed = clip.playbackSpeed, speedRamp = clip.speedRamp, volume = clip.volume, muted = clip.muted, audioBoost = clip.audioBoost, audioFadeInMs = clip.audioFadeInMs, audioFadeOutMs = clip.audioFadeOutMs, audioEnhance = clip.audioEnhance))
+            }
         }
         project.overlayClips().forEachIndexed { index, clip ->
             val isReplaceable = clip.id in replaceableClipIds
@@ -21,6 +25,6 @@ object ProjectToTemplateConverter {
         val textClips = project.textClips().filter { it.textContent.isNotBlank() }.map { clip ->
             TemplateTextClip(id = idProvider(), textContent = clip.textContent, startTimeMs = clip.startTimeMs.coerceAtLeast(0L), durationMs = clip.durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), centerX = clip.overlayCenterX, centerY = clip.overlayCenterY, widthFraction = clip.overlayWidthFraction, textStyle = clip.textStyle, animation = clip.animation?.takeUnless { it.isIdentity })
         }
-        return baseTemplate.copy(description = description.trim(), slots = slots, canvasAspect = project.canvasAspect, canvasBackground = project.canvasBackground, textClips = textClips, soundReactiveEnabled = project.soundReactiveEnabled, opticalFlowEnabled = project.opticalFlowEnabled, captionStyleJson = captionStyleJson)
+        return baseTemplate.copy(description = description.trim(), slots = slots, canvasAspect = project.canvasAspect, canvasBackground = project.canvasBackground, textClips = textClips, soundReactiveEnabled = project.soundReactiveEnabled, captionStyleJson = captionStyleJson)
     }
 }

@@ -66,7 +66,6 @@ data class Project(
     val exportCodec: ExportCodec = ExportCodec.H264,
     val beatMarkers: List<BeatMarker> = emptyList(),
     val soundReactiveEnabled: Boolean = false,
-    val opticalFlowEnabled: Boolean = false,
     val newsOverlays: List<NewsOverlayItem> = emptyList(),
     val lyricDanceSettings: LyricDanceSettings = LyricDanceSettings(),
 ) {

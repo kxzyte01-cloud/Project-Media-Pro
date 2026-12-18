@@ -3,6 +3,7 @@ package com.projectmediapro.app.playback.effects
 
 import android.content.Context
 import android.opengl.GLES20
+import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.Size
@@ -78,53 +79,60 @@ class LiveColorGradeGlEffect(
 
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-            val p = paramsProvider?.invoke(presentationTimeUs)?.sanitized() ?: params
-            val fx = beatFxProvider?.invoke(presentationTimeUs)?.sanitized() ?: beat
-            val angleRad = Math.toRadians(p.motionBlurAngleDegrees.toDouble())
-            val blurScale = p.motionBlurIntensity * 0.012f
-            glProgram.use()
-            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            glProgram.setFloatsUniform("uLift", p.lookLift())
-            glProgram.setFloatsUniform("uGain", p.lookGain())
-            glProgram.setFloatUniform("uLookSat", p.lookSaturation())
-            glProgram.setFloatUniform("uLookContrast", p.lookContrast())
-            glProgram.setFloatUniform("uLookIntensity", if (p.look == StudioLook.NONE) 0f else p.lookIntensity)
-            glProgram.setFloatUniform("uBrightness", p.brightness)
-            glProgram.setFloatUniform("uContrast", p.contrast)
-            glProgram.setFloatUniform("uSaturation", p.saturation)
-            glProgram.setFloatUniform("uWarmth", p.warmth)
-            glProgram.setFloatUniform("uTint", p.tint)
-            glProgram.setFloatUniform("uHighlights", p.highlights)
-            glProgram.setFloatUniform("uShadows", p.shadows)
-            glProgram.setFloatUniform("uVignette", p.vignette)
-            glProgram.setFloatUniform("uSharpen", p.sharpen)
-            glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
-            glProgram.setFloatsUniform(
-                "uBlurVec",
-                floatArrayOf(
-                    (cos(angleRad) * blurScale).toFloat(),
-                    (sin(angleRad) * blurScale).toFloat(),
-                ),
-            )
-            glProgram.setFloatUniform("uBlurIntensity", p.motionBlurIntensity)
-            glProgram.setFloatUniform("uScrimAlpha", p.fadeScrimAlpha)
-            glProgram.setFloatUniform("uScrimWhite", if (p.fadeScrimWhite) 1f else 0f)
-            glProgram.setFloatUniform("uTransScale", p.transitionScale)
-            glProgram.setFloatsUniform("uTransOffset", floatArrayOf(p.transitionOffsetX, p.transitionOffsetY))
-            glProgram.setFloatUniform("uTransRotRad", Math.toRadians(p.transitionRotationDegrees.toDouble()).toFloat())
-            glProgram.setFloatUniform("uRadialBlur", p.transitionRadialBlur)
-            glProgram.setFloatUniform("uLumaBurn", p.transitionLumaBurn)
-            glProgram.setFloatUniform("uEdgeMirror", if (p.transitionMirrorEdges) 1f else 0f)
-            glProgram.setFloatUniform("uFlash", fx.flashAlpha)
-            glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
-            glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
-            val glitchPeriodSec = (2.0 * Math.PI) / 40.0
-            val wrappedTimeSec = (((presentationTimeUs.toDouble() / 1_000_000.0) % glitchPeriodSec) + glitchPeriodSec) % glitchPeriodSec
-            glProgram.setFloatUniform("uTimeSec", wrappedTimeSec.toFloat())
-            glProgram.bindAttributesAndUniforms()
-            GlUtil.clearFocusedBuffers()
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GlUtil.checkGlError()
+            try {
+                val p = paramsProvider?.invoke(presentationTimeUs)?.sanitized() ?: params
+                val fx = beatFxProvider?.invoke(presentationTimeUs)?.sanitized() ?: beat
+                val angleRad = Math.toRadians(p.motionBlurAngleDegrees.toDouble())
+                val blurScale = p.motionBlurIntensity * 0.012f
+                val combinedScale = (p.transitionScale * fx.scale).coerceIn(0.25f, 4f)
+                val combinedOffsetX = (p.transitionOffsetX + fx.translationXFraction).coerceIn(-2f, 2f)
+                val combinedOffsetY = (p.transitionOffsetY + fx.translationYFraction).coerceIn(-2f, 2f)
+                glProgram.use()
+                glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+                glProgram.setFloatsUniform("uLift", p.lookLift())
+                glProgram.setFloatsUniform("uGain", p.lookGain())
+                glProgram.setFloatUniform("uLookSat", p.lookSaturation())
+                glProgram.setFloatUniform("uLookContrast", p.lookContrast())
+                glProgram.setFloatUniform("uLookIntensity", if (p.look == StudioLook.NONE) 0f else p.lookIntensity)
+                glProgram.setFloatUniform("uBrightness", p.brightness)
+                glProgram.setFloatUniform("uContrast", p.contrast)
+                glProgram.setFloatUniform("uSaturation", p.saturation)
+                glProgram.setFloatUniform("uWarmth", p.warmth)
+                glProgram.setFloatUniform("uTint", p.tint)
+                glProgram.setFloatUniform("uHighlights", p.highlights)
+                glProgram.setFloatUniform("uShadows", p.shadows)
+                glProgram.setFloatUniform("uVignette", p.vignette)
+                glProgram.setFloatUniform("uSharpen", p.sharpen)
+                glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
+                glProgram.setFloatsUniform(
+                    "uBlurVec",
+                    floatArrayOf(
+                        (cos(angleRad) * blurScale).toFloat(),
+                        (sin(angleRad) * blurScale).toFloat(),
+                    ),
+                )
+                glProgram.setFloatUniform("uBlurIntensity", p.motionBlurIntensity)
+                glProgram.setFloatUniform("uScrimAlpha", p.fadeScrimAlpha)
+                glProgram.setFloatUniform("uScrimWhite", if (p.fadeScrimWhite) 1f else 0f)
+                glProgram.setFloatUniform("uTransScale", combinedScale)
+                glProgram.setFloatsUniform("uTransOffset", floatArrayOf(combinedOffsetX, combinedOffsetY))
+                glProgram.setFloatUniform("uTransRotRad", Math.toRadians(p.transitionRotationDegrees.toDouble()).toFloat())
+                glProgram.setFloatUniform("uRadialBlur", p.transitionRadialBlur)
+                glProgram.setFloatUniform("uLumaBurn", p.transitionLumaBurn)
+                glProgram.setFloatUniform("uEdgeMirror", if (p.transitionMirrorEdges) 1f else 0f)
+                glProgram.setFloatUniform("uFlash", fx.flashAlpha)
+                glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
+                glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
+                val glitchPeriodSec = (2.0 * Math.PI) / 40.0
+                val wrappedTimeSec = (((presentationTimeUs.toDouble() / 1_000_000.0) % glitchPeriodSec) + glitchPeriodSec) % glitchPeriodSec
+                glProgram.setFloatUniform("uTimeSec", wrappedTimeSec.toFloat())
+                glProgram.bindAttributesAndUniforms()
+                GlUtil.clearFocusedBuffers()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GlUtil.checkGlError()
+            } catch (e: GlUtil.GlException) {
+                throw VideoFrameProcessingException(e, presentationTimeUs)
+            }
         }
 
 

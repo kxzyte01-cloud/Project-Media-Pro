@@ -4,7 +4,7 @@ data class ResolvedTemplateMedia(val relativePath: String, val durationMs: Long,
 
 object TemplateApplier {
     fun buildProjectFromTemplate(baseProject: Project, template: Template, resolvedMediaBySlotId: Map<String, ResolvedTemplateMedia>, idProvider: () -> String, variableValues: Map<String, String> = emptyMap()): Project {
-        var project = baseProject.copy(canvasAspect = template.canvasAspect, canvasBackground = template.canvasBackground, soundReactiveEnabled = template.soundReactiveEnabled, opticalFlowEnabled = template.opticalFlowEnabled)
+        var project = baseProject.copy(canvasAspect = template.canvasAspect, canvasBackground = template.canvasBackground, soundReactiveEnabled = template.soundReactiveEnabled)
         val orderedVideoSlots = buildList { template.introSlot()?.let(::add); addAll(template.mainVideoSlots()); template.outroSlot()?.let(::add) }
         project = appendSequentialSlots(project, orderedVideoSlots, resolvedMediaBySlotId, idProvider)
         project = appendPositionedAudioSlots(project, template.audioSlots(), resolvedMediaBySlotId, idProvider)
@@ -119,7 +119,7 @@ object TemplateApplier {
                 val desiredSourceMs = if (slot.durationMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) (slot.durationMs * safeSpeed).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else sourceMs
                 val targetTrimEndMs = minOf(sourceMs, desiredSourceMs)
                 val effectiveDurationMs = SpeedRampEvaluator.scaledDurationMs(targetTrimEndMs, safeSpeed, slot.speedRamp).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
-                Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = 0L, durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = slot.volume.coerceIn(0f, 1f), audioBoost = slot.audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST), audioFadeInMs = slot.audioFadeInMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioFadeOutMs = slot.audioFadeOutMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioEnhance = slot.audioEnhance, visualEffects = slot.visualEffects, rotationDegrees = slot.rotationDegrees, flipHorizontal = slot.flipHorizontal, flipVertical = slot.flipVertical, crop = slot.crop, animation = slot.animation?.sanitized(effectiveDurationMs)?.takeUnless { it.isIdentity }, mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity })
+                Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = 0L, durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = slot.volume.coerceIn(0f, 1f), muted = slot.muted, audioBoost = slot.audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST), audioFadeInMs = slot.audioFadeInMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioFadeOutMs = slot.audioFadeOutMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioEnhance = slot.audioEnhance, visualEffects = slot.visualEffects, rotationDegrees = slot.rotationDegrees, flipHorizontal = slot.flipHorizontal, flipVertical = slot.flipVertical, crop = slot.crop, animation = slot.animation?.sanitized(effectiveDurationMs)?.takeUnless { it.isIdentity }, mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity })
             }
             updated = VideoTrackEngine.appendClip(updated, clip, idProvider())
         }
@@ -136,7 +136,7 @@ object TemplateApplier {
             val desiredSourceMs = if (slot.durationMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) (slot.durationMs * safeSpeed).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else sourceMs
             val targetTrimEndMs = minOf(sourceMs, desiredSourceMs)
             val effectiveDurationMs = SpeedRampEvaluator.scaledDurationMs(targetTrimEndMs, safeSpeed, slot.speedRamp).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
-            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = slot.startTimeMs.coerceAtLeast(0L), durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = slot.volume.coerceIn(0f, 1f), audioBoost = slot.audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST), audioFadeInMs = slot.audioFadeInMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioFadeOutMs = slot.audioFadeOutMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioEnhance = slot.audioEnhance)
+            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = slot.startTimeMs.coerceAtLeast(0L), durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = slot.volume.coerceIn(0f, 1f), muted = slot.muted, audioBoost = slot.audioBoost.coerceIn(Clip.DEFAULT_AUDIO_BOOST, Clip.MAX_AUDIO_BOOST), audioFadeInMs = slot.audioFadeInMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioFadeOutMs = slot.audioFadeOutMs.coerceIn(0L, Clip.MAX_AUDIO_FADE_MS), audioEnhance = slot.audioEnhance)
             updated = AudioTrackEngine.addPositionedClip(updated, clip, idProvider(), slot.audioLane)
         }
         return updated

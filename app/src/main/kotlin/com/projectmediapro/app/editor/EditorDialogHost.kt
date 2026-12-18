@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,13 +70,16 @@ import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.MotionBlurConfig
 import com.projectmediapro.core.model.RainGlassConfig
-import com.projectmediapro.core.model.RainGlassLayer
+import com.projectmediapro.core.model.GlowConfig
+import com.projectmediapro.core.model.RainBlurType
+import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.RainGlassPreset
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.feature.news.NewsStudioSheet
 import com.projectmediapro.core.model.VideoFilterPreset
 import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -203,6 +207,7 @@ fun EditorDialogHost(
             )
             is EditorDialog.Speed -> SpeedSheet(
                 clip = requireNotNull(resolvedClip),
+                isOverlay = loaded.project.findClipLocation(dialog.clipId)?.trackType == TrackType.OVERLAY,
                 onEvent = onEvent,
                 onDismiss = dismiss,
             )
@@ -733,6 +738,7 @@ internal fun ClipEffectsSheet(
 ) {
     val init = (clip.visualEffects ?: ClipVisualEffects()).sanitized()
     val initRain = init.rainGlass ?: RainGlassConfig()
+    val initGlow = init.glow ?: GlowConfig()
     val initBlur = init.motionBlur ?: MotionBlurConfig()
 
     var filter by remember(clip.id) { mutableStateOf(init.filter) }
@@ -755,7 +761,13 @@ internal fun ClipEffectsSheet(
     var rainRefraction by remember(clip.id) { mutableFloatStateOf(initRain.refraction) }
     var rainFogBlur by remember(clip.id) { mutableFloatStateOf(initRain.fogBlur) }
     var rainGloss by remember(clip.id) { mutableFloatStateOf(initRain.gloss) }
-    var rainLayer by remember(clip.id) { mutableStateOf(initRain.layer) }
+    var rainBlurType by remember(clip.id) { mutableStateOf(initRain.blurType) }
+
+    var glowEnabled by remember(clip.id) { mutableStateOf(initGlow.enabled) }
+    var glowScattering by remember(clip.id) { mutableFloatStateOf(initGlow.scattering) }
+    var glowThreshold by remember(clip.id) { mutableFloatStateOf(initGlow.threshold) }
+    var glowIntensity by remember(clip.id) { mutableFloatStateOf(initGlow.intensity) }
+    var glowColorArgb by remember(clip.id) { mutableIntStateOf(initGlow.glowColorArgb) }
 
     var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
     var transitionIn by remember(clip.id) { mutableStateOf(init.transitionIn) }
@@ -764,7 +776,7 @@ internal fun ClipEffectsSheet(
     var fadeOutMs by remember(clip.id) { mutableFloatStateOf(init.fadeOutMs.toFloat()) }
 
     fun applyRainPreset(preset: RainGlassPreset) {
-        val cfg = RainGlassConfig.forPreset(preset = preset, enabled = rainEnabled, layer = rainLayer)
+        val cfg = RainGlassConfig.forPreset(preset = preset, enabled = rainEnabled, blurType = rainBlurType)
         rainPreset = cfg.preset
         rainDensity = cfg.density
         rainDropSize = cfg.dropSize
@@ -799,7 +811,14 @@ internal fun ClipEffectsSheet(
             refraction = rainRefraction,
             fogBlur = rainFogBlur,
             gloss = rainGloss,
-            layer = rainLayer,
+            blurType = rainBlurType,
+        ),
+        glow = GlowConfig(
+            enabled = glowEnabled,
+            scattering = glowScattering,
+            threshold = glowThreshold,
+            intensity = glowIntensity,
+            glowColorArgb = glowColorArgb,
         ),
         motionBlur = MotionBlurConfig(
             intensity = blurIntensity,
@@ -992,20 +1011,74 @@ internal fun ClipEffectsSheet(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (layerOption in RainGlassLayer.entries) {
+                for (blurOption in RainBlurType.entries) {
                     FilterChip(
-                        selected = rainLayer == layerOption,
-                        onClick = { rainLayer = layerOption },
-                        label = { Text(layerOption.name.replace('_', ' ')) },
+                        selected = rainBlurType == blurOption,
+                        onClick = { rainBlurType = blurOption },
+                        label = { Text(if (blurOption == RainBlurType.GLASS) "Glass Blur" else "Gaussian Blur") },
                     )
                 }
             }
-            LabeledSlider("Density", "${(rainDensity * 100).roundToInt()}%", rainDensity, 0.05f..1f) { rainDensity = it }
-            LabeledSlider("Drop Size", "${(rainDropSize * 100).roundToInt()}%", rainDropSize, 0.5f..1.8f) { rainDropSize = it }
-            LabeledSlider("Fall Speed", "${(rainFallSpeed * 100).roundToInt()}%", rainFallSpeed, 0.1f..2.0f) { rainFallSpeed = it }
-            LabeledSlider("Refraction", "${(rainRefraction * 100).roundToInt()}%", rainRefraction, 0.1f..1.5f) { rainRefraction = it }
-            LabeledSlider("Fog Blur", "${(rainFogBlur * 100).roundToInt()}%", rainFogBlur, 0f..1f) { rainFogBlur = it }
+            LabeledSlider("Density", "${(rainDensity * 100).roundToInt()}%", rainDensity, 0f..1f) { rainDensity = it }
+            LabeledSlider("Drop Size", "${(rainDropSize * 100).roundToInt()}%", rainDropSize, 0.5f..2.0f) { rainDropSize = it }
+            LabeledSlider("Fall Speed", "${(rainFallSpeed * 100).roundToInt()}%", rainFallSpeed, 0f..2.5f) { rainFallSpeed = it }
+            LabeledSlider("Refraction", "${(rainRefraction * 100).roundToInt()}%", rainRefraction, 0f..1.5f) { rainRefraction = it }
+            LabeledSlider(
+                "Blur",
+                String.format(Locale.US, "%.2f", rainFogBlur),
+                rainFogBlur,
+                0f..2.0f,
+            ) { rainFogBlur = it }
             LabeledSlider("Gloss", "${(rainGloss * 100).roundToInt()}%", rainGloss, 0f..1.5f) { rainGloss = it }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Glow (Bloom)", style = MaterialTheme.typography.titleSmall)
+            Switch(checked = glowEnabled, onCheckedChange = { glowEnabled = it })
+        }
+
+        if (glowEnabled) {
+            val glowPresets = remember {
+                listOf(
+                    "White" to 0xFFFFFFFF.toInt(),
+                    "Cyan" to 0xFF38BDF8.toInt(),
+                    "Pink" to 0xFFF472B6.toInt(),
+                    "Gold" to 0xFFFBBF24.toInt(),
+                    "Violet" to 0xFFA78BFA.toInt(),
+                    "Red" to 0xFFFB7185.toInt(),
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = glowPresets, key = { it.first }) { (label, argb) ->
+                    FilterChip(
+                        selected = glowColorArgb == argb,
+                        onClick = { glowColorArgb = argb },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            LabeledSlider(
+                "Threshold",
+                String.format(Locale.US, "%.2f", glowThreshold),
+                glowThreshold,
+                0f..1.0f,
+            ) { glowThreshold = it }
+            LabeledSlider(
+                "Scattering",
+                String.format(Locale.US, "%.1f", glowScattering),
+                glowScattering,
+                0f..15.0f,
+            ) { glowScattering = it }
+            LabeledSlider(
+                "Intensity",
+                String.format(Locale.US, "%.1f", glowIntensity),
+                glowIntensity,
+                0f..100.0f,
+            ) { glowIntensity = it }
         }
 
         Row(

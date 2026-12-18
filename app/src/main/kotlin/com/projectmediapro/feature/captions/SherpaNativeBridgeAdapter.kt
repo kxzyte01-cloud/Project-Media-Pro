@@ -53,6 +53,13 @@ interface SherpaBackend {
         sileroVadFile: File,
     ): List<VoicedSampleSegment>?
 
+    suspend fun detectVoicedSegments(
+        mono16k: FloatArray,
+        sileroVadFile: File,
+        threshold: Float,
+        minSilenceDurationSec: Float,
+    ): List<VoicedSampleSegment>? = detectVoicedSegments(mono16k, sileroVadFile)
+
     suspend fun forceAlignEnglish(
         mono16k: FloatArray,
         cleanedText: String,
@@ -226,6 +233,18 @@ class ReflectiveSherpaBackend : SherpaBackend {
     override suspend fun detectVoicedSegments(
         mono16k: FloatArray,
         sileroVadFile: File,
+    ): List<VoicedSampleSegment>? = detectVoicedSegments(
+        mono16k = mono16k,
+        sileroVadFile = sileroVadFile,
+        threshold = 0.22f,
+        minSilenceDurationSec = 0.55f,
+    )
+
+    override suspend fun detectVoicedSegments(
+        mono16k: FloatArray,
+        sileroVadFile: File,
+        threshold: Float,
+        minSilenceDurationSec: Float,
     ): List<VoicedSampleSegment>? {
         if (!sileroVadFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
         val ctx = coroutineContext
@@ -240,9 +259,8 @@ class ReflectiveSherpaBackend : SherpaBackend {
 
             val sileroCfg = sileroCls.getDeclaredConstructor().newInstance()
             sileroCls.getMethod("setModel", String::class.java).invoke(sileroCfg, sileroVadFile.absolutePath)
-            // Music-friendly VAD thresholds so legato/reverb-heavy singing is not dropped as instrumental
-            sileroCls.getMethod("setThreshold", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.22f)
-            sileroCls.getMethod("setMinSilenceDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.55f)
+            sileroCls.getMethod("setThreshold", Float::class.javaPrimitiveType).invoke(sileroCfg, threshold.coerceIn(0.05f, 0.95f))
+            sileroCls.getMethod("setMinSilenceDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, minSilenceDurationSec.coerceIn(0.05f, 5.0f))
             sileroCls.getMethod("setMinSpeechDuration", Float::class.javaPrimitiveType).invoke(sileroCfg, 0.15f)
             sileroCls.getMethod("setWindowSize", Int::class.javaPrimitiveType).invoke(sileroCfg, VAD_WINDOW_SIZE)
 
@@ -426,7 +444,7 @@ class ReflectiveSherpaBackend : SherpaBackend {
             val recCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizerConfig") ?: return@withInferenceLock null
             val recCls = loadClass("com.k2fsa.sherpa.onnx.OfflineRecognizer") ?: return@withInferenceLock null
 
-            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC) 1 else 2
+            val threads = if (modelKind == SherpaAsrModelKind.OMNILINGUAL_CTC || modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) 1 else 2
             val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
             modelCfgCls.getMethod("setTokens", String::class.java).invoke(modelCfg, tokensFile.absolutePath)
             modelCfgCls.getMethod("setNumThreads", Int::class.javaPrimitiveType).invoke(modelCfg, threads)

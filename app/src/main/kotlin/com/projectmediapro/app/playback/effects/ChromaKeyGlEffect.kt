@@ -2,6 +2,7 @@ package com.projectmediapro.app.playback.effects
 
 import android.content.Context
 import android.opengl.GLES20
+import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.Size
@@ -59,25 +60,29 @@ class ChromaKeyGlEffect : GlEffect {
             Size(inputWidth, inputHeight)
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-            val p = params
-            glProgram.use()
-            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            glProgram.setFloatUniform("uEnabled", if (p.enabled) 1f else 0f)
-            glProgram.setFloatsUniform("uKeyColor", p.keyRgb())
-            glProgram.setFloatUniform("uSimilarity", p.similarity)
-            glProgram.setFloatUniform("uSmoothness", p.smoothness)
-            glProgram.setFloatUniform("uSpill", p.spillSuppression)
-            val blendCode = when (p.blendMode) {
-                OverlayBlendMode.NORMAL -> 0f
-                OverlayBlendMode.SCREEN_LUMA -> 1f
-                OverlayBlendMode.LIGHTEN -> 2f
-                OverlayBlendMode.MULTIPLY -> 3f
+            try {
+                val p = params
+                glProgram.use()
+                glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+                glProgram.setFloatUniform("uEnabled", if (p.enabled) 1f else 0f)
+                glProgram.setFloatsUniform("uKeyColor", p.keyRgb())
+                glProgram.setFloatUniform("uSimilarity", p.similarity)
+                glProgram.setFloatUniform("uSmoothness", p.smoothness)
+                glProgram.setFloatUniform("uSpill", p.spillSuppression)
+                val blendCode = when (p.blendMode) {
+                    OverlayBlendMode.NORMAL -> 0f
+                    OverlayBlendMode.SCREEN_LUMA -> 1f
+                    OverlayBlendMode.LIGHTEN -> 2f
+                    OverlayBlendMode.MULTIPLY -> 3f
+                }
+                glProgram.setFloatUniform("uBlendMode", blendCode)
+                glProgram.bindAttributesAndUniforms()
+                GlUtil.clearFocusedBuffers()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GlUtil.checkGlError()
+            } catch (e: GlUtil.GlException) {
+                throw VideoFrameProcessingException(e, presentationTimeUs)
             }
-            glProgram.setFloatUniform("uBlendMode", blendCode)
-            glProgram.bindAttributesAndUniforms()
-            GlUtil.clearFocusedBuffers()
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GlUtil.checkGlError()
         }
 
         override fun release() {

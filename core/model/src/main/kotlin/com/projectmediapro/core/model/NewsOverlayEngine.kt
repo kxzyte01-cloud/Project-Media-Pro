@@ -15,10 +15,17 @@ object NewsOverlayEngine {
         if (project.newsOverlays.isEmpty()) return project
         return project.copy(newsOverlays = project.newsOverlays.map { it.withBrandPreset(preset) })
     }
-    private fun sanitize(item: NewsOverlayItem): NewsOverlayItem = item.copy(
-        headline = item.headline.trim().take(180), subline = item.subline.trim().take(180),
-        badgeLabel = item.badgeLabel.trim().take(48), tickerText = item.tickerText.trim().take(400),
-        startTimeMs = item.startTimeMs.coerceAtLeast(0L),
-        durationMs = item.durationMs.coerceIn(NewsOverlayItem.MIN_DURATION_MS, NewsOverlayItem.MAX_DURATION_MS),
-    )
+    private fun sanitize(item: NewsOverlayItem): NewsOverlayItem {
+        val maxDur = if (item.templateId == NewsTemplateId.STINGER_WIPE) {
+            NewsOverlayItem.STINGER_MAX_DURATION_MS
+        } else {
+            NewsOverlayItem.MAX_DURATION_MS
+        }
+        return item.copy(
+            headline = item.headline.trim().take(180), subline = item.subline.trim().take(180),
+            badgeLabel = item.badgeLabel.trim().take(48), tickerText = item.tickerText.trim().take(400),
+            startTimeMs = item.startTimeMs.coerceAtLeast(0L),
+            durationMs = item.durationMs.coerceIn(NewsOverlayItem.MIN_DURATION_MS, maxDur),
+        )
+    }
 }

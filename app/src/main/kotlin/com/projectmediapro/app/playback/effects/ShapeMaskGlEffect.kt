@@ -46,6 +46,7 @@ data class ShapeMaskParams(
 @androidx.annotation.OptIn(UnstableApi::class)
 class ShapeMaskGlEffect(
     initial: ShapeMaskParams = ShapeMaskParams.DISABLED,
+    private val paramsProvider: ((Long) -> ShapeMaskParams)? = null,
 ) : GlEffect {
 
     @Volatile
@@ -85,7 +86,7 @@ class ShapeMaskGlEffect(
         }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-            val p = params
+            val p = paramsProvider?.invoke(presentationTimeUs) ?: params
             val aspect = outputSize.width.toFloat() / outputSize.height.toFloat().coerceAtLeast(1f)
             try {
                 glProgram.use()

@@ -201,20 +201,97 @@ object TimelineRangeSlicer {
                 fadeOutMs = cleanOutMs,
             )
         }
-        val slicedKeyframes = clip.keyframes.mapNotNull { kf ->
-            val absMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
-                (kf.timeFraction * clipDurMs.toFloat()).toLong()
-            } else {
-                kf.timeOffsetMs
+        val slicedKeyframes = if (clip.keyframes.isEmpty()) {
+            emptyList()
+        } else {
+            val interior = clip.keyframes.mapNotNull { kf ->
+                val absMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
+                    (kf.timeFraction * clipDurMs.toFloat()).toLong()
+                } else {
+                    kf.timeOffsetMs
+                }
+                val shifted = absMs - localStartMs
+                if (shifted in 0L..overlapDurMs) {
+                    kf.copy(
+                        timeOffsetMs = shifted,
+                        timeFraction = (shifted.toFloat() / overlapDurMs.toFloat()).coerceIn(0f, 1f),
+                    )
+                } else {
+                    null
+                }
+            }.toMutableList()
+            val hasBefore = clip.keyframes.any { kf ->
+                val absMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
+                    (kf.timeFraction * clipDurMs.toFloat()).toLong()
+                } else {
+                    kf.timeOffsetMs
+                }
+                absMs < localStartMs
             }
-            val shifted = absMs - localStartMs
-            if (shifted in 0L..overlapDurMs) {
-                kf.copy(
-                    timeOffsetMs = shifted,
-                    timeFraction = (shifted.toFloat() / overlapDurMs.toFloat()).coerceIn(0f, 1f),
+            val hasAfter = clip.keyframes.any { kf ->
+                val absMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
+                    (kf.timeFraction * clipDurMs.toFloat()).toLong()
+                } else {
+                    kf.timeOffsetMs
+                }
+                absMs > localEndMs
+            }
+            if (hasBefore && interior.none { it.timeOffsetMs == 0L }) {
+                val startEval = KeyframeInterpolator.evaluateAtTime(
+                    baseCenterX = clip.overlayCenterX,
+                    baseCenterY = clip.overlayCenterY,
+                    keyframes = clip.keyframes,
+                    elapsedTime = localStartMs,
+                    totalDuration = clipDurMs,
                 )
+                interior.add(
+                    0,
+                    OverlayKeyframe(
+                        timeOffsetMs = 0L,
+                        timeFraction = 0f,
+                        centerX = startEval.centerX,
+                        centerY = startEval.centerY,
+                        scale = startEval.scale,
+                        rotationDegrees = startEval.rotationDegrees,
+                        opacity = startEval.opacity,
+                    ),
+                )
+            }
+            if (hasAfter && interior.none { it.timeOffsetMs == overlapDurMs }) {
+                val endEval = KeyframeInterpolator.evaluateAtTime(
+                    baseCenterX = clip.overlayCenterX,
+                    baseCenterY = clip.overlayCenterY,
+                    keyframes = clip.keyframes,
+                    elapsedTime = localEndMs,
+                    totalDuration = clipDurMs,
+                )
+                interior.add(
+                    OverlayKeyframe(
+                        timeOffsetMs = overlapDurMs,
+                        timeFraction = 1f,
+                        centerX = endEval.centerX,
+                        centerY = endEval.centerY,
+                        scale = endEval.scale,
+                        rotationDegrees = endEval.rotationDegrees,
+                        opacity = endEval.opacity,
+                    ),
+                )
+            }
+            interior.sortedBy { it.timeOffsetMs }
+        }
+        val slicedAudioEnhance = clip.audioEnhance?.let { enhance ->
+            val sweep = enhance.muffledSweep
+            if (sweep != null && sweep.isActive && (localStartMs > 0L || clippedEnd)) {
+                val shiftedStart = (sweep.startMs - localStartMs).coerceIn(0L, overlapDurMs)
+                val shiftedEnd = (sweep.endMs - localStartMs).coerceIn(shiftedStart, overlapDurMs)
+                val updatedSweep = if (shiftedEnd <= shiftedStart) {
+                    sweep.copy(mode = MuffledSweepMode.OFF, startMs = 0L, endMs = 0L)
+                } else {
+                    sweep.copy(startMs = shiftedStart, endMs = shiftedEnd)
+                }
+                enhance.copy(muffledSweep = updatedSweep)
             } else {
-                null
+                enhance
             }
         }
 
@@ -232,6 +309,7 @@ object TimelineRangeSlicer {
                 visualEffects = slicedEffects,
                 animation = slicedAnimation,
                 keyframes = slicedKeyframes,
+                audioEnhance = slicedAudioEnhance,
                 audioFadeInMs = if (clippedStart) 0L else clip.audioFadeInMs.coerceAtMost(overlapDurMs / 2L),
                 audioFadeOutMs = if (clippedEnd) 0L else clip.audioFadeOutMs.coerceAtMost(overlapDurMs / 2L),
             )
@@ -276,6 +354,7 @@ object TimelineRangeSlicer {
             visualEffects = slicedEffects,
             animation = slicedAnimation,
             keyframes = slicedKeyframes,
+            audioEnhance = slicedAudioEnhance,
             audioFadeInMs = if (clippedStart) 0L else clip.audioFadeInMs.coerceAtMost(overlapDurMs / 2L),
             audioFadeOutMs = if (clippedEnd) 0L else clip.audioFadeOutMs.coerceAtMost(overlapDurMs / 2L),
         )

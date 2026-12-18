@@ -19,10 +19,11 @@ import com.projectmediapro.app.playback.effects.ChromaKeyParams
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutMath
+import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
-import com.projectmediapro.app.playback.effects.RainLayerOrder
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.app.playback.effects.StudioLook
+import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioEqPreset
 import com.projectmediapro.core.model.AudioLane
@@ -39,8 +40,8 @@ import com.projectmediapro.core.model.MuffledSweepConfig
 import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.GlowConfig
 import com.projectmediapro.core.model.RainGlassConfig
-import com.projectmediapro.core.model.RainGlassLayer
 import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.TrackType
@@ -107,6 +108,7 @@ object EditorPlaybackMapper {
                 visualEffects = clip.visualEffects,
                 animation = clip.animation,
                 mask = ShapeMaskParams.fromStack(clip.mask),
+                glow = toGlowParams(clip.visualEffects?.glow),
             )
         }
 
@@ -157,14 +159,16 @@ object EditorPlaybackMapper {
             }
 
         val captionOffsetUs = captionDocument?.globalOffsetUs ?: 0L
-        val speechWindows = captionDocument?.lines
-            ?.filter { it.endTimeUs > it.startTimeUs }
-            ?.mapNotNull { line ->
-                val startMs = ((line.startTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
-                val endMs = ((line.endTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
-                if (endMs > startMs) SpeechWindowMs(startMs = startMs, endMs = endMs) else null
-            }
-            .orEmpty()
+        val speechWindows = AudioDuckingEnvelope.mergeWindows(
+            captionDocument?.lines
+                ?.filter { it.endTimeUs > it.startTimeUs }
+                ?.mapNotNull { line ->
+                    val startMs = ((line.startTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                    val endMs = ((line.endTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                    if (endMs > startMs) SpeechWindowMs(startMs = startMs, endMs = endMs) else null
+                }
+                .orEmpty(),
+        )
 
         val fps = when (project.exportFrameRate) {
             ExportFrameRate.FPS_60 -> 60f
@@ -257,11 +261,21 @@ object EditorPlaybackMapper {
             refraction = safe.refraction,
             fogBlur = safe.fogBlur,
             gloss = safe.gloss,
-            layerOrder = when (safe.layer) {
-                RainGlassLayer.BEHIND_LYRICS -> RainLayerOrder.BEHIND_LYRICS
-                RainGlassLayer.OVER_LYRICS -> RainLayerOrder.OVER_LYRICS
-            },
+            blurType = safe.blurType,
             preset = safe.preset,
+        ).sanitized()
+    }
+
+    fun toGlowParams(config: GlowConfig?): GlowParams {
+        if (config == null || !config.enabled) return GlowParams.DISABLED
+        val safe = config.sanitized()
+        if (safe.isIdentity) return GlowParams.DISABLED
+        return GlowParams(
+            enabled = true,
+            scattering = safe.scattering,
+            threshold = safe.threshold,
+            intensity = safe.intensity,
+            glowColorArgb = safe.glowColorArgb,
         ).sanitized()
     }
 
@@ -331,6 +345,9 @@ object EditorPlaybackMapper {
             flashAlpha = sample.flashAlpha,
             glitchAmount = sample.glitchAmount,
             reactiveGlow = sample.reactiveGlow,
+            scale = sample.scale,
+            translationXFraction = sample.translationXFraction,
+            translationYFraction = sample.translationYFraction,
         ).sanitized()
     }
 }
@@ -353,11 +370,17 @@ class EditorPlaybackCoordinator {
     private val fallbackDiagnostic = MutableStateFlow<PlaybackDiagnostic?>(null)
     private val fallbackAuditionId = MutableStateFlow<String?>(null)
 
-    val playheadMs: StateFlow<Long> get() = engine?.playheadMs ?: fallbackPlayhead.asStateFlow()
-    val isPlaying: StateFlow<Boolean> get() = engine?.isPlaying ?: fallbackPlaying.asStateFlow()
-    val masterMuted: StateFlow<Boolean> get() = engine?.masterMuted ?: fallbackMuted.asStateFlow()
-    val diagnostic: StateFlow<PlaybackDiagnostic?> get() = engine?.diagnostic ?: fallbackDiagnostic.asStateFlow()
-    val auditionClipId: StateFlow<String?> get() = engine?.auditionClipId ?: fallbackAuditionId.asStateFlow()
+    private val fallbackPlayheadReadOnly: StateFlow<Long> = fallbackPlayhead.asStateFlow()
+    private val fallbackPlayingReadOnly: StateFlow<Boolean> = fallbackPlaying.asStateFlow()
+    private val fallbackMutedReadOnly: StateFlow<Boolean> = fallbackMuted.asStateFlow()
+    private val fallbackDiagnosticReadOnly: StateFlow<PlaybackDiagnostic?> = fallbackDiagnostic.asStateFlow()
+    private val fallbackAuditionIdReadOnly: StateFlow<String?> = fallbackAuditionId.asStateFlow()
+
+    val playheadMs: StateFlow<Long> get() = engine?.playheadMs ?: fallbackPlayheadReadOnly
+    val isPlaying: StateFlow<Boolean> get() = engine?.isPlaying ?: fallbackPlayingReadOnly
+    val masterMuted: StateFlow<Boolean> get() = engine?.masterMuted ?: fallbackMutedReadOnly
+    val diagnostic: StateFlow<PlaybackDiagnostic?> get() = engine?.diagnostic ?: fallbackDiagnosticReadOnly
+    val auditionClipId: StateFlow<String?> get() = engine?.auditionClipId ?: fallbackAuditionIdReadOnly
 
     val attachedEngine: StudioPlaybackEngine? get() = engine
 

@@ -1020,7 +1020,7 @@ private fun TimelineTrackRow(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (clip.chromaKey.enabled || clip.visualEffects?.rainGlass?.enabled == true) {
+                                if (clip.chromaKey.enabled || clip.visualEffects?.rainGlass?.enabled == true || clip.visualEffects?.hasGlow == true) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = "FX active",

@@ -88,6 +88,7 @@ import com.projectmediapro.app.playback.effects.StudioLook
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipTransitionTransform
@@ -183,11 +184,17 @@ fun EditorPreviewStage(
                 val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                 val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-                // 1. Main Video Surface (never recomposes on 60 Hz playhead ticks)
-                MainVideoTextureSurface(
-                    player = engine.videoPlayer,
+                // 1. Main Video Surface with leaf-isolated crop/rotate/flip transform (slot avoids 60 Hz TextureView recompose)
+                MainVideoTransformLayer(
+                    project = project,
+                    playheadFlow = playheadFlow,
                     modifier = Modifier.fillMaxSize(),
-                )
+                ) {
+                    MainVideoTextureSurface(
+                        player = engine.videoPlayer,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
                 // 1b. Main-Track Still Photo Layer (renders active JPG/PNG/WebP clip above TextureView)
                 MainStillImageLayer(
@@ -221,25 +228,12 @@ fun EditorPreviewStage(
                     )
                 }
 
-                // 3. Live Kinetic Captions + optional OVER_LYRICS specular glints (GPU RainGlassGlEffect handles video rain)
-                val videoClipsSnapshot = remember(project) { project.videoClips() }
+                // 3. Live Kinetic Captions (GPU RainGlassGlEffect & GlowGlEffect handle video shaders)
                 if (loaded.captionDocument != null) {
                     LiveCaptionPreviewOverlay(
                         renderer = captionRenderer,
                         playheadFlow = playheadFlow,
                         beatGlowProvider = { ms -> EditorPlaybackMapper.evaluateBeatFx(project, ms).reactiveGlow },
-                        captionDocument = loaded.captionDocument,
-                        rainGlassProvider = { ms ->
-                            val clip = videoClipsSnapshot.firstOrNull { c ->
-                                val start = c.startTimeMs.coerceAtLeast(0L)
-                                val end = start + TimelineSanitizer.effectiveDurationMs(c)
-                                ms >= start && ms < end
-                            } ?: videoClipsSnapshot.lastOrNull()?.takeIf { last ->
-                                val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
-                                ms == end
-                            }
-                            clip?.visualEffects?.rainGlass
-                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -385,6 +379,7 @@ private fun PreviewDynamicLayers(
 ) {
     val project = loaded.project
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val pipPoolVersion by engine.pipPoolVersion.collectAsStateWithLifecycle()
     val beatFx = remember(project.beatMarkers, project.soundReactiveEnabled, playheadMs) {
         EditorPlaybackMapper.evaluateBeatFx(project, playheadMs)
     }
@@ -489,7 +484,7 @@ private fun PreviewDynamicLayers(
                         }
                         Box(modifier = Modifier.fillMaxWidth().then(overlayMaskModifier)) {
                             if (overlay.isVideo) {
-                                val pipPlayer = engine.pipPlayer(overlay.id)
+                                val pipPlayer = remember(overlay.id, pipPoolVersion) { engine.pipPlayer(overlay.id) }
                                 val vs = pipPlayer?.videoSize
                                 val pipRatio = if (vs != null && vs.width > 0 && vs.height > 0) {
                                     (vs.width.toFloat() / vs.height.toFloat()).coerceIn(0.25f, 4f)
@@ -683,6 +678,60 @@ private fun PreviewDynamicLayers(
     }
 }
 
+@Composable
+private fun MainVideoTransformLayer(
+    project: Project,
+    playheadFlow: StateFlow<Long>,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val videoWindows = remember(project) {
+        var cursor = 0L
+        project.videoClips().mapNotNull { clip ->
+            val dur = TimelineSanitizer.effectiveDurationMs(clip)
+            val start = cursor
+            val end = start + dur
+            cursor = end
+            if (dur > 0L) PreviewClipWindow(clip, start, end, dur) else null
+        }
+    }
+    val activeClip = remember(videoWindows, playheadMs) {
+        videoWindows.firstOrNull { playheadMs >= it.startMs && playheadMs < it.endMs }?.clip
+            ?: videoWindows.lastOrNull()?.clip
+    }
+    val safeCrop = activeClip?.crop?.sanitized()?.takeUnless { it.isIdentity }
+    val cropScaleX = if (safeCrop != null) (1f / (safeCrop.right - safeCrop.left).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
+    val cropScaleY = if (safeCrop != null) (1f / (safeCrop.bottom - safeCrop.top).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
+    val cropCenterX = if (safeCrop != null) (safeCrop.left + safeCrop.right) * 0.5f else 0.5f
+    val cropCenterY = if (safeCrop != null) (safeCrop.top + safeCrop.bottom) * 0.5f else 0.5f
+    val flipX = if (activeClip?.flipHorizontal == true) -1f else 1f
+    val flipY = if (activeClip?.flipVertical == true) -1f else 1f
+    val rotDeg = (activeClip?.rotationDegrees ?: 0).toFloat()
+
+    // Outer layer applies rotation/flip; inner layer applies normalized crop first (matches Media3VideoExporter).
+    Box(
+        modifier = modifier.graphicsLayer {
+            rotationZ = rotDeg
+            scaleX = flipX
+            scaleY = flipY
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = cropScaleX
+                    scaleY = cropScaleY
+                    translationX = (0.5f - cropCenterX) * size.width * cropScaleX
+                    translationY = (0.5f - cropCenterY) * size.height * cropScaleY
+                },
+        ) {
+            content()
+        }
+    }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun MainVideoTextureSurface(
@@ -851,6 +900,7 @@ private fun MainStillImageLayer(
             gradeParams.sharpen > 0f ||
             gradeParams.motionBlurIntensity > 0f ||
             fx?.rainGlass?.enabled == true ||
+            fx?.hasGlow == true ||
             hasGpuTransition
     }
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath, key2 = activeCrop) {
@@ -1099,10 +1149,12 @@ private fun applyNormalizedCrop(bitmap: Bitmap, crop: ClipCrop): Bitmap {
     val w = bitmap.width
     val h = bitmap.height
     if (w <= 1 || h <= 1) return bitmap
-    val left = (crop.left.coerceIn(0f, 0.95f) * w).roundToInt().coerceIn(0, w - 1)
-    val top = (crop.top.coerceIn(0f, 0.95f) * h).roundToInt().coerceIn(0, h - 1)
-    val right = (crop.right.coerceIn(crop.left + 0.05f, 1f) * w).roundToInt().coerceIn(left + 1, w)
-    val bottom = (crop.bottom.coerceIn(crop.top + 0.05f, 1f) * h).roundToInt().coerceIn(top + 1, h)
+    val safeLeft = crop.left.coerceIn(0f, 0.95f)
+    val safeTop = crop.top.coerceIn(0f, 0.95f)
+    val left = (safeLeft * w).roundToInt().coerceIn(0, w - 1)
+    val top = (safeTop * h).roundToInt().coerceIn(0, h - 1)
+    val right = (crop.right.coerceIn(safeLeft + 0.05f, 1f) * w).roundToInt().coerceIn(left + 1, w)
+    val bottom = (crop.bottom.coerceIn(safeTop + 0.05f, 1f) * h).roundToInt().coerceIn(top + 1, h)
     val cropW = (right - left).coerceAtLeast(1)
     val cropH = (bottom - top).coerceAtLeast(1)
     if (left == 0 && top == 0 && cropW == w && cropH == h) return bitmap

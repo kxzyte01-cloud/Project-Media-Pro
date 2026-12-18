@@ -26,6 +26,8 @@ import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutGlEffect
 import com.projectmediapro.app.playback.effects.MorphCutLiveState
 import com.projectmediapro.app.playback.effects.MorphCutMath
+import com.projectmediapro.app.playback.effects.GlowGlEffect
+import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
@@ -60,9 +62,12 @@ class StudioPlaybackEngine(
 
 
     private val videoProcessor = LiveAudioEnhanceProcessor()
-    private val morphCutEffect = MorphCutGlEffect()
+    private val morphCutEffect = MorphCutGlEffect(
+        maxWorkingDimension = memoryBudget.maxWorkingDimension,
+    )
     private val gradeEffect = LiveColorGradeGlEffect()
     private val rainEffect = RainGlassGlEffect()
+    private val glowEffect = GlowGlEffect()
     private val maskEffect = ShapeMaskGlEffect()
 
 
@@ -88,9 +93,11 @@ class StudioPlaybackEngine(
         context = appContext,
         maxPlayers = memoryBudget.maxPipPlayers,
         nowMs = nowMs,
+        memoryBudget = memoryBudget,
         onError = { id, error -> reportError("PiP $id", error, fatal = false) },
         registerCacheTrimmer = null,
     )
+    val pipPoolVersion: kotlinx.coroutines.flow.StateFlow<Int> get() = pipPool.version
     private var unregisterCacheTrimmer: (() -> Unit)? = null
     private val auditionProcessor = LiveAudioEnhanceProcessor()
     private var auditionPlayer: ExoPlayer? = null
@@ -117,6 +124,7 @@ class StudioPlaybackEngine(
     private var mountedMorphCut = false
     private var mountedGrade = false
     private var mountedRain = false
+    private var mountedGlow = false
     private var mountedMask = false
     private var morphCutSpans: List<MorphCutClipSpan> = emptyList()
     private var hasEverMountedEffects = false
@@ -125,6 +133,7 @@ class StudioPlaybackEngine(
     private var lastAppliedMorphCut: MorphCutLiveState? = null
     private var lastAppliedGrade: ColorGradeParams? = null
     private var lastAppliedRain: RainGlassParams? = null
+    private var lastAppliedGlow: GlowParams? = null
     private var lastAppliedMask: ShapeMaskParams? = null
     private var lastAppliedBeatFx: BeatFxSnapshot? = null
     private val activePipIdsScratch = HashSet<String>(4)
@@ -141,6 +150,8 @@ class StudioPlaybackEngine(
     private var transportPlaying = false
     private var pendingSeekTargetMs: Long? = null
     private var pendingSeekDeadlineMs: Long = 0L
+    private var bufferingStallStartMs: Long = 0L
+    private var bufferingRecoveryCount: Int = 0
     private var lifecycleObserver: LifecycleEventObserver? = null
     private var observedLifecycle: Lifecycle? = null
 
@@ -164,7 +175,13 @@ class StudioPlaybackEngine(
                 val bufferingWithIntent = transportPlaying &&
                     master.playWhenReady &&
                     master.playbackState == Player.STATE_BUFFERING
-                _isPlaying.value = playing || bufferingWithIntent
+                val totalTimelineMs = timeline.totalDurationMs.coerceAtLeast(0L)
+                val audioTailActive = transportPlaying &&
+                    master.playWhenReady &&
+                    master.playbackState == Player.STATE_ENDED &&
+                    clock.totalTimelineMs < totalTimelineMs &&
+                    lanes.values.any { it.isEnabled && it.hasClips && it.player.playbackState != Player.STATE_ENDED }
+                _isPlaying.value = playing || bufferingWithIntent || audioTailActive
                 scheduleTick()
             }
 
@@ -219,7 +236,6 @@ class StudioPlaybackEngine(
             }
             scheduleTick()
         }
-        rebuildVideoEffects(force = false)
     }
 
 
@@ -274,6 +290,8 @@ class StudioPlaybackEngine(
         lastAppliedMorphCut = null
         val videoKey = next.videoStructuralKey()
         val videoChanged = videoKey != lastVideoKey
+        // Media3 1.4.1 requires setVideoEffects() BEFORE prepare() to avoid VideoSink flush deadlocks.
+        val effectsChanged = rebuildVideoEffects(force = false, deferPrepare = videoChanged)
         if (videoChanged) {
             lastVideoKey = videoKey
             retryCounts.remove("Video")
@@ -290,7 +308,29 @@ class StudioPlaybackEngine(
             val key = lane.structuralKey(next.totalDurationMs)
             var player = lanes[lane.kind]
             if (player == null) {
-                player = AudioLanePlayer(appContext, lane.kind, nowMs) { kind, error ->
+                player = AudioLanePlayer(
+                    context = appContext,
+                    kind = lane.kind,
+                    nowMs = nowMs,
+                    memoryBudget = memoryBudget,
+                    onStateChanged = {
+                        val currentMaster = masterPlayer()
+                        val lanePlayer = lanes[lane.kind]?.player
+                        if (currentMaster != null && currentMaster === lanePlayer) {
+                            val bufferingWithIntent = transportPlaying &&
+                                currentMaster.playWhenReady &&
+                                currentMaster.playbackState == Player.STATE_BUFFERING
+                            _isPlaying.value = currentMaster.isPlaying || bufferingWithIntent
+                            if (currentMaster.playbackState == Player.STATE_READY && pendingSeekTargetMs != null) {
+                                val mapped = lanes[lane.kind]?.currentTimelineMs() ?: _playheadMs.value
+                                if (abs(mapped - (pendingSeekTargetMs ?: mapped)) <= SEEK_SETTLE_TOLERANCE_MS) {
+                                    pendingSeekTargetMs = null
+                                }
+                            }
+                        }
+                        scheduleTick()
+                    },
+                ) { kind, error ->
                     val wasFatal = reportError("Lane $kind", error, fatal = false)
                     if (wasFatal) lanes[kind]?.setEnabled(false)
                 }
@@ -320,15 +360,17 @@ class StudioPlaybackEngine(
         val visualParamsChanged = activeAtPreserve != null && (
             resolvedGradeAtPreserve != lastAppliedGrade ||
                 activeAtPreserve.rain != lastAppliedRain ||
+                activeAtPreserve.glow != lastAppliedGlow ||
                 activeAtPreserve.mask != lastAppliedMask
             )
-        val effectsChanged = rebuildVideoEffects(force = false)
         if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
             gradeEffect.update(resolvedGradeAtPreserve)
             rainEffect.update(activeAtPreserve.rain)
+            glowEffect.update(activeAtPreserve.glow)
             maskEffect.update(activeAtPreserve.mask)
             lastAppliedGrade = resolvedGradeAtPreserve
             lastAppliedRain = activeAtPreserve.rain
+            lastAppliedGlow = activeAtPreserve.glow
             lastAppliedMask = activeAtPreserve.mask
         }
         if (videoChanged || lanesChanged ||
@@ -347,14 +389,21 @@ class StudioPlaybackEngine(
         stopAudition()
         if (!focus.request()) return
         val master = masterPlayer()
-        val masterEndMs = masterEndTimelineMs(master)
-        val atEnd = master != null && (
+        val totalEndMs = timeline.totalDurationMs.coerceAtLeast(0L)
+        val masterEndMs = maxOf(masterEndTimelineMs(master), totalEndMs)
+        val hasLongerAudioTail = master === videoPlayer &&
+            clock.totalTimelineMs < totalEndMs &&
+            _playheadMs.value < (totalEndMs - END_REWIND_THRESHOLD_MS).coerceAtLeast(0L)
+        val atEnd = master != null && !hasLongerAudioTail && (
             master.playbackState == Player.STATE_ENDED ||
                 (masterEndMs > 0L && _playheadMs.value >= (masterEndMs - END_REWIND_THRESHOLD_MS).coerceAtLeast(0L))
             )
         if (atEnd) {
             seekInternal(0L, isScrubbing = false)
         }
+        videoPlayer.setSeekParameters(SeekParameters.EXACT)
+        bufferingStallStartMs = 0L
+        bufferingRecoveryCount = 0
         setTransport(true)
         scheduleTick()
     }
@@ -603,12 +652,20 @@ class StudioPlaybackEngine(
 
     private fun setTransport(playing: Boolean) {
         transportPlaying = playing
-        if (!playing) pipPool.pauseAll()
+        if (!playing) {
+            bufferingStallStartMs = 0L
+            bufferingRecoveryCount = 0
+            pipPool.pauseAll()
+        }
         val master = masterPlayer() ?: return
         master.playWhenReady = playing
         if (playing && master.playbackState == Player.STATE_IDLE) master.prepare()
+        val masterReady = master.playbackState == Player.STATE_READY
+        val slavesPlaying = playing && masterReady
         for (lane in lanes.values) {
-            if (lane.isEnabled && lane.player !== master) lane.player.playWhenReady = playing
+            if (lane.isEnabled && lane.player !== master) {
+                lane.player.playWhenReady = slavesPlaying
+            }
         }
         _isPlaying.value = playing && master.playWhenReady
     }
@@ -672,17 +729,24 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun rebuildVideoEffects(force: Boolean): Boolean {
+    private fun rebuildVideoEffects(force: Boolean, deferPrepare: Boolean = false): Boolean {
         val anyMorphCut = MorphCutMath.buildExportWindows(morphCutSpans).isNotEmpty()
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity || it.hasTransitions }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
+        val anyGlow = timeline.videoSegments.any { it.glow.isActive }
         val anyMask = timeline.videoSegments.any { !it.isStillImage && it.mask.enabled }
-        // GPU RainGlassGlEffect renders optical refraction + 5-tap fog directly on video (60 FPS).
         val wantMorphCut = anyMorphCut
         val wantGrade = anyGrade
         val wantRain = anyRain
+        val wantGlow = anyGlow
         val wantMask = anyMask
-        if (!force && wantMorphCut == mountedMorphCut && wantGrade == mountedGrade && wantRain == mountedRain && wantMask == mountedMask) {
+        if (!force &&
+            wantMorphCut == mountedMorphCut &&
+            wantGrade == mountedGrade &&
+            wantRain == mountedRain &&
+            wantGlow == mountedGlow &&
+            wantMask == mountedMask
+        ) {
             return false
         }
         mountedMorphCut = wantMorphCut
@@ -692,6 +756,11 @@ class StudioPlaybackEngine(
         }
         mountedGrade = wantGrade
         mountedRain = wantRain
+        mountedGlow = wantGlow
+        if (!wantGlow) {
+            glowEffect.update(GlowParams.DISABLED)
+            lastAppliedGlow = null
+        }
         mountedMask = wantMask
         if (!wantMask) {
             maskEffect.update(ShapeMaskParams.DISABLED)
@@ -701,11 +770,23 @@ class StudioPlaybackEngine(
             if (wantMorphCut) add(morphCutEffect)
             if (wantGrade) add(gradeEffect)
             if (wantRain) add(rainEffect)
+            if (wantGlow) add(glowEffect)
             if (wantMask) add(maskEffect)
         }
         if (effects.isNotEmpty() || hasEverMountedEffects) {
             hasEverMountedEffects = true
+            val wasPrepared = videoPlayer.playbackState != Player.STATE_IDLE
+            if (wasPrepared) {
+                videoPlayer.stop()
+            }
             videoPlayer.setVideoEffects(effects)
+            if (wasPrepared && !deferPrepare && videoPlayer.mediaItemCount > 0) {
+                videoPlayer.prepare()
+                if (transportPlaying) {
+                    _isPlaying.value = videoPlayer.playWhenReady
+                    scheduleTick()
+                }
+            }
         }
         return true
     }
@@ -725,17 +806,66 @@ class StudioPlaybackEngine(
         if (pendingSeekTargetMs != null && nowMs() >= pendingSeekDeadlineMs) {
             pendingSeekTargetMs = null
         }
+        val totalTimelineMs = timeline.totalDurationMs.coerceAtLeast(0L)
+        val audioTailLane = if (master === videoPlayer &&
+            master.playbackState == Player.STATE_ENDED &&
+            clock.totalTimelineMs < totalTimelineMs
+        ) {
+            lanes.values.firstOrNull { it.isEnabled && it.hasClips && it.player.playbackState != Player.STATE_ENDED }
+        } else {
+            null
+        }
         if (pendingSeekTargetMs == null &&
             master != null &&
             master.playbackState == Player.STATE_ENDED &&
-            master.playWhenReady
+            master.playWhenReady &&
+            audioTailLane == null
         ) {
             setTransport(false)
-            val endMs = masterEndTimelineMs(master).coerceAtMost(timeline.totalDurationMs.coerceAtLeast(0L))
+            val endMs = masterEndTimelineMs(master).coerceAtMost(totalTimelineMs)
             _playheadMs.value = endMs
             return
         }
-        val t = if (playing) masterTimelineMs() else _playheadMs.value
+        // Stuck-buffering recovery watchdog (prevents Media3 1.4.1 VideoSink stall after scrubs).
+        if (transportPlaying && master === videoPlayer && master.playbackState == Player.STATE_BUFFERING) {
+            val now = nowMs()
+            if (bufferingStallStartMs == 0L) {
+                bufferingStallStartMs = now
+            } else if (now - bufferingStallStartMs >= BUFFERING_STALL_TIMEOUT_MS) {
+                if (bufferingRecoveryCount < MAX_BUFFERING_RECOVERIES) {
+                    bufferingRecoveryCount += 1
+                    bufferingStallStartMs = now
+                    val resumeAt = _playheadMs.value
+                    videoPlayer.stop()
+                    videoPlayer.prepare()
+                    seekInternal(resumeAt, isScrubbing = false)
+                    videoPlayer.playWhenReady = true
+                    _isPlaying.value = transportPlaying
+                    scheduleTick()
+                } else {
+                    bufferingStallStartMs = now
+                    _diagnostic.value = PlaybackDiagnostic(
+                        id = ++diagnosticCounter,
+                        message = "Video decoder stalled while buffering; try pausing or reducing active effects.",
+                        fatal = false,
+                    )
+                }
+            }
+        } else if (master == null || master.playbackState != Player.STATE_BUFFERING) {
+            bufferingStallStartMs = 0L
+            bufferingRecoveryCount = 0
+        }
+        val masterReady = master != null && master.playbackState == Player.STATE_READY
+        val t = when {
+            !playing -> _playheadMs.value
+            audioTailLane != null -> audioTailLane.currentTimelineMs().coerceIn(0L, totalTimelineMs)
+            else -> masterTimelineMs()
+        }
+        if (audioTailLane != null && t >= totalTimelineMs) {
+            setTransport(false)
+            _playheadMs.value = totalTimelineMs
+            return
+        }
         _playheadMs.value = t
         val monitor = if (_masterMuted.value) 0f else focusDuckGain
         if (videoPlayer.volume != monitor) videoPlayer.volume = monitor
@@ -743,10 +873,12 @@ class StudioPlaybackEngine(
             if (player.volume != monitor) player.volume = monitor
         }
         applyVideoAt(t)
+        val slavesPlaying = playing && (masterReady || audioTailLane != null)
         for (lane in lanes.values) {
-            lane.sync(t, playing, duckGainFor(lane, t), monitor)
+            val lanePlaying = if (lane.player === master) playing else slavesPlaying
+            lane.sync(t, lanePlaying, duckGainFor(lane, t), monitor)
         }
-        syncPips(t, playing, monitor)
+        syncPips(t, slavesPlaying, monitor)
         if (_isPlaying.value) scheduleTick()
     }
 
@@ -815,6 +947,10 @@ class StudioPlaybackEngine(
         if (segment.rain != lastAppliedRain) {
             rainEffect.update(segment.rain)
             lastAppliedRain = segment.rain
+        }
+        if (segment.glow != lastAppliedGlow) {
+            glowEffect.update(segment.glow)
+            lastAppliedGlow = segment.glow
         }
         if (segment.mask != lastAppliedMask) {
             maskEffect.update(segment.mask)
@@ -924,5 +1060,7 @@ class StudioPlaybackEngine(
         const val SEEK_SETTLE_TIMEOUT_MS: Long = 400L
         const val SEEK_SETTLE_TOLERANCE_MS: Long = 250L
         const val END_REWIND_THRESHOLD_MS: Long = 50L
+        const val BUFFERING_STALL_TIMEOUT_MS: Long = 1_800L
+        const val MAX_BUFFERING_RECOVERIES: Int = 2
     }
 }

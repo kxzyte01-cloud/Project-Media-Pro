@@ -9,8 +9,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.projectmediapro.app.playback.effects.ChromaKeyGlEffect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -27,6 +31,7 @@ class PipPreviewPool(
     private val context: Context,
     private val maxPlayers: Int = 2,
     private val nowMs: () -> Long,
+    private val memoryBudget: DeviceMemoryBudget? = null,
     private val onError: (String, PlaybackException) -> Unit,
     registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
 ) {
@@ -41,6 +46,8 @@ class PipPreviewPool(
 
 
     private val entries = LinkedHashMap<String, Entry>()
+    private val _version = MutableStateFlow(0)
+    val version: StateFlow<Int> = _version.asStateFlow()
     private var activeTickIds: Set<String> = emptySet()
     private var unregisterCacheTrimmer: (() -> Unit)? = null
 
@@ -63,6 +70,7 @@ class PipPreviewPool(
             entry.player.release()
             entries.remove(clip.clipId)
             entry = null
+            _version.value += 1
         }
         if (entry == null) {
             while (entries.size >= maxPlayers.coerceAtLeast(1)) {
@@ -72,6 +80,7 @@ class PipPreviewPool(
             }
             entry = createEntry(clip, key, now)
             entries[clip.clipId] = entry
+            _version.value += 1
         }
         entry.lastUsedMs = now
         entry.chroma.update(clip.chroma)
@@ -115,9 +124,12 @@ class PipPreviewPool(
     /** Memory-trim entry point via AppContainer.registerCacheTrimmer: drop everything idle. */
     fun releaseIdle() {
         val idle = entries.entries.filter { it.key !in activeTickIds }
-        for (item in idle) {
-            item.value.player.release()
-            entries.remove(item.key)
+        if (idle.isNotEmpty()) {
+            for (item in idle) {
+                item.value.player.release()
+                entries.remove(item.key)
+            }
+            _version.value += 1
         }
     }
 
@@ -128,12 +140,23 @@ class PipPreviewPool(
         for (entry in entries.values) entry.player.release()
         entries.clear()
         activeTickIds = emptySet()
+        _version.value += 1
     }
 
 
     private fun createEntry(clip: PlaybackPipClip, key: List<Any?>, now: Long): Entry {
         val chroma = ChromaKeyGlEffect().also { it.update(clip.chroma) }
         val player = ExoPlayer.Builder(context)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        memoryBudget?.videoBufferMinMs ?: 1_500,
+                        memoryBudget?.videoBufferMaxMs ?: 6_000,
+                        500,
+                        1_000,
+                    )
+                    .build(),
+            )
             .build()
             .apply {
                 playWhenReady = false
@@ -152,15 +175,17 @@ class PipPreviewPool(
                     }
                 })
             }
-        val item = MediaItem.Builder()
-            .setUri(Uri.fromFile(File(clip.path)))
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
-                    .setEndPositionMs(clip.trimEndMs.coerceAtLeast(clip.trimStartMs.coerceAtLeast(0L) + 1L))
-                    .build(),
-            )
-            .build()
+        val safeStart = clip.trimStartMs.coerceAtLeast(0L)
+        val hasStartTrim = safeStart > 0L
+        val hasEndTrim = clip.trimEndMs > safeStart
+        val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
+        if (hasStartTrim || hasEndTrim) {
+            val clipBuilder = MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(safeStart)
+            if (hasEndTrim) clipBuilder.setEndPositionMs(clip.trimEndMs)
+            itemBuilder.setClippingConfiguration(clipBuilder.build())
+        }
+        val item = itemBuilder.build()
         player.setMediaItem(item)
         player.prepare()
         return Entry(clip.clipId, player, chroma, key, now, now)

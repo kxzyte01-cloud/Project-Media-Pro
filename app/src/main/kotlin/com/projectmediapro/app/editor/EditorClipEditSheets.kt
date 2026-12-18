@@ -284,11 +284,12 @@ internal fun SplitSheet(
 @Composable
 internal fun SpeedSheet(
     clip: Clip,
+    isOverlay: Boolean = false,
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var speed by remember(clip.id) { mutableFloatStateOf(TimelineSanitizer.effectiveSpeed(clip)) }
-    var ramp by remember(clip.id) { mutableStateOf(clip.speedRamp) }
+    var ramp by remember(clip.id) { mutableStateOf(if (isOverlay) SpeedRampPreset.NONE else clip.speedRamp) }
 
     Column(
         modifier = Modifier
@@ -305,18 +306,20 @@ internal fun SpeedSheet(
             range = 0.1f..8.0f,
             onValueChange = { speed = it },
         )
-        Text("Speed Ramp Preset", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = SpeedRampPreset.entries, key = { it.name }) { preset ->
-                FilterChip(
-                    selected = ramp == preset,
-                    onClick = { ramp = preset },
-                    label = { Text(preset.name.replace('_', ' ')) },
-                )
+        if (!isOverlay) {
+            Text("Speed Ramp Preset", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = SpeedRampPreset.entries, key = { it.name }) { preset ->
+                    FilterChip(
+                        selected = ramp == preset,
+                        onClick = { ramp = preset },
+                        label = { Text(preset.name.replace('_', ' ')) },
+                    )
+                }
             }
         }
         Button(
-            onClick = { onEvent(EditorEvent.ApplySpeed(speed, ramp)) },
+            onClick = { onEvent(EditorEvent.ApplySpeed(speed, if (isOverlay) SpeedRampPreset.NONE else ramp)) },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Apply Speed")
@@ -1546,16 +1549,9 @@ private fun isArtDirectedCaptionTemplate(id: CaptionTemplateId): Boolean = when 
     CaptionTemplateId.DRAFTING_BLUEPRINT,
     CaptionTemplateId.CASSETTE_JCARD,
     CaptionTemplateId.TRANSIT_LED_STRIP,
-    CaptionTemplateId.SING_SCROLL,
     CaptionTemplateId.VINYL_TURNTABLE_3D,
     CaptionTemplateId.CHROME_MONOLITH_3D,
     CaptionTemplateId.CLOCKWORK_GEAR_3D,
-    CaptionTemplateId.SPEECH_CADENCE_ESSAY,
-    CaptionTemplateId.REFRACT_GLASS_LYRIC,
-    CaptionTemplateId.WIRE_DESK_DISPATCH,
-    CaptionTemplateId.KINETIC_REDACT_REVEAL,
-    CaptionTemplateId.CHAPTER_INDEX_CARD,
-    CaptionTemplateId.PULSE_WAVE_LYRIC,
     CaptionTemplateId.ANALOG_TAPE -> true
     else -> false
 }

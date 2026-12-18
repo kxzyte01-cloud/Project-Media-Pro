@@ -32,13 +32,20 @@ class AudioLanePlayer(
     context: Context,
     val kind: AudioLaneKind,
     private val nowMs: () -> Long,
+    private val memoryBudget: DeviceMemoryBudget? = null,
+    private val onStateChanged: (() -> Unit)? = null,
     private val onError: (AudioLaneKind, PlaybackException) -> Unit,
 ) {
     val processor = LiveAudioEnhanceProcessor()
     val player: ExoPlayer = ExoPlayer.Builder(context, buildLiveAudioRenderersFactory(context, processor))
         .setLoadControl(
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(2_500, 15_000, 500, 1_000)
+                .setBufferDurationsMs(
+                    memoryBudget?.videoBufferMinMs ?: 2_500,
+                    memoryBudget?.videoBufferMaxMs ?: 15_000,
+                    500,
+                    1_000,
+                )
                 .build(),
         )
         .build()
@@ -54,6 +61,14 @@ class AudioLanePlayer(
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     onError(kind, error)
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    onStateChanged?.invoke()
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    onStateChanged?.invoke()
                 }
             })
         }

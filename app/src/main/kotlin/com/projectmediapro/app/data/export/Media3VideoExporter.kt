@@ -42,9 +42,11 @@ import com.projectmediapro.app.playback.effects.LiveColorGradeGlEffect
 import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutGlEffect
 import com.projectmediapro.app.playback.effects.MorphCutMath
-import com.projectmediapro.app.playback.effects.OpticalFlowGlEffect
-import com.projectmediapro.app.playback.effects.OpticalFlowMath
+import com.projectmediapro.app.playback.DeviceMemoryBudget
+import com.projectmediapro.app.playback.effects.GlowGlEffect
+import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
+import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
@@ -60,10 +62,7 @@ import com.projectmediapro.core.model.tracksOf
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionCanvasRenderer
-import com.projectmediapro.core.model.RainGlassLayer
 import com.projectmediapro.feature.captions.CaptionDocument
-import com.projectmediapro.feature.captions.CaptionTemplateId
-import com.projectmediapro.feature.captions.CaptionRainGlassRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -121,13 +120,13 @@ class Media3VideoExporter(
                         videoMimeType = spec.primaryVideoMimeType,
                         onProgress = onProgress,
                     )
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.Main) { /* drain main-looper transformer.cancel() */ }
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                    throw cancelled
                 } finally {
                     primaryCompositor?.releaseHostResources()
                 }
-            } catch (cancelled: CancellationException) {
-                withContext(NonCancellable + Dispatchers.Main) { /* drain main-looper transformer.cancel() */ }
-                runCatching { if (outputFile.exists()) outputFile.delete() }
-                throw cancelled
             } catch (primaryErr: VideoExportException) {
                 val canFallbackToH264 = spec.primaryVideoMimeType != spec.fallbackVideoMimeType &&
                     primaryErr.reason != VideoExportException.Reason.NO_SPACE
@@ -169,14 +168,16 @@ class Media3VideoExporter(
         captionDocument: CaptionDocument?,
     ): Pair<Composition, ExportOverlayCompositor?> {
         val captionOffsetUs = captionDocument?.globalOffsetUs ?: 0L
-        val speechWindows = captionDocument?.lines
-            ?.filter { it.endTimeUs > it.startTimeUs }
-            ?.mapNotNull { line ->
-                val startMs = ((line.startTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
-                val endMs = ((line.endTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
-                if (endMs > startMs) SpeechWindowMs(startMs = startMs, endMs = endMs) else null
-            }
-            .orEmpty()
+        val speechWindows = AudioDuckingEnvelope.mergeWindows(
+            captionDocument?.lines
+                ?.filter { it.endTimeUs > it.startTimeUs }
+                ?.mapNotNull { line ->
+                    val startMs = ((line.startTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                    val endMs = ((line.endTimeUs + captionOffsetUs) / 1_000L).coerceAtLeast(0L)
+                    if (endMs > startMs) SpeechWindowMs(startMs = startMs, endMs = endMs) else null
+                }
+                .orEmpty(),
+        )
         val duckGainAtTimelineMs: ((Long) -> Float)? = if (speechWindows.isNotEmpty()) {
             { timelineMs -> AudioDuckingEnvelope.gainAt(timelineMs, speechWindows).toFloat().coerceIn(0f, 1f) }
         } else {
@@ -244,7 +245,9 @@ class Media3VideoExporter(
         val sequences = mutableListOf<EditedMediaItemSequence>()
         sequences.add(EditedMediaItemSequence(videoItems))
 
-        // Positioned multi-lane audio sequences (never packed to 0:00; muted clips skipped safely)
+        val totalVideoDurationMs = videoCursorMs.coerceAtLeast(1L)
+
+        // Positioned multi-lane audio sequences clamped to totalVideoDurationMs so audio never outruns video.
         var silenceReady = false
         for (audioTrack in project.tracksOf(TrackType.AUDIO)) {
             val activeClips = audioTrack.clips
@@ -259,7 +262,10 @@ class Media3VideoExporter(
                 val file = mediaStorage.resolve(clip.mediaUri) ?: continue
                 if (!file.exists() || file.length() <= 0L) continue
                 val startMs = clip.startTimeMs.coerceAtLeast(0L)
-                val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+                if (startMs >= totalVideoDurationMs) continue
+                val rawDurMs = TimelineSanitizer.effectiveDurationMs(clip)
+                val maxAllowedDurMs = (totalVideoDurationMs - startMs).coerceAtLeast(0L)
+                val durMs = rawDurMs.coerceAtMost(maxAllowedDurMs)
                 if (durMs <= 0L) continue
 
                 if (startMs < cursorMs) {
@@ -270,7 +276,7 @@ class Media3VideoExporter(
                     }
                     val spillItems = mutableListOf<EditedMediaItem>()
                     appendSilentGapItems(spillItems, silentGapFile, startMs)
-                    spillItems.add(buildAudioEditedItem(clip, file, startMs, duckGainAtTimelineMs))
+                    spillItems.add(buildAudioEditedItem(clip, file, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
                     sequences.add(EditedMediaItemSequence(spillItems))
                 } else {
                     val gapMs = startMs - cursorMs
@@ -281,7 +287,7 @@ class Media3VideoExporter(
                         }
                         appendSilentGapItems(laneItems, silentGapFile, gapMs)
                     }
-                    laneItems.add(buildAudioEditedItem(clip, file, startMs, duckGainAtTimelineMs))
+                    laneItems.add(buildAudioEditedItem(clip, file, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
                     cursorMs = startMs + durMs
                 }
             }
@@ -290,12 +296,14 @@ class Media3VideoExporter(
             }
         }
 
-        // Unmuted PiP video overlay audio (each positioned with silent gap prefix)
+        // Unmuted PiP video overlay audio (positioned & clamped to totalVideoDurationMs)
         for (pipClip in project.overlayClips().filter { it.isVideo && !it.muted }) {
             val file = mediaStorage.resolve(pipClip.mediaUri) ?: continue
             if (!file.exists() || file.length() <= 0L || !hasAudioTrack(file)) continue
-            if (TimelineSanitizer.effectiveDurationMs(pipClip) <= 0L) continue
             val startMs = pipClip.startTimeMs.coerceAtLeast(0L)
+            if (startMs >= totalVideoDurationMs) continue
+            val maxAllowedDurMs = (totalVideoDurationMs - startMs).coerceAtLeast(0L)
+            if (TimelineSanitizer.effectiveDurationMs(pipClip).coerceAtMost(maxAllowedDurMs) <= 0L) continue
             val pipAudioItems = mutableListOf<EditedMediaItem>()
             if (startMs > 0L) {
                 if (!silenceReady) {
@@ -304,7 +312,7 @@ class Media3VideoExporter(
                 }
                 appendSilentGapItems(pipAudioItems, silentGapFile, startMs)
             }
-            pipAudioItems.add(buildAudioEditedItem(pipClip, file, startMs, duckGainAtTimelineMs))
+            pipAudioItems.add(buildAudioEditedItem(pipClip, file, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
             sequences.add(EditedMediaItemSequence(pipAudioItems))
         }
 
@@ -312,12 +320,14 @@ class Media3VideoExporter(
         if (hasAudioLessVideoItem && hasAudioBearingVideoItem) {
             compositionBuilder.experimentalSetForceAudioTrack(true)
         }
+        val memoryBudget = DeviceMemoryBudget.resolve(appContext)
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
-        val hasGlVideoEffects = hasBeatFx || project.videoClips().any { clip ->
-            clip.visualEffects?.rainGlass?.enabled == true ||
-                clip.visualEffects?.hasFades == true ||
+        val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
+        val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true }
+        val hasAnyMask = exportVideoIntervals.any { it.third.hasActiveMask }
+        val hasGlVideoEffects = hasBeatFx || hasAnyRain || hasAnyGlow || hasAnyMask || project.videoClips().any { clip ->
+            clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
-                clip.hasActiveMask ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
         }
         if (hasOverlays || hasGlVideoEffects || project.canvasBackground != CanvasBackground.BLACK) {
@@ -328,16 +338,59 @@ class Media3VideoExporter(
             compositionVideoEffects.add(
                 MorphCutGlEffect(
                     exportWindows = morphCutWindows,
-                    maxWorkingDimension = maxOf(spec.width, spec.height),
+                    maxWorkingDimension = minOf(maxOf(spec.width, spec.height), memoryBudget.maxWorkingDimension),
                 ),
             )
         }
+        // Composition-level Rain, Glow, and ShapeMask avoid Media3 1.4.1 multi-item per-clip GlEffect drops.
+        if (hasAnyRain) {
+            val rainIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass))
+            }
+            compositionVideoEffects.add(
+                RainGlassGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(rainIntervals, ptsUs / 1_000L, RainGlassParams(enabled = false))
+                    },
+                ),
+            )
+        }
+        if (hasAnyGlow) {
+            val glowIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, EditorPlaybackMapper.toGlowParams(clip.visualEffects?.glow))
+            }
+            compositionVideoEffects.add(
+                GlowGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(glowIntervals, ptsUs / 1_000L, GlowParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasAnyMask) {
+            val maskIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, ShapeMaskParams.fromStack(clip.mask))
+            }
+            compositionVideoEffects.add(
+                ShapeMaskGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(maskIntervals, ptsUs / 1_000L, ShapeMaskParams.DISABLED)
+                    },
+                ),
+            )
+            if (project.canvasBackground != CanvasBackground.BLACK) {
+                compositionVideoEffects.add(
+                    CanvasBackgroundGlEffect(
+                        targetWidth = spec.width,
+                        targetHeight = spec.height,
+                        background = project.canvasBackground,
+                        customColorArgb = project.canvasBackgroundColorArgb,
+                    ),
+                )
+            }
+        }
         var activeCompositor: ExportOverlayCompositor? = null
         if (hasOverlays) {
-            val hasOverLyricsRain = captionDocument != null && project.videoClips().any {
-                val r = it.visualEffects?.rainGlass
-                r?.enabled == true && r.layer == RainGlassLayer.OVER_LYRICS
-            }
             var exportRendererRef: CaptionCanvasRenderer? = null
             val exportCaptionSource = if (captionDocument != null) {
                 val exportRenderer = CaptionCanvasRenderer().apply {
@@ -346,22 +399,9 @@ class Media3VideoExporter(
                     updateBeatMarkers(project.beatMarkers)
                     updateDocument(captionDocument)
                 }.also { exportRendererRef = it }
-                val exportRainRenderer = if (hasOverLyricsRain) CaptionRainGlassRenderer() else null
                 CaptionFrameSource { canvas, w, h, posMs ->
                     val glow = EditorPlaybackMapper.evaluateBeatFx(project, posMs).reactiveGlow
-                    val drewText = exportRenderer.drawFrame(canvas, w, h, posMs, glow)
-                    var drewFront = false
-                    if (exportRainRenderer != null && captionDocument.style.templateId != CaptionTemplateId.CRIMSON_DOME_RAIN) {
-                        val activeClip = exportVideoIntervals.firstOrNull { (start, end, _) ->
-                            posMs >= start && posMs < end
-                        }?.third ?: exportVideoIntervals.lastOrNull()?.takeIf { (_, end, _) ->
-                            posMs == end
-                        }?.third
-                        drewFront = exportRainRenderer.drawForActiveCaption(
-                            canvas, w, h, posMs, captionDocument, activeClip?.visualEffects?.rainGlass, RainGlassLayer.OVER_LYRICS,
-                        )
-                    }
-                    drewText || drewFront
+                    exportRenderer.drawFrame(canvas, w, h, posMs, glow)
                 }
             } else {
                 null
@@ -374,6 +414,7 @@ class Media3VideoExporter(
                 captionDocument = captionDocument,
                 captionFrameSource = exportCaptionSource,
                 onHostRelease = { exportRendererRef?.release() },
+                maxCompositorLongEdge = memoryBudget.compositorMaxLongEdge,
             )
             activeCompositor = compositor
             compositionVideoEffects.add(OverlayEffect(ImmutableList.of<TextureOverlay>(compositor)))
@@ -429,16 +470,12 @@ class Media3VideoExporter(
             videoEffects.add(speedPair.second)
         }
 
-        val crop = clip.crop
+        val crop = clip.crop?.sanitized()?.takeUnless { it.isIdentity }
         if (crop != null) {
-            val left = crop.left.coerceIn(0f, 0.95f)
-            val right = crop.right.coerceIn(left + 0.05f, 1f)
-            val top = crop.top.coerceIn(0f, 0.95f)
-            val bottom = crop.bottom.coerceIn(top + 0.05f, 1f)
-            val leftNdc = (left * 2f) - 1f
-            val rightNdc = (right * 2f) - 1f
-            val topNdc = 1f - (top * 2f)
-            val bottomNdc = 1f - (bottom * 2f)
+            val leftNdc = (crop.left * 2f) - 1f
+            val rightNdc = (crop.right * 2f) - 1f
+            val topNdc = 1f - (crop.top * 2f)
+            val bottomNdc = 1f - (crop.bottom * 2f)
             videoEffects.add(Crop(leftNdc, rightNdc, bottomNdc, topNdc))
         }
 
@@ -451,15 +488,6 @@ class Media3VideoExporter(
                         if (clip.flipVertical) -1f else 1f,
                     )
                     .build(),
-            )
-        }
-
-        if (OpticalFlowMath.shouldEnableForClip(project.opticalFlowEnabled, clip.isStillImage, speed, clip.speedRamp)) {
-            videoEffects.add(
-                OpticalFlowGlEffect(
-                    targetFps = spec.frameRate,
-                    maxWorkingDimension = maxOf(spec.width, spec.height),
-                ),
             )
         }
 
@@ -495,16 +523,6 @@ class Media3VideoExporter(
                     paramsProvider = paramsProvider,
                 ).apply { update(gradeParams) },
             )
-        }
-
-        val rainParams = EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass)
-        if (rainParams.enabled) {
-            videoEffects.add(RainGlassGlEffect().apply { update(rainParams) })
-        }
-
-        val maskParams = ShapeMaskParams.fromStack(clip.mask)
-        if (maskParams.enabled) {
-            videoEffects.add(ShapeMaskGlEffect(maskParams))
         }
 
         if (project.canvasBackground == CanvasBackground.BLACK) {
@@ -556,16 +574,52 @@ class Media3VideoExporter(
         return builder.build()
     }
 
+    private fun <T> resolveIntervalParam(
+        intervals: List<Triple<Long, Long, T>>,
+        timelineMs: Long,
+        fallback: T,
+    ): T {
+        val ms = timelineMs.coerceAtLeast(0L)
+        for ((start, end, value) in intervals) {
+            if (ms >= start && ms < end) return value
+        }
+        val last = intervals.lastOrNull()
+        if (last != null && ms >= last.second) return last.third
+        return fallback
+    }
+
     private fun buildAudioEditedItem(
         clip: Clip,
         file: File,
         clipTimelineStartMs: Long,
+        maxTimelineDurationMs: Long,
         duckGainAtTimelineMs: ((Long) -> Float)?,
     ): EditedMediaItem {
-        val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+        val rawDurMs = TimelineSanitizer.effectiveDurationMs(clip)
+        val durMs = rawDurMs.coerceAtMost(maxTimelineDurationMs.coerceAtLeast(1L))
         val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
-        val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
+        val rawTrimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
         val speed = TimelineSanitizer.effectiveSpeed(clip)
+        val trimEnd = when {
+            durMs < rawDurMs && rawTrimEnd > trimStart -> {
+                val clampedSourceSpan = if (clip.speedRamp != SpeedRampPreset.NONE) {
+                    SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+                        timelineOffsetMs = durMs,
+                        sourceSpanMs = (rawTrimEnd - trimStart).coerceAtLeast(1L),
+                        baseSpeed = speed,
+                        preset = clip.speedRamp,
+                    )
+                } else {
+                    (durMs.toDouble() * speed.toDouble()).toLong()
+                }.coerceAtLeast(1L)
+                (trimStart + clampedSourceSpan).coerceAtMost(rawTrimEnd)
+            }
+            rawTrimEnd <= trimStart && durMs > 0L -> {
+                val fallbackSourceSpan = (durMs.toDouble() * speed.toDouble()).toLong().coerceAtLeast(1L)
+                trimStart + fallbackSourceSpan
+            }
+            else -> rawTrimEnd
+        }
 
         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(file))
         if (trimEnd > trimStart) {
@@ -708,10 +762,11 @@ class Media3VideoExporter(
         project: Project,
         mediaStorage: ProjectMediaStorage,
     ): Pair<Int?, Int?> {
-        val first = project.videoClips().firstOrNull { !it.isStillImage }
-        if (first == null) {
-            val firstStill = project.videoClips().firstOrNull { it.isStillImage } ?: return null to null
-            val stillFile = mediaStorage.resolve(firstStill.mediaUri) ?: return null to null
+        val first = project.videoClips().firstOrNull() ?: return null to null
+        val userRot = ((first.rotationDegrees % 360) + 360) % 360
+        val userQuarterTurn = userRot == 90 || userRot == 270
+        if (first.isStillImage) {
+            val stillFile = mediaStorage.resolve(first.mediaUri) ?: return null to null
             if (!stillFile.exists()) return null to null
             return try {
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -723,11 +778,12 @@ class Media3VideoExporter(
                             ExifInterface.ORIENTATION_NORMAL,
                         )
                     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-                    val rotated = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                    val exifQuarterTurn = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
                         orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
                         orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
                         orientation == ExifInterface.ORIENTATION_TRANSVERSE
-                    if (rotated) opts.outHeight to opts.outWidth else opts.outWidth to opts.outHeight
+                    val swap = exifQuarterTurn xor userQuarterTurn
+                    if (swap) opts.outHeight to opts.outWidth else opts.outWidth to opts.outHeight
                 } else {
                     null to null
                 }
@@ -743,7 +799,8 @@ class Media3VideoExporter(
             val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
             val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            if (w != null && h != null && (rot == 90 || rot == 270)) h to w else w to h
+            val totalRot = (((rot + userRot) % 360) + 360) % 360
+            if (w != null && h != null && (totalRot == 90 || totalRot == 270)) h to w else w to h
         } catch (ignored: Exception) {
             null to null
         } finally {

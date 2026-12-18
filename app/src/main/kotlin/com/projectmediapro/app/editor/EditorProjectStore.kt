@@ -293,7 +293,6 @@ class EditorProjectStore(
             exportQuality = previousProject.exportQuality,
             exportFrameRate = previousProject.exportFrameRate,
             exportBitrate = previousProject.exportBitrate,
-            opticalFlowEnabled = previousProject.opticalFlowEnabled,
         )
         val targetCaptions = stepped.captionDocument
         val projectChanged = targetProject != previousProject

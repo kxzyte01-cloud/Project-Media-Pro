@@ -738,14 +738,12 @@ class EditorExportCoordinator(
         quality: ExportQuality,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
-        opticalFlowEnabled: Boolean?,
     ) {
         store.transition(keepActiveDialog = true, undoable = false) { project ->
             val updated = project.copy(
                 exportQuality = quality,
                 exportFrameRate = frameRate ?: project.exportFrameRate,
                 exportBitrate = bitrate ?: project.exportBitrate,
-                opticalFlowEnabled = opticalFlowEnabled ?: project.opticalFlowEnabled,
             )
             updated.takeIf { it != project }
         }
@@ -756,7 +754,6 @@ class EditorExportCoordinator(
         quality: ExportQuality?,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
-        opticalFlowEnabled: Boolean?,
     ) {
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
@@ -764,12 +761,11 @@ class EditorExportCoordinator(
             store.updateLoaded { it.copy(error = EditorError.EXPORT_NOTHING) }
             return
         }
-        if (quality != null || frameRate != null || bitrate != null || opticalFlowEnabled != null) {
+        if (quality != null || frameRate != null || bitrate != null) {
             selectExportQuality(
                 quality = quality ?: loaded.project.exportQuality,
                 frameRate = frameRate,
                 bitrate = bitrate,
-                opticalFlowEnabled = opticalFlowEnabled,
             )
         }
         val freshLoaded = store.loadedOrNull ?: return
@@ -940,7 +936,6 @@ class EditorExportCoordinator(
         quality: ExportQuality?,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
-        opticalFlowEnabled: Boolean?,
     ) {
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
@@ -954,12 +949,11 @@ class EditorExportCoordinator(
             store.updateLoaded { it.copy(error = EditorError.EXPORT_NOTHING) }
             return
         }
-        if (quality != null || frameRate != null || bitrate != null || opticalFlowEnabled != null) {
+        if (quality != null || frameRate != null || bitrate != null) {
             selectExportQuality(
                 quality = quality ?: loaded.project.exportQuality,
                 frameRate = frameRate,
                 bitrate = bitrate,
-                opticalFlowEnabled = opticalFlowEnabled,
             )
         }
         val freshLoaded = store.loadedOrNull ?: return

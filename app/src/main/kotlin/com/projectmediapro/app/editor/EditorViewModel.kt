@@ -412,7 +412,6 @@ class EditorViewModel(
             }
             EditorEvent.CancelCaptions -> {
                 captionJob?.cancel()
-        beatDetectJob?.cancel()
                 captionJob = null
                 captionsAndBeatsCoordinator.cancelActiveCaptions()
             }
@@ -451,7 +450,6 @@ class EditorViewModel(
                     quality = event.quality,
                     frameRate = event.frameRate,
                     bitrate = event.bitrate,
-                    opticalFlowEnabled = event.opticalFlowEnabled,
                 )
             }
             is EditorEvent.StartExport -> {
@@ -463,8 +461,7 @@ class EditorViewModel(
                         quality = event.quality,
                         frameRate = event.frameRate,
                         bitrate = event.bitrate,
-                        opticalFlowEnabled = event.opticalFlowEnabled,
-                    )
+                        )
                 }
                 exportCoordinator.trackExportJob(job)
             }
@@ -479,8 +476,7 @@ class EditorViewModel(
                         quality = event.quality,
                         frameRate = event.frameRate,
                         bitrate = event.bitrate,
-                        opticalFlowEnabled = event.opticalFlowEnabled,
-                    )
+                        )
                 }
                 exportCoordinator.trackExportJob(job)
             }
@@ -585,7 +581,12 @@ class EditorViewModel(
                         } else {
                             try {
                                 val mono16k = FloatArray(samples.size) { i -> samples[i].toFloat() / 32768f }
-                                val voiced = sherpa.detectVoicedSegments(mono16k, vadFile)
+                                val voiced = sherpa.detectVoicedSegments(
+                                    mono16k = mono16k,
+                                    sileroVadFile = vadFile,
+                                    threshold = 0.45f,
+                                    minSilenceDurationSec = 0.20f,
+                                )
                                 voiced?.mapNotNull { seg ->
                                     val startMs = (seg.startSample.toLong() * 1_000L) / 16_000L
                                     val endMs = (seg.endSample.toLong() * 1_000L) / 16_000L

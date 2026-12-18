@@ -110,9 +110,13 @@ class AndroidExportForegroundController(
                 appContext.startService(intent)
             }
         } catch (_: IllegalStateException) {
-            // Best-effort: background start/stop restrictions never abort the active export.
+            if (!foreground && intent.action == ExportForegroundService.ACTION_STOP) {
+                runCatching { appContext.stopService(Intent(appContext, ExportForegroundService::class.java)) }
+            }
         } catch (_: SecurityException) {
-            // Best-effort fallback.
+            if (!foreground && intent.action == ExportForegroundService.ACTION_STOP) {
+                runCatching { appContext.stopService(Intent(appContext, ExportForegroundService::class.java)) }
+            }
         }
     }
 
@@ -162,7 +166,13 @@ class ExportForegroundService : Service() {
                 }
                 val percent = intent.getIntExtra(EXTRA_PROGRESS, 0).coerceIn(0, 99)
                 ensureChannel()
-                startAsForeground(buildNotification(percent))
+                val notification = buildNotification(percent)
+                val nm = getSystemService(NotificationManager::class.java)
+                if (nm != null) {
+                    runCatching { nm.notify(NOTIFICATION_ID, notification) }
+                } else {
+                    startAsForeground(notification)
+                }
             }
             else -> {
                 val percent = intent?.getIntExtra(EXTRA_PROGRESS, 0)?.coerceIn(0, 99) ?: 0

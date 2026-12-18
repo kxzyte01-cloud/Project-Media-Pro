@@ -14,7 +14,6 @@ data class Template(
     val canvasBackground: CanvasBackground = CanvasBackground.BLACK,
     val textClips: List<TemplateTextClip> = emptyList(),
     val soundReactiveEnabled: Boolean = false,
-    val opticalFlowEnabled: Boolean = false,
     val captionStyleJson: String? = null,
     val variables: List<TemplateVariable> = emptyList(),
 ) {

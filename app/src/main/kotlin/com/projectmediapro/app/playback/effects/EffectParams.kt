@@ -3,6 +3,8 @@ package com.projectmediapro.app.playback.effects
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.RainGlassConfig
+import com.projectmediapro.core.model.GlowConfig
+import com.projectmediapro.core.model.RainBlurType
 import com.projectmediapro.core.model.RainGlassPreset
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -18,11 +20,17 @@ data class BeatFxSnapshot(
     val flashAlpha: Float = 0f,
     val glitchAmount: Float = 0f,
     val reactiveGlow: Float = 0f,
+    val scale: Float = 1f,
+    val translationXFraction: Float = 0f,
+    val translationYFraction: Float = 0f,
 ) {
     fun sanitized(): BeatFxSnapshot = BeatFxSnapshot(
         flashAlpha = clamp01(flashAlpha),
         glitchAmount = clamp01(glitchAmount),
         reactiveGlow = clamp01(reactiveGlow),
+        scale = if (scale.isFinite()) scale.coerceIn(0.5f, 2.5f) else 1f,
+        translationXFraction = if (translationXFraction.isFinite()) translationXFraction.coerceIn(-0.5f, 0.5f) else 0f,
+        translationYFraction = if (translationYFraction.isFinite()) translationYFraction.coerceIn(-0.5f, 0.5f) else 0f,
     )
 }
 
@@ -215,9 +223,6 @@ data class ChromaKeyParams(
 }
 
 
-enum class RainLayerOrder { BEHIND_LYRICS, OVER_LYRICS }
-
-
 /**
  * Immutable Raindrop-on-Glass snapshot. All animation is driven strictly from
  * presentationTimeUs (never wall clock) so scrubbing moves rain forward/backward deterministically
@@ -231,7 +236,7 @@ data class RainGlassParams(
     val refraction: Float = 0.7f,
     val fogBlur: Float = 0.5f,
     val gloss: Float = 0.7f,
-    val layerOrder: RainLayerOrder = RainLayerOrder.BEHIND_LYRICS,
+    val blurType: RainBlurType = RainBlurType.GLASS,
     val preset: RainGlassPreset = RainGlassPreset.MIDNIGHT_RAIN,
 ) {
     fun sanitized(): RainGlassParams = copy(
@@ -239,7 +244,7 @@ data class RainGlassParams(
         dropSize = if (dropSize.isFinite()) dropSize.coerceIn(0.5f, 2.0f) else 1f,
         fallSpeed = if (fallSpeed.isFinite()) fallSpeed.coerceIn(0f, 2.5f) else 1f,
         refraction = if (refraction.isFinite()) refraction.coerceIn(0f, 1.5f) else 0f,
-        fogBlur = clamp01(fogBlur),
+        fogBlur = if (fogBlur.isFinite()) fogBlur.coerceIn(0f, 2.0f) else 0f,
         gloss = if (gloss.isFinite()) gloss.coerceIn(0f, 1.5f) else 0f,
     )
 
@@ -288,12 +293,44 @@ data class RainGlassParams(
                 refraction = cfg.refraction,
                 fogBlur = cfg.fogBlur,
                 gloss = cfg.gloss,
+                blurType = cfg.blurType,
                 preset = cfg.preset,
             ).sanitized()
         }
     }
 }
 
+
+
+
+/** Immutable GPU Highlight Bloom / Glow snapshot shared 1:1 between preview and export. */
+data class GlowParams(
+    val enabled: Boolean = false,
+    val scattering: Float = 7.0f,
+    val threshold: Float = 0.45f,
+    val intensity: Float = 1.5f,
+    val glowColorArgb: Int = GlowConfig.DEFAULT_GLOW_COLOR_ARGB,
+) {
+    val isActive: Boolean
+        get() = enabled && intensity > 0.001f && threshold < 0.999f
+
+    fun sanitized(): GlowParams = copy(
+        scattering = if (scattering.isFinite()) scattering.coerceIn(0f, 15.0f) else 7.0f,
+        threshold = clamp01(threshold),
+        intensity = if (intensity.isFinite()) intensity.coerceIn(0f, 100.0f) else 0f,
+    )
+
+    fun colorRgb(): FloatArray {
+        val r = ((glowColorArgb shr 16) and 0xFF) / 255f
+        val g = ((glowColorArgb shr 8) and 0xFF) / 255f
+        val b = (glowColorArgb and 0xFF) / 255f
+        return floatArrayOf(r, g, b)
+    }
+
+    companion object {
+        val DISABLED = GlowParams(enabled = false)
+    }
+}
 
 /** Deterministic shader timebase helpers shared by preview and export. */
 object RainGlassTimeline {

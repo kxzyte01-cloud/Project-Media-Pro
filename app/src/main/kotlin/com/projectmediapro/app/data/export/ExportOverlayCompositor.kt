@@ -67,6 +67,7 @@ class ExportOverlayCompositor(
     private val captionDocument: CaptionDocument? = null,
     private val captionFrameSource: CaptionFrameSource? = null,
     private val onHostRelease: (() -> Unit)? = null,
+    maxCompositorLongEdge: Int = MAX_COMPOSITOR_LONG_EDGE,
 ) : BitmapOverlay() {
 
     private val overlays: List<Clip> = project.overlayClips()
@@ -77,9 +78,10 @@ class ExportOverlayCompositor(
     init {
         val rawW = widthPx.coerceAtLeast(2)
         val rawH = heightPx.coerceAtLeast(2)
+        val capLongEdge = maxCompositorLongEdge.coerceIn(720, 2160)
         val longEdge = max(rawW, rawH)
-        val downscale = if (longEdge > MAX_COMPOSITOR_LONG_EDGE) {
-            MAX_COMPOSITOR_LONG_EDGE.toFloat() / longEdge.toFloat()
+        val downscale = if (longEdge > capLongEdge) {
+            capLongEdge.toFloat() / longEdge.toFloat()
         } else {
             1f
         }
@@ -91,6 +93,8 @@ class ExportOverlayCompositor(
     private val newsRenderer = NewsCanvasRenderer()
     private var hostReleased = false
     private var lastFrameWasBlank = false
+    private var lastRenderedPtsUs: Long = Long.MIN_VALUE
+    private var lastRenderedBitmap: Bitmap? = null
     private val fallbackEmptyBitmap: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
 
     private val pingPong = Array(2) { Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888) }
@@ -136,13 +140,20 @@ class ExportOverlayCompositor(
                 }
             } else {
                 decodeSampledBitmap(file.absolutePath, maxOverlayDim)?.let { bmp ->
-                    val blendMode = clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL
-                    val styled = if (blendMode != OverlayBlendMode.NORMAL) {
-                        applyOverlayBlendMode(bmp, blendMode).also {
+                    val keyed = if (clip.chromaKey.enabled) {
+                        applyCpuYCbCrChromaKey(bmp, clip.chromaKey).also {
                             if (it !== bmp && !bmp.isRecycled) bmp.recycle()
                         }
                     } else {
                         bmp
+                    }
+                    val blendMode = clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL
+                    val styled = if (blendMode != OverlayBlendMode.NORMAL) {
+                        applyOverlayBlendMode(keyed, blendMode).also {
+                            if (it !== keyed && !keyed.isRecycled) keyed.recycle()
+                        }
+                    } else {
+                        keyed
                     }
                     staticImageCache[clip.id] = styled
                 }
@@ -152,6 +163,10 @@ class ExportOverlayCompositor(
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap = synchronized(lock) {
         if (hostReleased) return fallbackEmptyBitmap
+        val cached = lastRenderedBitmap
+        if (presentationTimeUs == lastRenderedPtsUs && cached != null && !cached.isRecycled) {
+            return cached
+        }
 
         val timeMs = (presentationTimeUs / 1_000L).coerceAtLeast(0L)
         val activeOverlays = overlays.filter { clip ->
@@ -182,7 +197,10 @@ class ExportOverlayCompositor(
         if (!anythingToDraw && lastFrameWasBlank) {
             // Return same already-cleared bitmap ref so Media3 skips GLUtils.texImage2D upload.
             val currentIdx = 1 - nextBufferIdx
-            return pingPong[currentIdx]
+            val same = pingPong[currentIdx]
+            lastRenderedPtsUs = presentationTimeUs
+            lastRenderedBitmap = same
+            return same
         }
 
         val idx = nextBufferIdx
@@ -233,21 +251,29 @@ class ExportOverlayCompositor(
 
         if (!drew && lastFrameWasBlank) {
             nextBufferIdx = idx
-            return pingPong[1 - idx]
+            val same = pingPong[1 - idx]
+            lastRenderedPtsUs = presentationTimeUs
+            lastRenderedBitmap = same
+            return same
         }
         lastFrameWasBlank = !drew
+        lastRenderedPtsUs = presentationTimeUs
+        lastRenderedBitmap = bitmap
         return bitmap
     }
 
     /**
-     * Thread-safe, idempotent cleanup of host-owned caches and MediaMetadataRetrievers.
-     * Note: [pingPong] and [fallbackEmptyBitmap] may still be in use by Media3's GL thread
-     * during async cancel, so they are recycled exclusively in [release] under [lock].
+     * Thread-safe, idempotent cleanup of host-owned caches, ping-pong buffers, and
+     * MediaMetadataRetrievers. Must be called only after Media3 Transformer has finished or
+     * drained cancel on the main looper. [fallbackEmptyBitmap] (1x1 px) is intentionally kept
+     * unrecycled so any late [getBitmap] call after [hostReleased] never receives a recycled bitmap.
      */
     fun releaseHostResources() {
         synchronized(lock) {
             if (hostReleased) return@synchronized
             hostReleased = true
+            lastRenderedPtsUs = Long.MIN_VALUE
+            lastRenderedBitmap = null
             runCatching { onHostRelease?.invoke() }
             for (bmp in staticImageCache.values) {
                 if (!bmp.isRecycled) bmp.recycle()
@@ -261,16 +287,21 @@ class ExportOverlayCompositor(
                 runCatching { retriever.release() }
             }
             pipRetrievers.clear()
-        }
-    }
-
-    override fun release() {
-        synchronized(lock) {
-            releaseHostResources()
             for (bmp in pingPong) {
                 if (!bmp.isRecycled) bmp.recycle()
             }
-            if (!fallbackEmptyBitmap.isRecycled) fallbackEmptyBitmap.recycle()
+        }
+    }
+
+    /**
+     * Media3 1.4.1 calls [release] on every GL effect-graph rebuild across multi-clip sequences.
+     * Release only Media3's GL texture handle via [super.release]; host bitmaps and caption
+     * renderers stay alive until [releaseHostResources] runs after Transformer completes/cancels.
+     */
+    override fun release() {
+        synchronized(lock) {
+            lastRenderedPtsUs = Long.MIN_VALUE
+            lastRenderedBitmap = null
         }
         super.release()
     }
@@ -377,9 +408,21 @@ class ExportOverlayCompositor(
         val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
         if (combinedOpacity <= 0.005f) return
 
+        val safeCrop = clip.crop?.sanitized()?.takeUnless { it.isIdentity }
+        val srcRect = if (safeCrop != null && bmp.width > 1 && bmp.height > 1) {
+            val left = (safeCrop.left * bmp.width).roundToInt().coerceIn(0, bmp.width - 1)
+            val top = (safeCrop.top * bmp.height).roundToInt().coerceIn(0, bmp.height - 1)
+            val right = (safeCrop.right * bmp.width).roundToInt().coerceIn(left + 1, bmp.width)
+            val bottom = (safeCrop.bottom * bmp.height).roundToInt().coerceIn(top + 1, bmp.height)
+            android.graphics.Rect(left, top, right, bottom)
+        } else {
+            null
+        }
+        val effectiveW = (srcRect?.width() ?: bmp.width).toFloat().coerceAtLeast(1f)
+        val effectiveH = (srcRect?.height() ?: bmp.height).toFloat().coerceAtLeast(1f)
         val widthFrac = clip.overlayWidthFraction.coerceIn(0.1f, 1.0f)
         val targetW = safeW * widthFrac * resolved.scale
-        val aspect = bmp.width.toFloat().coerceAtLeast(1f) / bmp.height.toFloat().coerceAtLeast(1f)
+        val aspect = effectiveW / effectiveH
         val targetH = targetW / aspect
         val cx = resolved.centerX.coerceIn(-0.5f, 1.5f) * safeW
         val cy = resolved.centerY.coerceIn(-0.5f, 1.5f) * safeH
@@ -389,8 +432,17 @@ class ExportOverlayCompositor(
         val prevAlpha = imagePaint.alpha
         imagePaint.alpha = (combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
         canvas.save()
-        if (abs(resolved.rotationDegrees) > 0.01f) {
-            canvas.rotate(resolved.rotationDegrees, cx, cy)
+        val totalRotation = resolved.rotationDegrees + clip.rotationDegrees.toFloat()
+        if (abs(totalRotation) > 0.01f) {
+            canvas.rotate(totalRotation, cx, cy)
+        }
+        if (clip.flipHorizontal || clip.flipVertical) {
+            canvas.scale(
+                if (clip.flipHorizontal) -1f else 1f,
+                if (clip.flipVertical) -1f else 1f,
+                cx,
+                cy,
+            )
         }
         val borderPx = (style?.borderWidthFraction ?: 0f) * min(targetW, targetH)
         val maskBmp = if (clip.hasActiveMask) {
@@ -409,10 +461,10 @@ class ExportOverlayCompositor(
             canvas.save()
             val clipPath = Path().apply { addRoundRect(dst, cornerPx, cornerPx, Path.Direction.CW) }
             canvas.clipPath(clipPath)
-            canvas.drawBitmap(bmp, null, dst, imagePaint)
+            canvas.drawBitmap(bmp, srcRect, dst, imagePaint)
             canvas.restore()
         } else {
-            canvas.drawBitmap(bmp, null, dst, imagePaint)
+            canvas.drawBitmap(bmp, srcRect, dst, imagePaint)
         }
         if (borderPx > 0.5f && style != null) {
             val borderArgb = style.borderColorArgb.toInt()

@@ -719,7 +719,6 @@ internal fun ExportQualitySheet(
                             quality = quality,
                             frameRate = frameRate,
                             bitrate = bitrate,
-                            opticalFlowEnabled = project.opticalFlowEnabled,
                         ),
                     )
                     onDismiss()
@@ -736,7 +735,6 @@ internal fun ExportQualitySheet(
                             quality = quality,
                             frameRate = frameRate,
                             bitrate = bitrate,
-                            opticalFlowEnabled = project.opticalFlowEnabled,
                         ),
                     )
                 },
@@ -917,8 +915,7 @@ internal fun ExportQualitySheet(
                                 quality = quality,
                                 frameRate = frameRate,
                                 bitrate = bitrate,
-                                opticalFlowEnabled = project.opticalFlowEnabled,
-                            ),
+                                ),
                         )
                     },
                     enabled = !loaded.isBusy,

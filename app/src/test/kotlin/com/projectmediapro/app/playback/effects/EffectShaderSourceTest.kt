@@ -142,23 +142,16 @@ class EffectShaderSourceTest {
     }
 
     @Test
-    fun `optical flow shaders are GLES2 safe with uniform parity and occlusion fallback`() {
+    fun `glow bloom shader is GLES2 safe with uniform parity and soft-knee highlight extraction`() {
         assertGles2Safe(
-            OpticalFlowGlEffect.COPY_FRAGMENT_SHADER,
-            OpticalFlowGlEffect.COPY_FRAGMENT_UNIFORMS,
-            "OpticalFlowCopy",
+            GlowGlEffect.FRAGMENT_SHADER,
+            GlowGlEffect.FRAGMENT_UNIFORMS,
+            "Glow",
         )
-        assertGles2Safe(
-            OpticalFlowGlEffect.FRAGMENT_SHADER,
-            OpticalFlowGlEffect.FRAGMENT_UNIFORMS,
-            "OpticalFlow",
-        )
-        val src = OpticalFlowGlEffect.FRAGMENT_SHADER
-        assertTrue("must use 8-direction coarse search", src.contains("for (int i = 0; i < 8; i++)"))
-        assertTrue("must use 4-direction fine search", src.contains("for (int j = 0; j < 4; j++)"))
+        val src = GlowGlEffect.FRAGMENT_SHADER
+        assertTrue("must extract highlights with soft knee", src.contains("extractHighlight("))
+        assertTrue("must use dual-ring bloom gather", src.contains("coreStep") && src.contains("outerStep"))
         assertTrue("must use highp UV precision when supported", src.contains("GL_FRAGMENT_PRECISION_HIGH"))
-        assertTrue("must refine sub-pixel flow via damped Lucas-Kanade", src.contains("lkDelta"))
-        assertTrue("must blend back to linear cross-fade on occlusion", src.contains("mix(rawBlend, warped, conf)"))
         assertTrue("must not use GLSL ES 3.00 array constructors", !src.contains("vec2[]("))
     }
 

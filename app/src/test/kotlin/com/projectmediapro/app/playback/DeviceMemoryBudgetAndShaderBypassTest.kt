@@ -47,8 +47,17 @@ class DeviceMemoryBudgetAndShaderBypassTest {
         val negativeRam = DeviceMemoryBudget.from(isLowRamDevice = false, totalRamBytes = -1L)
         assertFalse(negativeRam.isConstrainedRam)
 
-        // Verify Media3 DefaultLoadControl buffer invariants for both profiles.
-        for (budget in listOf(fourGb, eightGb)) {
+        val twelveGb = DeviceMemoryBudget.from(isLowRamDevice = false, totalRamBytes = 12_000_000_000L)
+        assertFalse(twelveGb.isConstrainedRam)
+        assertEquals(DeviceRamTier.LOW, fourGb.ramTier)
+        assertEquals(DeviceRamTier.MID, eightGb.ramTier)
+        assertEquals(DeviceRamTier.HIGH, twelveGb.ramTier)
+        assertEquals(DeviceMemoryBudget.HIGH_MAX_PIP_PLAYERS, twelveGb.maxPipPlayers)
+        assertEquals(DeviceMemoryBudget.HIGH_AI_THREADS, twelveGb.aiIntraOpThreads)
+        assertEquals(DeviceMemoryBudget.HIGH_MAX_WORKING_DIMENSION, twelveGb.maxWorkingDimension)
+
+        // Verify Media3 DefaultLoadControl buffer invariants for all three tiers.
+        for (budget in listOf(fourGb, eightGb, twelveGb)) {
             assertTrue(budget.videoBufferMinMs >= 500)
             assertTrue(budget.videoBufferMinMs >= 1_000)
             assertTrue(budget.videoBufferMaxMs >= budget.videoBufferMinMs)

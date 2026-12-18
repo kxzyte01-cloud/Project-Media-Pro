@@ -46,9 +46,11 @@ enum class RainGlassPreset {
 }
 
 @Serializable
-enum class RainGlassLayer {
-    BEHIND_LYRICS,
-    OVER_LYRICS,
+enum class RainBlurType {
+    /** Crystalline frosted-glass scatter with razor-sharp drop cutouts. */
+    GLASS,
+    /** Smooth silky bokeh blur behind crystal-clear refracted drops. */
+    GAUSSIAN,
 }
 
 /**
@@ -65,7 +67,7 @@ data class RainGlassConfig(
     val refraction: Float = 0.80f,
     val fogBlur: Float = 0.45f,
     val gloss: Float = 0.95f,
-    val layer: RainGlassLayer = RainGlassLayer.BEHIND_LYRICS,
+    val blurType: RainBlurType = RainBlurType.GLASS,
 ) {
     val isIdentity: Boolean
         get() = !enabled
@@ -75,7 +77,7 @@ data class RainGlassConfig(
         dropSize = cleanFinite(dropSize, 1.05f).coerceIn(0.5f, 2.0f),
         fallSpeed = cleanFinite(fallSpeed, 0.85f).coerceIn(0f, 2.5f),
         refraction = cleanFinite(refraction, 0.80f).coerceIn(0f, 1.5f),
-        fogBlur = cleanFinite(fogBlur, 0.45f).coerceIn(0f, 1f),
+        fogBlur = cleanFinite(fogBlur, 0.45f).coerceIn(0f, 2.0f),
         gloss = cleanFinite(gloss, 0.95f).coerceIn(0f, 1.5f),
     )
 
@@ -83,7 +85,7 @@ data class RainGlassConfig(
         fun forPreset(
             preset: RainGlassPreset,
             enabled: Boolean = true,
-            layer: RainGlassLayer = RainGlassLayer.BEHIND_LYRICS,
+            blurType: RainBlurType = RainBlurType.GLASS,
         ): RainGlassConfig = when (preset) {
             RainGlassPreset.SOFT_MIST -> RainGlassConfig(
                 enabled = enabled,
@@ -92,9 +94,9 @@ data class RainGlassConfig(
                 dropSize = 0.75f,
                 fallSpeed = 0.45f,
                 refraction = 0.45f,
-                fogBlur = 0.65f,
+                fogBlur = 0.95f,
                 gloss = 0.55f,
-                layer = layer,
+                blurType = blurType,
             )
             RainGlassPreset.MIDNIGHT_RAIN -> RainGlassConfig(
                 enabled = enabled,
@@ -103,9 +105,9 @@ data class RainGlassConfig(
                 dropSize = 1.05f,
                 fallSpeed = 0.85f,
                 refraction = 0.80f,
-                fogBlur = 0.45f,
+                fogBlur = 0.55f,
                 gloss = 0.95f,
-                layer = layer,
+                blurType = blurType,
             )
             RainGlassPreset.HEAVY_STORM -> RainGlassConfig(
                 enabled = enabled,
@@ -114,9 +116,9 @@ data class RainGlassConfig(
                 dropSize = 1.35f,
                 fallSpeed = 1.45f,
                 refraction = 1.00f,
-                fogBlur = 0.55f,
+                fogBlur = 1.10f,
                 gloss = 1.15f,
-                layer = layer,
+                blurType = blurType,
             )
             RainGlassPreset.CLEAR_DROPS -> RainGlassConfig(
                 enabled = enabled,
@@ -127,9 +129,38 @@ data class RainGlassConfig(
                 refraction = 0.90f,
                 fogBlur = 0.0f,
                 gloss = 1.05f,
-                layer = layer,
+                blurType = blurType,
             )
         }
+
+        private fun cleanFinite(value: Float, fallback: Float): Float =
+            if (value.isNaN() || value.isInfinite()) fallback else value
+    }
+}
+
+/**
+ * Node-Video-style native GPU Highlight Bloom / Glow configuration shared 1:1 between preview and export.
+ * All fields have schema-v1 safe defaults.
+ */
+@Serializable
+data class GlowConfig(
+    val enabled: Boolean = false,
+    val scattering: Float = 7.0f,
+    val threshold: Float = 0.45f,
+    val intensity: Float = 1.5f,
+    val glowColorArgb: Int = DEFAULT_GLOW_COLOR_ARGB,
+) {
+    val isIdentity: Boolean
+        get() = !enabled || intensity <= 0.001f || threshold >= 0.999f
+
+    fun sanitized(): GlowConfig = copy(
+        scattering = cleanFinite(scattering, 7.0f).coerceIn(0f, 15.0f),
+        threshold = cleanFinite(threshold, 0.45f).coerceIn(0f, 1.0f),
+        intensity = cleanFinite(intensity, 1.5f).coerceIn(0f, 100.0f),
+    )
+
+    companion object {
+        const val DEFAULT_GLOW_COLOR_ARGB: Int = 0xFFFFFFFF.toInt()
 
         private fun cleanFinite(value: Float, fallback: Float): Float =
             if (value.isNaN() || value.isInfinite()) fallback else value
@@ -222,6 +253,7 @@ data class ClipVisualEffects(
     val fadeOutMs: Long = 0L,
     val rainGlass: RainGlassConfig? = null,
     val motionBlur: MotionBlurConfig? = null,
+    val glow: GlowConfig? = null,
 ) {
     val hasFades: Boolean
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
@@ -242,6 +274,9 @@ data class ClipVisualEffects(
     val hasMotionBlur: Boolean
         get() = motionBlur != null && !motionBlur.sanitized().isIdentity
 
+    val hasGlow: Boolean
+        get() = glow != null && !glow.sanitized().isIdentity
+
     val isIdentity: Boolean
         get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
@@ -255,7 +290,8 @@ data class ClipVisualEffects(
             sharpen == 0f &&
             !hasFades &&
             !hasRainGlass &&
-            !hasMotionBlur
+            !hasMotionBlur &&
+            !hasGlow
 
     fun sanitized(maxClipDurationMs: Long? = null): ClipVisualEffects {
         val maxFadeMs = if (maxClipDurationMs != null && maxClipDurationMs > 0L) {
@@ -275,6 +311,7 @@ data class ClipVisualEffects(
         }
         val cleanRain = rainGlass?.sanitized()?.takeUnless { it.isIdentity }
         val cleanBlur = motionBlur?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanGlow = glow?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
         val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
@@ -295,6 +332,7 @@ data class ClipVisualEffects(
             fadeOutMs = cleanOutMs,
             rainGlass = cleanRain,
             motionBlur = cleanBlur,
+            glow = cleanGlow,
         )
     }
 

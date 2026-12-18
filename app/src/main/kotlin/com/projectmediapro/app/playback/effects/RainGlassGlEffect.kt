@@ -2,6 +2,7 @@ package com.projectmediapro.app.playback.effects
 
 import android.content.Context
 import android.opengl.GLES20
+import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.Size
@@ -9,22 +10,26 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
+import com.projectmediapro.core.model.RainBlurType
 
 /**
- * Optical Raindrop-on-Glass v5 GLES 2.0 fragment shader (zero derivatives, highp-preferred
- * with mod-128 hashing, 60 FPS on budget Mali-G57 GPUs):
+ * Optical Raindrop-on-Glass v6 GLES 2.0 fragment shader (zero derivatives, highp-preferred
+ * with mod-128 hashing, real-time on budget and flagship GPUs):
+ * - NodeVideo-parity Blur range `0.00`..`2.00`: razor-sharp clear glass at `0.00`, scaling
+ *   up to deep opaque condensation at `2.00` while raindrops and wet trails stay crystal clear.
+ * - Dual blur modes: [RainBlurType.GLASS] (crystalline per-pixel frosted scatter) vs
+ *   [RainBlurType.GAUSSIAN] (smooth 12-tap weighted bokeh behind sharp drops).
  * - True convex-lens UV refraction & magnification with RGB chromatic prism dispersion.
- * - Per-pixel dithered 8-tap golden-angle Vogel-disk condensation bokeh wiped crystal-clear
- *   along meandering wet trails (zero concentric ring banding, zero extra texture taps).
  * - Cut-proof serpentine meandering stick-slip gravity drops with speed-reactive teardrop
  *   elongation, world-anchored pinch-off micro-beads, and subtle wet-wake film sheen.
- * - Preset-driven physical wind slant, streak elongation, micro-mist density, and glass tint.
- * - Upper-left glass specular highlight, bottom internal caustic bounce, and dark meniscus rim.
+ * - Optional [paramsProvider] for composition-level export across multi-clip timelines.
  *
  * Timebase is strictly presentationTimeUs so scrubbing and exported MP4 match frame-for-frame.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-class RainGlassGlEffect : GlEffect {
+class RainGlassGlEffect(
+    private val paramsProvider: ((Long) -> RainGlassParams)? = null,
+) : GlEffect {
 
     @Volatile
     private var params: RainGlassParams = RainGlassParams()
@@ -35,6 +40,8 @@ class RainGlassGlEffect : GlEffect {
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
         Program(useHdr)
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
 
     private inner class Program(useHdr: Boolean) :
         BaseGlShaderProgram(useHdr, /* texturePoolCapacity= */ 1) {
@@ -63,26 +70,31 @@ class RainGlassGlEffect : GlEffect {
         }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-            val p = params
-            glProgram.use()
-            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            glProgram.setFloatUniform("uEnabled", if (p.enabled) 1f else 0f)
-            glProgram.setFloatUniform("uDensity", p.density)
-            glProgram.setFloatUniform("uDropSize", p.dropSize)
-            glProgram.setFloatUniform("uFallSpeed", p.fallSpeed)
-            glProgram.setFloatUniform("uRefraction", p.refraction * 0.075f)
-            glProgram.setFloatUniform("uFogBlur", p.fogBlur)
-            glProgram.setFloatUniform("uGloss", p.gloss)
-            glProgram.setFloatUniform("uAspect", frameAspect)
-            glProgram.setFloatUniform("uTimeSec", RainGlassTimeline.shaderTimeSeconds(presentationTimeUs))
-            glProgram.setFloatUniform("uWindSlant", p.windSlant())
-            glProgram.setFloatUniform("uStreakBoost", p.streakBoost())
-            glProgram.setFloatUniform("uMicroBoost", p.microBoost())
-            glProgram.setFloatsUniform("uFogTint", p.fogTint())
-            glProgram.bindAttributesAndUniforms()
-            GlUtil.clearFocusedBuffers()
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GlUtil.checkGlError()
+            try {
+                val p = paramsProvider?.invoke(presentationTimeUs)?.sanitized() ?: params
+                glProgram.use()
+                glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+                glProgram.setFloatUniform("uEnabled", if (p.enabled) 1f else 0f)
+                glProgram.setFloatUniform("uDensity", p.density)
+                glProgram.setFloatUniform("uDropSize", p.dropSize)
+                glProgram.setFloatUniform("uFallSpeed", p.fallSpeed)
+                glProgram.setFloatUniform("uRefraction", p.refraction * 0.075f)
+                glProgram.setFloatUniform("uFogBlur", p.fogBlur)
+                glProgram.setFloatUniform("uBlurType", if (p.blurType == RainBlurType.GAUSSIAN) 1f else 0f)
+                glProgram.setFloatUniform("uGloss", p.gloss)
+                glProgram.setFloatUniform("uAspect", frameAspect)
+                glProgram.setFloatUniform("uTimeSec", RainGlassTimeline.shaderTimeSeconds(presentationTimeUs))
+                glProgram.setFloatUniform("uWindSlant", p.windSlant())
+                glProgram.setFloatUniform("uStreakBoost", p.streakBoost())
+                glProgram.setFloatUniform("uMicroBoost", p.microBoost())
+                glProgram.setFloatsUniform("uFogTint", p.fogTint())
+                glProgram.bindAttributesAndUniforms()
+                GlUtil.clearFocusedBuffers()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GlUtil.checkGlError()
+            } catch (e: GlUtil.GlException) {
+                throw VideoFrameProcessingException(e, presentationTimeUs)
+            }
         }
 
         override fun release() {
@@ -106,6 +118,7 @@ class RainGlassGlEffect : GlEffect {
                 "uniform float uFallSpeed;\n" +
                 "uniform float uRefraction;\n" +
                 "uniform float uFogBlur;\n" +
+                "uniform float uBlurType;\n" +
                 "uniform float uGloss;\n" +
                 "uniform float uAspect;\n" +
                 "uniform float uTimeSec;\n" +
@@ -235,25 +248,57 @@ class RainGlassGlEffect : GlEffect {
                 "  }\n" +
                 "  float dm = best.z;\n" +
                 "  vec3 col = colSharp;\n" +
-                "  if (uFogBlur > 0.004 && dm < 0.99) {\n" +
-                "    float radius = (0.003 + 0.014 * uFogBlur) * (1.0 - clearMask * 0.92);\n" +
-                "    if (radius > 0.0005) {\n" +
-                "      float w0 = 1.0 + 0.9 * dot(colSharp, LUMA);\n" +
-                "      vec3 acc = colSharp * w0;\n" +
-                "      float wsum = w0;\n" +
-                "      float ang = TAU * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n" +
-                "      vec2 dir = vec2(cos(ang), sin(ang));\n" +
-                "      for (int i = 0; i < 8; i++) {\n" +
-                "        dir = vec2(dir.x * -0.73736888 - dir.y * 0.67549029, dir.x * 0.67549029 + dir.y * -0.73736888);\n" +
-                "        vec2 o = dir * sqrt((float(i) + 0.5) / 8.0) * radius;\n" +
-                "        vec3 s = texel(uv + vec2(o.x * A, o.y));\n" +
-                "        float wt = 1.0 + 0.9 * dot(s, LUMA);\n" +
-                "        acc += s * wt;\n" +
-                "        wsum += wt;\n" +
+                "  float blurAmt = clamp(uFogBlur, 0.0, 2.0);\n" +
+                "  if (blurAmt > 0.004 && dm < 0.99) {\n" +
+                "    float wetClear = 1.0 - clearMask * 0.94;\n" +
+                "    if (uBlurType < 0.5) {\n" +
+                "      // GLASS: crystalline frosted-glass micro-scatter (sharp drop cutouts, sparkling frost).\n" +
+                "      float radius = (0.003 + 0.022 * blurAmt) * wetClear;\n" +
+                "      if (radius > 0.0005) {\n" +
+                "        vec3 frostHash = hash32(floor(gl_FragCoord.xy * 0.75));\n" +
+                "        vec2 baseJitter = (frostHash.xy - 0.5) * radius * 0.85;\n" +
+                "        vec3 acc = texel(uv + vec2(baseJitter.x * A, baseJitter.y));\n" +
+                "        float wsum = 1.0;\n" +
+                "        float ang = TAU * frostHash.z;\n" +
+                "        vec2 dir = vec2(cos(ang), sin(ang));\n" +
+                "        for (int i = 0; i < 8; i++) {\n" +
+                "          dir = vec2(dir.x * -0.73736888 - dir.y * 0.67549029, dir.x * 0.67549029 + dir.y * -0.73736888);\n" +
+                "          float rTap = (0.35 + 0.65 * sqrt((float(i) + 0.5) / 8.0)) * radius;\n" +
+                "          vec2 o = dir * rTap + baseJitter * 0.35;\n" +
+                "          vec3 s = texel(uv + vec2(o.x * A, o.y));\n" +
+                "          float wt = 0.85 + 0.75 * dot(s, LUMA);\n" +
+                "          acc += s * wt;\n" +
+                "          wsum += wt;\n" +
+                "        }\n" +
+                "        col = acc / max(wsum, 1e-4);\n" +
+                "        float grain = (frostHash.z - 0.5) * 0.032 * min(blurAmt, 1.5) * wetClear;\n" +
+                "        col += vec3(grain);\n" +
+                "        vec3 haze = uFogTint * mix(dot(col, LUMA), 0.70, 0.45);\n" +
+                "        col = mix(col, haze, clamp(0.16 * blurAmt, 0.0, 0.34) * wetClear);\n" +
                 "      }\n" +
-                "      col = acc / max(wsum, 1e-4);\n" +
-                "      vec3 haze = uFogTint * mix(dot(col, LUMA), 0.72, 0.45);\n" +
-                "      col = mix(col, haze, 0.22 * uFogBlur * (1.0 - clearMask));\n" +
+                "    } else {\n" +
+                "      // GAUSSIAN: silky 12-tap weighted bokeh behind crystal-clear refracted drops.\n" +
+                "      float radius = (0.004 + 0.026 * blurAmt) * wetClear;\n" +
+                "      if (radius > 0.0005) {\n" +
+                "        float w0 = 1.35 + 0.65 * dot(colSharp, LUMA);\n" +
+                "        vec3 acc = colSharp * w0;\n" +
+                "        float wsum = w0;\n" +
+                "        float ang = TAU * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n" +
+                "        vec2 dir = vec2(cos(ang), sin(ang));\n" +
+                "        for (int i = 0; i < 12; i++) {\n" +
+                "          dir = vec2(dir.x * -0.73736888 - dir.y * 0.67549029, dir.x * 0.67549029 + dir.y * -0.73736888);\n" +
+                "          float rf = sqrt((float(i) + 0.5) / 12.0);\n" +
+                "          vec2 o = dir * rf * radius;\n" +
+                "          vec3 s = texel(uv + vec2(o.x * A, o.y));\n" +
+                "          float gauss = exp(-rf * rf * 2.1);\n" +
+                "          float wt = gauss * (1.0 + 0.85 * dot(s, LUMA));\n" +
+                "          acc += s * wt;\n" +
+                "          wsum += wt;\n" +
+                "        }\n" +
+                "        col = acc / max(wsum, 1e-4);\n" +
+                "        vec3 haze = uFogTint * mix(dot(col, LUMA), 0.72, 0.40);\n" +
+                "        col = mix(col, haze, clamp(0.14 * blurAmt, 0.0, 0.28) * wetClear);\n" +
+                "      }\n" +
                 "    }\n" +
                 "  }\n" +
                 "  if (wakeMask > 0.02 && dm < 0.85) {\n" +
@@ -286,7 +331,7 @@ class RainGlassGlEffect : GlEffect {
 
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
             "uTexSampler", "uEnabled", "uDensity", "uDropSize", "uFallSpeed",
-            "uRefraction", "uFogBlur", "uGloss", "uAspect", "uTimeSec",
+            "uRefraction", "uFogBlur", "uBlurType", "uGloss", "uAspect", "uTimeSec",
             "uWindSlant", "uStreakBoost", "uMicroBoost", "uFogTint",
         )
     }

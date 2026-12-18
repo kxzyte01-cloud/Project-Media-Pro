@@ -76,7 +76,15 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             val buffer = ByteBuffer.allocate(maxInputSize)
             val bufferInfo = MediaCodec.BufferInfo()
 
-            val activeMuxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val audioMime = audioFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+            val muxerFormat = if (audioMime.equals("audio/opus", ignoreCase = true) ||
+                audioMime.equals("audio/vorbis", ignoreCase = true)
+            ) {
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            } else {
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            }
+            val activeMuxer = MediaMuxer(outputFile.absolutePath, muxerFormat)
             muxer = activeMuxer
             val muxerTrackIndex = activeMuxer.addTrack(audioFormat)
             activeMuxer.start()

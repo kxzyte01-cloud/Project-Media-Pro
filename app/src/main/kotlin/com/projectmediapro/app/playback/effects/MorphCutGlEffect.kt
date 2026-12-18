@@ -14,6 +14,7 @@ import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.MotionCurves
 import java.util.concurrent.Executor
+import kotlin.math.roundToInt
 
 /** Timeline interval metadata for a main-track video clip used to derive Morph Cut windows. */
 data class MorphCutClipSpan(
@@ -49,6 +50,25 @@ data class MorphCutLiveState(
  * Kept Android-free so every boundary condition is JVM unit-testable.
  */
 object MorphCutMath {
+    const val MAX_INPUT_DIMENSION: Int = 4096
+    const val DEFAULT_MAX_WORKING_DIMENSION: Int = 1920
+
+    fun computeWorkingDimensions(
+        inputWidth: Int,
+        inputHeight: Int,
+        maxWorkingDimension: Int = DEFAULT_MAX_WORKING_DIMENSION,
+    ): Pair<Int, Int> {
+        val safeW = inputWidth.coerceAtLeast(1)
+        val safeH = inputHeight.coerceAtLeast(1)
+        val cap = maxWorkingDimension.coerceIn(64, MAX_INPUT_DIMENSION)
+        val longest = maxOf(safeW, safeH)
+        if (longest <= cap) return safeW to safeH
+        val scale = cap.toDouble() / longest.toDouble()
+        val outW = (safeW * scale).roundToInt().coerceIn(2, cap)
+        val outH = (safeH * scale).roundToInt().coerceIn(2, cap)
+        return outW to outH
+    }
+
 
     const val MIN_MORPH_MS: Long = ClipVisualEffects.MIN_MORPH_CUT_MS
     const val DEFAULT_MORPH_MS: Long = ClipVisualEffects.DEFAULT_MORPH_CUT_MS
@@ -233,7 +253,7 @@ object MorphCutMath {
 @androidx.annotation.OptIn(UnstableApi::class)
 class MorphCutGlEffect(
     private val exportWindows: List<MorphCutWindow> = emptyList(),
-    private val maxWorkingDimension: Int = OpticalFlowMath.DEFAULT_MAX_WORKING_DIMENSION,
+    private val maxWorkingDimension: Int = MorphCutMath.DEFAULT_MAX_WORKING_DIMENSION,
 ) : GlEffect {
 
     @Volatile
@@ -363,8 +383,8 @@ class MorphCutGlEffect(
             }
             if (inputTexture.width <= 0 ||
                 inputTexture.height <= 0 ||
-                inputTexture.width > OpticalFlowMath.MAX_INPUT_DIMENSION ||
-                inputTexture.height > OpticalFlowMath.MAX_INPUT_DIMENSION
+                inputTexture.width > MorphCutMath.MAX_INPUT_DIMENSION ||
+                inputTexture.height > MorphCutMath.MAX_INPUT_DIMENSION
             ) {
                 inputListener.onInputFrameProcessed(inputTexture)
                 dispatchError(
@@ -377,14 +397,14 @@ class MorphCutGlEffect(
 
             var inputReturned = false
             try {
-                val (workW, workH) = OpticalFlowMath.computeWorkingDimensions(
+                val (workW, workH) = MorphCutMath.computeWorkingDimensions(
                     inputTexture.width,
                     inputTexture.height,
                     maxWorkingDimension,
                 )
                 ensureInternalTextures(glObjectsProvider, workW, workH)
-                val out = outFrame ?: return
-                val outgoing = outgoingFrame ?: return
+                val out = outFrame ?: throw IllegalStateException("MorphCut output texture unallocated")
+                val outgoing = outgoingFrame ?: throw IllegalStateException("MorphCut outgoing texture unallocated")
 
                 val state = if (exportWindows.isNotEmpty()) {
                     MorphCutMath.evaluateExportAt(presentationTimeUs, exportWindows)
