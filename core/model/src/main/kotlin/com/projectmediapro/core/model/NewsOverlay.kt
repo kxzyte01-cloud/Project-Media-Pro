@@ -214,6 +214,213 @@ data class NewsAnimState(
     val isStaticHold: Boolean,
 )
 
+/**
+ * Cohesive one-tap broadcast packages (3-4 merged News presets) that stamp a coordinated,
+ * z-ordered multi-element [NewsOverlayItem] stack at the playhead in a single undoable step.
+ * Emits standard schema-v1 [NewsOverlayItem] records so existing projects and exports stay 100% compatible.
+ */
+enum class NewsPackagePreset(
+    val title: String,
+    val subtitle: String,
+    val brandPresetId: String,
+) {
+    BREAKING_DESK(
+        title = "Breaking Desk",
+        subtitle = "Stinger + Breaking Bar + Live Clock",
+        brandPresetId = "builtin_broadcast_crimson",
+    ),
+    PRIME_STUDIO(
+        title = "Prime Studio",
+        subtitle = "L-Bar Frame + Lower Third + Live Bug",
+        brandPresetId = "builtin_global_cobalt",
+    ),
+    MARKETS_DATA(
+        title = "Markets & Data",
+        subtitle = "Data Ticker + Stat Card + Live Clock",
+        brandPresetId = "builtin_dark_noir",
+    ),
+    INVESTIGATIVE(
+        title = "Investigative",
+        subtitle = "Archive HUD + Quote Card + Lower Third",
+        brandPresetId = "builtin_editorial_cream",
+    );
+
+    fun resolveBrandPreset(): NewsBrandPreset =
+        NewsBrandPreset.BUILT_IN_PRESETS.firstOrNull { it.id == brandPresetId }
+            ?: NewsBrandPreset.BUILT_IN_PRESETS.first()
+
+    /**
+     * Builds the coordinated list of [NewsOverlayItem]s ordered back-to-front (matching
+     * `NewsCanvasRenderer.drawAll` paint order).
+     */
+    fun buildOverlays(
+        startTimeMs: Long,
+        durationMs: Long = 6_000L,
+        idProvider: () -> String,
+    ): List<NewsOverlayItem> {
+        val safeStart = startTimeMs.coerceAtLeast(0L)
+        val safeDur = durationMs.coerceIn(NewsOverlayItem.MIN_DURATION_MS, NewsOverlayItem.MAX_DURATION_MS)
+        val brand = resolveBrandPreset()
+
+        val rawItems: List<NewsOverlayItem> = when (this) {
+            BREAKING_DESK -> {
+                val stingerDur = minOf(safeDur, 1_000L).coerceIn(
+                    NewsOverlayItem.STINGER_MIN_DURATION_MS,
+                    NewsOverlayItem.STINGER_MAX_DURATION_MS,
+                )
+                listOf(
+                    NewsOverlayItem(
+                        id = idProvider(),
+                        templateId = NewsTemplateId.BREAKING_DESK_16_9,
+                        headline = "BREAKING NEWS UPDATE",
+                        subline = "Live developments from the studio desk",
+                        badgeLabel = "BREAKING",
+                        tickerText = "LIVE COVERAGE  •  DEVELOPING STORY  •  STAY TUNED FOR UPDATES",
+                        startTimeMs = safeStart + 250L,
+                        durationMs = (safeDur - 250L).coerceAtLeast(NewsOverlayItem.MIN_DURATION_MS),
+                        content = NewsContentConfig(
+                            tab1Label = "BREAKING",
+                            tab2Label = "LIVE",
+                            locationLabel = "STUDIO DESK",
+                        ),
+                    ),
+                    NewsOverlayItem(
+                        id = idProvider(),
+                        templateId = NewsTemplateId.LIVE_BUG_CLOCK,
+                        headline = "LIVE",
+                        subline = "NEWSROOM",
+                        badgeLabel = "LIVE",
+                        startTimeMs = safeStart,
+                        durationMs = safeDur,
+                        content = NewsContentConfig(
+                            locationLabel = "NEWSROOM",
+                            clockMode = NewsClockMode.SYSTEM_TIME,
+                            showLiveDot = true,
+                        ),
+                        motion = NewsMotionConfig(corner = NewsCorner.TOP_RIGHT),
+                    ),
+                    NewsOverlayItem(
+                        id = idProvider(),
+                        templateId = NewsTemplateId.STINGER_WIPE,
+                        headline = "BREAKING NEWS",
+                        badgeLabel = "LIVE",
+                        startTimeMs = safeStart,
+                        durationMs = stingerDur,
+                        motion = NewsMotionConfig(inOutStyle = NewsMotionStyle.WIPE),
+                    ),
+                )
+            }
+            PRIME_STUDIO -> listOf(
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.L_BAR_STUDIO_FRAME,
+                    headline = "PRIME EDITION",
+                    subline = "Top stories & studio briefing",
+                    badgeLabel = "TONIGHT",
+                    tickerText = "GLOBAL BRIEFING  •  TECHNOLOGY  •  ECONOMY  •  SPECIAL REPORT",
+                    startTimeMs = safeStart,
+                    durationMs = safeDur,
+                    content = NewsContentConfig(sidebarHeadline = "IN FOCUS"),
+                ),
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.SPEAKER_LOWER_THIRD,
+                    headline = "Anchor Name",
+                    subline = "Senior Correspondent",
+                    badgeLabel = "STUDIO",
+                    startTimeMs = safeStart + 300L,
+                    durationMs = (safeDur - 300L).coerceAtLeast(NewsOverlayItem.MIN_DURATION_MS),
+                ),
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.LIVE_BUG_CLOCK,
+                    headline = "LIVE",
+                    subline = "PRIME DESK",
+                    badgeLabel = "LIVE",
+                    startTimeMs = safeStart,
+                    durationMs = safeDur,
+                    content = NewsContentConfig(locationLabel = "PRIME DESK", showLiveDot = true),
+                    motion = NewsMotionConfig(corner = NewsCorner.TOP_LEFT),
+                ),
+            )
+            MARKETS_DATA -> listOf(
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.DATA_TICKER_DESK,
+                    headline = "MARKET PULSE",
+                    badgeLabel = "MARKETS",
+                    tickerText = "INDEX +1.4%  •  TECH +2.1%  •  ENERGY -0.3%  •  GOLD +0.8%",
+                    startTimeMs = safeStart,
+                    durationMs = safeDur,
+                    content = NewsContentConfig(
+                        tickerItems = listOf(
+                            TickerItem("INDEX", "+1.4%", TrendDirection.UP),
+                            TickerItem("TECH", "+2.1%", TrendDirection.UP),
+                            TickerItem("ENERGY", "-0.3%", TrendDirection.DOWN),
+                            TickerItem("GOLD", "+0.8%", TrendDirection.UP),
+                        ),
+                        tickerChipMode = true,
+                    ),
+                    motion = NewsMotionConfig(safeZoneLock = true),
+                ),
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.STAT_PROOF_CARD,
+                    headline = "+24.8%",
+                    subline = "Year-over-year sector growth",
+                    badgeLabel = "KEY METRIC",
+                    startTimeMs = safeStart + 250L,
+                    durationMs = (safeDur - 250L).coerceAtLeast(NewsOverlayItem.MIN_DURATION_MS),
+                    motion = NewsMotionConfig(corner = NewsCorner.TOP_LEFT),
+                ),
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.LIVE_BUG_CLOCK,
+                    headline = "MARKETS",
+                    subline = "EXCHANGE",
+                    badgeLabel = "LIVE",
+                    startTimeMs = safeStart,
+                    durationMs = safeDur,
+                    content = NewsContentConfig(locationLabel = "EXCHANGE", showLiveDot = true),
+                    motion = NewsMotionConfig(corner = NewsCorner.TOP_RIGHT),
+                ),
+            )
+            INVESTIGATIVE -> listOf(
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.SOURCE_ARCHIVE_HUD,
+                    headline = "PUBLIC RECORD ARCHIVE",
+                    subline = "Verified primary document",
+                    badgeLabel = "ARCHIVE",
+                    startTimeMs = safeStart,
+                    durationMs = safeDur,
+                    content = NewsContentConfig(yearTag = "2026", archiveScanlines = true),
+                    motion = NewsMotionConfig(corner = NewsCorner.TOP_LEFT),
+                ),
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.EDITORIAL_QUOTE_CARD,
+                    headline = "“The primary evidence tells a much clearer story.”",
+                    subline = "Investigation Report • Documented Record",
+                    badgeLabel = "EXCERPT",
+                    startTimeMs = safeStart + 200L,
+                    durationMs = (safeDur - 200L).coerceAtLeast(NewsOverlayItem.MIN_DURATION_MS),
+                ),
+                NewsOverlayItem(
+                    id = idProvider(),
+                    templateId = NewsTemplateId.SPEAKER_LOWER_THIRD,
+                    headline = "Lead Investigator",
+                    subline = "Special Documentary Unit",
+                    badgeLabel = "REPORT",
+                    startTimeMs = safeStart + 400L,
+                    durationMs = (safeDur - 400L).coerceAtLeast(NewsOverlayItem.MIN_DURATION_MS),
+                ),
+            )
+        }
+        return rawItems.map { it.withBrandPreset(brand) }
+    }
+}
+
 object NewsOverlayLayout {
     private const val ENTER_EXIT_MS: Long = 400L
     private const val HIGHLIGHT_SWEEP_MS: Long = 900L

@@ -390,6 +390,7 @@ private fun PreviewDynamicLayers(
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val pipPoolVersion by engine.pipPoolVersion.collectAsStateWithLifecycle()
     val morphShapeRenderer = remember { MorphShapeCanvasRenderer() }
+    val brushStrokeRenderer = remember { BrushStrokeCanvasRenderer() }
     val beatFx = remember(project.beatMarkers, project.soundReactiveEnabled, playheadMs) {
         EditorPlaybackMapper.evaluateBeatFx(project, playheadMs)
     }
@@ -494,6 +495,7 @@ private fun PreviewDynamicLayers(
                         }
                         Box(modifier = Modifier.fillMaxWidth().then(overlayMaskModifier)) {
                             val morphConfig = overlay.morphShape
+                            val brushConfig = overlay.brushStroke
                             if (morphConfig != null) {
                                 Canvas(
                                     modifier = Modifier
@@ -515,6 +517,43 @@ private fun PreviewDynamicLayers(
                                             flipHorizontal = overlay.flipHorizontal,
                                             flipVertical = overlay.flipVertical,
                                         )
+                                    }
+                                }
+                            } else if (brushConfig != null) {
+                                val stageAspect = if (stageWidthPx > 1f && stageHeightPx > 1f) {
+                                    (stageWidthPx / stageHeightPx).coerceIn(0.25f, 4f)
+                                } else {
+                                    16f / 9f
+                                }
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(stageAspect),
+                                ) {
+                                    drawIntoCanvas { canvas ->
+                                        val native = canvas.nativeCanvas
+                                        native.save()
+                                        if (overlay.rotationDegrees != 0) {
+                                            native.rotate(overlay.rotationDegrees.toFloat(), size.width * 0.5f, size.height * 0.5f)
+                                        }
+                                        if (overlay.flipHorizontal || overlay.flipVertical) {
+                                            native.scale(
+                                                if (overlay.flipHorizontal) -1f else 1f,
+                                                if (overlay.flipVertical) -1f else 1f,
+                                                size.width * 0.5f,
+                                                size.height * 0.5f,
+                                            )
+                                        }
+                                        brushStrokeRenderer.drawBrushConfig(
+                                            canvas = native,
+                                            config = brushConfig,
+                                            widthPx = size.width,
+                                            heightPx = size.height,
+                                            elapsedMs = localOffsetMs,
+                                            durationMs = durMs,
+                                            opacity = 1f,
+                                        )
+                                        native.restore()
                                     }
                                 }
                             } else if (overlay.isVideo) {
@@ -619,12 +658,25 @@ private fun PreviewDynamicLayers(
                         isItalic -> Typeface.ITALIC
                         else -> Typeface.NORMAL
                     }
-                    val fontFamily = remember(style?.fontFamily, typefaceStyle) {
-                        when (style?.fontFamily ?: TextFontFamily.SANS) {
-                            TextFontFamily.SANS -> FontFamily.SansSerif
-                            TextFontFamily.SERIF -> FontFamily.Serif
-                            TextFontFamily.MONOSPACE -> FontFamily.Monospace
-                            TextFontFamily.CONDENSED -> FontFamily(Typeface.create("sans-serif-condensed", typefaceStyle))
+                    val fontFamily = remember(style?.fontFamily, style?.customFontPath, typefaceStyle) {
+                        val customPath = style?.customFontPath
+                        val customTf = if (!customPath.isNullOrBlank()) {
+                            runCatching {
+                                val f = java.io.File(customPath)
+                                if (f.isFile) Typeface.create(Typeface.createFromFile(f), typefaceStyle) else null
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
+                        if (customTf != null) {
+                            FontFamily(customTf)
+                        } else {
+                            when (style?.fontFamily ?: TextFontFamily.SANS) {
+                                TextFontFamily.SANS -> FontFamily.SansSerif
+                                TextFontFamily.SERIF -> FontFamily.Serif
+                                TextFontFamily.MONOSPACE -> FontFamily.Monospace
+                                TextFontFamily.CONDENSED -> FontFamily(Typeface.create("sans-serif-condensed", typefaceStyle))
+                            }
                         }
                     }
                     val textAlign = when (style?.alignment ?: TextAlignment.CENTER) {

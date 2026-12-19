@@ -31,6 +31,9 @@ object TemplatePackCodec {
     private const val MAX_PACK_BYTES = 250L * 1024L * 1024L
     private const val MAX_JSON_BYTES = 2L * 1024L * 1024L
     private const val MAX_ENTRIES = 128
+    private val SAFE_MEDIA_EXTENSIONS = setOf(
+        "mp4", "mov", "mkv", "webm", "m4a", "mp3", "wav", "aac", "ogg", "png", "jpg", "jpeg", "webp",
+    )
 
 
     @Throws(IOException::class)
@@ -139,7 +142,11 @@ object TemplatePackCodec {
                             if (extractedByFileName.containsKey(rawName)) {
                                 throw IOException("Duplicate media entry in template pack: $rawName")
                             }
-                            val ext = rawName.substringAfterLast('.', "mp4").lowercase()
+                            val rawExt = if (rawName.contains('.')) rawName.substringAfterLast('.').lowercase() else ""
+                            if (rawExt !in SAFE_MEDIA_EXTENSIONS) {
+                                throw IOException("Unsupported media extension in template pack: $rawName")
+                            }
+                            val ext = rawExt
                             val relPath = mediaStorage.clipRelativePath(newTemplateId, idProvider(), ext)
                             val destFile = mediaStorage.resolve(relPath)
                                 ?: throw IOException("Could not resolve media destination")
@@ -170,9 +177,22 @@ object TemplatePackCodec {
                 }
                 slot.copy(id = idProvider(), filledMediaUri = newUri)
             }
+            val sanitizedTextClips = source.textClips.map { tc ->
+                val style = tc.textStyle
+                if (style?.customFontPath != null) tc.copy(textStyle = style.copy(customFontPath = null)) else tc
+            }
+            val sanitizedNews = source.newsOverlays.map { news ->
+                if (news.content.imageUri.isNotEmpty() || news.content.logoUri.isNotEmpty()) {
+                    news.copy(content = news.content.copy(imageUri = "", logoUri = ""))
+                } else {
+                    news
+                }
+            }
             return source.copy(
                 id = newTemplateId,
                 slots = remappedSlots,
+                textClips = sanitizedTextClips,
+                newsOverlays = sanitizedNews,
                 variables = TemplateVariable.sanitizeAll(source.variables),
                 captionStyleJson = sanitizeCaptionStyleJson(source.captionStyleJson),
                 updatedAt = now,

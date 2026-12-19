@@ -12,11 +12,15 @@ import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +40,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +85,7 @@ import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.CustomFontStorage
 import com.projectmediapro.app.data.media.MotionLyricPackStorage
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.template.ProjectTemplateSaver
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -109,6 +115,7 @@ fun EditorScreen(
     registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
     customFontStorage: CustomFontStorage? = null,
     motionLyricPackStorage: MotionLyricPackStorage? = null,
+    projectTemplateSaver: ProjectTemplateSaver? = null,
     onClearError: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -214,6 +221,40 @@ fun EditorScreen(
     }
 
     var pendingSnapshotMs by remember { mutableLongStateOf(0L) }
+    var pendingTemplatePackId by remember { mutableStateOf<String?>(null) }
+    val createTemplatePackDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri: Uri? ->
+        val templateId = pendingTemplatePackId
+        pendingTemplatePackId = null
+        val saver = projectTemplateSaver
+        if (uri != null && templateId != null && saver != null) {
+            coroutineScope.launch {
+                try {
+                    val exported = withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            saver.exportTemplatePackToStream(templateId, out)
+                        }
+                    }
+                    snackbarHostState.showSnackbar(
+                        message = if (exported != null) {
+                            "Exported template pack \"${exported.name}\""
+                        } else {
+                            "Could not open destination for template pack."
+                        },
+                        duration = SnackbarDuration.Short,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    snackbarHostState.showSnackbar(
+                        message = "Could not export template pack.",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        }
+    }
     val createExportDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4"),
     ) { uri: Uri? ->
@@ -298,6 +339,10 @@ fun EditorScreen(
                         "application/octet-stream",
                     ),
                 )
+                is EditorEffect.RequestTemplatePackExportDocument -> {
+                    pendingTemplatePackId = effect.templateId
+                    createTemplatePackDocLauncher.launch(effect.suggestedName)
+                }
                 is EditorEffect.ShowMessage -> {
                     snackbarHostState.showSnackbar(
                         message = effect.message,
@@ -546,9 +591,18 @@ fun EditorScreen(
                     if (showSaveTemplateDialog) {
                         SaveProjectAsTemplateDialog(
                             initialName = uiState.project.title,
-                            onConfirm = { name, description ->
+                            canExportPack = projectTemplateSaver != null,
+                            onConfirm = { name, description, replaceOverlays, replaceAudio, exportPack ->
                                 showSaveTemplateDialog = false
-                                dispatchEvent(EditorEvent.SaveProjectAsTemplate(name = name, description = description))
+                                dispatchEvent(
+                                    EditorEvent.SaveProjectAsTemplate(
+                                        name = name,
+                                        description = description,
+                                        replaceableOverlayMedia = replaceOverlays,
+                                        replaceableAudio = replaceAudio,
+                                        exportPackAfterSave = exportPack,
+                                    ),
+                                )
                             },
                             onDismiss = { showSaveTemplateDialog = false },
                         )
@@ -761,21 +815,35 @@ private fun editorErrorLabel(error: EditorError): String = when (error) {
     EditorError.TEMPLATE_SAVE_FAILED -> "Could not save project as a template."
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SaveProjectAsTemplateDialog(
     initialName: String,
-    onConfirm: (name: String, description: String) -> Unit,
+    canExportPack: Boolean,
+    onConfirm: (
+        name: String,
+        description: String,
+        replaceableOverlayMedia: Boolean,
+        replaceableAudio: Boolean,
+        exportPackAfterSave: Boolean,
+    ) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var nameDraft by rememberSaveable(initialName) { mutableStateOf(initialName) }
     var descriptionDraft by rememberSaveable { mutableStateOf("") }
+    var replaceOverlays by rememberSaveable { mutableStateOf(false) }
+    var replaceAudio by rememberSaveable { mutableStateOf(false) }
+    var exportPack by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Save as Template") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
-                    text = "Video clips become replaceable slots while overlays, text, audio, and caption styles stay ready to reuse.",
+                    text = "Video clips become replaceable slots while text, news overlays, and caption styles stay reusable. Use {{variable}} in text or news overlays for editable fields.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -793,14 +861,44 @@ private fun SaveProjectAsTemplateDialog(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = replaceOverlays,
+                        onClick = { replaceOverlays = !replaceOverlays },
+                        label = { Text("Replace Overlays") },
+                    )
+                    FilterChip(
+                        selected = replaceAudio,
+                        onClick = { replaceAudio = !replaceAudio },
+                        label = { Text("Replace Audio") },
+                    )
+                    if (canExportPack) {
+                        FilterChip(
+                            selected = exportPack,
+                            onClick = { exportPack = !exportPack },
+                            label = { Text("Export .pmptemplate.zip") },
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(nameDraft, descriptionDraft) },
+                onClick = {
+                    onConfirm(
+                        nameDraft,
+                        descriptionDraft,
+                        replaceOverlays,
+                        replaceAudio,
+                        canExportPack && exportPack,
+                    )
+                },
                 enabled = nameDraft.isNotBlank(),
             ) {
-                Text("Save")
+                Text(if (canExportPack && exportPack) "Save & Export" else "Save")
             }
         },
         dismissButton = {

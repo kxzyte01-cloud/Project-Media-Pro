@@ -18,6 +18,7 @@ import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.BrushStrokeConfig
 import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsOverlayItem
@@ -75,6 +76,8 @@ sealed interface EditorEvent {
     data object OpenEditText : EditorEvent
     data object OpenAddMorphShape : EditorEvent
     data object OpenEditMorphShape : EditorEvent
+    data object OpenAddBrushStroke : EditorEvent
+    data object OpenEditBrushStroke : EditorEvent
     data object OpenTextPosition : EditorEvent
     data object OpenTextTiming : EditorEvent
     data object OpenKeyframes : EditorEvent
@@ -161,6 +164,7 @@ sealed interface EditorEvent {
     data class ApplyOverlayTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ApplyText(val text: String, val style: TextOverlayStyle, val clipId: String? = null) : EditorEvent
     data class ApplyMorphShape(val config: MorphShapeConfig, val clipId: String? = null) : EditorEvent
+    data class ApplyBrushStroke(val config: BrushStrokeConfig, val clipId: String? = null) : EditorEvent
     data class ApplyTextPosition(val centerX: Float, val centerY: Float, val widthFraction: Float) : EditorEvent
     data class ApplyTextTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ResizeTimedClip(val clipId: String, val startTimeMs: Long, val durationMs: Long) : EditorEvent
@@ -218,10 +222,17 @@ sealed interface EditorEvent {
     data object ReportMotionPackError : EditorEvent
 
     // ---- Templates ----
-    data class SaveProjectAsTemplate(val name: String, val description: String = "") : EditorEvent
+    data class SaveProjectAsTemplate(
+        val name: String,
+        val description: String = "",
+        val replaceableOverlayMedia: Boolean = false,
+        val replaceableAudio: Boolean = false,
+        val exportPackAfterSave: Boolean = false,
+    ) : EditorEvent
 
     // ---- Broadcast News Studio ----
     data class AddNewsOverlay(val item: NewsOverlayItem) : EditorEvent
+    data class AddNewsOverlayBatch(val items: List<NewsOverlayItem>) : EditorEvent
     data class UpdateNewsOverlay(val item: NewsOverlayItem) : EditorEvent
     data class RemoveNewsOverlay(val overlayId: String) : EditorEvent
     data class ApplyNewsBrandPresetToAll(val preset: NewsBrandPreset) : EditorEvent

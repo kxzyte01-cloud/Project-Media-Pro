@@ -31,6 +31,7 @@ data class TextOverlayStyle(
     val hasShadow: Boolean = true,
     val alignment: TextAlignment = TextAlignment.CENTER,
     val letterSpacingEm: Float = DEFAULT_LETTER_SPACING_EM,
+    val customFontPath: String? = null,
 ) {
     val fontSizeSp: Float get() = (textSizeFraction * 360f).coerceIn(12f, 56f)
 
@@ -50,6 +51,7 @@ data class TextOverlayStyle(
         } else {
             letterSpacingEm.coerceIn(MIN_LETTER_SPACING_EM, MAX_LETTER_SPACING_EM)
         },
+        customFontPath = customFontPath?.trim()?.takeIf { it.isNotEmpty() },
     )
 
     companion object {

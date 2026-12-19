@@ -21,6 +21,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.editor.ClipMaskBitmapHelper
+import com.projectmediapro.app.editor.BrushStrokeCanvasRenderer
 import com.projectmediapro.app.editor.MorphShapeCanvasRenderer
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
@@ -93,6 +94,7 @@ class ExportOverlayCompositor(
     private val lock = Any()
     private val newsRenderer = NewsCanvasRenderer()
     private val morphShapeRenderer = MorphShapeCanvasRenderer()
+    private val brushStrokeRenderer = BrushStrokeCanvasRenderer()
     private var hostReleased = false
     private var lastFrameWasBlank = false
     private var lastRenderedPtsUs: Long = Long.MIN_VALUE
@@ -107,6 +109,8 @@ class ExportOverlayCompositor(
     private val pipRetrievers = HashMap<String, MediaMetadataRetriever>()
     private val pipLastBucket = HashMap<String, Long>()
     private val pipFrameCache = HashMap<String, Bitmap>()
+    private val customFontCache = HashMap<String, Typeface>()
+    private val failedCustomFontPaths = HashSet<String>()
 
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -130,7 +134,7 @@ class ExportOverlayCompositor(
     init {
         val maxOverlayDim = max(safeW, safeH).coerceAtMost(1080)
         for (clip in overlays) {
-            if (clip.isMorphShape) continue
+            if (clip.isMorphShape || clip.isBrushStroke) continue
             val file = mediaStorage.resolve(clip.mediaUri) ?: continue
             if (!file.exists() || file.length() <= 0L) continue
             if (clip.isVideo) {
@@ -222,6 +226,11 @@ class ExportOverlayCompositor(
                 drew = true
                 continue
             }
+            if (clip.isBrushStroke) {
+                drawBrushStrokeOverlay(canvas, clip, elapsed, dur)
+                drew = true
+                continue
+            }
             val frameBitmap = if (clip.isVideo) {
                 resolvePipFrame(clip, elapsed)
             } else {
@@ -295,6 +304,8 @@ class ExportOverlayCompositor(
                 runCatching { retriever.release() }
             }
             pipRetrievers.clear()
+            customFontCache.clear()
+            failedCustomFontPaths.clear()
             for (bmp in pingPong) {
                 if (!bmp.isRecycled) bmp.recycle()
             }
@@ -469,6 +480,99 @@ class ExportOverlayCompositor(
         canvas.restore()
     }
 
+    private fun drawBrushStrokeOverlay(
+        canvas: Canvas,
+        clip: Clip,
+        elapsedMs: Long,
+        durationMs: Long,
+    ) {
+        val brushConfig = clip.brushStroke ?: return
+        val baseResolved = KeyframeInterpolator.evaluateAtTime(
+            baseCenterX = clip.overlayCenterX,
+            baseCenterY = clip.overlayCenterY,
+            keyframes = clip.keyframes,
+            elapsedTime = elapsedMs,
+            totalDuration = durationMs,
+        )
+        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+            base = baseResolved,
+            anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
+        )
+        val style = clip.overlayStyle?.sanitized()
+        val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
+        if (combinedOpacity <= 0.005f) return
+
+        val widthFrac = clip.overlayWidthFraction.coerceIn(
+            Clip.MIN_OVERLAY_WIDTH_FRACTION,
+            Clip.MAX_OVERLAY_WIDTH_FRACTION,
+        )
+        val drawW = (safeW * widthFrac * resolved.scale).coerceAtLeast(2f)
+        val drawH = (safeH * widthFrac * resolved.scale).coerceAtLeast(2f)
+        val cx = resolved.centerX.coerceIn(-0.5f, 1.5f) * safeW
+        val cy = resolved.centerY.coerceIn(-0.5f, 1.5f) * safeH
+        val dst = RectF(
+            cx - drawW * 0.5f,
+            cy - drawH * 0.5f,
+            cx + drawW * 0.5f,
+            cy + drawH * 0.5f,
+        )
+
+        val maskBmp = if (clip.hasActiveMask) {
+            ClipMaskBitmapHelper.getOrCreateMask(clip.mask, drawW, drawH)
+        } else {
+            null
+        }
+        canvas.save()
+        if (abs(resolved.rotationDegrees) > 0.01f) {
+            canvas.rotate(resolved.rotationDegrees, cx, cy)
+        }
+        val maskLayerId = if (maskBmp != null) {
+            val id = canvas.saveLayer(dst, null)
+            canvas.clipRect(dst)
+            id
+        } else {
+            -1
+        }
+        val alphaLayerId = if (combinedOpacity < 0.995f) {
+            canvas.saveLayerAlpha(dst, (combinedOpacity * 255f).roundToInt().coerceIn(0, 255))
+        } else {
+            -1
+        }
+
+        canvas.save()
+        if (clip.rotationDegrees != 0) {
+            canvas.rotate(clip.rotationDegrees.toFloat(), cx, cy)
+        }
+        if (clip.flipHorizontal || clip.flipVertical) {
+            canvas.scale(
+                if (clip.flipHorizontal) -1f else 1f,
+                if (clip.flipVertical) -1f else 1f,
+                cx,
+                cy,
+            )
+        }
+        canvas.translate(dst.left, dst.top)
+        brushStrokeRenderer.drawBrushConfig(
+            canvas = canvas,
+            config = brushConfig,
+            widthPx = drawW,
+            heightPx = drawH,
+            elapsedMs = elapsedMs,
+            durationMs = durationMs,
+            opacity = 1f,
+        )
+        canvas.restore()
+
+        if (alphaLayerId >= 0) {
+            canvas.restoreToCount(alphaLayerId)
+        }
+        if (maskBmp != null && maskLayerId >= 0) {
+            canvas.drawBitmap(maskBmp, null, dst, maskPaint)
+            canvas.restoreToCount(maskLayerId)
+        }
+        canvas.restore()
+    }
+
     private fun drawOverlayBitmap(
         canvas: Canvas,
         clip: Clip,
@@ -608,7 +712,20 @@ class ExportOverlayCompositor(
             style?.isItalic == true -> Typeface.ITALIC
             else -> Typeface.NORMAL
         }
-        val baseFamily = when (style?.fontFamily ?: TextFontFamily.SANS) {
+        val customPath = style?.customFontPath
+        val customBase = if (!customPath.isNullOrBlank() && customPath !in failedCustomFontPaths) {
+            customFontCache[customPath] ?: runCatching {
+                val f = java.io.File(customPath)
+                if (f.isFile) Typeface.createFromFile(f) else null
+            }.getOrNull()?.also { customFontCache[customPath] = it }
+                ?: run {
+                    failedCustomFontPaths.add(customPath)
+                    null
+                }
+        } else {
+            null
+        }
+        val baseFamily = customBase ?: when (style?.fontFamily ?: TextFontFamily.SANS) {
             TextFontFamily.SANS -> Typeface.SANS_SERIF
             TextFontFamily.SERIF -> Typeface.SERIF
             TextFontFamily.MONOSPACE -> Typeface.MONOSPACE

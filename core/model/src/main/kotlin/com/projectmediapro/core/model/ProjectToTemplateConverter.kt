@@ -18,14 +18,62 @@ object ProjectToTemplateConverter {
             }
         }
         project.overlayClips().forEachIndexed { index, clip ->
-            val isReplaceable = if (clip.isMorphShape) false else (clip.id in replaceableClipIds)
-            val lockedPath = if (clip.isMorphShape || isReplaceable) null else lockedMediaPathsByClipId[clip.id]
-            val slotLabel = if (clip.isMorphShape) clip.displayName.ifBlank { "Shape ${index + 1}" } else "Overlay ${index + 1}"
-            slots.add(Slot(id = idProvider(), label = slotLabel, requiredType = TrackType.OVERLAY, filledMediaUri = lockedPath, role = SlotRole.OVERLAY, isReplaceable = if (clip.isMorphShape) false else (isReplaceable || lockedPath == null), durationMs = clip.durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), overlayCenterX = clip.overlayCenterX, overlayCenterY = clip.overlayCenterY, overlayWidthFraction = clip.overlayWidthFraction, overlayStyle = clip.overlayStyle, rotationDegrees = clip.rotationDegrees, flipHorizontal = clip.flipHorizontal, flipVertical = clip.flipVertical, isVideo = clip.isVideo, muted = clip.muted, chromaKey = clip.chromaKey, animation = clip.animation?.takeUnless { it.isIdentity }, mask = clip.mask?.sanitized()?.takeUnless { it.isIdentity }, morphShape = clip.morphShape?.sanitized()))
+            val isProcedural = clip.isMorphShape || clip.isBrushStroke
+            val isReplaceable = if (isProcedural) false else (clip.id in replaceableClipIds)
+            val lockedPath = if (isProcedural || isReplaceable) null else lockedMediaPathsByClipId[clip.id]
+            val slotLabel = when {
+                clip.isMorphShape -> clip.displayName.ifBlank { "Shape ${index + 1}" }
+                clip.isBrushStroke -> clip.displayName.ifBlank { "Brush ${index + 1}" }
+                else -> "Overlay ${index + 1}"
+            }
+            slots.add(Slot(id = idProvider(), label = slotLabel, requiredType = TrackType.OVERLAY, filledMediaUri = lockedPath, role = SlotRole.OVERLAY, isReplaceable = if (isProcedural) false else (isReplaceable || lockedPath == null), durationMs = clip.durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), overlayCenterX = clip.overlayCenterX, overlayCenterY = clip.overlayCenterY, overlayWidthFraction = clip.overlayWidthFraction, overlayStyle = clip.overlayStyle, rotationDegrees = clip.rotationDegrees, flipHorizontal = clip.flipHorizontal, flipVertical = clip.flipVertical, isVideo = clip.isVideo, muted = clip.muted, chromaKey = clip.chromaKey, animation = clip.animation?.takeUnless { it.isIdentity }, mask = clip.mask?.sanitized()?.takeUnless { it.isIdentity }, morphShape = clip.morphShape?.sanitized(), brushStroke = clip.brushStroke?.sanitized()))
         }
         val textClips = project.textClips().filter { it.textContent.isNotBlank() }.map { clip ->
             TemplateTextClip(id = idProvider(), textContent = clip.textContent, startTimeMs = clip.startTimeMs.coerceAtLeast(0L), durationMs = clip.durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), centerX = clip.overlayCenterX, centerY = clip.overlayCenterY, widthFraction = clip.overlayWidthFraction, textStyle = clip.textStyle, animation = clip.animation?.takeUnless { it.isIdentity })
         }
-        return baseTemplate.copy(description = description.trim(), slots = slots, canvasAspect = project.canvasAspect, canvasBackground = project.canvasBackground, textClips = textClips, soundReactiveEnabled = project.soundReactiveEnabled, captionStyleJson = captionStyleJson)
+        val newsOverlays = project.newsOverlays.map { item ->
+            item.copy(id = idProvider())
+        }
+        val detectedVarKeys = LinkedHashSet<String>()
+        for (textClip in textClips) {
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(textClip.textContent))
+        }
+        for (news in newsOverlays) {
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.headline))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.subline))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.badgeLabel))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.tickerText))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.content.tab1Label))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.content.tab2Label))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.content.locationLabel))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.content.yearTag))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.content.dualBoxLeftLabel))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.content.dualBoxRightLabel))
+            detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(news.content.sidebarHeadline))
+            for (item in news.content.tickerItems) {
+                detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(item.text))
+                detectedVarKeys.addAll(TemplateVariableResolver.extractKeys(item.delta))
+            }
+        }
+        val mergedVariables = TemplateVariable.sanitizeAll(
+            baseTemplate.variables + detectedVarKeys.map { key ->
+                TemplateVariable(
+                    key = key,
+                    label = key.replace('_', ' ').replaceFirstChar { ch -> ch.uppercaseChar() },
+                    defaultValue = "",
+                )
+            },
+        )
+        return baseTemplate.copy(
+            description = description.trim(),
+            slots = slots,
+            canvasAspect = project.canvasAspect,
+            canvasBackground = project.canvasBackground,
+            textClips = textClips,
+            soundReactiveEnabled = project.soundReactiveEnabled,
+            captionStyleJson = captionStyleJson,
+            variables = mergedVariables,
+            newsOverlays = newsOverlays,
+        )
     }
 }

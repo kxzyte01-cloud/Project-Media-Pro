@@ -1,5 +1,6 @@
 package com.projectmediapro.feature.news
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,6 +72,7 @@ import com.projectmediapro.core.model.NewsCorner
 import com.projectmediapro.core.model.NewsMotionConfig
 import com.projectmediapro.core.model.NewsMotionStyle
 import com.projectmediapro.core.model.NewsOverlayItem
+import com.projectmediapro.core.model.NewsPackagePreset
 import com.projectmediapro.core.model.NewsStyleConfig
 import com.projectmediapro.core.model.NewsTemplateId
 import com.projectmediapro.core.model.NewsThemeVariant
@@ -108,6 +110,7 @@ fun NewsStudioSheet(
     overlays: List<NewsOverlayItem>,
     playheadFlow: StateFlow<Long>,
     onAddOverlay: (NewsOverlayItem) -> Unit,
+    onAddOverlayBatch: (List<NewsOverlayItem>) -> Unit = {},
     onUpdateOverlay: (NewsOverlayItem) -> Unit,
     onRemoveOverlay: (String) -> Unit,
     onApplyBrandToAll: (NewsBrandPreset) -> Unit,
@@ -301,6 +304,62 @@ fun NewsStudioSheet(
         ) {
             when (activeTab) {
                 NewsStudioTab.TEMPLATES -> {
+                    Text(
+                        text = "Broadcast Packages (One-Tap Stack)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(items = NewsPackagePreset.entries, key = { it.name }) { pkg ->
+                            val brand = remember(pkg) { pkg.resolveBrandPreset() }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(brand.secondaryColorArgb.toInt()),
+                                border = BorderStroke(1.dp, Color(brand.primaryColorArgb.toInt()).copy(alpha = 0.85f)),
+                                modifier = Modifier
+                                    .width(164.dp)
+                                    .clickable {
+                                        val nowMs = playheadFlow.value.coerceAtLeast(0L)
+                                        val batch = pkg.buildOverlays(
+                                            startTimeMs = nowMs,
+                                            durationMs = durationMs.coerceIn(
+                                                NewsOverlayItem.MIN_DURATION_MS,
+                                                NewsOverlayItem.MAX_DURATION_MS,
+                                            ),
+                                            idProvider = { UUID.randomUUID().toString() },
+                                        )
+                                        onAddOverlayBatch(batch)
+                                        activeTab = NewsStudioTab.LAYERS
+                                    },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = pkg.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color(brand.textColorArgb.toInt()),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = pkg.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(brand.textColorArgb.toInt()).copy(alpha = 0.78f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Single Graphics",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(items = NewsCategoryFilter.entries, key = { it.name }) { cat ->
                             FilterChip(

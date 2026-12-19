@@ -55,6 +55,28 @@ object TextTrackEngine {
         }
     }
 
+    /** Clears [fontPath] from every text overlay clip referencing a deleted custom font file. */
+    fun clearCustomFontPath(project: Project, fontPath: String): Project {
+        if (fontPath.isBlank()) return project
+        var changed = false
+        val updatedTracks = project.tracks.map { track ->
+            if (track.type != TrackType.TEXT) return@map track
+            var trackChanged = false
+            val updatedClips = track.clips.map { clip ->
+                val style = clip.textStyle
+                if (style != null && style.customFontPath == fontPath) {
+                    trackChanged = true
+                    changed = true
+                    clip.copy(textStyle = style.copy(customFontPath = null))
+                } else {
+                    clip
+                }
+            }
+            if (trackChanged) track.copy(clips = updatedClips) else track
+        }
+        return if (changed) project.copy(tracks = updatedTracks) else project
+    }
+
     fun removeClip(project: Project, clipId: String): Project =
         TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
             clips.toMutableList().apply { removeAt(clipIndex) }

@@ -1,6 +1,12 @@
 package com.projectmediapro.core.model
 
 object NewsOverlayEngine {
+    fun addAll(project: Project, items: List<NewsOverlayItem>): Project {
+        if (items.isEmpty()) return project
+        val sanitized = items.map(::sanitize)
+        return project.copy(newsOverlays = project.newsOverlays + sanitized)
+    }
+
     fun add(project: Project, item: NewsOverlayItem): Project = project.copy(newsOverlays = project.newsOverlays + sanitize(item))
     fun update(project: Project, item: NewsOverlayItem): Project {
         if (project.newsOverlays.none { it.id == item.id }) return project

@@ -16,5 +16,6 @@ sealed interface EditorEffect {
 
     data object RequestCustomFontImport : EditorEffect
     data object RequestMotionPackImport : EditorEffect
+    data class RequestTemplatePackExportDocument(val templateId: String, val suggestedName: String) : EditorEffect
     data class ShowMessage(val message: String) : EditorEffect
 }

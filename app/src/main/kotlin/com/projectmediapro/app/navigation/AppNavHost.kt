@@ -264,6 +264,7 @@ fun AppNavHost(
                 registerCacheTrimmer = container::registerCacheTrimmer,
                 customFontStorage = container.customFontStorage,
                 motionLyricPackStorage = container.motionLyricPackStorage,
+                projectTemplateSaver = container.projectTemplateSaver,
                 onClearError = viewModel::clearError,
             )
         }

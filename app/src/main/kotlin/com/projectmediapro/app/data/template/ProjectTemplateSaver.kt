@@ -12,6 +12,7 @@ import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.feature.captions.CaptionStyle
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -71,6 +72,17 @@ class ProjectTemplateSaver(
             withContext(NonCancellable) { runCatching { templateRepository.deleteTemplate(created.id) } }
             throw failure
         }
+    }
+
+    /** Exports an existing saved template (plus its locked media) as a portable `.pmptemplate.zip`. */
+    suspend fun exportTemplatePackToStream(
+        templateId: String,
+        outputStream: OutputStream,
+    ): Template = withContext(ioDispatcher) {
+        val template = templateRepository.getTemplate(templateId)
+            ?: throw IOException("Template not found: $templateId")
+        TemplatePackCodec.exportTemplatePack(template, templateMediaStorage, outputStream)
+        template
     }
 
     private suspend fun copyLockedProjectFile(

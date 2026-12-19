@@ -166,13 +166,26 @@ class EditorViewModel(
             EditorEvent.OpenClipEffects -> openClipDialog(TrackType.VIDEO) { EditorDialog.ClipEffects(it) }
             EditorEvent.OpenOverlayPosition -> openClipDialog(TrackType.OVERLAY) { EditorDialog.OverlayPosition(it) }
             EditorEvent.OpenOverlayTiming -> openClipDialog(TrackType.OVERLAY) { EditorDialog.OverlayTiming(it) }
-            EditorEvent.OpenAddText -> openGlobalDialog(EditorDialog.TextEdit(clipId = null))
-            EditorEvent.OpenEditText -> openClipDialog(TrackType.TEXT) { EditorDialog.TextEdit(it) }
+            EditorEvent.OpenAddText -> {
+                openGlobalDialog(EditorDialog.TextEdit(clipId = null))
+                viewModelScope.launch { refreshCustomFonts() }
+            }
+            EditorEvent.OpenEditText -> {
+                openClipDialog(TrackType.TEXT) { EditorDialog.TextEdit(it) }
+                viewModelScope.launch { refreshCustomFonts() }
+            }
             EditorEvent.OpenAddMorphShape -> openGlobalDialog(EditorDialog.MorphShapeEdit(clipId = null))
             EditorEvent.OpenEditMorphShape -> {
                 val loc = store.loadedOrNull?.selectedLocation()
                 if (loc != null && loc.trackType == TrackType.OVERLAY && loc.clip.isMorphShape) {
                     store.updateLoaded { it.copy(activeDialog = EditorDialog.MorphShapeEdit(loc.clip.id)) }
+                }
+            }
+            EditorEvent.OpenAddBrushStroke -> openGlobalDialog(EditorDialog.BrushStrokeEdit(clipId = null))
+            EditorEvent.OpenEditBrushStroke -> {
+                val loc = store.loadedOrNull?.selectedLocation()
+                if (loc != null && loc.trackType == TrackType.OVERLAY && loc.clip.isBrushStroke) {
+                    store.updateLoaded { it.copy(activeDialog = EditorDialog.BrushStrokeEdit(loc.clip.id)) }
                 }
             }
             EditorEvent.OpenTextPosition -> openClipDialog(TrackType.TEXT) { EditorDialog.TextPosition(it) }
@@ -343,6 +356,16 @@ class EditorViewModel(
                     )
                 }
             }
+            is EditorEvent.ApplyBrushStroke -> {
+                val targetClipId = event.clipId ?: (store.loadedOrNull?.activeDialog as? EditorDialog.BrushStrokeEdit)?.clipId
+                launchSerial {
+                    timelineCoordinator.applyBrushStroke(
+                        config = event.config,
+                        playheadMs = playback.currentPositionMs(),
+                        editingClipId = targetClipId,
+                    )
+                }
+            }
             is EditorEvent.ApplyTextPosition -> launchSerial {
                 timelineCoordinator.applyTextPosition(event.centerX, event.centerY, event.widthFraction)
             }
@@ -461,6 +484,7 @@ class EditorViewModel(
                 captionsAndBeatsCoordinator.clearCaptions()
             }
             is EditorEvent.AddNewsOverlay -> launchSerial { timelineCoordinator.addNewsOverlay(event.item) }
+            is EditorEvent.AddNewsOverlayBatch -> launchSerial { timelineCoordinator.addNewsOverlays(event.items) }
             is EditorEvent.UpdateNewsOverlay -> launchSerial { timelineCoordinator.updateNewsOverlay(event.item) }
             is EditorEvent.RemoveNewsOverlay -> launchSerial { timelineCoordinator.removeNewsOverlay(event.overlayId) }
             is EditorEvent.ApplyNewsBrandPresetToAll -> launchSerial { timelineCoordinator.applyNewsBrandPresetToAll(event.preset) }
@@ -472,8 +496,11 @@ class EditorViewModel(
             }
             is EditorEvent.CustomFontImported -> launchSerial {
                 refreshCustomFonts()
-                val baseStyle = store.loadedOrNull?.captionDocument?.style ?: CaptionStyle()
-                captionsAndBeatsCoordinator.updateCaptionStyle(baseStyle.copy(customFontPath = event.fontPath))
+                val activeDialog = store.loadedOrNull?.activeDialog
+                if (activeDialog !is EditorDialog.TextEdit) {
+                    val baseStyle = store.loadedOrNull?.captionDocument?.style ?: CaptionStyle()
+                    captionsAndBeatsCoordinator.updateCaptionStyle(baseStyle.copy(customFontPath = event.fontPath))
+                }
                 effectChannel.trySend(EditorEffect.ShowMessage("Custom font imported."))
             }
             is EditorEvent.DeleteCustomFont -> launchSerial {
@@ -485,6 +512,7 @@ class EditorViewModel(
                 if (currentStyle?.customFontPath == event.fontPath) {
                     captionsAndBeatsCoordinator.updateCaptionStyle(currentStyle.copy(customFontPath = null))
                 }
+                timelineCoordinator.clearCustomFontPath(event.fontPath)
             }
             EditorEvent.ReportCustomFontError -> {
                 store.updateLoaded { it.copy(error = EditorError.CUSTOM_FONT_FAILED) }
@@ -513,7 +541,13 @@ class EditorViewModel(
             }
 
             // ---- Templates ----
-            is EditorEvent.SaveProjectAsTemplate -> saveProjectAsTemplate(event.name, event.description)
+            is EditorEvent.SaveProjectAsTemplate -> saveProjectAsTemplate(
+                rawName = event.name,
+                rawDescription = event.description,
+                replaceableOverlayMedia = event.replaceableOverlayMedia,
+                replaceableAudio = event.replaceableAudio,
+                exportPackAfterSave = event.exportPackAfterSave,
+            )
 
             // ---- Export ----
             is EditorEvent.SelectExportQuality -> launchSerial {
@@ -592,7 +626,13 @@ class EditorViewModel(
         store.updateLoaded { it.copy(customMotionPacks = packs) }
     }
 
-    private fun saveProjectAsTemplate(rawName: String, rawDescription: String) {
+    private fun saveProjectAsTemplate(
+        rawName: String,
+        rawDescription: String,
+        replaceableOverlayMedia: Boolean,
+        replaceableAudio: Boolean,
+        exportPackAfterSave: Boolean,
+    ) {
         val saver = projectTemplateSaver
         val loaded = store.loadedOrNull ?: return
         if (loaded.isBusy) return
@@ -604,7 +644,26 @@ class EditorViewModel(
             store.updateLoaded { it.copy(isSavingTemplate = true, error = null) }
             try {
                 val cleanName = rawName.trim().ifBlank { loaded.project.title }
-                val replaceableIds = loaded.project.videoClips().map { it.id }.toSet()
+                val replaceableIds = buildSet {
+                    addAll(loaded.project.videoClips().map { it.id })
+                    if (replaceableOverlayMedia) {
+                        addAll(
+                            loaded.project.tracks
+                                .filter { it.type == TrackType.OVERLAY }
+                                .flatMap { it.clips }
+                                .filter { !it.isMorphShape && !it.isBrushStroke }
+                                .map { it.id },
+                        )
+                    }
+                    if (replaceableAudio) {
+                        addAll(
+                            loaded.project.tracks
+                                .filter { it.type == TrackType.AUDIO }
+                                .flatMap { it.clips }
+                                .map { it.id },
+                        )
+                    }
+                }
                 val saved = saver.saveProjectAsTemplate(
                     project = loaded.project,
                     templateName = cleanName,
@@ -612,7 +671,21 @@ class EditorViewModel(
                     replaceableClipIds = replaceableIds,
                     captionDocument = loaded.captionDocument,
                 )
-                effectChannel.trySend(EditorEffect.ShowMessage("Saved template \"${saved.name}\""))
+                if (exportPackAfterSave) {
+                    val safeFileStem = saved.name
+                        .lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "-")
+                        .trim('-')
+                        .ifBlank { "template" }
+                    effectChannel.trySend(
+                        EditorEffect.RequestTemplatePackExportDocument(
+                            templateId = saved.id,
+                            suggestedName = "$safeFileStem.pmptemplate.zip",
+                        ),
+                    )
+                } else {
+                    effectChannel.trySend(EditorEffect.ShowMessage("Saved template \"${saved.name}\""))
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

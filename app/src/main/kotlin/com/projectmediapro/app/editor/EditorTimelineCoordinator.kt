@@ -14,6 +14,7 @@ import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.BrushStrokeConfig
 import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsOverlayEngine
@@ -408,6 +409,33 @@ class EditorTimelineCoordinator(
         }
     }
 
+    suspend fun applyBrushStroke(
+        config: BrushStrokeConfig,
+        playheadMs: Long,
+        editingClipId: String? = null,
+    ): EditorEditOutcome {
+        val dialog = store.loadedOrNull?.activeDialog as? EditorDialog.BrushStrokeEdit
+        val editingId = editingClipId ?: dialog?.clipId
+        if (editingId != null) {
+            return store.transition(preferredSelectedClipId = editingId, undoable = true) { project ->
+                val updated = OverlayTrackEngine.updateBrushStroke(project, editingId, config)
+                updated.takeIf { it != project }
+            }
+        }
+        val newClipId = idProvider()
+        val newTrackId = idProvider()
+        return store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+            val updated = OverlayTrackEngine.addBrushStrokeClip(
+                project = project,
+                clipId = newClipId,
+                config = config,
+                newTrackId = newTrackId,
+                startTimeMs = playheadMs.coerceAtLeast(0L),
+            )
+            updated.takeIf { it != project }
+        }
+    }
+
     suspend fun applyText(
         text: String,
         style: TextOverlayStyle,
@@ -470,6 +498,18 @@ class EditorTimelineCoordinator(
             updated.takeIf { it != project }
         }
     }
+
+    suspend fun clearCustomFontPath(fontPath: String): EditorEditOutcome =
+        store.transition(keepActiveDialog = true, undoable = false) { project ->
+            val updated = TextTrackEngine.clearCustomFontPath(project, fontPath)
+            updated.takeIf { it != project }
+        }
+
+    suspend fun addNewsOverlays(items: List<NewsOverlayItem>): EditorEditOutcome =
+        store.transition(keepActiveDialog = true, undoable = true) { project ->
+            val updated = NewsOverlayEngine.addAll(project, items)
+            updated.takeIf { it != project }
+        }
 
     suspend fun addNewsOverlay(item: NewsOverlayItem): EditorEditOutcome =
         store.transition(keepActiveDialog = true, undoable = true) { project ->

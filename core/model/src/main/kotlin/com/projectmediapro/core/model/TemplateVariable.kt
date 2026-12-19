@@ -79,6 +79,16 @@ object TemplateVariableResolver {
      *   empty/blank string so users can intentionally clear optional overlays like handles).
      * - If `variable.key` is absent from [overrides], falls back to `variable.defaultValue`.
      */
+    /** Extracts distinct `{{key}}` variable names in order of appearance from [rawText]. */
+    fun extractKeys(rawText: String): List<String> {
+        if (rawText.isEmpty() || !rawText.contains("{{")) return emptyList()
+        return TOKEN_REGEX.findAll(rawText)
+            .map { it.groupValues[1] }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+    }
+
     fun effectiveValues(
         variables: List<TemplateVariable>,
         overrides: Map<String, String> = emptyMap(),

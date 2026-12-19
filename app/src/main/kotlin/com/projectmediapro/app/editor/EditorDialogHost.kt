@@ -68,6 +68,7 @@ import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatSensitivity
+import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.feature.captions.LyricTempoResolver
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
@@ -144,6 +145,7 @@ fun EditorDialogHost(
         is EditorDialog.SilenceCut -> dialog.clipId
         is EditorDialog.TextEdit -> dialog.clipId
         is EditorDialog.MorphShapeEdit -> dialog.clipId
+        is EditorDialog.BrushStrokeEdit -> dialog.clipId
         EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
         EditorDialog.Canvas, EditorDialog.Captions, EditorDialog.NewsStudio -> null
     }
@@ -158,7 +160,8 @@ fun EditorDialogHost(
         dialog is EditorDialog.ClipMask ||
         dialog is EditorDialog.OverlayPosition ||
         dialog is EditorDialog.TextPosition ||
-        dialog is EditorDialog.MorphShapeEdit
+        dialog is EditorDialog.MorphShapeEdit ||
+        dialog is EditorDialog.BrushStrokeEdit
     val projectDurationMs = remember(loaded.project) {
         TimelineSanitizer.latestClipEndMs(loaded.project.tracks)
             .coerceAtLeast(loaded.project.durationMs)
@@ -257,11 +260,31 @@ fun EditorDialogHost(
             )
             is EditorDialog.TextEdit -> {
                 val existing = dialog.clipId?.let { loaded.clipFor(it) }
-                TextEditSheet(existing = existing, onEvent = onEvent, onDismiss = dismiss)
+                TextEditSheet(
+                    existing = existing,
+                    customFontPaths = loaded.customFontPaths,
+                    onEvent = onEvent,
+                    onDismiss = dismiss,
+                )
             }
             is EditorDialog.MorphShapeEdit -> {
                 val existing = dialog.clipId?.let { loaded.clipFor(it) }
                 MorphShapeSheet(existing = existing, onEvent = onEvent, onDismiss = dismiss)
+            }
+            is EditorDialog.BrushStrokeEdit -> {
+                val existing = dialog.clipId?.let { loaded.clipFor(it) }
+                val aspectRatio = when (loaded.project.canvasAspect) {
+                    CanvasAspect.RATIO_9_16 -> 9f / 16f
+                    CanvasAspect.RATIO_1_1 -> 1f
+                    CanvasAspect.RATIO_4_5 -> 4f / 5f
+                    CanvasAspect.RATIO_16_9, CanvasAspect.ORIGINAL -> 16f / 9f
+                }
+                BrushStrokeSheet(
+                    existing = existing,
+                    canvasAspectRatio = aspectRatio,
+                    onEvent = onEvent,
+                    onDismiss = dismiss,
+                )
             }
             is EditorDialog.TextPosition -> TextPositionSheet(
                 clip = requireNotNull(resolvedClip),
@@ -300,6 +323,7 @@ fun EditorDialogHost(
                 overlays = loaded.project.newsOverlays,
                 playheadFlow = playheadFlow,
                 onAddOverlay = { onEvent(EditorEvent.AddNewsOverlay(it)) },
+                onAddOverlayBatch = { onEvent(EditorEvent.AddNewsOverlayBatch(it)) },
                 onUpdateOverlay = { onEvent(EditorEvent.UpdateNewsOverlay(it)) },
                 onRemoveOverlay = { onEvent(EditorEvent.RemoveNewsOverlay(it)) },
                 onApplyBrandToAll = { onEvent(EditorEvent.ApplyNewsBrandPresetToAll(it)) },

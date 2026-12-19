@@ -84,6 +84,7 @@ import com.projectmediapro.core.model.OverlayKeyframe
 import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.RationalTime
 import com.projectmediapro.core.model.SpeedRampPreset
+import com.projectmediapro.core.model.TextFontFamily
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
@@ -557,6 +558,7 @@ internal fun OverlayTimingSheet(
 @Composable
 internal fun TextEditSheet(
     existing: Clip?,
+    customFontPaths: List<String> = emptyList(),
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -564,6 +566,16 @@ internal fun TextEditSheet(
     var text by remember(existing?.id) { mutableStateOf(existing?.textContent.orEmpty()) }
     var fontSize by remember(existing?.id) { mutableFloatStateOf(initStyle.fontSizeSp) }
     var textColorArgb by remember(existing?.id) { mutableLongStateOf(initStyle.textColorArgb) }
+    var fontFamily by remember(existing?.id) { mutableStateOf(initStyle.fontFamily) }
+    var customFontPath by remember(existing?.id) { mutableStateOf(initStyle.customFontPath) }
+    var previousFontPaths by remember(existing?.id) { mutableStateOf(customFontPaths) }
+    LaunchedEffect(customFontPaths) {
+        val newlyAdded = customFontPaths.firstOrNull { it !in previousFontPaths }
+        if (newlyAdded != null) {
+            customFontPath = newlyAdded
+        }
+        previousFontPaths = customFontPaths
+    }
     var isBold by remember(existing?.id) { mutableStateOf(initStyle.isBold) }
     var isItalic by remember(existing?.id) { mutableStateOf(initStyle.isItalic) }
     var hasBackground by remember(existing?.id) { mutableStateOf(initStyle.hasBackground) }
@@ -607,9 +619,58 @@ internal fun TextEditSheet(
             FilterChip(selected = isItalic, onClick = { isItalic = !isItalic }, label = { Text("Italic") })
             FilterChip(selected = hasBackground, onClick = { hasBackground = !hasBackground }, label = { Text("Pill BG") })
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Font", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { onEvent(EditorEvent.RequestImportCustomFont) }) {
+                Text("Import .ttf / .otf")
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = TextFontFamily.entries, key = { "builtin_${it.name}" }) { fam ->
+                val famLabel = when (fam) {
+                    TextFontFamily.SANS -> "Sans"
+                    TextFontFamily.SERIF -> "Serif"
+                    TextFontFamily.MONOSPACE -> "Mono"
+                    TextFontFamily.CONDENSED -> "Condensed"
+                }
+                FilterChip(
+                    selected = customFontPath == null && fontFamily == fam,
+                    onClick = {
+                        fontFamily = fam
+                        customFontPath = null
+                    },
+                    label = { Text(famLabel) },
+                )
+            }
+            items(items = customFontPaths, key = { "custom_$it" }) { path ->
+                val displayName = remember(path) { java.io.File(path).nameWithoutExtension.ifBlank { "Custom" } }
+                FilterChip(
+                    selected = customFontPath == path,
+                    onClick = { customFontPath = path },
+                    label = { Text(displayName) },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                if (customFontPath == path) customFontPath = null
+                                onEvent(EditorEvent.DeleteCustomFont(path))
+                            },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Delete font", modifier = Modifier.size(16.dp))
+                        }
+                    },
+                )
+            }
+        }
         Button(
             onClick = {
                 val updatedStyle = initStyle.copy(
+                    fontFamily = fontFamily,
+                    customFontPath = customFontPath,
                     textSizeFraction = (fontSize / 360f).coerceIn(
                         TextOverlayStyle.MIN_TEXT_SIZE_FRACTION,
                         TextOverlayStyle.MAX_TEXT_SIZE_FRACTION,
