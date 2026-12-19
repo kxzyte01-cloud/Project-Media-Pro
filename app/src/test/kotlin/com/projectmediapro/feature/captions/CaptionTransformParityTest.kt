@@ -1,6 +1,6 @@
 package com.projectmediapro.feature.captions
 
-import com.projectmediapro.app.data.export.ExportOverlayCompositor
+import com.projectmediapro.app.data.export.ExportCaptionGeometry
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,8 +70,8 @@ class CaptionTransformParityTest {
             }
 
             // (c) ExportOverlayCompositor fallback geometry honors identical fontSizeScale, xFraction, yFraction
-            val baseExport = ExportOverlayCompositor.resolveFallbackCaptionGeometry(base, widthPx, heightPx)
-            val editedExport = ExportOverlayCompositor.resolveFallbackCaptionGeometry(decoded, widthPx, heightPx)
+            val baseExport = ExportCaptionGeometry.resolveFallback(base, widthPx, heightPx)
+            val editedExport = ExportCaptionGeometry.resolveFallback(decoded, widthPx, heightPx)
             assertTrue(
                 "$templateId export fallback textSizePx must grow when fontSizeScale increases",
                 editedExport.textSizePx > baseExport.textSizePx,

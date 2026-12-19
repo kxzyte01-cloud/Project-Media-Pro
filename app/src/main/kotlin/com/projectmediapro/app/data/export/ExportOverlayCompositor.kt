@@ -1087,29 +1087,7 @@ class ExportOverlayCompositor(
         }.getOrDefault(bitmap)
     }
 
-    internal data class FallbackCaptionGeometry(
-        val textSizePx: Float,
-        val centerX: Float,
-        val centerY: Float,
-    )
-
     companion object {
-        internal fun resolveFallbackCaptionGeometry(
-            style: CaptionStyle?,
-            widthPx: Int,
-            heightPx: Int,
-        ): FallbackCaptionGeometry {
-            val scaleFactor = widthPx / 360f
-            val fontScale = (if (style != null && style.fontSizeScale.isFinite()) style.fontSizeScale else 1f).coerceIn(0.4f, 2.5f)
-            val xFrac = (if (style != null && style.xFraction.isFinite()) style.xFraction else 0.5f).coerceIn(0.05f, 0.95f)
-            val yFrac = (if (style != null && style.yFraction.isFinite()) style.yFraction else 0.84f).coerceIn(0.05f, 0.95f)
-            return FallbackCaptionGeometry(
-                textSizePx = (18f * scaleFactor * fontScale).coerceIn(14f, 160f),
-                centerX = widthPx * xFrac,
-                centerY = heightPx * yFrac,
-            )
-        }
-
         private const val PIP_QUANTIZE_MS = 33L
         private const val MAX_COMPOSITOR_LONG_EDGE = 1920
 
@@ -1118,5 +1096,29 @@ class ExportOverlayCompositor(
                 project.textClips().isNotEmpty() ||
                 project.newsOverlays.isNotEmpty() ||
                 (captionDocument != null && captionDocument.lines.isNotEmpty())
+    }
+}
+
+internal data class FallbackCaptionGeometry(
+    val textSizePx: Float,
+    val centerX: Float,
+    val centerY: Float,
+)
+
+internal object ExportCaptionGeometry {
+    fun resolveFallback(
+        style: CaptionStyle?,
+        widthPx: Int,
+        heightPx: Int,
+    ): FallbackCaptionGeometry {
+        val scaleFactor = widthPx / 360f
+        val fontScale = (if (style != null && style.fontSizeScale.isFinite()) style.fontSizeScale else 1f).coerceIn(0.4f, 2.5f)
+        val xFrac = (if (style != null && style.xFraction.isFinite()) style.xFraction else 0.5f).coerceIn(0.05f, 0.95f)
+        val yFrac = (if (style != null && style.yFraction.isFinite()) style.yFraction else 0.84f).coerceIn(0.05f, 0.95f)
+        return FallbackCaptionGeometry(
+            textSizePx = (18f * scaleFactor * fontScale).coerceIn(14f, 160f),
+            centerX = widthPx * xFrac,
+            centerY = heightPx * yFrac,
+        )
     }
 }
