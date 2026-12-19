@@ -201,4 +201,58 @@ class ClipTransitionTransformTest {
         assertEquals(0.65f, merged.pixelateStrength, 0.001f)
         assertEquals(0.4f, merged.prismSplit, 0.001f)
     }
+
+    @Test
+    fun `gl-transitions modes emit exact mode ids bounded progress and clean endpoints`() {
+        val expectedModes = listOf(
+            ClipTransition.RADIAL_WIPE to ClipTransitionTransform.GL_MODE_RADIAL_WIPE,
+            ClipTransition.CIRCLE_IRIS to ClipTransitionTransform.GL_MODE_CIRCLE_IRIS,
+            ClipTransition.DIAMOND_GRID to ClipTransitionTransform.GL_MODE_DIAMOND_GRID,
+            ClipTransition.DOORWAY_SPLIT to ClipTransitionTransform.GL_MODE_DOORWAY_SPLIT,
+            ClipTransition.BARREL_WARP to ClipTransitionTransform.GL_MODE_BARREL_WARP,
+            ClipTransition.GLITCH_SLICES to ClipTransitionTransform.GL_MODE_GLITCH_SLICES,
+            ClipTransition.KALEIDO_SPIN to ClipTransitionTransform.GL_MODE_KALEIDO_SPIN,
+            ClipTransition.HEX_DISSOLVE to ClipTransitionTransform.GL_MODE_HEX_DISSOLVE,
+        )
+        for ((transition, expectedMode) in expectedModes) {
+            val fx = ClipVisualEffects(transitionIn = transition, fadeInMs = 600L)
+            val atStart = fx.transitionTransformAt(positionInClipMs = 0L, clipDurationMs = 3_000L)
+            assertEquals("start mode for $transition", expectedMode, atStart.glTransitionMode)
+            assertEquals("start progress for $transition", 1f, atStart.glTransitionProgress, 0.001f)
+            assertFalse("start non-identity for $transition", atStart.isIdentity)
+
+            val atMid = fx.transitionTransformAt(positionInClipMs = 300L, clipDurationMs = 3_000L)
+            assertEquals("mid mode for $transition", expectedMode, atMid.glTransitionMode)
+            assertEquals("mid progress for $transition", 0.5f, atMid.glTransitionProgress, 0.01f)
+            assertFalse("mid non-identity for $transition", atMid.isIdentity)
+
+            val settled = fx.transitionTransformAt(positionInClipMs = 1_500L, clipDurationMs = 3_000L)
+            assertTrue("settled identity for $transition", settled.isIdentity)
+        }
+        assertTrue(ClipVisualEffects(transitionIn = ClipTransition.RADIAL_WIPE, fadeInMs = 600L).hasGradeTransitions)
+        assertTrue(ClipTransitionTransform(glTransitionMode = 0, glTransitionProgress = 0.5f).isIdentity)
+        assertTrue(ClipTransitionTransform(glTransitionMode = ClipTransitionTransform.GL_MODE_CIRCLE_IRIS, glTransitionProgress = 0f).isIdentity)
+        assertFalse(ClipTransitionTransform(glTransitionMode = ClipTransitionTransform.GL_MODE_HEX_DISSOLVE, glTransitionProgress = 0.25f).isIdentity)
+    }
+
+    @Test
+    fun `combine preserves active glTransitionMode and guards NaN progress`() {
+        val radial = ClipTransitionTransform(
+            glTransitionMode = ClipTransitionTransform.GL_MODE_RADIAL_WIPE,
+            glTransitionProgress = 0.4f,
+        )
+        val animScale = ClipTransitionTransform(scale = 1.15f)
+        val mergedWithAnim = radial.combine(animScale)
+        assertEquals(ClipTransitionTransform.GL_MODE_RADIAL_WIPE, mergedWithAnim.glTransitionMode)
+        assertEquals(0.4f, mergedWithAnim.glTransitionProgress, 0.001f)
+        assertEquals(1.15f, mergedWithAnim.scale, 0.001f)
+
+        val nanOther = ClipTransitionTransform(
+            glTransitionMode = ClipTransitionTransform.GL_MODE_HEX_DISSOLVE,
+            glTransitionProgress = Float.NaN,
+        )
+        val mergedWithNan = radial.combine(nanOther)
+        assertEquals(ClipTransitionTransform.GL_MODE_RADIAL_WIPE, mergedWithNan.glTransitionMode)
+        assertEquals(0.4f, mergedWithNan.glTransitionProgress, 0.001f)
+    }
 }

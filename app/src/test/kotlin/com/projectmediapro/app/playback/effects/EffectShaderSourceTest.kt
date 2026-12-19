@@ -63,6 +63,15 @@ class EffectShaderSourceTest {
         assertTrue("missing halation guard", src.contains("if (uHalation > 0.001)"))
         assertTrue("missing halftone guard", src.contains("if (uHalftone > 0.001)"))
         assertTrue("missing soft-light grain blend", src.contains("blendSoftLight("))
+        assertTrue("missing psrdnoise function", src.contains("float psrdnoise("))
+        assertTrue("missing fp16-safe periodic flow hash", src.contains("mod(p, 16.0)"))
+        assertTrue("missing flow warp guard", src.contains("if (uFlowWarp > 0.001)"))
+        assertTrue("missing flow aura guard", src.contains("if (uFlowAura > 0.001)"))
+        assertTrue("missing flow phase uniform usage", src.contains("uFlowPhase"))
+        assertTrue("missing gl-transitions mode uniform guard", src.contains("if (uGlTransProgress > 0.001 && uGlTransMode > 0.5)"))
+        assertTrue("missing glTransMask composition", src.contains("c *= inBounds * glTransMask;"))
+        assertTrue("missing guarded atan for radial/kaleido transitions", src.contains("abs(rwD.x) + abs(rwD.y) > 0.0001"))
+        assertTrue("missing hex dissolve lattice", src.contains("vec2(1.0, 1.7320508)"))
     }
 
     @Test

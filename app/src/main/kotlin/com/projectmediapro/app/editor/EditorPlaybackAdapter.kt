@@ -213,6 +213,8 @@ object EditorPlaybackMapper {
             filmGrain = safe.filmGrain.coerceIn(0f, 1f),
             halation = safe.halation.coerceIn(0f, 1f),
             halftone = safe.halftone.coerceIn(0f, 1f),
+            flowWarp = safe.flowWarp.coerceIn(0f, 1f),
+            flowAura = safe.flowAura.coerceIn(0f, 1f),
             motionBlurIntensity = blur?.intensity ?: 0f,
             motionBlurAngleDegrees = blur?.angleDegrees ?: 0f,
         ).sanitized()

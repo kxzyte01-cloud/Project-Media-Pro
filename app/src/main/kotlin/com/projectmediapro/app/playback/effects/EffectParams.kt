@@ -54,6 +54,8 @@ data class ColorGradeParams(
     val filmGrain: Float = 0f,
     val halation: Float = 0f,
     val halftone: Float = 0f,
+    val flowWarp: Float = 0f,
+    val flowAura: Float = 0f,
     val motionBlurIntensity: Float = 0f,
     val motionBlurAngleDegrees: Float = 0f,
     val fadeScrimAlpha: Float = 0f,
@@ -69,8 +71,26 @@ data class ColorGradeParams(
     val transitionRipple: Float = 0f,
     val transitionPixelate: Float = 0f,
     val transitionPrismSplit: Float = 0f,
+    val transitionGlMode: Int = ClipTransitionTransform.GL_MODE_NONE,
+    val transitionGlProgress: Float = 0f,
 ) {
-    fun sanitized(): ColorGradeParams = copy(
+    fun sanitized(): ColorGradeParams {
+        val rawGlMode = transitionGlMode.coerceIn(
+            ClipTransitionTransform.GL_MODE_NONE,
+            ClipTransitionTransform.MAX_GL_MODE,
+        )
+        val rawGlProgress = if (rawGlMode == ClipTransitionTransform.GL_MODE_NONE) {
+            0f
+        } else {
+            clamp01(transitionGlProgress)
+        }
+        val cleanGlMode = if (rawGlProgress <= 0.001f) {
+            ClipTransitionTransform.GL_MODE_NONE
+        } else {
+            rawGlMode
+        }
+        val cleanGlProgress = if (cleanGlMode == ClipTransitionTransform.GL_MODE_NONE) 0f else rawGlProgress
+        return copy(
         lookIntensity = if (lookIntensity.isFinite()) lookIntensity.coerceIn(0f, 1f) else 1f,
         brightness = clampSigned(brightness),
         contrast = clampSigned(contrast),
@@ -84,6 +104,8 @@ data class ColorGradeParams(
         filmGrain = clamp01(filmGrain),
         halation = clamp01(halation),
         halftone = clamp01(halftone),
+        flowWarp = clamp01(flowWarp),
+        flowAura = clamp01(flowAura),
         motionBlurIntensity = clamp01(motionBlurIntensity),
         motionBlurAngleDegrees = if (motionBlurAngleDegrees.isFinite()) {
             ((motionBlurAngleDegrees % 360f) + 360f) % 360f
@@ -101,7 +123,10 @@ data class ColorGradeParams(
         transitionRipple = clamp01(transitionRipple),
         transitionPixelate = clamp01(transitionPixelate),
         transitionPrismSplit = clamp01(transitionPrismSplit),
+        transitionGlMode = cleanGlMode,
+        transitionGlProgress = cleanGlProgress,
     )
+    }
 
     /** Applies an evaluated per-frame clip transition identically for preview and export. */
     fun withTransition(trans: ClipTransitionTransform): ColorGradeParams {
@@ -141,6 +166,8 @@ data class ColorGradeParams(
             transitionRipple = trans.rippleStrength,
             transitionPixelate = trans.pixelateStrength,
             transitionPrismSplit = trans.prismSplit,
+            transitionGlMode = trans.glTransitionMode,
+            transitionGlProgress = trans.glTransitionProgress,
         ).sanitized()
     }
 
@@ -152,11 +179,14 @@ data class ColorGradeParams(
                 it.warmth == 0f && it.tint == 0f && it.highlights == 0f &&
                 it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
                 it.filmGrain == 0f && it.halation == 0f && it.halftone == 0f &&
+                it.flowWarp == 0f && it.flowAura == 0f &&
                 it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
                 it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f && it.transitionRotationDegrees == 0f &&
                 it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges &&
                 it.transitionSwirl == 0f && it.transitionRipple == 0f &&
-                it.transitionPixelate == 0f && it.transitionPrismSplit == 0f
+                it.transitionPixelate == 0f && it.transitionPrismSplit == 0f &&
+                it.transitionGlMode == ClipTransitionTransform.GL_MODE_NONE &&
+                it.transitionGlProgress == 0f
         }
 
 

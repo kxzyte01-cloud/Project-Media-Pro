@@ -40,6 +40,8 @@ class EffectParamsTest {
         assertTrue(!ColorGradeParams(filmGrain = 0.3f).isIdentity)
         assertTrue(!ColorGradeParams(halation = 0.3f).isIdentity)
         assertTrue(!ColorGradeParams(halftone = 0.3f).isIdentity)
+        assertTrue(!ColorGradeParams(flowWarp = 0.3f).isIdentity)
+        assertTrue(!ColorGradeParams(flowAura = 0.3f).isIdentity)
         val proClamped = ColorGradeParams(
             lookIntensity = Float.NaN,
             highlights = 5f,
@@ -50,6 +52,8 @@ class EffectParamsTest {
             filmGrain = 2.5f,
             halation = Float.NaN,
             halftone = -1f,
+            flowWarp = 3.5f,
+            flowAura = Float.NaN,
         ).sanitized()
         assertEquals(1f, proClamped.lookIntensity, 0.0001f)
         assertEquals(1f, proClamped.highlights, 0.0001f)
@@ -60,6 +64,8 @@ class EffectParamsTest {
         assertEquals(1f, proClamped.filmGrain, 0.0001f)
         assertEquals(0f, proClamped.halation, 0.0001f)
         assertEquals(0f, proClamped.halftone, 0.0001f)
+        assertEquals(1f, proClamped.flowWarp, 0.0001f)
+        assertEquals(0f, proClamped.flowAura, 0.0001f)
     }
 
     @Test
@@ -86,6 +92,8 @@ class EffectParamsTest {
             filmGrain = 0.35f,
             halation = 0.45f,
             halftone = 0.25f,
+            flowWarp = 0.40f,
+            flowAura = 0.55f,
         )
         val mapped = EditorPlaybackMapper.toColorGradeParams(graded)
         assertEquals(StudioLook.CINEMA, mapped.look)
@@ -98,6 +106,8 @@ class EffectParamsTest {
         assertEquals(0.35f, mapped.filmGrain, 0.0001f)
         assertEquals(0.45f, mapped.halation, 0.0001f)
         assertEquals(0.25f, mapped.halftone, 0.0001f)
+        assertEquals(0.40f, mapped.flowWarp, 0.0001f)
+        assertEquals(0.55f, mapped.flowAura, 0.0001f)
         assertTrue(!ColorGradeParams(transitionRadialBlur = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionLumaBurn = 0.5f).isIdentity)
         assertTrue(!ColorGradeParams(transitionMirrorEdges = true).isIdentity)
@@ -157,6 +167,20 @@ class EffectParamsTest {
         assertEquals(0.45f, glslForwarded.transitionRipple, 0.001f)
         assertEquals(0.55f, glslForwarded.transitionPixelate, 0.001f)
         assertEquals(0.75f, glslForwarded.transitionPrismSplit, 0.001f)
+
+        val glModeForwarded = base.withTransition(
+            ClipTransitionTransform(
+                glTransitionMode = ClipTransitionTransform.GL_MODE_HEX_DISSOLVE,
+                glTransitionProgress = 0.65f,
+            ),
+        )
+        assertEquals(ClipTransitionTransform.GL_MODE_HEX_DISSOLVE, glModeForwarded.transitionGlMode)
+        assertEquals(0.65f, glModeForwarded.transitionGlProgress, 0.001f)
+        assertTrue(!ColorGradeParams(transitionGlMode = ClipTransitionTransform.GL_MODE_CIRCLE_IRIS, transitionGlProgress = 0.4f).isIdentity)
+        assertTrue(ColorGradeParams(transitionGlMode = ClipTransitionTransform.GL_MODE_CIRCLE_IRIS, transitionGlProgress = 0f).isIdentity)
+        val badGl = ColorGradeParams(transitionGlMode = 99, transitionGlProgress = Float.NaN).sanitized()
+        assertEquals(ClipTransitionTransform.GL_MODE_NONE, badGl.transitionGlMode)
+        assertEquals(0f, badGl.transitionGlProgress, 0.001f)
     }
 
 

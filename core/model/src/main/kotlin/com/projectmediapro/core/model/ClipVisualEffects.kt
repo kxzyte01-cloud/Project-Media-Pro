@@ -45,6 +45,14 @@ enum class ClipTransition {
     RIPPLE_WAVE,
     PIXEL_MOSAIC,
     PRISM_SPLIT,
+    RADIAL_WIPE,
+    CIRCLE_IRIS,
+    DIAMOND_GRID,
+    DOORWAY_SPLIT,
+    BARREL_WARP,
+    GLITCH_SLICES,
+    KALEIDO_SPIN,
+    HEX_DISSOLVE,
 }
 
 @Serializable
@@ -235,6 +243,8 @@ data class ClipTransitionTransform(
     val rippleStrength: Float = 0f,
     val pixelateStrength: Float = 0f,
     val prismSplit: Float = 0f,
+    val glTransitionMode: Int = GL_MODE_NONE,
+    val glTransitionProgress: Float = 0f,
 ) {
     val isIdentity: Boolean
         get() = scale == 1f &&
@@ -249,7 +259,8 @@ data class ClipTransitionTransform(
             kotlin.math.abs(swirlStrength) <= 0.001f &&
             rippleStrength <= 0.001f &&
             pixelateStrength <= 0.001f &&
-            prismSplit <= 0.001f
+            prismSplit <= 0.001f &&
+            (glTransitionMode !in 1..MAX_GL_MODE || !glTransitionProgress.isFinite() || glTransitionProgress <= 0.001f)
 
     fun combine(other: ClipTransitionTransform): ClipTransitionTransform {
         if (other.isIdentity) return this
@@ -271,6 +282,24 @@ data class ClipTransitionTransform(
             if (prismSplit.isFinite()) prismSplit else 0f,
             if (other.prismSplit.isFinite()) other.prismSplit else 0f,
         )
+        val thisGlActive = glTransitionMode in 1..MAX_GL_MODE &&
+            glTransitionProgress.isFinite() &&
+            glTransitionProgress > 0.001f
+        val otherGlActive = other.glTransitionMode in 1..MAX_GL_MODE &&
+            other.glTransitionProgress.isFinite() &&
+            other.glTransitionProgress > 0.001f
+        val thisGlProg = if (thisGlActive) glTransitionProgress.coerceIn(0f, 1f) else 0f
+        val otherGlProg = if (otherGlActive) other.glTransitionProgress.coerceIn(0f, 1f) else 0f
+        val mergedGlMode = when {
+            otherGlActive && otherGlProg >= thisGlProg -> other.glTransitionMode
+            thisGlActive -> glTransitionMode
+            else -> GL_MODE_NONE
+        }
+        val mergedGlProg = when {
+            otherGlActive && otherGlProg >= thisGlProg -> otherGlProg
+            thisGlActive -> thisGlProg
+            else -> 0f
+        }
         return ClipTransitionTransform(
             scale = (scale * other.scale).coerceIn(0.35f, 2.0f),
             translationXFraction = (translationXFraction + other.translationXFraction).coerceIn(-1f, 1f),
@@ -287,10 +316,23 @@ data class ClipTransitionTransform(
             rippleStrength = safeRipple.coerceIn(0f, 1f),
             pixelateStrength = safePixelate.coerceIn(0f, 1f),
             prismSplit = safePrism.coerceIn(0f, 1f),
+            glTransitionMode = mergedGlMode,
+            glTransitionProgress = mergedGlProg,
         )
     }
 
     companion object {
+        const val GL_MODE_NONE: Int = 0
+        const val GL_MODE_RADIAL_WIPE: Int = 1
+        const val GL_MODE_CIRCLE_IRIS: Int = 2
+        const val GL_MODE_DIAMOND_GRID: Int = 3
+        const val GL_MODE_DOORWAY_SPLIT: Int = 4
+        const val GL_MODE_BARREL_WARP: Int = 5
+        const val GL_MODE_GLITCH_SLICES: Int = 6
+        const val GL_MODE_KALEIDO_SPIN: Int = 7
+        const val GL_MODE_HEX_DISSOLVE: Int = 8
+        const val MAX_GL_MODE: Int = GL_MODE_HEX_DISSOLVE
+
         val IDENTITY = ClipTransitionTransform()
     }
 }
@@ -311,6 +353,8 @@ data class ClipVisualEffects(
     val filmGrain: Float = 0f,
     val halation: Float = 0f,
     val halftone: Float = 0f,
+    val flowWarp: Float = 0f,
+    val flowAura: Float = 0f,
     val transitionIn: ClipTransition = ClipTransition.NONE,
     val fadeInMs: Long = 0L,
     val transitionOut: ClipTransition = ClipTransition.NONE,
@@ -359,6 +403,8 @@ data class ClipVisualEffects(
             filmGrain == 0f &&
             halation == 0f &&
             halftone == 0f &&
+            flowWarp == 0f &&
+            flowAura == 0f &&
             !hasFades &&
             !hasRainGlass &&
             !hasMotionBlur &&
@@ -402,6 +448,8 @@ data class ClipVisualEffects(
             filmGrain = clampFloat(filmGrain, 0f, 1f),
             halation = clampFloat(halation, 0f, 1f),
             halftone = clampFloat(halftone, 0f, 1f),
+            flowWarp = clampFloat(flowWarp, 0f, 1f),
+            flowAura = clampFloat(flowAura, 0f, 1f),
             transitionIn = if (cleanInMs > 0L) transitionIn else ClipTransition.NONE,
             fadeInMs = cleanInMs,
             transitionOut = if (cleanOutMs > 0L) transitionOut else ClipTransition.NONE,
@@ -560,6 +608,47 @@ data class ClipVisualEffects(
                 scrimIsWhite = true,
                 mirrorEdges = eased > 0.001f,
                 prismSplit = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.RADIAL_WIPE -> ClipTransitionTransform(
+                glTransitionMode = ClipTransitionTransform.GL_MODE_RADIAL_WIPE,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.CIRCLE_IRIS -> ClipTransitionTransform(
+                glTransitionMode = ClipTransitionTransform.GL_MODE_CIRCLE_IRIS,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.DIAMOND_GRID -> ClipTransitionTransform(
+                glTransitionMode = ClipTransitionTransform.GL_MODE_DIAMOND_GRID,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.DOORWAY_SPLIT -> ClipTransitionTransform(
+                glTransitionMode = ClipTransitionTransform.GL_MODE_DOORWAY_SPLIT,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.BARREL_WARP -> ClipTransitionTransform(
+                scale = 1f + 0.08f * eased,
+                scrimAlpha = (eased * eased * 0.28f).coerceIn(0f, 0.32f),
+                radialBlur = (eased * 0.35f).coerceIn(0f, 1f),
+                mirrorEdges = eased > 0.001f,
+                glTransitionMode = ClipTransitionTransform.GL_MODE_BARREL_WARP,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.GLITCH_SLICES -> ClipTransitionTransform(
+                scrimAlpha = (eased * eased * 0.24f).coerceIn(0f, 0.28f),
+                mirrorEdges = eased > 0.001f,
+                glTransitionMode = ClipTransitionTransform.GL_MODE_GLITCH_SLICES,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.KALEIDO_SPIN -> ClipTransitionTransform(
+                scale = 1f + 0.12f * eased,
+                scrimAlpha = (eased * eased * 0.24f).coerceIn(0f, 0.28f),
+                mirrorEdges = eased > 0.001f,
+                glTransitionMode = ClipTransitionTransform.GL_MODE_KALEIDO_SPIN,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.HEX_DISSOLVE -> ClipTransitionTransform(
+                glTransitionMode = ClipTransitionTransform.GL_MODE_HEX_DISSOLVE,
+                glTransitionProgress = eased.coerceIn(0f, 1f),
             )
         }
     }

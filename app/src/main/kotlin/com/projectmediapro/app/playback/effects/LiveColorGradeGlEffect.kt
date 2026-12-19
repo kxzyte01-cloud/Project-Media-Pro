@@ -18,8 +18,10 @@ import kotlin.math.sin
 /**
  * ONE persistent lock-free live grade attached to preview ExoPlayer exactly once. Looks, LUT-style
  * lift/gain, brightness/contrast/saturation/warmth, directional shutter motion blur, transition
- * scrims and beat flash/glitch/glow all update through immutable @Volatile snapshots — zero
- * pipeline rebuilds, zero freezes, 60 FPS WYSIWYG identical to the export grade pass.
+ * scrims, single-pass geometric/warp GL transitions (adapted from gl-transitions, MIT License,
+ * https://github.com/gl-transitions/gl-transitions), and beat flash/glitch/glow all update through
+ * immutable @Volatile snapshots — zero pipeline rebuilds, zero freezes, 60 FPS WYSIWYG identical to
+ * the export grade pass.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class LiveColorGradeGlEffect(
@@ -106,6 +108,8 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uFilmGrain", p.filmGrain)
                 glProgram.setFloatUniform("uHalation", p.halation)
                 glProgram.setFloatUniform("uHalftone", p.halftone)
+                glProgram.setFloatUniform("uFlowWarp", p.flowWarp)
+                glProgram.setFloatUniform("uFlowAura", p.flowAura)
                 glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
                 glProgram.setFloatsUniform(
                     "uBlurVec",
@@ -127,6 +131,8 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uRipple", p.transitionRipple)
                 glProgram.setFloatUniform("uPixelate", p.transitionPixelate)
                 glProgram.setFloatUniform("uPrismSplit", p.transitionPrismSplit)
+                glProgram.setFloatUniform("uGlTransMode", p.transitionGlMode.toFloat())
+                glProgram.setFloatUniform("uGlTransProgress", p.transitionGlProgress)
                 glProgram.setFloatUniform("uFlash", fx.flashAlpha)
                 glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
                 glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
@@ -135,6 +141,9 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uTimeSec", wrappedTimeSec.toFloat())
                 val frameBucket = ((presentationTimeUs / 16_667L) % 997L + 997L) % 997L
                 glProgram.setFloatUniform("uGrainSeed", frameBucket.toFloat() / 997f)
+                val flowPeriodSec = (2.0 * Math.PI) / 0.85
+                val wrappedFlowRad = ((((presentationTimeUs.toDouble() / 1_000_000.0) % flowPeriodSec) + flowPeriodSec) % flowPeriodSec) * 0.85
+                glProgram.setFloatUniform("uFlowPhase", wrappedFlowRad.toFloat())
                 glProgram.bindAttributesAndUniforms()
                 GlUtil.clearFocusedBuffers()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -192,6 +201,9 @@ class LiveColorGradeGlEffect(
                 "uniform float uFilmGrain;\n" +
                 "uniform float uHalation;\n" +
                 "uniform float uHalftone;\n" +
+                "uniform float uFlowWarp;\n" +
+                "uniform float uFlowAura;\n" +
+                "uniform float uFlowPhase;\n" +
                 "uniform vec2 uTexelSize;\n" +
                 "uniform vec2 uBlurVec;\n" +
                 "uniform float uBlurIntensity;\n" +
@@ -207,6 +219,8 @@ class LiveColorGradeGlEffect(
                 "uniform float uRipple;\n" +
                 "uniform float uPixelate;\n" +
                 "uniform float uPrismSplit;\n" +
+                "uniform float uGlTransMode;\n" +
+                "uniform float uGlTransProgress;\n" +
                 "uniform float uFlash;\n" +
                 "uniform float uGlitch;\n" +
                 "uniform float uGlow;\n" +
@@ -216,6 +230,41 @@ class LiveColorGradeGlEffect(
                 "  vec2 k = fract(p * vec2(0.1031, 0.1030) + vec2(seed * 0.713, seed * 0.389));\n" +
                 "  k = fract(k + dot(k, k.yx + vec2(7.13)));\n" +
                 "  return fract((k.x + k.y) * 13.37 + k.x * 7.91);\n" +
+                "}\n" +
+                "float hashFlowAngle(vec2 p) {\n" +
+                "  vec2 k = fract(mod(p, 16.0) * vec2(0.1031, 0.1030) + vec2(0.37, 0.71));\n" +
+                "  k = fract(k + dot(k, k.yx + vec2(3.33)));\n" +
+                "  return fract((k.x + k.y) * 13.37 + k.x * 7.91) * 6.2831853;\n" +
+                "}\n" +
+                "float psrdnoise(vec2 x, vec2 period, float alpha, out vec2 grad) {\n" +
+                "  vec2 suv = vec2(x.x + x.y * 0.5, x.y);\n" +
+                "  vec2 i0 = floor(suv);\n" +
+                "  vec2 f0 = fract(suv);\n" +
+                "  float cmp = step(f0.y, f0.x);\n" +
+                "  vec2 o1 = vec2(cmp, 1.0 - cmp);\n" +
+                "  vec2 i1 = i0 + o1;\n" +
+                "  vec2 i2 = i0 + vec2(1.0, 1.0);\n" +
+                "  vec2 v0 = vec2(i0.x - i0.y * 0.5, i0.y);\n" +
+                "  vec2 v1 = vec2(v0.x + o1.x - o1.y * 0.5, v0.y + o1.y);\n" +
+                "  vec2 v2 = vec2(v0.x + 0.5, v0.y + 1.0);\n" +
+                "  vec2 x0 = x - v0;\n" +
+                "  vec2 x1 = x - v1;\n" +
+                "  vec2 x2 = x - v2;\n" +
+                "  float a0 = hashFlowAngle(mod(i0, period)) + alpha;\n" +
+                "  float a1 = hashFlowAngle(mod(i1, period)) + alpha;\n" +
+                "  float a2 = hashFlowAngle(mod(i2, period)) + alpha;\n" +
+                "  vec2 g0 = vec2(cos(a0), sin(a0));\n" +
+                "  vec2 g1 = vec2(cos(a1), sin(a1));\n" +
+                "  vec2 g2 = vec2(cos(a2), sin(a2));\n" +
+                "  vec3 w = max(vec3(0.5) - vec3(dot(x0, x0), dot(x1, x1), dot(x2, x2)), vec3(0.0));\n" +
+                "  vec3 w2 = w * w;\n" +
+                "  vec3 w3 = w2 * w;\n" +
+                "  vec3 w4 = w2 * w2;\n" +
+                "  vec3 gdotx = vec3(dot(g0, x0), dot(g1, x1), dot(g2, x2));\n" +
+                "  float n = 10.9 * dot(w4, gdotx);\n" +
+                "  vec3 dw = -8.0 * w3 * gdotx;\n" +
+                "  grad = 10.9 * (w4.x * g0 + dw.x * x0 + w4.y * g1 + dw.y * x1 + w4.z * g2 + dw.z * x2);\n" +
+                "  return n;\n" +
                 "}\n" +
                 "vec3 blendSoftLight(vec3 base, vec3 blend) {\n" +
                 "  return mix(\n" +
@@ -305,6 +354,84 @@ class LiveColorGradeGlEffect(
                 "      uv += vec2(rpDir.x / max(rpAspect, 0.001), rpDir.y) * rpWave;\n" +
                 "    }\n" +
                 "  }\n" +
+                "  float flAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
+                "  vec2 flP = vec2(uv.x * flAspect, uv.y) * 3.5;\n" +
+                "  float flowVal = 0.0;\n" +
+                "  vec2 flowGrad = vec2(0.0);\n" +
+                "  if (uFlowWarp > 0.001 || uFlowAura > 0.001) {\n" +
+                "    flowVal = psrdnoise(flP, vec2(8.0, 8.0), uFlowPhase, flowGrad);\n" +
+                "  }\n" +
+                "  if (uFlowWarp > 0.001) {\n" +
+                "    vec2 curl = vec2(flowGrad.y, -flowGrad.x);\n" +
+                "    float warpAmt = clamp(uFlowWarp, 0.0, 1.0) * 0.022;\n" +
+                "    uv += vec2(curl.x / max(flAspect, 0.001), curl.y) * warpAmt;\n" +
+                "  }\n" +
+                "  float glTransMask = 1.0;\n" +
+                "  if (uGlTransProgress > 0.001 && uGlTransMode > 0.5) {\n" +
+                "    float gtAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
+                "    if (uGlTransMode < 1.5) {\n" +
+                "      vec2 rwD = vec2((vTexCoord.x - 0.5) * gtAspect, vTexCoord.y - 0.5);\n" +
+                "      float rwAng = (abs(rwD.x) + abs(rwD.y) > 0.0001) ? atan(rwD.y, rwD.x) : 0.0;\n" +
+                "      float rwNorm = fract((rwAng + 1.5707963) / 6.2831853);\n" +
+                "      float rwSweep = uGlTransProgress * 1.12 - 0.06;\n" +
+                "      glTransMask = smoothstep(rwSweep - 0.06, rwSweep + 0.06, rwNorm);\n" +
+                "    } else if (uGlTransMode < 2.5) {\n" +
+                "      vec2 ciD = vec2((vTexCoord.x - 0.5) * gtAspect, vTexCoord.y - 0.5);\n" +
+                "      float ciMaxR = max(length(vec2(0.5 * gtAspect, 0.5)), 0.001);\n" +
+                "      float ciR = length(ciD) / ciMaxR;\n" +
+                "      float ciRad = (1.0 - uGlTransProgress) * 1.12 - 0.06;\n" +
+                "      glTransMask = 1.0 - smoothstep(ciRad - 0.06, ciRad + 0.06, ciR);\n" +
+                "    } else if (uGlTransMode < 3.5) {\n" +
+                "      vec2 dgGrid = vec2(vTexCoord.x * gtAspect, vTexCoord.y) * 10.0;\n" +
+                "      vec2 dgCell = abs(fract(dgGrid) - vec2(0.5));\n" +
+                "      float dgVal = (dgCell.x + dgCell.y) * 0.65 + (vTexCoord.x + vTexCoord.y) * 0.175;\n" +
+                "      float dgCut = uGlTransProgress * 1.12 - 0.06;\n" +
+                "      glTransMask = smoothstep(dgCut - 0.06, dgCut + 0.06, dgVal);\n" +
+                "    } else if (uGlTransMode < 4.5) {\n" +
+                "      float dwShift = uGlTransProgress * 0.5;\n" +
+                "      float dwHalf = step(0.5, vTexCoord.x);\n" +
+                "      uv.x = mix(uv.x + dwShift, uv.x - dwShift, dwHalf);\n" +
+                "      uv.y = (uv.y - 0.5) * (1.0 + uGlTransProgress * 0.18) + 0.5;\n" +
+                "      float dwGap = uGlTransProgress * 0.52;\n" +
+                "      glTransMask = smoothstep(dwGap - 0.015, dwGap + 0.015, abs(vTexCoord.x - 0.5));\n" +
+                "    } else if (uGlTransMode < 5.5) {\n" +
+                "      vec2 bwD = uv - vec2(0.5);\n" +
+                "      vec2 bwDa = vec2(bwD.x * gtAspect, bwD.y);\n" +
+                "      float bwR2 = dot(bwDa, bwDa);\n" +
+                "      uv = vec2(0.5) + bwD * (1.0 + uGlTransProgress * 1.15 * bwR2);\n" +
+                "    } else if (uGlTransMode < 6.5) {\n" +
+                "      float gsBand = floor(uv.y * 18.0);\n" +
+                "      float gsStep = floor(uGlTransProgress * 12.0);\n" +
+                "      float gsRnd = hashGrain(vec2(gsBand, gsStep), 0.37) * 2.0 - 1.0;\n" +
+                "      float gsGate = step(0.35, abs(gsRnd));\n" +
+                "      uv.x += gsRnd * gsGate * uGlTransProgress * 0.22;\n" +
+                "    } else if (uGlTransMode < 7.5) {\n" +
+                "      vec2 ksD = uv - vec2(0.5);\n" +
+                "      vec2 ksDa = vec2(ksD.x * gtAspect, ksD.y);\n" +
+                "      float ksR = length(ksDa);\n" +
+                "      float ksAng = (abs(ksDa.x) + abs(ksDa.y) > 0.0001) ? atan(ksDa.y, ksDa.x) : 0.0;\n" +
+                "      float ksSeg = 1.0471975;\n" +
+                "      float ksMod = mod(ksAng + uGlTransProgress * 2.4 + 6.2831853, ksSeg);\n" +
+                "      float ksFold = abs(ksMod - ksSeg * 0.5) + uGlTransProgress * 0.8;\n" +
+                "      vec2 ksPol = vec2(cos(ksFold), sin(ksFold)) * ksR;\n" +
+                "      vec2 ksUv = vec2(ksPol.x / max(gtAspect, 0.001), ksPol.y) + vec2(0.5);\n" +
+                "      uv = mix(uv, ksUv, smoothstep(0.0, 0.35, uGlTransProgress));\n" +
+                "    } else if (uGlTransMode < 8.5) {\n" +
+                "      float hxScale = mix(48.0, 10.0, sqrt(uGlTransProgress));\n" +
+                "      vec2 hxP = vec2(uv.x * gtAspect, uv.y) * hxScale;\n" +
+                "      vec2 hxR = vec2(1.0, 1.7320508);\n" +
+                "      vec2 hxH = hxR * 0.5;\n" +
+                "      vec2 hxA = mod(hxP, hxR) - hxH;\n" +
+                "      vec2 hxB = mod(hxP - hxH, hxR) - hxH;\n" +
+                "      vec2 hxGv = (dot(hxA, hxA) < dot(hxB, hxB)) ? hxA : hxB;\n" +
+                "      vec2 hxId = hxP - hxGv;\n" +
+                "      vec2 hxCenterUv = vec2(hxId.x / max(hxScale * gtAspect, 0.001), hxId.y / max(hxScale, 0.001));\n" +
+                "      uv = mix(uv, hxCenterUv, smoothstep(0.0, 0.15, uGlTransProgress));\n" +
+                "      float hxHash = hashGrain(mod(floor(vec2(hxId.x * 2.0, hxId.y / 0.8660254) + vec2(0.5)), 64.0), 0.53);\n" +
+                "      float hxCut = uGlTransProgress * 1.14 - 0.07;\n" +
+                "      glTransMask = smoothstep(hxCut - 0.07, hxCut + 0.07, hxHash);\n" +
+                "    }\n" +
+                "  }\n" +
                 "  float inBounds = (uEdgeMirror > 0.5) ? 1.0 : step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
                 "  if (uPixelate > 0.001) {\n" +
                 "    float pxAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
@@ -344,6 +471,14 @@ class LiveColorGradeGlEffect(
                 "    float prMix = clamp(uPrismSplit * 1.15, 0.0, 1.0);\n" +
                 "    c.r = mix(c.r, prR.r, prMix);\n" +
                 "    c.b = mix(c.b, prB.b, prMix);\n" +
+                "  }\n" +
+                "  if (uGlTransProgress > 0.001 && uGlTransMode > 5.5 && uGlTransMode < 6.5) {\n" +
+                "    vec2 gsRgbOff = vec2(uGlTransProgress * 0.028, 0.0);\n" +
+                "    vec3 gsR = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + gsRgbOff)).rgb);\n" +
+                "    vec3 gsB = applyLookGrade(texture2D(uTexSampler, resolveUv(uv - gsRgbOff)).rgb);\n" +
+                "    float gsMix = clamp(uGlTransProgress * 1.15, 0.0, 1.0);\n" +
+                "    c.r = mix(c.r, gsR.r, gsMix);\n" +
+                "    c.b = mix(c.b, gsB.b, gsMix);\n" +
                 "  }\n" +
                 "  c += uBrightness * 0.35;\n" +
                 "  c = (c - 0.5) * (1.0 + uContrast) + 0.5;\n" +
@@ -398,6 +533,16 @@ class LiveColorGradeGlEffect(
                 "    vec3 htInk = mix(htBase * 0.16, min(htBase * 1.12 + vec3(0.06), vec3(1.0)), htDot);\n" +
                 "    c = mix(c, htInk, clamp(uHalftone, 0.0, 1.0));\n" +
                 "  }\n" +
+                "  if (uFlowAura > 0.001) {\n" +
+                "    vec2 g2;\n" +
+                "    float n2 = psrdnoise(flP * 1.8 + flowGrad * 0.35, vec2(8.0, 8.0), -uFlowPhase, g2);\n" +
+                "    float fbm = clamp(0.5 + 0.36 * flowVal + 0.24 * n2, 0.0, 1.0);\n" +
+                "    vec3 auraCol = mix(vec3(0.06, 0.28, 0.44), vec3(0.18, 0.72, 0.86), smoothstep(0.22, 0.68, fbm));\n" +
+                "    auraCol = mix(auraCol, vec3(0.96, 0.62, 0.28), smoothstep(0.62, 0.94, fbm));\n" +
+                "    float auraAmt = clamp(uFlowAura, 0.0, 1.0);\n" +
+                "    vec3 screenAura = 1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - auraCol * (auraAmt * 0.62));\n" +
+                "    c = mix(c, screenAura, auraAmt);\n" +
+                "  }\n" +
                 "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
                 "  if (uLumaBurn > 0.001) {\n" +
@@ -409,7 +554,7 @@ class LiveColorGradeGlEffect(
                 "    c += vec3(1.0, 0.65, 0.25) * (edgeGlow * uLumaBurn * 0.55);\n" +
                 "    c = mix(c, hotTint, clamp(burnMask * uLumaBurn * 1.15, 0.0, 1.0));\n" +
                 "  }\n" +
-                "  c *= inBounds;\n" +
+                "  c *= inBounds * glTransMask;\n" +
                 "  vec3 scrim = mix(vec3(0.0), vec3(1.0), uScrimWhite);\n" +
                 "  c = mix(c, scrim, clamp(uScrimAlpha, 0.0, 1.0));\n" +
                 "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);\n" +
@@ -419,10 +564,11 @@ class LiveColorGradeGlEffect(
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
             "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uLookIntensity",
             "uBrightness", "uContrast", "uSaturation", "uWarmth", "uTint",
-            "uHighlights", "uShadows", "uVignette", "uSharpen", "uFilmGrain", "uHalation", "uHalftone", "uTexelSize",
+            "uHighlights", "uShadows", "uVignette", "uSharpen", "uFilmGrain", "uHalation", "uHalftone", "uFlowWarp", "uFlowAura", "uFlowPhase", "uTexelSize",
             "uBlurVec", "uBlurIntensity", "uScrimAlpha", "uScrimWhite",
             "uTransScale", "uTransOffset", "uTransRotRad", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
             "uSwirl", "uRipple", "uPixelate", "uPrismSplit",
+            "uGlTransMode", "uGlTransProgress",
             "uFlash", "uGlitch", "uGlow", "uTimeSec", "uGrainSeed",
         )
     }
