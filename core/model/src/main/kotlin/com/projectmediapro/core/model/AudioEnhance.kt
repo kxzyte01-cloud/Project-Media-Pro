@@ -73,12 +73,22 @@ data class AudioEnhanceConfig(
     val noiseGateEnabled: Boolean = false,
     val autoDuckMusicEnabled: Boolean = false,
     val muffledSweep: MuffledSweepConfig? = null,
+    val voiceDenoiseStrength: Float = 0f,
 ) {
+    val safeVoiceDenoiseStrength: Float
+        get() = if (voiceDenoiseStrength.isFinite()) voiceDenoiseStrength.coerceIn(0f, 1f) else 0f
+
     val isIdentity: Boolean
         get() = eqPreset == AudioEqPreset.NONE &&
             !noiseGateEnabled &&
             !autoDuckMusicEnabled &&
-            muffledSweep?.isActive != true
+            muffledSweep?.isActive != true &&
+            safeVoiceDenoiseStrength <= 0.001f
+
+    fun sanitized(): AudioEnhanceConfig = copy(
+        voiceDenoiseStrength = safeVoiceDenoiseStrength,
+        muffledSweep = muffledSweep?.sanitized()?.takeIf { it.isActive },
+    )
 }
 
 data class SpeechWindowMs(

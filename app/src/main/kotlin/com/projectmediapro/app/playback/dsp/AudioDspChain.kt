@@ -75,7 +75,10 @@ data class AudioDspConfig(
     val sweep: DspMuffledSweep? = null,
     val autoDuckEnabled: Boolean = false,
     val duckTargetGain: Float = 1f,
+    val voiceDenoiseStrength: Float = 0f,
 ) {
+    val safeVoiceDenoiseStrength: Float
+        get() = if (voiceDenoiseStrength.isFinite()) voiceDenoiseStrength.coerceIn(0f, 1f) else 0f
     val activeSweep: DspMuffledSweep?
         get() = sweep?.sanitized()?.takeIf { it.isActive }
 
@@ -89,12 +92,14 @@ data class AudioDspConfig(
             !noiseGateEnabled &&
             activeSweep == null &&
             !autoDuckEnabled &&
-            duckTargetGain >= 0.999f
+            duckTargetGain >= 0.999f &&
+            safeVoiceDenoiseStrength <= 0.001f
 
 
     fun structuralKey(): List<Any?> = listOf(
         eqPreset, noiseGateEnabled, activeSweep?.mode, activeSweep?.cutoffHz,
         activeSweep?.customStartMs, activeSweep?.customEndMs,
+        safeVoiceDenoiseStrength > 0.001f,
     )
 }
 
@@ -135,6 +140,12 @@ class AudioDspChain(
     private var tunedSweepCutoff: Float = DspMuffledSweep.OPEN_CUTOFF_HZ
     private var framesSinceTune: Int = 0
     private val frameScratch: FloatArray = FloatArray(channelCount.coerceAtLeast(0))
+    private var denoiser: NativeVoiceDenoiser? = if (initialConfig.safeVoiceDenoiseStrength > 0.001f) {
+        NativeVoiceDenoiser(sampleRate, channelCount)
+    } else {
+        null
+    }
+    private var denoiseScratch: FloatArray = FloatArray(0)
 
 
     private var gateEnv: Float = 0f
@@ -180,6 +191,51 @@ class AudioDspChain(
         duckGain = config.duckTargetGain.coerceIn(0f, 1f)
         tunedSweepCutoff = DspMuffledSweep.OPEN_CUTOFF_HZ
         framesSinceTune = 64
+        denoiser?.reset()
+    }
+
+
+    /** Releases native JNI denoiser resources; safe to call multiple times. */
+    fun release() {
+        denoiser?.close()
+        denoiser = null
+    }
+
+
+    /**
+     * Batch-processes [frameCount] interleaved 16-bit PCM frames with a single JNI crossing for
+     * offline voice denoising before sample-accurate EQ, gate, sweep, fades, and soft-knee limiting.
+     */
+    fun processBuffer(
+        input: ByteBuffer,
+        output: ByteBuffer,
+        frameCount: Int,
+        startFrameIndex: Long,
+        framesPerTimelineMs: Double,
+    ) {
+        if (frameCount <= 0) return
+        val activeDenoiser = denoiser
+        val denoiseStrength = config.safeVoiceDenoiseStrength
+        if (activeDenoiser == null || denoiseStrength <= 0.001f) {
+            for (f in 0 until frameCount) {
+                val timeMs = ((startFrameIndex + f).toDouble() / framesPerTimelineMs).toLong()
+                processFrame(input, output, timeMs)
+            }
+            return
+        }
+        val totalSamples = frameCount * channelCount
+        if (denoiseScratch.size < totalSamples) {
+            denoiseScratch = FloatArray(totalSamples)
+        }
+        val buf = denoiseScratch
+        for (i in 0 until totalSamples) {
+            buf[i] = input.short.toFloat() / 32768f
+        }
+        activeDenoiser.processInterleaved(buf, frameCount, denoiseStrength)
+        for (f in 0 until frameCount) {
+            val timeMs = ((startFrameIndex + f).toDouble() / framesPerTimelineMs).toLong()
+            processFrameFromFloat(buf, f * channelCount, output, timeMs)
+        }
     }
 
 
@@ -227,7 +283,51 @@ class AudioDspChain(
     }
 
 
-    /** Block convenience for the export mixer; identical math to [processFrame]. */
+    private fun processFrameFromFloat(src: FloatArray, offset: Int, output: ByteBuffer, timeMs: Long) {
+        val volume = if (config.muted) 0f else PlaybackSanitize.volume(config.volume)
+        val boost = PlaybackSanitize.boost(config.boost)
+        val fade = fadeGainAt(timeMs)
+        val sweep = config.activeSweep
+        val wet = if (sweep != null) sweepEnvelopeAt(sweep, timeMs) else 0f
+        if (sweep != null) maybeRetuneSweep(sweep, wet)
+        val duckTarget = config.duckTargetGain.coerceIn(0f, 1f)
+        val duckCoeff = if (duckTarget < duckGain) duckAttackCoeff else duckReleaseCoeff
+        var framePeak = 0f
+        val dry = frameScratch
+        for (ch in 0 until channelCount) {
+            var x = src[offset + ch]
+            for (stage in eqStages) x = stage.process(x, ch)
+            dry[ch] = x
+            val a = abs(x)
+            if (a > framePeak) framePeak = a
+        }
+        gateEnv = if (framePeak > gateEnv) {
+            gateAttackCoeff * gateEnv + (1f - gateAttackCoeff) * framePeak
+        } else {
+            gateReleaseCoeff * gateEnv + (1f - gateReleaseCoeff) * framePeak
+        }
+        if (gateEnv > gateThreshold) gateHoldSamples = gateHoldCount
+        else if (gateHoldSamples > 0) gateHoldSamples--
+        val gateTarget = if (!config.noiseGateEnabled || gateHoldSamples > 0) 1f else 0f
+        gateGain = gateGainCoeff * gateGain + (1f - gateGainCoeff) * gateTarget
+        duckGain = duckCoeff * duckGain + (1f - duckCoeff) * duckTarget
+        val postGain = volume * boost * fade * gateGain * duckGain
+        for (ch in 0 until channelCount) {
+            var x = dry[ch]
+            if (sweep != null) {
+                var wetSample = x
+                for (stage in sweepStages) wetSample = stage.process(wetSample, ch)
+                x = x * (1f - wet) + wetSample * wet
+            }
+            val y = SoftKneeLimiter.process(x * postGain)
+            val pcm = (y * 32767f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            output.putShort(pcm.toShort())
+        }
+        framesSinceTune++
+    }
+
+
+    /** Block convenience for the export mixer; identical math to [processBuffer]. */
     fun processBlock(input: ShortArray, output: ShortArray, frameCount: Int, startTimeMs: Long) {
         val inBuf = ByteBuffer.allocate(frameCount * channelCount * 2)
             .order(java.nio.ByteOrder.nativeOrder())
@@ -235,10 +335,9 @@ class AudioDspChain(
             .order(java.nio.ByteOrder.nativeOrder())
         for (i in 0 until frameCount * channelCount) inBuf.putShort(input[i])
         inBuf.flip()
-        for (f in 0 until frameCount) {
-            val timeMs = startTimeMs + (f.toLong() * 1_000L) / sampleRate.toLong()
-            processFrame(inBuf, outBuf, timeMs)
-        }
+        val framesPerMs = sampleRate.toDouble() / 1_000.0
+        val startFrame = (startTimeMs.toDouble() * framesPerMs).toLong()
+        processBuffer(inBuf, outBuf, frameCount, startFrame, framesPerMs)
         outBuf.flip()
         for (i in 0 until frameCount * channelCount) output[i] = outBuf.short
     }

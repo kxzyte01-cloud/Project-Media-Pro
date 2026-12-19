@@ -19,6 +19,7 @@ import com.projectmediapro.app.playback.effects.ChromaKeyParams
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutMath
+import com.projectmediapro.app.playback.effects.CornerPinParams
 import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
@@ -112,6 +113,7 @@ object EditorPlaybackMapper {
                 mask = ShapeMaskParams.fromStack(clip.mask),
                 glow = toGlowParams(clip.visualEffects?.glow),
                 lut = toCubeLutParams(clip.visualEffects?.customLut),
+                cornerPin = CornerPinParams.fromConfig(clip.visualEffects?.cornerPin),
             )
         }
 
@@ -340,6 +342,7 @@ object EditorPlaybackMapper {
             noiseGateEnabled = enhance?.noiseGateEnabled == true,
             sweep = sweep,
             autoDuckEnabled = enhance?.autoDuckMusicEnabled == true,
+            voiceDenoiseStrength = enhance?.sanitized()?.voiceDenoiseStrength ?: 0f,
         )
     }
 

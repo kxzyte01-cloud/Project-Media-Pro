@@ -68,13 +68,14 @@ class LiveAudioEnhanceProcessor(
 
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        chain?.release()
+        chain = null
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
             inputAudioFormat.sampleRate <= 0 ||
             inputAudioFormat.channelCount <= 0
         ) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
-        chain = null
         framesProcessed = 0L
         lastSyncedAnchorMs = Long.MIN_VALUE
         lastSyncedAnchorVersion = 0L
@@ -116,6 +117,7 @@ class LiveAudioEnhanceProcessor(
             baseConfig
         }
         if (config.isPassthrough) {
+            chain?.release()
             chain = null
             if (frameCount > 0) framesProcessed += frameCount
             val out = replaceOutputBuffer(remaining)
@@ -131,14 +133,12 @@ class LiveAudioEnhanceProcessor(
         val activeChain = if (existing != null && existing.matches(rate, channels, config)) {
             existing.also { it.updateGains(config) }
         } else {
+            existing?.release()
             AudioDspChain(rate, channels, config).also { chain = it }
         }
         val out = replaceOutputBuffer(frameCount * bytesPerFrame).order(ByteOrder.nativeOrder())
-        for (f in 0 until frameCount) {
-            val timeMs = (framesProcessed.toDouble() / framesPerTimelineMs).toLong()
-            activeChain.processFrame(inputBuffer, out, timeMs)
-            framesProcessed++
-        }
+        activeChain.processBuffer(inputBuffer, out, frameCount, framesProcessed, framesPerTimelineMs)
+        framesProcessed += frameCount
         if (inputBuffer.hasRemaining()) inputBuffer.position(inputBuffer.limit())
         out.flip()
     }
@@ -153,6 +153,7 @@ class LiveAudioEnhanceProcessor(
 
 
     override fun onReset() {
+        chain?.release()
         chain = null
         framesProcessed = 0L
         lastSyncedAnchorMs = Long.MIN_VALUE

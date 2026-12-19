@@ -102,6 +102,7 @@ internal fun VolumeSheet(
     var fadeInMs by remember(clip.id) { mutableLongStateOf(clip.audioFadeInMs) }
     var fadeOutMs by remember(clip.id) { mutableLongStateOf(clip.audioFadeOutMs) }
     var eqPreset by remember(clip.id) { mutableStateOf(initEnhance.eqPreset) }
+    var voiceDenoise by remember(clip.id) { mutableFloatStateOf(initEnhance.sanitized().voiceDenoiseStrength) }
     var noiseGate by remember(clip.id) { mutableStateOf(initEnhance.noiseGateEnabled) }
     var autoDuck by remember(clip.id) { mutableStateOf(initEnhance.autoDuckMusicEnabled) }
     var sweepMode by remember(clip.id) { mutableStateOf(initSweep.mode) }
@@ -120,6 +121,7 @@ internal fun VolumeSheet(
             eqPreset = eqPreset,
             noiseGateEnabled = noiseGate,
             autoDuckMusicEnabled = autoDuck,
+            voiceDenoiseStrength = voiceDenoise,
             muffledSweep = MuffledSweepConfig(
                 mode = sweepMode,
                 startMs = clampedStart,
@@ -185,6 +187,32 @@ internal fun VolumeSheet(
                 )
             }
         }
+
+        Text("Offline Voice Denoise", style = MaterialTheme.typography.labelMedium)
+        val denoisePresets = remember {
+            listOf(
+                "Off" to 0f,
+                "Light" to 0.35f,
+                "Studio" to 0.70f,
+                "Heavy" to 0.95f,
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = denoisePresets, key = { it.first }) { (label, level) ->
+                FilterChip(
+                    selected = kotlin.math.abs(voiceDenoise - level) < 0.04f,
+                    onClick = { voiceDenoise = level },
+                    label = { Text(label) },
+                )
+            }
+        }
+        LabeledSlider(
+            label = "Denoise Strength",
+            valueText = "${(voiceDenoise * 100f).roundToInt()}%",
+            value = voiceDenoise,
+            range = 0f..1f,
+            onValueChange = { voiceDenoise = it },
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
