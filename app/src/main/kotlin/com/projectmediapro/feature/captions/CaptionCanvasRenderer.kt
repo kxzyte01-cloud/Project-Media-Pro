@@ -376,19 +376,21 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             val medianWordMs = LyricTempoResolver.estimateMedianWordMs(lines, approxIdx)
             val tempoScale = LyricTempoResolver.tempoScale(detectedBpm, medianWordMs, resolvedSpeed)
             val renderer = singScrollRenderer ?: SingScrollLyricRenderer().also { singScrollRenderer = it }
-            return renderer.draw(
-                canvas = canvas,
-                lines = lines,
-                style = style,
-                spec = spec,
-                face = face,
-                widthPx = widthPx,
-                heightPx = heightPx,
-                localUs = localUs,
-                tempoScale = tempoScale,
-                beatGlow = beatGlow,
-                danceGain = danceGain,
-            )
+            return withUserTransform(canvas, style, widthPx, heightPx) {
+                renderer.draw(
+                    canvas = canvas,
+                    lines = lines,
+                    style = style,
+                    spec = spec,
+                    face = face,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    localUs = localUs,
+                    tempoScale = tempoScale,
+                    beatGlow = beatGlow,
+                    danceGain = danceGain,
+                )
+            }
         }
 
         val lineIndex = findLineIndex(lines, localUs)
@@ -403,17 +405,19 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 }
                 val localMedianWordMs = LyricTempoResolver.estimateMedianWordMs(lines, nearestIdx)
                 val pacingMode = LyricTempoResolver.resolveEffectivePacingMode(style, detectedBpm, localMedianWordMs)
-                return renderCustomIdleLocked(
-                    templateId = style.templateId,
-                    canvas = canvas,
-                    widthPx = widthPx,
-                    heightPx = heightPx,
-                    localMs = idleMs,
-                    beatGlow = beatGlow,
-                    previousLines = previousLines,
-                    playbackSpeed = resolvedSpeed,
-                    pacingMode = pacingMode,
-                )
+                return withUserTransform(canvas, style, widthPx, heightPx) {
+                    renderCustomIdleLocked(
+                        templateId = style.templateId,
+                        canvas = canvas,
+                        widthPx = widthPx,
+                        heightPx = heightPx,
+                        localMs = idleMs,
+                        beatGlow = beatGlow,
+                        previousLines = previousLines,
+                        playbackSpeed = resolvedSpeed,
+                        pacingMode = pacingMode,
+                    )
+                }
             }
             return false
         }
@@ -430,20 +434,22 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 val preparedLine = ensureWordsForLine(line)
                 val localMs = localUs / 1_000L
                 val previousLines = collectPreviousLines(lines, localUs)
-                return t.draw(
-                    canvas = canvas,
-                    widthPx = widthPx,
-                    heightPx = heightPx,
-                    positionMs = localMs,
-                    beatGlow = beatGlow,
-                    line = preparedLine,
-                    playbackSpeed = resolvedSpeed,
-                    pacingMode = pacingMode,
-                    previousLines = previousLines,
-                    fallbackTypeface = resolveFileTypeface(style.customFontPath),
-                    colorOverrides = style.motionPackColors,
-                    phasePresetId = style.motionPackPhasePresetId,
-                )
+                return withUserTransform(canvas, style, widthPx, heightPx) {
+                    t.draw(
+                        canvas = canvas,
+                        widthPx = widthPx,
+                        heightPx = heightPx,
+                        positionMs = localMs,
+                        beatGlow = beatGlow,
+                        line = preparedLine,
+                        playbackSpeed = resolvedSpeed,
+                        pacingMode = pacingMode,
+                        previousLines = previousLines,
+                        fallbackTypeface = resolveFileTypeface(style.customFontPath),
+                        colorOverrides = style.motionPackColors,
+                        phasePresetId = style.motionPackPhasePresetId,
+                    )
+                }
             }
         }
 
@@ -451,31 +457,35 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             val preparedLine = ensureWordsForLine(line)
             val localMs = localUs / 1_000L
             val previousLines = collectPreviousLines(lines, localUs)
-            val drawn = renderCustomTemplateLocked(
-                templateId = style.templateId,
-                canvas = canvas,
-                widthPx = widthPx,
-                heightPx = heightPx,
-                localMs = localMs,
-                beatGlow = beatGlow,
-                line = preparedLine,
-                style = style,
-                playbackSpeed = resolvedSpeed,
-                pacingMode = pacingMode,
-                previousLines = previousLines,
-            )
+            val drawn = withUserTransform(canvas, style, widthPx, heightPx) {
+                renderCustomTemplateLocked(
+                    templateId = style.templateId,
+                    canvas = canvas,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    localMs = localMs,
+                    beatGlow = beatGlow,
+                    line = preparedLine,
+                    style = style,
+                    playbackSpeed = resolvedSpeed,
+                    pacingMode = pacingMode,
+                    previousLines = previousLines,
+                )
+            }
             if (drawn) return true
-            return renderCustomIdleLocked(
-                templateId = style.templateId,
-                canvas = canvas,
-                widthPx = widthPx,
-                heightPx = heightPx,
-                localMs = localMs.coerceAtLeast(0L),
-                beatGlow = beatGlow,
-                previousLines = previousLines,
-                playbackSpeed = resolvedSpeed,
-                pacingMode = pacingMode,
-            )
+            return withUserTransform(canvas, style, widthPx, heightPx) {
+                renderCustomIdleLocked(
+                    templateId = style.templateId,
+                    canvas = canvas,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    localMs = localMs.coerceAtLeast(0L),
+                    beatGlow = beatGlow,
+                    previousLines = previousLines,
+                    playbackSpeed = resolvedSpeed,
+                    pacingMode = pacingMode,
+                )
+            }
         }
 
         val spec = KineticLyricTemplates.specFor(style.templateId)
@@ -550,16 +560,19 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         configureTextPaints(spec, layout)
 
         // ---- Backdrops, then words ----
-        var drewAnything = drawBlockBackdrop(canvas, layout, spec, style)
-        if (spec.has(KineticFx.PILL)) drewAnything = drawActivePill(canvas, layout, spec) || drewAnything
-        if (spec.has(KineticFx.MARKER)) drewAnything = drawMarkers(canvas, layout, spec) || drewAnything
+        val drewAnything = withUserTransform(canvas, style, widthPx, heightPx) {
+            var drew = drawBlockBackdrop(canvas, layout, spec, style)
+            if (spec.has(KineticFx.PILL)) drew = drawActivePill(canvas, layout, spec) || drew
+            if (spec.has(KineticFx.MARKER)) drew = drawMarkers(canvas, layout, spec) || drew
 
-        for (i in 0 until layout.count) {
-            if (drawWord(canvas, layout, spec, i, false)) drewAnything = true
-        }
-        if (spec.layoutMode != KineticLayoutMode.INLINE) {
-            val heroIdx = if (activeIdx >= 0) activeIdx else if (lastPast >= 0) lastPast else 0
-            if (drawWord(canvas, layout, spec, heroIdx, true)) drewAnything = true
+            for (i in 0 until layout.count) {
+                if (drawWord(canvas, layout, spec, i, false)) drew = true
+            }
+            if (spec.layoutMode != KineticLayoutMode.INLINE) {
+                val heroIdx = if (activeIdx >= 0) activeIdx else if (lastPast >= 0) lastPast else 0
+                if (drawWord(canvas, layout, spec, heroIdx, true)) drew = true
+            }
+            drew
         }
 
         resetPaints()
@@ -1646,7 +1659,113 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
     }
 
+    private inline fun withUserTransform(
+        canvas: Canvas,
+        style: CaptionStyle,
+        widthPx: Int,
+        heightPx: Int,
+        drawBlock: () -> Boolean,
+    ): Boolean {
+        val xform = resolveUserTransform(style, widthPx, heightPx)
+        if (xform.isIdentity) return drawBlock()
+        val saveCount = canvas.save()
+        canvas.translate(xform.translateX, xform.translateY)
+        if (abs(xform.scale - 1f) >= 0.001f) {
+            canvas.scale(xform.scale, xform.scale, xform.pivotX, xform.pivotY)
+        }
+        return try {
+            drawBlock()
+        } finally {
+            canvas.restoreToCount(saveCount)
+        }
+    }
+
+    internal data class CaptionTransformMatrix(
+        val translateX: Float,
+        val translateY: Float,
+        val scale: Float,
+        val pivotX: Float,
+        val pivotY: Float,
+    ) {
+        val isIdentity: Boolean
+            get() = abs(translateX) < 0.5f && abs(translateY) < 0.5f && abs(scale - 1f) < 0.001f
+    }
+
     companion object {
+        /**
+         * Templates whose dedicated renderers do not natively read [CaptionStyle.fontSizeScale]
+         * or [CaptionStyle.yFraction] and therefore receive canvas-level scale & translation
+         * around their natural focal anchor.
+         */
+        internal fun usesCanvasScaleAndYTransform(style: CaptionStyle): Boolean {
+            if (!style.customMotionPackPath.isNullOrBlank()) return true
+            return when (style.templateId) {
+                CaptionTemplateId.CODE_IDE_SPOTLIGHT,
+                CaptionTemplateId.CODE_IDE_MULTIPLAYER,
+                CaptionTemplateId.CODE_IDE_MACRO,
+                CaptionTemplateId.CODE_IDE_BRIDGE,
+                CaptionTemplateId.CRIMSON_CUTOUT,
+                CaptionTemplateId.EDITORIAL_COLLAGE,
+                CaptionTemplateId.GRUNGE_FLASH,
+                CaptionTemplateId.MISTY_WORD_STACK,
+                CaptionTemplateId.RGB_MONITOR,
+                CaptionTemplateId.MATTE_WINDOW,
+                CaptionTemplateId.CRIMSON_DOME_RAIN,
+                CaptionTemplateId.THERMAL_RECEIPT,
+                CaptionTemplateId.SPLIT_FLAP_BOARD,
+                CaptionTemplateId.RISOGRAPH_OVERPRINT,
+                CaptionTemplateId.DRAFTING_BLUEPRINT,
+                CaptionTemplateId.CASSETTE_JCARD,
+                CaptionTemplateId.TRANSIT_LED_STRIP,
+                CaptionTemplateId.VINYL_TURNTABLE_3D,
+                CaptionTemplateId.CHROME_MONOLITH_3D,
+                CaptionTemplateId.CLOCKWORK_GEAR_3D,
+                CaptionTemplateId.ANALOG_TAPE,
+                CaptionTemplateId.SHUTTER_DRAG_SERIF -> true
+                else -> false
+            }
+        }
+
+        /**
+         * Computes the deterministic canvas transform for [style] on a [widthPx]x[heightPx] frame.
+         * Shared identically by live preview ([LiveCaptionPreviewOverlay]) and export
+         * ([Media3VideoExporter] -> [ExportOverlayCompositor]).
+         */
+        internal fun resolveUserTransform(
+            style: CaptionStyle,
+            widthPx: Int,
+            heightPx: Int,
+        ): CaptionTransformMatrix {
+            val safeX = (if (style.xFraction.isFinite()) style.xFraction else 0.5f).coerceIn(0.05f, 0.95f)
+            val tx = (safeX - 0.5f) * widthPx
+            if (!usesCanvasScaleAndYTransform(style)) {
+                return CaptionTransformMatrix(
+                    translateX = tx,
+                    translateY = 0f,
+                    scale = 1f,
+                    pivotX = widthPx * 0.5f,
+                    pivotY = heightPx * 0.5f,
+                )
+            }
+            val defaultStyle = if (!style.customMotionPackPath.isNullOrBlank()) {
+                CaptionStyle(fontSizeScale = 1.0f, yFraction = 0.50f)
+            } else {
+                CaptionPresets.defaultStyleFor(style.templateId)
+            }
+            val baseScale = defaultStyle.fontSizeScale.coerceIn(0.4f, 2.5f)
+            val safeScale = (if (style.fontSizeScale.isFinite()) style.fontSizeScale else baseScale).coerceIn(0.4f, 2.5f)
+            val relScale = (safeScale / baseScale).coerceIn(0.35f, 3.0f)
+            val baseY = defaultStyle.yFraction.coerceIn(0.05f, 0.95f)
+            val safeY = (if (style.yFraction.isFinite()) style.yFraction else baseY).coerceIn(0.05f, 0.95f)
+            return CaptionTransformMatrix(
+                translateX = tx,
+                translateY = (safeY - baseY) * heightPx,
+                scale = relScale,
+                pivotX = widthPx * 0.5f,
+                pivotY = heightPx * baseY,
+            )
+        }
+
         /**
          * Typography-aware minimum word-gap floor preventing word collisions on condensed,
          * italic-skewed, or active-popping templates (e.g., MIDNIGHT_RIDE).

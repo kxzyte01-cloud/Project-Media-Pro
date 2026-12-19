@@ -1190,6 +1190,7 @@ internal fun CaptionsSheet(
     val committedOffsetMs = ((doc?.globalOffsetUs ?: 0L) / 1_000L).toFloat()
     var localOffsetMs by remember(doc?.globalOffsetUs) { mutableFloatStateOf(committedOffsetMs) }
     var localFontScale by remember(activeStyle.fontSizeScale) { mutableFloatStateOf(activeStyle.fontSizeScale) }
+    var localXFraction by remember(activeStyle.xFraction) { mutableFloatStateOf(activeStyle.xFraction) }
     var localYFraction by remember(activeStyle.yFraction) { mutableFloatStateOf(activeStyle.yFraction) }
     var editingLine by remember { mutableStateOf<CaptionLine?>(null) }
 
@@ -1452,11 +1453,74 @@ internal fun CaptionsSheet(
             )
         }
 
-        // Style Customization Controls (art-directed cinematic templates lock their own framing/case/font)
+        // Size & Position Controls (unlocked for ALL 48 caption templates + custom motion packs)
+        LabeledSlider(
+            label = "Caption Size",
+            valueText = "${(localFontScale * 100f).roundToInt()}%",
+            value = localFontScale,
+            range = 0.6f..1.8f,
+            onValueChange = { localFontScale = it },
+            onValueChangeFinished = {
+                onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(fontSizeScale = localFontScale)))
+            },
+        )
+        LabeledSlider(
+            label = "Vertical Position",
+            valueText = "${(localYFraction * 100f).roundToInt()}%",
+            value = localYFraction,
+            range = 0.15f..0.92f,
+            onValueChange = { localYFraction = it },
+            onValueChangeFinished = {
+                onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(yFraction = localYFraction)))
+            },
+        )
+        LabeledSlider(
+            label = "Horizontal Position",
+            valueText = "${(localXFraction * 100f).roundToInt()}%",
+            value = localXFraction,
+            range = 0.15f..0.85f,
+            onValueChange = { localXFraction = it },
+            onValueChangeFinished = {
+                onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(xFraction = localXFraction)))
+            },
+        )
+        val defaultPresetForReset = if (activeStyle.customMotionPackPath != null) {
+            CaptionStyle(fontSizeScale = 1.0f, xFraction = 0.5f, yFraction = 0.50f)
+        } else {
+            CaptionPresets.defaultStyleFor(activeStyle.templateId)
+        }
+        val hasCustomTransform = kotlin.math.abs(localFontScale - defaultPresetForReset.fontSizeScale) > 0.01f ||
+            kotlin.math.abs(localXFraction - 0.5f) > 0.01f ||
+            kotlin.math.abs(localYFraction - defaultPresetForReset.yFraction) > 0.01f
+        if (hasCustomTransform) {
+            OutlinedButton(
+                onClick = {
+                    localFontScale = defaultPresetForReset.fontSizeScale
+                    localXFraction = 0.5f
+                    localYFraction = defaultPresetForReset.yFraction
+                    onEvent(
+                        EditorEvent.UpdateCaptionStyle(
+                            activeStyle.copy(
+                                fontSizeScale = defaultPresetForReset.fontSizeScale,
+                                xFraction = 0.5f,
+                                yFraction = defaultPresetForReset.yFraction,
+                            ),
+                        ),
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text("Reset Size & Position")
+            }
+        }
+
+        // Typography & Case Controls (art-directed cinematic templates keep their own font/case styling)
         val isArtDirectedTemplate = activeStyle.customMotionPackPath == null && isArtDirectedCaptionTemplate(activeStyle.templateId)
         if (isArtDirectedTemplate) {
             Text(
-                text = "Art-directed cinematic layout — typography, pacing, and sync offset adapt automatically.",
+                text = "Art-directed layout — resize & reposition freely; font and case are styled by the template.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1517,26 +1581,6 @@ internal fun CaptionsSheet(
                     )
                 }
             }
-            LabeledSlider(
-                label = "Caption Size",
-                valueText = "${(localFontScale * 100f).roundToInt()}%",
-                value = localFontScale,
-                range = 0.6f..1.8f,
-                onValueChange = { localFontScale = it },
-                onValueChangeFinished = {
-                    onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(fontSizeScale = localFontScale)))
-                },
-            )
-            LabeledSlider(
-                label = "Vertical Position",
-                valueText = "${(localYFraction * 100f).roundToInt()}%",
-                value = localYFraction,
-                range = 0.15f..0.92f,
-                onValueChange = { localYFraction = it },
-                onValueChangeFinished = {
-                    onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(yFraction = localYFraction)))
-                },
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2028,7 +2072,7 @@ private fun buildSampleCaptionPreviewDoc(style: CaptionStyle): CaptionDocument {
             projectId = "preview",
             rawWords = prevWords + activeWords + nextWords,
             lines = lines,
-            style = style.copy(yFraction = 0.36f),
+            style = style.copy(xFraction = 0.5f, yFraction = 0.36f),
         )
     }
     val words = listOf(
@@ -2047,7 +2091,7 @@ private fun buildSampleCaptionPreviewDoc(style: CaptionStyle): CaptionDocument {
         projectId = "preview",
         rawWords = words,
         lines = listOf(line),
-        style = style.copy(yFraction = 0.56f),
+        style = style.copy(xFraction = 0.5f, yFraction = 0.56f),
     )
 }
 

@@ -100,6 +100,7 @@ data class CaptionStyle(
     val primaryColorArgb: Long = 0xFFFFFFFFL,
     val accentColorArgb: Long = 0xFF38BDF8L,
     val backgroundAlpha: Float = 0.0f,
+    val xFraction: Float = 0.5f,
     val yFraction: Float = 0.78f,
     val uppercase: Boolean = false,
     val customFontPath: String? = null,
@@ -126,6 +127,8 @@ object CaptionPresets {
             ?: return null
         return styleFor(template)
     }
+
+    fun defaultStyleFor(id: CaptionTemplateId): CaptionStyle = styleFor(id)
 
     private fun styleFor(id: CaptionTemplateId): CaptionStyle = when (id) {
         CaptionTemplateId.MIDNIGHT_RIDE -> CaptionStyle(

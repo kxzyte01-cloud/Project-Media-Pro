@@ -31,6 +31,7 @@ import com.projectmediapro.core.model.hasVideoContent
 import com.projectmediapro.core.model.timelineDurationMs
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
+import com.projectmediapro.feature.captions.CaptionPresets
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
 import com.projectmediapro.feature.captions.LrcCaptionCodec
@@ -307,7 +308,15 @@ class EditorCaptionsAndBeatsCoordinator(
 
     suspend fun selectCaptionTemplate(templateId: CaptionTemplateId) {
         updateCaptionDocument { doc ->
-            val updatedStyle = doc.style.copy(templateId = templateId)
+            val prevDefault = CaptionPresets.defaultStyleFor(doc.style.templateId)
+            val nextDefault = CaptionPresets.defaultStyleFor(templateId)
+            val isDefaultY = kotlin.math.abs(doc.style.yFraction - prevDefault.yFraction) < 0.01f ||
+                kotlin.math.abs(doc.style.yFraction - CaptionStyle().yFraction) < 0.01f
+            val updatedStyle = doc.style.copy(
+                templateId = templateId,
+                customMotionPackPath = null,
+                yFraction = if (isDefaultY) nextDefault.yFraction else doc.style.yFraction,
+            )
             val repaced = if (doc.rawWords.isNotEmpty()) {
                 LyricsPacingEngine.buildLines(doc.rawWords, updatedStyle)
             } else {

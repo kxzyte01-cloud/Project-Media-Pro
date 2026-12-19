@@ -39,6 +39,7 @@ import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.feature.captions.CaptionDocument
+import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.news.NewsCanvasRenderer
 import kotlin.math.abs
 import kotlin.math.max
@@ -851,9 +852,10 @@ class ExportOverlayCompositor(
     }
 
     private fun drawCaptionLine(canvas: Canvas, text: String) {
+        val style = captionDocument?.style
+        val geom = resolveFallbackCaptionGeometry(style, safeW, safeH)
         val scaleFactor = safeW / 360f
-        val textSizePx = (18f * scaleFactor).coerceIn(20f, 76f)
-        captionPaint.textSize = textSizePx
+        captionPaint.textSize = geom.textSizePx
 
         val maxLayoutW = (safeW - (36f * scaleFactor).roundToInt()).coerceAtLeast(64)
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, captionPaint, maxLayoutW)
@@ -867,8 +869,8 @@ class ExportOverlayCompositor(
         }
         val padX = 16f * scaleFactor
         val padY = 8f * scaleFactor
-        val cx = safeW * 0.5f
-        val cy = safeH * 0.84f
+        val cx = geom.centerX
+        val cy = geom.centerY
         val top = cy - layout.height * 0.5f
         val rect = RectF(
             (cx - maxLineW / 2f - padX).coerceAtLeast(16f),
@@ -1085,7 +1087,29 @@ class ExportOverlayCompositor(
         }.getOrDefault(bitmap)
     }
 
+    internal data class FallbackCaptionGeometry(
+        val textSizePx: Float,
+        val centerX: Float,
+        val centerY: Float,
+    )
+
     companion object {
+        internal fun resolveFallbackCaptionGeometry(
+            style: CaptionStyle?,
+            widthPx: Int,
+            heightPx: Int,
+        ): FallbackCaptionGeometry {
+            val scaleFactor = widthPx / 360f
+            val fontScale = (if (style != null && style.fontSizeScale.isFinite()) style.fontSizeScale else 1f).coerceIn(0.4f, 2.5f)
+            val xFrac = (if (style != null && style.xFraction.isFinite()) style.xFraction else 0.5f).coerceIn(0.05f, 0.95f)
+            val yFrac = (if (style != null && style.yFraction.isFinite()) style.yFraction else 0.84f).coerceIn(0.05f, 0.95f)
+            return FallbackCaptionGeometry(
+                textSizePx = (18f * scaleFactor * fontScale).coerceIn(14f, 160f),
+                centerX = widthPx * xFrac,
+                centerY = heightPx * yFrac,
+            )
+        }
+
         private const val PIP_QUANTIZE_MS = 33L
         private const val MAX_COMPOSITOR_LONG_EDGE = 1920
 
