@@ -17,6 +17,9 @@ enum class ClipInAnimation {
     SLIDE_LEFT,
     ZOOM_IN,
     SWING_IN,
+    SPRING_POP,
+    ELASTIC_DROP,
+    WHIP_SPRING,
 }
 
 /** Exit motion preset applied over [ClipAnimationConfig.outDurationMs] at the end of a clip. */
@@ -29,6 +32,9 @@ enum class ClipOutAnimation {
     SLIDE_RIGHT,
     ZOOM_OUT,
     SWING_OUT,
+    SPRING_OUT,
+    ELASTIC_DROP_OUT,
+    WHIP_SPRING_OUT,
 }
 
 /** Continuous loop motion preset applied across the full clip duration. */
@@ -41,6 +47,8 @@ enum class ClipLoopAnimation {
     SHAKE,
     BOUNCE,
     KEN_BURNS,
+    HEARTBEAT,
+    ORBIT,
 }
 
 /**
@@ -308,6 +316,29 @@ object ClipAnimationEvaluator {
                     opacity = (t * 2.0f).coerceIn(0f, 1f),
                 )
             }
+            ClipInAnimation.SPRING_POP -> {
+                val s = MotionCurves.spring(t, damping = 0.42f, frequency = 2.6f)
+                ClipAnimationTransform(
+                    scale = (0.25f + 0.75f * s).coerceIn(0.05f, 1.45f),
+                    opacity = (t * 2.8f).coerceIn(0f, 1f),
+                )
+            }
+            ClipInAnimation.ELASTIC_DROP -> {
+                val remS = 1f - MotionCurves.spring(t, damping = 0.38f, frequency = 2.4f)
+                ClipAnimationTransform(
+                    translationYFraction = (-0.38f * remS).coerceIn(-0.6f, 0.25f),
+                    rotationDegrees = (-6f * remS).coerceIn(-18f, 18f),
+                    opacity = (t * 2.5f).coerceIn(0f, 1f),
+                )
+            }
+            ClipInAnimation.WHIP_SPRING -> {
+                val remS = 1f - MotionCurves.spring(t, damping = 0.45f, frequency = 2.5f)
+                ClipAnimationTransform(
+                    translationXFraction = (0.42f * remS).coerceIn(-0.25f, 0.6f),
+                    rotationDegrees = (10f * remS).coerceIn(-20f, 20f),
+                    opacity = (t * 2.5f).coerceIn(0f, 1f),
+                )
+            }
         }
     }
 
@@ -341,6 +372,29 @@ object ClipAnimationEvaluator {
                 rotationDegrees = 20f * easeIn,
                 opacity = (1f - easeIn).coerceIn(0f, 1f),
             )
+            ClipOutAnimation.SPRING_OUT -> {
+                val rev = MotionCurves.spring(1f - t, damping = 0.45f, frequency = 2.4f)
+                ClipAnimationTransform(
+                    scale = (0.20f + 0.80f * rev).coerceIn(0.05f, 1.40f),
+                    opacity = (1f - easeIn).coerceIn(0f, 1f),
+                )
+            }
+            ClipOutAnimation.ELASTIC_DROP_OUT -> {
+                val outP = 1f - MotionCurves.spring(1f - t, damping = 0.42f, frequency = 2.2f)
+                ClipAnimationTransform(
+                    translationYFraction = (0.38f * outP).coerceIn(-0.25f, 0.6f),
+                    rotationDegrees = (6f * outP).coerceIn(-18f, 18f),
+                    opacity = (1f - t * 1.15f).coerceIn(0f, 1f),
+                )
+            }
+            ClipOutAnimation.WHIP_SPRING_OUT -> {
+                val outP = 1f - MotionCurves.spring(1f - t, damping = 0.45f, frequency = 2.3f)
+                ClipAnimationTransform(
+                    translationXFraction = (0.42f * outP).coerceIn(-0.25f, 0.6f),
+                    rotationDegrees = (10f * outP).coerceIn(-20f, 20f),
+                    opacity = (1f - t * 1.15f).coerceIn(0f, 1f),
+                )
+            }
         }
     }
 
@@ -391,6 +445,20 @@ object ClipAnimationEvaluator {
                     translationXFraction = 0.04f * intensity * (smooth - 0.5f),
                 )
             }
+            ClipLoopAnimation.HEARTBEAT -> {
+                val phase = ((cycles % 1.0) + 1.0) % 1.0
+                val lub = kotlin.math.exp(-((phase - 0.18) * (phase - 0.18)) / 0.0045)
+                val dub = 0.72 * kotlin.math.exp(-((phase - 0.34) * (phase - 0.34)) / 0.0055)
+                val bump = ((lub + dub) * 0.11 * intensity).toFloat()
+                ClipAnimationTransform(
+                    scale = (1f + bump).coerceIn(0.85f, 1.35f),
+                )
+            }
+            ClipLoopAnimation.ORBIT -> ClipAnimationTransform(
+                translationXFraction = (cos(angle) * 0.032 * intensity).toFloat(),
+                translationYFraction = (sin(angle) * 0.024 * intensity).toFloat(),
+                rotationDegrees = (sin(angle) * 3.5 * intensity).toFloat(),
+            )
         }
     }
 

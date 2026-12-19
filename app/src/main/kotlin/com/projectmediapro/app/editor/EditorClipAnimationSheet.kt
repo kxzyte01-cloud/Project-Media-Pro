@@ -350,6 +350,9 @@ private fun inPresetLabel(preset: ClipInAnimation): String = stringResource(
         ClipInAnimation.SLIDE_LEFT -> R.string.editor_anim_in_slide_left
         ClipInAnimation.ZOOM_IN -> R.string.editor_anim_in_zoom
         ClipInAnimation.SWING_IN -> R.string.editor_anim_in_swing
+        ClipInAnimation.SPRING_POP -> R.string.editor_anim_in_spring_pop
+        ClipInAnimation.ELASTIC_DROP -> R.string.editor_anim_in_elastic_drop
+        ClipInAnimation.WHIP_SPRING -> R.string.editor_anim_in_whip_spring
     },
 )
 
@@ -363,6 +366,9 @@ private fun outPresetLabel(preset: ClipOutAnimation): String = stringResource(
         ClipOutAnimation.SLIDE_RIGHT -> R.string.editor_anim_out_slide_right
         ClipOutAnimation.ZOOM_OUT -> R.string.editor_anim_out_zoom
         ClipOutAnimation.SWING_OUT -> R.string.editor_anim_out_swing
+        ClipOutAnimation.SPRING_OUT -> R.string.editor_anim_out_spring_out
+        ClipOutAnimation.ELASTIC_DROP_OUT -> R.string.editor_anim_out_elastic_drop
+        ClipOutAnimation.WHIP_SPRING_OUT -> R.string.editor_anim_out_whip_spring
     },
 )
 
@@ -376,5 +382,7 @@ private fun loopPresetLabel(preset: ClipLoopAnimation): String = stringResource(
         ClipLoopAnimation.SHAKE -> R.string.editor_anim_loop_shake
         ClipLoopAnimation.BOUNCE -> R.string.editor_anim_loop_bounce
         ClipLoopAnimation.KEN_BURNS -> R.string.editor_anim_loop_ken_burns
+        ClipLoopAnimation.HEARTBEAT -> R.string.editor_anim_loop_heartbeat
+        ClipLoopAnimation.ORBIT -> R.string.editor_anim_loop_orbit
     },
 )

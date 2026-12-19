@@ -140,4 +140,55 @@ class ClipAnimationTest {
         val cleared = ClipTransformEngine.setAnimation(updated, "v1", ClipAnimationConfig())
         assertNull(cleared.tracks.first { it.type == TrackType.VIDEO }.clips.first().animation)
     }
+
+    @Test
+    fun `spring in and out presets overshoot smoothly and settle to exact identity`() {
+        val springInPresets = listOf(
+            ClipInAnimation.SPRING_POP,
+            ClipInAnimation.ELASTIC_DROP,
+            ClipInAnimation.WHIP_SPRING,
+        )
+        for (preset in springInPresets) {
+            val cfg = ClipAnimationConfig(inPreset = preset, inDurationMs = 600L)
+            val atMid = ClipAnimationEvaluator.evaluate(cfg, positionInClipMs = 200L, clipDurationMs = 3_000L)
+            val settled = ClipAnimationEvaluator.evaluate(cfg, positionInClipMs = 600L, clipDurationMs = 3_000L)
+            assertTrue("$preset mid must be finite", atMid.scale.isFinite() && atMid.translationXFraction.isFinite() && atMid.translationYFraction.isFinite())
+            assertTrue("$preset must settle to identity at inDurationMs", settled.isIdentity)
+        }
+        val popPeak = (1..20).maxOf { step ->
+            ClipAnimationEvaluator.evaluate(
+                ClipAnimationConfig(inPreset = ClipInAnimation.SPRING_POP, inDurationMs = 600L),
+                positionInClipMs = step * 30L,
+                clipDurationMs = 3_000L,
+            ).scale
+        }
+        assertTrue("SPRING_POP should overshoot above 1.0f", popPeak > 1.05f)
+
+        val springOutPresets = listOf(
+            ClipOutAnimation.SPRING_OUT,
+            ClipOutAnimation.ELASTIC_DROP_OUT,
+            ClipOutAnimation.WHIP_SPRING_OUT,
+        )
+        for (preset in springOutPresets) {
+            val cfg = ClipAnimationConfig(outPreset = preset, outDurationMs = 600L)
+            val beforeOut = ClipAnimationEvaluator.evaluate(cfg, positionInClipMs = 2_400L, clipDurationMs = 3_000L)
+            val atEnd = ClipAnimationEvaluator.evaluate(cfg, positionInClipMs = 3_000L, clipDurationMs = 3_000L)
+            assertTrue("$preset must be identity before out window", beforeOut.isIdentity)
+            assertTrue("$preset end must be finite", atEnd.scale.isFinite() && atEnd.opacity <= 0.01f)
+        }
+
+        val hb = ClipAnimationEvaluator.evaluate(
+            ClipAnimationConfig(loopPreset = ClipLoopAnimation.HEARTBEAT, loopIntensity = 1.0f),
+            positionInClipMs = 270L,
+            clipDurationMs = 3_000L,
+        )
+        assertTrue("HEARTBEAT should pulse scale > 1.0", hb.scale > 1.02f)
+
+        val orbit = ClipAnimationEvaluator.evaluate(
+            ClipAnimationConfig(loopPreset = ClipLoopAnimation.ORBIT, loopIntensity = 1.0f),
+            positionInClipMs = 375L,
+            clipDurationMs = 3_000L,
+        )
+        assertTrue("ORBIT should displace non-zero", kotlin.math.hypot(orbit.translationXFraction.toDouble(), orbit.translationYFraction.toDouble()) > 0.01)
+    }
 }
