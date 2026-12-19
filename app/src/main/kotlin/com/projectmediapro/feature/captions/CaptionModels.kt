@@ -74,6 +74,26 @@ data class CaptionLine(
 )
 
 @Serializable
+data class MotionPackColorOverrides(
+    val activeColorArgb: Long? = null,
+    val spokenColorArgb: Long? = null,
+    val upcomingColorArgb: Long? = null,
+    val accentColorArgb: Long? = null,
+    val secondaryAccentColorArgb: Long? = null,
+    val strokeColorArgb: Long? = null,
+    val shadowColorArgb: Long? = null,
+) {
+    val hasAnyOverride: Boolean
+        get() = activeColorArgb != null ||
+            spokenColorArgb != null ||
+            upcomingColorArgb != null ||
+            accentColorArgb != null ||
+            secondaryAccentColorArgb != null ||
+            strokeColorArgb != null ||
+            shadowColorArgb != null
+}
+
+@Serializable
 data class CaptionStyle(
     val templateId: CaptionTemplateId = CaptionTemplateId.entries.first(),
     val fontSizeScale: Float = 1.0f,
@@ -84,7 +104,9 @@ data class CaptionStyle(
     val uppercase: Boolean = false,
     val customFontPath: String? = null,
     val customMotionPackPath: String? = null,
-    val pacingPresetId: String? = null
+    val pacingPresetId: String? = null,
+    val motionPackColors: MotionPackColorOverrides? = null,
+    val motionPackPhasePresetId: String? = null
 )
 
 @Serializable

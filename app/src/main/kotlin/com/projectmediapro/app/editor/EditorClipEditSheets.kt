@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +63,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +92,8 @@ import com.projectmediapro.feature.captions.CaptionTemplateId
 import com.projectmediapro.feature.captions.CaptionWord
 import com.projectmediapro.feature.captions.LyricsPipelineMode
 import com.projectmediapro.feature.captions.LyricsPresetRegistry
+import com.projectmediapro.feature.captions.MotionLyricPhasePresets
+import com.projectmediapro.feature.captions.MotionPackColorOverrides
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.util.Locale
@@ -1258,6 +1264,13 @@ internal fun CaptionsSheet(
             }
         }
 
+        if (!activeStyle.customMotionPackPath.isNullOrBlank()) {
+            MotionPackCustomizationSection(
+                activeStyle = activeStyle,
+                onUpdateStyle = { updated -> onEvent(EditorEvent.UpdateCaptionStyle(updated)) },
+            )
+        }
+
         // Style Customization Controls (art-directed cinematic templates lock their own framing/case/font)
         val isArtDirectedTemplate = activeStyle.customMotionPackPath == null && isArtDirectedCaptionTemplate(activeStyle.templateId)
         if (isArtDirectedTemplate) {
@@ -1546,6 +1559,212 @@ private fun CaptionStylePreviewCard(
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+private enum class MotionPackColorRole(val label: String) {
+    ACTIVE("Active"),
+    ACCENT("Accent"),
+    UPCOMING("Upcoming"),
+    OUTLINE("Outline"),
+}
+
+private val MOTION_PACK_COLOR_SWATCHES: List<Pair<String, Long>> = listOf(
+    "White" to 0xFFFFFFFFL,
+    "Cream" to 0xFFFFF6E5L,
+    "Cyan" to 0xFF38BDF8L,
+    "Amber" to 0xFFFFB443L,
+    "Crimson" to 0xFFE84838L,
+    "Rose" to 0xFFFF3D8BL,
+    "Mint" to 0xFF34D399L,
+    "Violet" to 0xFFA78BFAL,
+    "Gold" to 0xFFFACC15L,
+    "Slate" to 0xFF9FB3C8L,
+    "Charcoal" to 0xFF1E293BL,
+    "Black" to 0xFF050A14L,
+)
+
+@Composable
+private fun MotionPackCustomizationSection(
+    activeStyle: CaptionStyle,
+    onUpdateStyle: (CaptionStyle) -> Unit,
+) {
+    var selectedRoleName by rememberSaveable { mutableStateOf(MotionPackColorRole.ACTIVE.name) }
+    val selectedRole = MotionPackColorRole.entries.firstOrNull { it.name == selectedRoleName }
+        ?: MotionPackColorRole.ACTIVE
+    val overrides = activeStyle.motionPackColors
+
+    val selectedRoleColor: Long? = when (selectedRole) {
+        MotionPackColorRole.ACTIVE -> overrides?.activeColorArgb
+        MotionPackColorRole.ACCENT -> overrides?.accentColorArgb
+        MotionPackColorRole.UPCOMING -> overrides?.upcomingColorArgb
+        MotionPackColorRole.OUTLINE -> overrides?.strokeColorArgb
+    }
+
+    fun applyRoleColor(argb: Long?) {
+        val base = overrides ?: MotionPackColorOverrides()
+        val updated = when (selectedRole) {
+            MotionPackColorRole.ACTIVE -> base.copy(activeColorArgb = argb)
+            MotionPackColorRole.ACCENT -> base.copy(accentColorArgb = argb)
+            MotionPackColorRole.UPCOMING -> base.copy(upcomingColorArgb = argb)
+            MotionPackColorRole.OUTLINE -> base.copy(strokeColorArgb = argb)
+        }
+        onUpdateStyle(
+            activeStyle.copy(
+                motionPackColors = updated.takeIf { it.hasAnyOverride },
+            ),
+        )
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Pack Colors", style = MaterialTheme.typography.labelMedium)
+                if (overrides?.hasAnyOverride == true) {
+                    TextButton(
+                        onClick = { onUpdateStyle(activeStyle.copy(motionPackColors = null)) },
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        Text("Reset")
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (role in MotionPackColorRole.entries) {
+                    val roleOverride = when (role) {
+                        MotionPackColorRole.ACTIVE -> overrides?.activeColorArgb
+                        MotionPackColorRole.ACCENT -> overrides?.accentColorArgb
+                        MotionPackColorRole.UPCOMING -> overrides?.upcomingColorArgb
+                        MotionPackColorRole.OUTLINE -> overrides?.strokeColorArgb
+                    }
+                    FilterChip(
+                        selected = selectedRole == role,
+                        onClick = { selectedRoleName = role.name },
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (roleOverride != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(roleOverride.toInt()))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                                    )
+                                }
+                                Text(
+                                    text = role.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    )
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "pack_color_default") {
+                    FilterChip(
+                        selected = selectedRoleColor == null,
+                        onClick = { applyRoleColor(null) },
+                        label = { Text("Pack Default", maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+                items(items = MOTION_PACK_COLOR_SWATCHES, key = { it.first }) { (label, argb) ->
+                    val isSelected = selectedRoleColor == argb
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .semantics {
+                                contentDescription = "${selectedRole.label} color $label"
+                            }
+                            .clickable { applyRoleColor(argb) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb.toInt()))
+                                .border(
+                                    width = if (isSelected) 3.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    },
+                                    shape = CircleShape,
+                                ),
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            Text("3-Phase Motion (In / Loop / Out)", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "phase_pack_default") {
+                    FilterChip(
+                        selected = activeStyle.motionPackPhasePresetId == null,
+                        onClick = {
+                            onUpdateStyle(activeStyle.copy(motionPackPhasePresetId = null))
+                        },
+                        label = { Text("Pack Default", maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+                items(items = MotionLyricPhasePresets.all, key = { it.id }) { preset ->
+                    FilterChip(
+                        selected = activeStyle.motionPackPhasePresetId == preset.id,
+                        onClick = {
+                            onUpdateStyle(activeStyle.copy(motionPackPhasePresetId = preset.id))
+                        },
+                        label = { Text(preset.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+            }
+
+            val resolvedPreset = MotionLyricPhasePresets.resolve(activeStyle.motionPackPhasePresetId)
+            Text(
+                text = resolvedPreset?.summary ?: "Using pack motion.json In / Loop / Out choreography",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

@@ -49,7 +49,23 @@ class MotionLyricTemplate : BaseLyricTemplate() {
 
     // ---------- Loaded pack state (rebuilt only when pack path changes) ----------
     private var loadedPackPath: String? = null
+    private var baseSpec: MotionLyricSpec = MotionLyricSpec()
     private var spec: MotionLyricSpec = MotionLyricSpec()
+    private var appliedColorOverrides: MotionPackColorOverrides? = null
+    private var appliedPhasePresetId: String? = null
+
+    private var baseColUpcoming = 0xFF9FB3C8.toInt()
+    private var baseColActive = 0xFFFFF6E5.toInt()
+    private var baseColSpoken = 0xFFFFF6E5.toInt()
+    private var baseColAccent = 0xFFFFB443.toInt()
+    private var baseColSecondary = 0xFFE84838.toInt()
+    private var baseColShadow = 0xFF050A14.toInt()
+    private var baseColStroke = 0xFF050A14.toInt()
+    private var baseColExitFrom = 0xFFFFB443.toInt()
+    private var baseColExitTo = 0xFFE84838.toInt()
+    private var baseGhostFrom = 0xFFFFB443.toInt()
+    private var baseGhostTo = 0xFFE84838.toInt()
+
     private var colUpcoming = 0xFF9FB3C8.toInt()
     private var colActive = 0xFFFFF6E5.toInt()
     private var colSpoken = 0xFFFFF6E5.toInt()
@@ -68,13 +84,19 @@ class MotionLyricTemplate : BaseLyricTemplate() {
     private var cachedUnitMode = "WORD"
     private var cachedRevealMode = "FLASH_SNAP"
     private var cachedEasingMode = "CUBIC"
+    private var cachedLoopMode = MotionLoopSpec.MODE_NONE
+    private var cachedLoopScope = MotionLoopSpec.SCOPE_ACTIVE
     private var cachedExitMode = "CAMERA_PAN_LEFT"
     private var cachedPathMode = MotionLyricPathMath.MODE_NONE
     private var hasCurvePath = false
     private val scratchPathSample = MotionLyricPathMath.PathSample()
+    private val scratchLoopSample = MotionLyricPhaseMath.PhaseSample()
+    private val scratchExitSample = MotionLyricPhaseMath.ExitSample()
     private var primitiveCount = 0
     private var hasWordAccentPrimitives = false
     private val primitiveTypes = Array(MAX_PRIMITIVES) { "" }
+    private val basePrimitivePrimaryColors = IntArray(MAX_PRIMITIVES)
+    private val basePrimitiveSecondaryColors = IntArray(MAX_PRIMITIVES)
     private val primitivePrimaryColors = IntArray(MAX_PRIMITIVES)
     private val primitiveSecondaryColors = IntArray(MAX_PRIMITIVES)
     private var grainBitmap: Bitmap? = null
@@ -172,9 +194,12 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         pacingMode: LyricsPacingMode = LyricsPacingMode.SPEECH,
         previousLines: List<CaptionLine> = emptyList(),
         fallbackTypeface: Typeface? = null,
+        colorOverrides: MotionPackColorOverrides? = null,
+        phasePresetId: String? = null,
     ): Boolean {
         if (widthPx <= 0 || heightPx <= 0) return false
         ensureViewport(widthPx, heightPx)
+        applyRuntimeOverrides(colorOverrides, phasePresetId)
 
         if (line == null) {
             lineChanged(null)
@@ -230,23 +255,22 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         val panEase = SyncMath.easeInOutCubic(pe)
         val exitShiftX: Float
         val exitShiftY: Float
-        when (cachedExitMode) {
-            "CAMERA_PAN_LEFT" -> {
-                exitShiftX = -panEase * vw * spec.exit.panDistanceFraction.coerceIn(0.02f, 0.8f)
-                exitShiftY = 0f
-            }
-            "CAMERA_PAN_RIGHT" -> {
-                exitShiftX = panEase * vw * spec.exit.panDistanceFraction.coerceIn(0.02f, 0.8f)
-                exitShiftY = 0f
-            }
-            "SLIDE_DOWN" -> {
-                exitShiftX = 0f
-                exitShiftY = panEase * vh * 0.08f
-            }
-            else -> {
-                exitShiftX = 0f
-                exitShiftY = 0f
-            }
+        if (pe > 0.001f && !MotionLyricPhaseMath.isPerWordExitMode(cachedExitMode)) {
+            MotionLyricPhaseMath.sampleExit(
+                normalizedMode = cachedExitMode,
+                exitProgress = pe,
+                wordIndex = 0,
+                wordSeed = 0L,
+                viewportW = vw.toFloat(),
+                viewportH = vh.toFloat(),
+                panDistanceFraction = spec.exit.panDistanceFraction,
+                out = scratchExitSample,
+            )
+            exitShiftX = scratchExitSample.dxPx
+            exitShiftY = scratchExitSample.dyPx
+        } else {
+            exitShiftX = 0f
+            exitShiftY = 0f
         }
 
         val echoCount = spec.exit.echoCount.coerceIn(0, MAX_ECHOES)
@@ -288,6 +312,10 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         wordCount = 0
         builtFor = null
         loadedPackPath = null
+        appliedColorOverrides = null
+        appliedPhasePresetId = null
+        cachedLoopMode = MotionLoopSpec.MODE_NONE
+        cachedLoopScope = MotionLoopSpec.SCOPE_ACTIVE
         customTypeface = null
         appliedFallbackFace = null
         primitiveCount = 0
@@ -307,24 +335,22 @@ class MotionLyricTemplate : BaseLyricTemplate() {
     // =========================================================================
 
     private fun applySpec(newSpec: MotionLyricSpec, packDir: File?) {
+        baseSpec = newSpec
         spec = newSpec
-        colUpcoming = MotionLyricSpecCodec.parseColor(newSpec.palette.upcomingHex, 0xFF9FB3C8.toInt())
-        colActive = MotionLyricSpecCodec.parseColor(newSpec.palette.activeHex, 0xFFFFF6E5.toInt())
-        colSpoken = MotionLyricSpecCodec.parseColor(newSpec.palette.spokenHex, colActive)
-        colAccent = MotionLyricSpecCodec.parseColor(newSpec.palette.accentHex, 0xFFFFB443.toInt())
-        colSecondary = MotionLyricSpecCodec.parseColor(newSpec.palette.secondaryAccentHex, 0xFFE84838.toInt())
-        colShadow = MotionLyricSpecCodec.parseColor(newSpec.palette.shadowHex, 0xFF050A14.toInt())
-        colStroke = MotionLyricSpecCodec.parseColor(newSpec.fx.strokeColorHex, colShadow)
-        colExitFrom = MotionLyricSpecCodec.parseColor(newSpec.exit.echoColorFromHex, colAccent)
-        colExitTo = MotionLyricSpecCodec.parseColor(newSpec.exit.echoColorToHex, colSecondary)
+        appliedColorOverrides = null
+        appliedPhasePresetId = null
 
-        val gFrom = MotionLyricSpecCodec.parseColor(newSpec.fx.ghostColorFromHex, colAccent)
-        val gTo = MotionLyricSpecCodec.parseColor(newSpec.fx.ghostColorToHex, colSecondary)
-        val gCount = newSpec.fx.ghostCount.coerceIn(1, MAX_GHOSTS)
-        val denom = max(1, gCount - 1).toFloat()
-        for (k in 0 until MAX_GHOSTS) {
-            ghostColors[k] = lerpColor(gFrom, gTo, min(1f, k / denom) * 0.92f)
-        }
+        baseColUpcoming = MotionLyricSpecCodec.parseColor(newSpec.palette.upcomingHex, 0xFF9FB3C8.toInt())
+        baseColActive = MotionLyricSpecCodec.parseColor(newSpec.palette.activeHex, 0xFFFFF6E5.toInt())
+        baseColSpoken = MotionLyricSpecCodec.parseColor(newSpec.palette.spokenHex, baseColActive)
+        baseColAccent = MotionLyricSpecCodec.parseColor(newSpec.palette.accentHex, 0xFFFFB443.toInt())
+        baseColSecondary = MotionLyricSpecCodec.parseColor(newSpec.palette.secondaryAccentHex, 0xFFE84838.toInt())
+        baseColShadow = MotionLyricSpecCodec.parseColor(newSpec.palette.shadowHex, 0xFF050A14.toInt())
+        baseColStroke = MotionLyricSpecCodec.parseColor(newSpec.fx.strokeColorHex, baseColShadow)
+        baseColExitFrom = MotionLyricSpecCodec.parseColor(newSpec.exit.echoColorFromHex, baseColAccent)
+        baseColExitTo = MotionLyricSpecCodec.parseColor(newSpec.exit.echoColorToHex, baseColSecondary)
+        baseGhostFrom = MotionLyricSpecCodec.parseColor(newSpec.fx.ghostColorFromHex, baseColAccent)
+        baseGhostTo = MotionLyricSpecCodec.parseColor(newSpec.fx.ghostColorToHex, baseColSecondary)
 
         // Resolve typeface (bundled font inside pack dir takes priority).
         customTypeface = resolvePackFont(packDir, newSpec.bundledFont)
@@ -344,9 +370,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         val prims = newSpec.primitives
         primitiveCount = min(prims.size, MAX_PRIMITIVES)
         cachedUnitMode = newSpec.unit.uppercase(Locale.ROOT)
-        cachedRevealMode = newSpec.reveal.mode.uppercase(Locale.ROOT)
-        cachedEasingMode = newSpec.reveal.easing.uppercase(Locale.ROOT)
-        cachedExitMode = newSpec.exit.mode.uppercase(Locale.ROOT)
+        refreshPhaseModeCaches(newSpec)
         cachedPathMode = newSpec.path.mode.uppercase(Locale.ROOT)
         hasCurvePath = MotionLyricPathMath.isActiveMode(cachedPathMode) && newSpec.path.curvature > 0.001f
 
@@ -355,8 +379,8 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             val p = prims[pIdx]
             val normType = p.type.uppercase(Locale.ROOT)
             primitiveTypes[pIdx] = normType
-            primitivePrimaryColors[pIdx] = MotionLyricSpecCodec.parseColor(p.colorHex, colShadow)
-            primitiveSecondaryColors[pIdx] = MotionLyricSpecCodec.parseColor(p.secondaryColorHex, colAccent)
+            basePrimitivePrimaryColors[pIdx] = MotionLyricSpecCodec.parseColor(p.colorHex, baseColShadow)
+            basePrimitiveSecondaryColors[pIdx] = MotionLyricSpecCodec.parseColor(p.secondaryColorHex, baseColAccent)
             if (normType == "WORD_BURST" || normType == "WORD_RIPPLE" || normType == "ACTIVE_WORD_PILL") {
                 anyWordAccent = true
             }
@@ -368,7 +392,99 @@ class MotionLyricTemplate : BaseLyricTemplate() {
         ghostPaint.letterSpacing = ls
         strokePaint.letterSpacing = ls
 
-        // Rebuild unit-space optical shaders from palette.
+        rebuildResolvedColors(null)
+
+        // Optional pre-baked procedural grain tile.
+        grainBitmap?.let { if (!it.isRecycled) it.recycle() }
+        grainBitmap = null
+        grainPaint.shader = null
+        if (newSpec.fx.grainAlpha > 0.005f) {
+            val tile = Textures.grainTile(64, newSpec.id.hashCode().toLong(), newSpec.fx.grainWarm)
+            grainBitmap = tile
+            grainPaint.shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        }
+
+        // Optional bundled overlay texture inside pack dir.
+        textureBitmap?.let { if (!it.isRecycled) it.recycle() }
+        textureBitmap = resolvePackTexture(packDir, newSpec.fx.bundledTexture)
+    }
+
+    private fun effectiveStrokeWidthPx(): Float {
+        val baseU = spec.fx.strokeWidthU.coerceIn(0f, 8f)
+        val effU = if (baseU <= 0.01f && appliedColorOverrides?.strokeColorArgb != null) 1.6f else baseU
+        return effU * u
+    }
+
+    private fun refreshPhaseModeCaches(activeSpec: MotionLyricSpec) {
+        cachedRevealMode = activeSpec.reveal.mode.uppercase(Locale.ROOT)
+        cachedEasingMode = activeSpec.reveal.easing.uppercase(Locale.ROOT)
+        cachedLoopMode = activeSpec.loop.mode.uppercase(Locale.ROOT)
+        cachedLoopScope = activeSpec.loop.scope.uppercase(Locale.ROOT)
+        cachedExitMode = activeSpec.exit.mode.uppercase(Locale.ROOT)
+    }
+
+    private fun applyRuntimeOverrides(
+        colorOverrides: MotionPackColorOverrides?,
+        phasePresetId: String?,
+    ) {
+        if (phasePresetId != appliedPhasePresetId) {
+            appliedPhasePresetId = phasePresetId
+            spec = MotionLyricPhasePresets.applyPresetToSpec(baseSpec, phasePresetId)
+            refreshPhaseModeCaches(spec)
+        }
+        val normalizedColors = colorOverrides?.takeIf { it.hasAnyOverride }
+        if (normalizedColors != appliedColorOverrides) {
+            appliedColorOverrides = normalizedColors
+            rebuildResolvedColors(normalizedColors)
+        }
+    }
+
+    private fun rebuildResolvedColors(overrides: MotionPackColorOverrides?) {
+        colActive = overrides?.activeColorArgb?.toInt() ?: baseColActive
+        colSpoken = overrides?.spokenColorArgb?.toInt()
+            ?: if (overrides?.activeColorArgb != null && baseColSpoken == baseColActive) colActive else baseColSpoken
+        colUpcoming = overrides?.upcomingColorArgb?.toInt() ?: baseColUpcoming
+        colAccent = overrides?.accentColorArgb?.toInt() ?: baseColAccent
+        colSecondary = overrides?.secondaryAccentColorArgb?.toInt() ?: baseColSecondary
+        colShadow = overrides?.shadowColorArgb?.toInt() ?: baseColShadow
+        colStroke = overrides?.strokeColorArgb?.toInt() ?: baseColStroke
+
+        colExitFrom = if (overrides?.accentColorArgb != null) colAccent else baseColExitFrom
+        colExitTo = when {
+            overrides?.secondaryAccentColorArgb != null -> colSecondary
+            overrides?.accentColorArgb != null && baseColExitTo == baseColAccent -> colAccent
+            else -> baseColExitTo
+        }
+
+        val gFrom = if (overrides?.accentColorArgb != null) colAccent else baseGhostFrom
+        val gTo = when {
+            overrides?.secondaryAccentColorArgb != null -> colSecondary
+            overrides?.accentColorArgb != null && baseGhostTo == baseColAccent -> colAccent
+            else -> baseGhostTo
+        }
+        val gCount = spec.fx.ghostCount.coerceIn(1, MAX_GHOSTS)
+        val denom = max(1, gCount - 1).toFloat()
+        for (k in 0 until MAX_GHOSTS) {
+            ghostColors[k] = lerpColor(gFrom, gTo, min(1f, k / denom) * 0.92f)
+        }
+
+        for (pIdx in 0 until primitiveCount) {
+            val basePri = basePrimitivePrimaryColors[pIdx]
+            val baseSec = basePrimitiveSecondaryColors[pIdx]
+            primitivePrimaryColors[pIdx] = when {
+                overrides?.accentColorArgb != null && basePri == baseColAccent -> colAccent
+                overrides?.shadowColorArgb != null && basePri == baseColShadow -> colShadow
+                overrides?.activeColorArgb != null && basePri == baseColActive -> colActive
+                else -> basePri
+            }
+            primitiveSecondaryColors[pIdx] = when {
+                overrides?.accentColorArgb != null && baseSec == baseColAccent -> colAccent
+                overrides?.secondaryAccentColorArgb != null && baseSec == baseColSecondary -> colSecondary
+                else -> baseSec
+            }
+        }
+
+        // Rebuild unit-space optical shaders from resolved palette (runs only on pack load or color change).
         bloomRadialPaint.shader = RadialGradient(
             0f, 0f, 1f,
             intArrayOf(alphaOf(colActive, 0.72f), alphaOf(colAccent, 0.30f), alphaOf(colAccent, 0f)),
@@ -387,20 +503,6 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             floatArrayOf(0f, 0.62f, 1f),
             Shader.TileMode.CLAMP,
         )
-
-        // Optional pre-baked procedural grain tile.
-        grainBitmap?.let { if (!it.isRecycled) it.recycle() }
-        grainBitmap = null
-        grainPaint.shader = null
-        if (newSpec.fx.grainAlpha > 0.005f) {
-            val tile = Textures.grainTile(64, newSpec.id.hashCode().toLong(), newSpec.fx.grainWarm)
-            grainBitmap = tile
-            grainPaint.shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        }
-
-        // Optional bundled overlay texture inside pack dir.
-        textureBitmap?.let { if (!it.isRecycled) it.recycle() }
-        textureBitmap = resolvePackTexture(packDir, newSpec.fx.bundledTexture)
     }
 
     private fun resolvePackFont(packDir: File?, relPath: String?): Typeface? {
@@ -681,9 +783,48 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                 }
             }
 
-            // Compute unit transform from reveal mode + bindings.
-            var dx = spec.reveal.slideXU * u * (1f - eased)
-            var dy = spec.reveal.slideYU * u * (1f - eased)
+            // 3-Phase Loop (smoothly ramps in as In phase settles, attenuates with Out fade).
+            val loopEligible = cachedLoopMode != MotionLoopSpec.MODE_NONE &&
+                started &&
+                (cachedLoopScope == MotionLoopSpec.SCOPE_ALL || active)
+            if (loopEligible) {
+                val loopWeight = SyncMath.smoothstep(SyncMath.clamp01((ep - 0.35f) / 0.65f)) * fade
+                MotionLyricPhaseMath.sampleLoop(
+                    normalizedMode = cachedLoopMode,
+                    effSec = effSec,
+                    wordIndex = i,
+                    wordSeed = wSeed[i],
+                    speedHz = spec.loop.speedHz,
+                    intensity = spec.loop.intensity,
+                    beat = beat,
+                    beatBoost = spec.loop.beatBoost,
+                    weight = loopWeight,
+                    out = scratchLoopSample,
+                )
+            } else {
+                scratchLoopSample.reset()
+            }
+
+            // 3-Phase Per-Word Exit (ZOOM_OUT, ZOOM_BURST, SCATTER_UP).
+            val exitPe = 1f - fade
+            if (exitPe > 0.001f && MotionLyricPhaseMath.isPerWordExitMode(cachedExitMode)) {
+                MotionLyricPhaseMath.sampleExit(
+                    normalizedMode = cachedExitMode,
+                    exitProgress = exitPe,
+                    wordIndex = i,
+                    wordSeed = wSeed[i],
+                    viewportW = vw.toFloat(),
+                    viewportH = vh.toFloat(),
+                    panDistanceFraction = spec.exit.panDistanceFraction,
+                    out = scratchExitSample,
+                )
+            } else {
+                scratchExitSample.reset()
+            }
+
+            // Compute unit transform from In (reveal) + Loop + Out (exit) phases.
+            var dx = spec.reveal.slideXU * u * (1f - eased) + scratchLoopSample.dxU * u + scratchExitSample.dxPx
+            var dy = spec.reveal.slideYU * u * (1f - eased) + scratchLoopSample.dyU * u + scratchExitSample.dyPx
             if (revealMode == "SLIDE_UP") dy += fSize * 0.45f * (1f - eased)
             if (spec.reveal.waveAmpU > 0.01f) {
                 dy += sin(effSec * spec.reveal.waveFreq + i * 0.85f) * spec.reveal.waveAmpU * u
@@ -693,8 +834,8 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             val pop = if (started && ep < 1f) spec.reveal.popScale.coerceIn(0f, 0.6f) * flashPeak else 0f
             val beatBump = if (active && started) spec.reveal.beatScale.coerceIn(0f, 0.35f) * beat else 0f
             val totalScale = 1f + pop + beatBump
-            scaleX *= totalScale
-            scaleY *= totalScale
+            scaleX *= totalScale * scratchLoopSample.scaleX * scratchExitSample.scaleX
+            scaleY *= totalScale * scratchLoopSample.scaleY * scratchExitSample.scaleY
             if (revealMode == "SPLIT_FLAP") {
                 scaleY *= max(0.08f, SyncMath.easeOutCubic(ep))
             } else if (revealMode == "SQUASH_STRETCH" && ep < 1f) {
@@ -704,7 +845,8 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                 scaleY *= (1f / sxMul)
             }
             val clampedEased = SyncMath.clamp01(eased)
-            val tilt = spec.reveal.tiltDeg * (if (i % 2 == 0) 1f else -1f) * (1f - 0.5f * clampedEased) + boilTilt + pathTilt
+            val tilt = spec.reveal.tiltDeg * (if (i % 2 == 0) 1f else -1f) * (1f - 0.5f * clampedEased) +
+                boilTilt + pathTilt + scratchLoopSample.rotationDeg + scratchExitSample.rotationDeg
 
             val useBold = if (active) spec.boldActive else spec.boldSpoken
             val paint = if (useBold) boldPaint else regPaint
@@ -717,14 +859,16 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             val lift = SyncMath.clamp01(
                 (if (isSpotlightSweep) beat * spec.palette.beatLift * bloomMul * spotLit else if (active) beat * spec.palette.beatLift * bloomMul else 0f) +
                     flashPeak * 0.22f +
-                    spotLit * 0.30f,
+                    spotLit * 0.30f +
+                    scratchLoopSample.glowLift,
             )
             val frontColor = lerpColor(baseColor, Color.WHITE, lift)
-            val wordAlpha = if (isSpotlightSweep) {
+            val rawWordAlpha = if (isSpotlightSweep) {
                 fade * (spec.palette.upcomingAlpha.coerceIn(0.12f, 1f) + (1f - spec.palette.upcomingAlpha.coerceIn(0.12f, 1f)) * spotLit)
             } else {
                 fade * (if (revealMode == "FLASH_SNAP") snap else clampedEased) * (if (active) 1f else spec.palette.spokenAlpha)
             }
+            val wordAlpha = SyncMath.clamp01(rawWordAlpha * scratchLoopSample.alphaMul * scratchExitSample.alphaMul)
             if (wordAlpha <= 0.004f) continue
 
             // Per-character or reveal-clipped drawing.
@@ -742,7 +886,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                     canvas.restore()
                 }
                 revealMode == "MATTE_WINDOW" -> {
-                    val padStroke = spec.fx.strokeWidthU.coerceIn(0f, 8f) * u
+                    val padStroke = effectiveStrokeWidthPx()
                     if (ep >= 1f && clampedEased >= 0.999f) {
                         drawStyledWord(canvas, w.text, bx + dx, by, width, scaleX, scaleY, 0f, rgbSplit, paint, frontColor, fade)
                     } else {
@@ -753,7 +897,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                     }
                 }
                 revealMode == "SLOT_ROLL" -> {
-                    val padStroke = spec.fx.strokeWidthU.coerceIn(0f, 8f) * u
+                    val padStroke = effectiveStrokeWidthPx()
                     if (ep >= 1f && clampedEased >= 0.999f) {
                         drawStyledWord(canvas, w.text, bx + dx, by, width, scaleX, scaleY, 0f, rgbSplit, paint, frontColor, wordAlpha)
                     } else {
@@ -861,7 +1005,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
                 paint.color = alphaOf(colShadow, spec.fx.dropShadowAlpha * ca)
                 canvas.drawText(charBuf, 0, 1, drawX + spec.fx.dropShadowOffsetU * u, cy + spec.fx.dropShadowOffsetU * 1.25f * u, paint)
             }
-            val strokeW = spec.fx.strokeWidthU.coerceIn(0f, 8f) * u
+            val strokeW = effectiveStrokeWidthPx()
             if (strokeW > 0.25f) {
                 strokePaint.typeface = paint.typeface
                 strokePaint.strokeWidth = strokeW * 2f
@@ -925,7 +1069,7 @@ class MotionLyricTemplate : BaseLyricTemplate() {
             }
         }
 
-        val strokeW = spec.fx.strokeWidthU.coerceIn(0f, 8f) * u
+        val strokeW = effectiveStrokeWidthPx()
         if (strokeW > 0.25f) {
             strokePaint.typeface = paint.typeface
             strokePaint.strokeWidth = strokeW * 2f

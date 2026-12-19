@@ -440,6 +440,8 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                     pacingMode = pacingMode,
                     previousLines = previousLines,
                     fallbackTypeface = resolveFileTypeface(style.customFontPath),
+                    colorOverrides = style.motionPackColors,
+                    phasePresetId = style.motionPackPhasePresetId,
                 )
             }
         }

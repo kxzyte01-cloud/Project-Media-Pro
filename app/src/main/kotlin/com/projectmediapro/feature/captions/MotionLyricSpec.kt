@@ -38,6 +38,7 @@ data class MotionLyricSpec(
     val lineHeightMul: Float = 1.14f,
     val palette: MotionPaletteSpec = MotionPaletteSpec(),
     val reveal: MotionRevealSpec = MotionRevealSpec(),
+    val loop: MotionLoopSpec = MotionLoopSpec(),
     val exit: MotionExitSpec = MotionExitSpec(),
     val fx: MotionFxSpec = MotionFxSpec(),
     val path: MotionPathSpec = MotionPathSpec(),
@@ -64,7 +65,7 @@ data class MotionPaletteSpec(
 @Serializable
 data class MotionRevealSpec(
     /**
-     * Reveal choreography:
+     * Reveal choreography (In phase):
      * "FLASH_SNAP", "KARAOKE_WIPE", "REDACT_SLIDE", "MATTE_WINDOW",
      * "TYPEWRITER", "WAVE_POP", "SPLIT_FLAP", "SLIDE_UP", "FADE",
      * "SPOTLIGHT_SWEEP", "SLOT_ROLL", or "SQUASH_STRETCH".
@@ -90,8 +91,45 @@ data class MotionRevealSpec(
 )
 
 @Serializable
+data class MotionLoopSpec(
+    /**
+     * Continuous mid-phase loop animation while active/held (Loop phase):
+     * "NONE", "FLOAT", "PULSE", "HEARTBEAT", "SWAY", "BOUNCE",
+     * "GLOW_BREATHE", "SHIMMER", or "JITTER".
+     */
+    val mode: String = MODE_NONE,
+    /** Loop oscillation speed in cycles per second (0.2..6.0). */
+    val speedHz: Float = 1.2f,
+    /** Spatial/scale amplitude multiplier (0..2.0; 1.0 = calibrated default). */
+    val intensity: Float = 1.0f,
+    /** Apply loop only to the active word ("ACTIVE") or all revealed words ("ALL"). */
+    val scope: String = SCOPE_ACTIVE,
+    /** Beat-reactive boost added to loop amplitude (0..1.5). */
+    val beatBoost: Float = 0.25f,
+) {
+    companion object {
+        const val MODE_NONE = "NONE"
+        const val MODE_FLOAT = "FLOAT"
+        const val MODE_PULSE = "PULSE"
+        const val MODE_HEARTBEAT = "HEARTBEAT"
+        const val MODE_SWAY = "SWAY"
+        const val MODE_BOUNCE = "BOUNCE"
+        const val MODE_GLOW_BREATHE = "GLOW_BREATHE"
+        const val MODE_SHIMMER = "SHIMMER"
+        const val MODE_JITTER = "JITTER"
+
+        const val SCOPE_ACTIVE = "ACTIVE"
+        const val SCOPE_ALL = "ALL"
+    }
+}
+
+@Serializable
 data class MotionExitSpec(
-    /** Exit choreography: "CAMERA_PAN_LEFT", "CAMERA_PAN_RIGHT", "SLIDE_DOWN", "WIPE_OUT", or "FADE". */
+    /**
+     * Exit choreography (Out phase):
+     * "CAMERA_PAN_LEFT", "CAMERA_PAN_RIGHT", "SLIDE_DOWN", "SLIDE_UP",
+     * "ZOOM_OUT", "ZOOM_BURST", "SCATTER_UP", "DROP_SPRING", "WIPE_OUT", or "FADE".
+     */
     val mode: String = "CAMERA_PAN_LEFT",
     val panDistanceFraction: Float = 0.22f,
     val echoCount: Int = 5,
