@@ -14,4 +14,4 @@
 ## v1.1 — Planned Post-Release
 - **Snap Cuts to Beats:** 1-tap beat-aligned clip trimming inside `BeatSyncSheet` using `OfflineBeatDetector`.
 - **1-Tap Motion Presets:** Ken Burns / Slow Zoom / Pan presets for video clips and still images.
-- **Portable Project Backup (`.pmp.zip`):** Export and restore full self-contained projects (clips + captions) offline.
+- **Portable Project Backup (`.pmp.zip`):** Shipped in `ProjectBackupCodec` — export and restore full self-contained projects (clips + captions) offline.

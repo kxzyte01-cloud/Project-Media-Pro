@@ -39,9 +39,7 @@ internal object RgbMonitorChromaticMath {
  * All Paint objects and layout buffers are reused across frames (zero steady-state allocations),
  * and rendering is 100% deterministic from media time for live preview and Media3 export parity.
  */
-class RgbMonitorEditorialTemplate(
-    @Suppress("UNUSED_PARAMETER") fullBleed: Boolean = false,
-) : BaseLyricTemplate() {
+class RgbMonitorEditorialTemplate : BaseLyricTemplate() {
 
     private val rgbRed = 0xFFFF2442.toInt()
     private val rgbGreen = 0xFF18F26A.toInt()

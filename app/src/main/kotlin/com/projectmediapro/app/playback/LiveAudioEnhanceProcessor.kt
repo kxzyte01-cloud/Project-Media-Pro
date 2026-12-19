@@ -13,6 +13,7 @@ import com.projectmediapro.app.playback.dsp.AudioDspChain
 import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 
@@ -37,8 +38,7 @@ class LiveAudioEnhanceProcessor(
     private var anchorClipPositionMs: Long = 0L
 
 
-    @Volatile
-    private var anchorVersion: Long = 0L
+    private val anchorVersion = AtomicLong(0L)
 
 
     @Volatile
@@ -58,7 +58,7 @@ class LiveAudioEnhanceProcessor(
 
     fun updatePositionMs(clipPositionMs: Long) {
         anchorClipPositionMs = clipPositionMs.coerceAtLeast(0L)
-        anchorVersion++
+        anchorVersion.incrementAndGet()
     }
 
 
@@ -93,7 +93,7 @@ class LiveAudioEnhanceProcessor(
         val bytesPerFrame = channels * 2
         val frameCount = remaining / bytesPerFrame
         val speed = playbackSpeed.toDouble().coerceIn(0.1, 8.0)
-        val currentVersion = anchorVersion
+        val currentVersion = anchorVersion.get()
         if (currentVersion != lastSyncedAnchorVersion) {
             val anchorMs = anchorClipPositionMs
             val estimatedMs = ((framesProcessed * 1_000.0) / (rate.toDouble() * speed)).toLong()

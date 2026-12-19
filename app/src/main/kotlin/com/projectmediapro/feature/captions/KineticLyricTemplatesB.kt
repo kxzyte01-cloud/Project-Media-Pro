@@ -825,7 +825,7 @@ internal object KineticLyricTemplatesB {
     )
 }
 
-/** Registry of all 47 templates plus colour resolution against the user's [CaptionStyle]. */
+/** Registry of all 48 templates plus colour resolution against the user's [CaptionStyle]. */
 internal object KineticLyricTemplates {
 
     private const val DEFAULT_PRIMARY_ARGB: Long = 0xFFFFFFFFL

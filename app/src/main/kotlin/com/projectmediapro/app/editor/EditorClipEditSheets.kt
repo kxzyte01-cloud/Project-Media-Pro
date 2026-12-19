@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -658,7 +659,7 @@ internal fun TextEditSheet(
                                 if (customFontPath == path) customFontPath = null
                                 onEvent(EditorEvent.DeleteCustomFont(path))
                             },
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = "Delete font", modifier = Modifier.size(16.dp))
                         }
@@ -1420,13 +1421,16 @@ internal fun CaptionsSheet(
                         },
                         label = { Text(pack.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Delete ${pack.displayName}",
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { onEvent(EditorEvent.DeleteMotionPack(pack.packJsonPath)) },
-                            )
+                            IconButton(
+                                onClick = { onEvent(EditorEvent.DeleteMotionPack(pack.packJsonPath)) },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Delete ${pack.displayName}",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         },
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
@@ -1475,9 +1479,9 @@ internal fun CaptionsSheet(
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
-                items(items = loaded.customFontPaths, key = { it }) { fontPath ->
+                itemsIndexed(items = loaded.customFontPaths, key = { _, path -> path }) { idx, fontPath ->
                     val fontFile = File(fontPath)
-                    val fontIndex = loaded.customFontPaths.indexOf(fontPath) + 1
+                    val fontIndex = idx + 1
                     val rawName = fontFile.nameWithoutExtension
                     val label = if (rawName.startsWith("custom_")) {
                         "Font $fontIndex (${fontFile.extension.uppercase(Locale.US)})"
@@ -1491,13 +1495,16 @@ internal fun CaptionsSheet(
                         },
                         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Delete $label",
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { onEvent(EditorEvent.DeleteCustomFont(fontPath)) },
-                            )
+                            IconButton(
+                                onClick = { onEvent(EditorEvent.DeleteCustomFont(fontPath)) },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Delete $label",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         },
                         modifier = Modifier.heightIn(min = 48.dp),
                     )

@@ -761,8 +761,8 @@ private fun TimeRulerBar(
             }
             Box(
                 modifier = Modifier
-                    .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 12.dp, y = 4.dp)
-                    .size(24.dp)
+                    .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 18.dp, y = 0.dp)
+                    .size(36.dp)
                     .clickable { onBeatTap(marker) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -1033,7 +1033,7 @@ private fun TimelineTrackRow(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .width(18.dp)
+                                        .width(28.dp)
                                         .fillMaxHeight()
                                         .background(Color(0xFF38BDF8).copy(alpha = 0.85f))
                                         .pointerInput(clip.id) {

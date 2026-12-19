@@ -234,7 +234,6 @@ class Media3VideoExporter(
                     file = file,
                     spec = spec,
                     clipTimelineStartMs = videoCursorMs,
-                    hasBeatFx = hasBeatFx,
                     duckGainAtTimelineMs = duckGainAtTimelineMs,
                     morphAudioSeamIn = morphIn,
                     morphAudioSeamOut = morphOut,
@@ -352,7 +351,42 @@ class Media3VideoExporter(
                 ),
             )
         }
-        // Composition-level LUT, Rain, Glow, and ShapeMask avoid Media3 1.4.1 multi-item per-clip GlEffect drops.
+        // Composition-level ColorGrade, LUT, Rain, Glow, CornerPin, and ShapeMask avoid Media3 1.4.1 multi-item per-clip GlEffect drops.
+        val hasAnyColorGrade = hasBeatFx || exportVideoIntervals.any { (_, _, clip) ->
+            clip.visualEffects?.hasGradeTransitions == true ||
+                clip.hasActiveAnimation ||
+                !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
+        }
+        if (hasAnyColorGrade) {
+            val gradeIntervals = exportVideoIntervals.toList()
+            val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
+                { ptsUs ->
+                    EditorPlaybackMapper.evaluateBeatFx(project, (ptsUs / 1_000L).coerceAtLeast(0L))
+                }
+            } else {
+                null
+            }
+            val gradeProvider: (Long) -> ColorGradeParams = { ptsUs ->
+                val timelineMs = (ptsUs / 1_000L).coerceAtLeast(0L)
+                val match = gradeIntervals.firstOrNull { (start, end, _) -> timelineMs in start until end }
+                    ?: gradeIntervals.lastOrNull { (start, _, _) -> timelineMs >= start }
+                    ?: gradeIntervals.firstOrNull()
+                if (match == null) {
+                    ColorGradeParams()
+                } else {
+                    val (startMs, endMs, clip) = match
+                    val durMs = (endMs - startMs).coerceAtLeast(1L)
+                    val posInClipMs = (timelineMs - startMs).coerceIn(0L, durMs)
+                    EditorPlaybackMapper.toColorGradeParamsAt(clip.visualEffects, posInClipMs, durMs, clip.animation)
+                }
+            }
+            compositionVideoEffects.add(
+                LiveColorGradeGlEffect(
+                    beatFxProvider = beatProvider,
+                    paramsProvider = gradeProvider,
+                ),
+            )
+        }
         if (hasAnyLut) {
             val lutIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, EditorPlaybackMapper.toCubeLutParams(clip.visualEffects?.customLut))
@@ -466,7 +500,6 @@ class Media3VideoExporter(
         file: File,
         spec: ExportSpec,
         clipTimelineStartMs: Long,
-        hasBeatFx: Boolean,
         duckGainAtTimelineMs: ((Long) -> Float)?,
         morphAudioSeamIn: Boolean = false,
         morphAudioSeamOut: Boolean = false,
@@ -531,35 +564,7 @@ class Media3VideoExporter(
             videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(spec.frameRate.toFloat()))
         }
 
-        val gradeParams = EditorPlaybackMapper.toColorGradeParams(clip.visualEffects)
-        val hasTransitions = clip.visualEffects?.hasGradeTransitions == true
-        val hasAnimations = clip.hasActiveAnimation
-        if (!gradeParams.isIdentity || hasBeatFx || hasTransitions || hasAnimations) {
-            val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
-                { ptsUs ->
-                    val timelineMs = clipTimelineStartMs + (ptsUs / 1_000L).coerceAtLeast(0L)
-                    EditorPlaybackMapper.evaluateBeatFx(project, timelineMs)
-                }
-            } else {
-                null
-            }
-            val paramsProvider: ((Long) -> ColorGradeParams)? = if (hasTransitions || hasAnimations) {
-                val clipEffects = clip.visualEffects
-                val clipAnim = clip.animation
-                { ptsUs ->
-                    val posInClipMs = (ptsUs / 1_000L).coerceIn(0L, durMs)
-                    EditorPlaybackMapper.toColorGradeParamsAt(clipEffects, posInClipMs, durMs, clipAnim)
-                }
-            } else {
-                null
-            }
-            videoEffects.add(
-                LiveColorGradeGlEffect(
-                    beatFxProvider = beatProvider,
-                    paramsProvider = paramsProvider,
-                ).apply { update(gradeParams) },
-            )
-        }
+        // LiveColorGradeGlEffect is applied at composition-level above so multi-clip exports never drop per-clip GlEffects.
 
         if (project.canvasBackground == CanvasBackground.BLACK || deferCanvasBgToComposition) {
             videoEffects.add(

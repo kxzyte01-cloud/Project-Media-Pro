@@ -8,7 +8,7 @@ Project Media Pro uses a clean, modular, unidirectional-data-flow (UDF) architec
   - `AppContainer` — Manual dependency container initialized by `MediaProApplication` and passed into `AppNavHost`.
   - `home/` — Project list with cached thumbnails (`TimelineMediaCache`), metadata pills (`HomeMetadataFormatter`), search/sort, rename, duplicate, and delete.
   - `editor/` — Full non-destructive studio (`EditorViewModel`, `EditorStateHelpers`, `EditorScreen`, Media3 `PreviewPlayer`, `AudioPreviewPlayer`, `LiveAudioEnhanceProcessor`, `OfflineBeatDetector`, and focused editing dialogs).
-  - `data/export/` — Media3 1.4.1 `Transformer` export pipeline (`ExportPlan`, `Media3VideoExporter`, shared `AudioDspChain`, `SoftClipAudioProcessor`, `OpticalFlowGlEffect`, `VideoEffectFactory`).
+  - `data/export/` — Media3 1.4.1 `Transformer` export pipeline (`ExportPlan`, `Media3VideoExporter`, `ExportOverlayCompositor`, shared `AudioDspChain`, `SoftClipAudioProcessor`, composition-level GLES 2.0 `GlEffect`s).
   - `data/project/` & `data/media/` — Atomic file persistence (`AtomicFileStore`, `FileProjectRepository`), path-traversal-safe `ProjectMediaStorage`, and `ProjectMediaHealthChecker`.
   - `data/template/` & `template/` — Rich custom templates (`ProjectTemplateSaver`, `TemplateProjectCreator`, `TemplatePackCodec`, `TemplatesScreen`, `TemplatePreviewBanner`, `UseTemplateScreen`).
   - `feature/captions/` — On-device `sherpa-onnx` Lyrics AI (`OnnxModelManager`, `SherpaNativeBridgeAdapter`, `LyricsIsolationAndAlignEngine`), `LyricsPacingEngine`, `CaptionCanvasRenderer`, `SrtCaptionCodec`, `LrcCaptionCodec`, and `CaptionsSheet`.

@@ -333,7 +333,7 @@ class NativePitchShifter(
         private val nativeLibraryLoaded: Boolean = try {
             System.loadLibrary("mediapro_whisper")
             true
-        } catch (_: UnsatisfiedLinkError) {
+        } catch (_: Throwable) {
             false
         }
 

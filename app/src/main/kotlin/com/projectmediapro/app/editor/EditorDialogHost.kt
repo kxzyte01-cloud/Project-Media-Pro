@@ -1107,7 +1107,7 @@ internal fun ClipEffectsSheet(
                         {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(40.dp)
                                 .clickable(enabled = deletingLutId == null && !importingLut) {
                                     deletingLutId = lut.id
                                     scope.launch {

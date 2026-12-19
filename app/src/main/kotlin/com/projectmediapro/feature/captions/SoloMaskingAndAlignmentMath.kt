@@ -476,7 +476,7 @@ object SoloMaskingAndAlignmentMath {
 
     /**
      * In-place vocal-band pre-emphasis for unseparated song audio before CTC ASR:
-     * 1st-order high-pass (~180 Hz) removes kick/sub-bass, 1st-order low-pass (~4.5 kHz) removes
+     * 1st-order high-pass (80 Hz) removes sub-bass rumble, 1st-order low-pass (7.4 kHz) removes
      * hi-hat/cymbal bleed, and active-sample RMS normalization (ignoring zero-masked solo regions)
      * prevents clipping while keeping vocals in speech range.
      */

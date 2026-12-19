@@ -933,16 +933,22 @@ class StudioPlaybackEngine(
         }
         val posInClip = (timelineMs - entry.timelineStartMs).coerceIn(0L, entry.timelineDurationMs)
         videoProcessor.updatePositionMs(posInClip)
-        if (segmentChanged || lastVideoDspConfig == null) {
-            val desiredDsp = if (segment.isStillImage) {
-                AudioDspConfig()
-            } else {
-                segment.audio.copy(clipDurationMs = entry.timelineDurationMs)
-            }
-            if (desiredDsp != lastVideoDspConfig) {
-                lastVideoDspConfig = desiredDsp
-                videoProcessor.update(desiredDsp)
-            }
+        val videoDuck = if (!segment.isStillImage && segment.audio.autoDuckEnabled && timeline.speechWindows.isNotEmpty()) {
+            AudioDuckingEnvelope.gainAt(timelineMs, timeline.speechWindows).toFloat().coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        val desiredDsp = if (segment.isStillImage) {
+            AudioDspConfig()
+        } else {
+            segment.audio.copy(
+                clipDurationMs = entry.timelineDurationMs,
+                duckTargetGain = videoDuck,
+            )
+        }
+        if (segmentChanged || desiredDsp != lastVideoDspConfig) {
+            lastVideoDspConfig = desiredDsp
+            videoProcessor.update(desiredDsp)
         }
         val sourcePos = clock.toSourcePosition(entry, posInClip)
         val targetSpeed = when {

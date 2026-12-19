@@ -29,13 +29,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,10 +98,32 @@ internal fun BrushStrokeSheet(
     val latestSize by rememberUpdatedState(brushSize)
     val latestSmoothing by rememberUpdatedState(smoothing)
 
-    val committedConfig = remember(strokes, drawDurationFrac) {
+    var replayNonce by remember(existing?.id) { mutableIntStateOf(0) }
+    var isReplayingDrawOn by remember(existing?.id) { mutableStateOf(false) }
+    var previewElapsedMs by remember(existing?.id) { mutableLongStateOf(2_000L) }
+
+    LaunchedEffect(replayNonce, drawMode, drawDurationFrac, activePoints.isEmpty()) {
+        if (drawMode == BrushDrawMode.DRAW_ON && strokes.isNotEmpty() && activePoints.isEmpty() && replayNonce > 0) {
+            isReplayingDrawOn = true
+            val durationMs = 2_000L
+            val startNanos = System.nanoTime()
+            while (true) {
+                val elapsed = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtMost(durationMs)
+                previewElapsedMs = elapsed
+                if (elapsed >= durationMs) break
+                delay(16L)
+            }
+            isReplayingDrawOn = false
+        } else {
+            isReplayingDrawOn = false
+            previewElapsedMs = 2_000L
+        }
+    }
+
+    val committedConfig = remember(strokes, drawMode, drawDurationFrac, isReplayingDrawOn) {
         BrushStrokeConfig(
             strokes = strokes,
-            drawMode = BrushDrawMode.STATIC,
+            drawMode = if (isReplayingDrawOn) BrushDrawMode.DRAW_ON else BrushDrawMode.STATIC,
             drawDurationFraction = drawDurationFrac,
         )
     }
@@ -205,8 +230,8 @@ internal fun BrushStrokeSheet(
                                 config = committedConfig,
                                 widthPx = size.width,
                                 heightPx = size.height,
-                                elapsedMs = 1_000L,
-                                durationMs = 1_000L,
+                                elapsedMs = if (isReplayingDrawOn) previewElapsedMs else 2_000L,
+                                durationMs = 2_000L,
                                 opacity = 1f,
                             )
                         }
@@ -235,6 +260,15 @@ internal fun BrushStrokeSheet(
             ) {
                 Text("Undo Stroke")
             }
+            if (drawMode == BrushDrawMode.DRAW_ON) {
+                OutlinedButton(
+                    onClick = { replayNonce++ },
+                    enabled = strokes.isNotEmpty() && activePoints.isEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (isReplayingDrawOn) "Playing..." else "Preview")
+                }
+            }
             OutlinedButton(
                 onClick = { strokes = emptyList(); activePoints = emptyList() },
                 enabled = strokes.isNotEmpty(),
@@ -256,21 +290,28 @@ internal fun BrushStrokeSheet(
         }
 
         Text("Ink Color", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(items = STUDIO_INK_SWATCHES, key = { it }) { argb ->
                 val isSelected = activeColorArgb == argb
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(Color(argb.toInt()))
-                        .border(
-                            width = if (isSelected) 3.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            shape = CircleShape,
-                        )
                         .clickable { activeColorArgb = argb },
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb.toInt()))
+                            .border(
+                                width = if (isSelected) 3.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                shape = CircleShape,
+                            ),
+                    )
+                }
             }
         }
 

@@ -1,9 +1,13 @@
 #include <jni.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <new>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -292,6 +296,17 @@ struct MultiChannelPitchShifter {
     std::vector<ChannelPitchState> channels;
 };
 
+std::mutex gPitchRegistryMutex;
+std::unordered_map<jlong, std::shared_ptr<MultiChannelPitchShifter>> gPitchRegistry;
+std::atomic<jlong> gNextPitchHandle{1};
+
+std::shared_ptr<MultiChannelPitchShifter> lookupPitchShifter(jlong handle) {
+    if (handle <= 0L) return nullptr;
+    std::lock_guard<std::mutex> lock(gPitchRegistryMutex);
+    auto it = gPitchRegistry.find(handle);
+    return (it != gPitchRegistry.end()) ? it->second : nullptr;
+}
+
 } // namespace
 
 extern "C" {
@@ -305,19 +320,20 @@ Java_com_projectmediapro_app_playback_dsp_NativePitchShifter_nativeCreate(
 ) {
     const int sr = std::clamp(static_cast<int>(sampleRate), kMinSampleRate, kMaxSampleRate);
     const int ch = std::clamp(static_cast<int>(channelCount), 1, kMaxChannels);
-    auto* ctx = new (std::nothrow) MultiChannelPitchShifter();
-    if (!ctx) return 0L;
     try {
+        auto ctx = std::make_shared<MultiChannelPitchShifter>();
         ctx->channelCount = ch;
         ctx->channels.resize(static_cast<size_t>(ch));
         for (int i = 0; i < ch; ++i) {
             ctx->channels[i].init(sr);
         }
+        const jlong id = gNextPitchHandle.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(gPitchRegistryMutex);
+        gPitchRegistry[id] = std::move(ctx);
+        return id;
     } catch (...) {
-        delete ctx;
         return 0L;
     }
-    return reinterpret_cast<jlong>(ctx);
 }
 
 JNIEXPORT void JNICALL
@@ -330,9 +346,10 @@ Java_com_projectmediapro_app_playback_dsp_NativePitchShifter_nativeProcess(
     jfloat semitones,
     jboolean formantPreserve
 ) {
-    if (handle == 0L || pcmInterleaved == nullptr || frameCount <= 0) return;
+    if (handle <= 0L || pcmInterleaved == nullptr || frameCount <= 0) return;
     if (frameCount > kMaxFramesPerCall) return;
-    auto* ctx = reinterpret_cast<MultiChannelPitchShifter*>(handle);
+    auto ctx = lookupPitchShifter(handle);
+    if (!ctx) return;
     const int ch = ctx->channelCount;
     const jsize arrLen = env->GetArrayLength(pcmInterleaved);
     const int64_t required = static_cast<int64_t>(frameCount) * static_cast<int64_t>(ch);
@@ -362,8 +379,8 @@ Java_com_projectmediapro_app_playback_dsp_NativePitchShifter_nativeReset(
     jclass,
     jlong handle
 ) {
-    if (handle == 0L) return;
-    auto* ctx = reinterpret_cast<MultiChannelPitchShifter*>(handle);
+    auto ctx = lookupPitchShifter(handle);
+    if (!ctx) return;
     for (auto& chState : ctx->channels) {
         chState.reset();
     }
@@ -375,9 +392,9 @@ Java_com_projectmediapro_app_playback_dsp_NativePitchShifter_nativeDestroy(
     jclass,
     jlong handle
 ) {
-    if (handle == 0L) return;
-    auto* ctx = reinterpret_cast<MultiChannelPitchShifter*>(handle);
-    delete ctx;
+    if (handle <= 0L) return;
+    std::lock_guard<std::mutex> lock(gPitchRegistryMutex);
+    gPitchRegistry.erase(handle);
 }
 
 } // extern "C"

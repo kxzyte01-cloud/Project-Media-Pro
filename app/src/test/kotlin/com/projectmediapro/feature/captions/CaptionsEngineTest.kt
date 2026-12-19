@@ -22,7 +22,7 @@ class CaptionsEngineTest {
     // ---- Template registry ----
 
     @Test
-    fun registryHasAllFortySevenTemplatesInEnumOrder() {
+    fun registryHasAllFortyEightTemplatesInEnumOrder() {
         val ids = KineticLyricTemplates.all.map { it.id }
         assertEquals(48, ids.size)
         assertEquals(CaptionTemplateId.values().toList(), ids)
@@ -41,7 +41,7 @@ class CaptionsEngineTest {
     }
 
     @Test
-    fun templatesAHoldOneToTenAndBHoldElevenToFortySeven() {
+    fun templatesAHoldOneToTenAndBHoldElevenToFortyEight() {
         val allIds = CaptionTemplateId.values().toList()
         assertEquals(allIds.subList(0, 10), KineticLyricTemplatesA.templates.map { it.id })
         assertEquals(allIds.subList(10, allIds.size), KineticLyricTemplatesB.templates.map { it.id })

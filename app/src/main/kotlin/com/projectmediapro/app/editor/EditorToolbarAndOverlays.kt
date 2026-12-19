@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -318,7 +319,9 @@ fun EditorBottomToolbar(
                             },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
@@ -348,7 +351,9 @@ fun EditorBottomToolbar(
                                 },
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 5.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(

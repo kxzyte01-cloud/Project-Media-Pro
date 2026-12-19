@@ -160,7 +160,11 @@ fun NewsStudioSheet(
         } else {
             baseContent.systemClockStartMinutes
         }
-        val effectiveTickerItems = if (base != null && tickerText != base.tickerText) emptyList() else baseContent.tickerItems
+        val effectiveTickerItems = if (base != null && tickerText != base.tickerText) {
+            tickerText.split("///").map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            baseContent.tickerItems
+        }
         return NewsOverlayItem(
             id = base?.id ?: UUID.randomUUID().toString(),
             templateId = templateId,

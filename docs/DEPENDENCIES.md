@@ -24,6 +24,9 @@ Every third-party plugin and runtime library pinned in `gradle/libs.versions.tom
 | AndroidX Media3 | `androidx.media3:*` | `1.4.1` | Apache-2.0 | `ExoPlayer` live preview, `Transformer` export, and GL/Audio effects. |
 | KotlinX Coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` | `1.8.1` | Apache-2.0 | Structured concurrency for I/O, export, and background tasks. |
 | KotlinX Serialization JSON | `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.6.3` | Apache-2.0 | Schema-versioned local JSON persistence for projects, templates, and captions. |
+| Apache Commons Compress | `org.apache.commons:commons-compress` | `1.26.2` | Apache-2.0 | Verified offline `.tar.bz2` model archive extraction. |
+| AndroidX Graphics Shapes | `androidx.graphics:graphics-shapes` | `1.0.1` | Apache-2.0 | Rounded polygon and morphing shape geometry. |
+| sherpa-onnx | `com.k2fsa.sherpa.onnx` (prebuilt AAR) | `1.12.x` | Apache-2.0 | Optional on-device offline ASR, VAD, and stem separation runtime. |
 
 ## Test Libraries
 

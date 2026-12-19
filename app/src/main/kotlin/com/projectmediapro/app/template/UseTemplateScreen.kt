@@ -148,8 +148,9 @@ class UseTemplateViewModel(
             }
             is UseTemplateEvent.UpdateVariable -> {
                 _uiState.update { state ->
-                    val maxLen = TemplateVariable.sanitizeAll(state.template?.variables.orEmpty())
-                        .firstOrNull { it.key == event.key }
+                    val maxLen = state.template?.variables
+                        ?.firstOrNull { it.key == event.key }
+                        ?.sanitized()
                         ?.maxLength
                         ?: TemplateVariable.DEFAULT_MAX_LENGTH
                     val cleaned = TemplateVariable.truncateSafe(

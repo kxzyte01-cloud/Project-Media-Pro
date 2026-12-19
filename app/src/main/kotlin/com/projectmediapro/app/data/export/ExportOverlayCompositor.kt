@@ -100,6 +100,9 @@ class ExportOverlayCompositor(
     }.getOrNull()
     private val morphShapeRenderer = MorphShapeCanvasRenderer()
     private val brushStrokeRenderer = BrushStrokeCanvasRenderer()
+    private var scratchPixels = IntArray(0)
+    private var scratchDists = FloatArray(0)
+    private var scratchBaseMasks = FloatArray(0)
     private var hostReleased = false
     private var lastFrameWasBlank = false
     private var lastRenderedPtsUs: Long = Long.MIN_VALUE
@@ -314,6 +317,9 @@ class ExportOverlayCompositor(
             for (bmp in pingPong) {
                 if (!bmp.isRecycled) bmp.recycle()
             }
+            scratchPixels = IntArray(0)
+            scratchDists = FloatArray(0)
+            scratchBaseMasks = FloatArray(0)
         }
     }
 
@@ -884,7 +890,9 @@ class ExportOverlayCompositor(
         val safeCfg = config.sanitized()
         val w = src.width
         val h = src.height
-        val pixels = IntArray(w * h)
+        val pixelCount = w * h
+        if (scratchPixels.size < pixelCount) scratchPixels = IntArray(pixelCount)
+        val pixels = scratchPixels
         src.getPixels(pixels, 0, w, 0, 0, w, h)
 
         val argb = safeCfg.keyColorArgb()
@@ -904,9 +912,15 @@ class ExportOverlayCompositor(
         val greenKey = kg >= kr && kg >= kb
         val blueKey = !greenKey && kb >= kr && kb >= kg
 
-        val baseMasks = if (refineMatte) FloatArray(w * h) else null
-        val dists = FloatArray(w * h)
-        for (i in pixels.indices) {
+        val baseMasks = if (refineMatte) {
+            if (scratchBaseMasks.size < pixelCount) scratchBaseMasks = FloatArray(pixelCount)
+            scratchBaseMasks
+        } else {
+            null
+        }
+        if (scratchDists.size < pixelCount) scratchDists = FloatArray(pixelCount)
+        val dists = scratchDists
+        for (i in 0 until pixelCount) {
             val px = pixels[i]
             val r = ((px ushr 16) and 0xFF) / 255f
             val g = ((px ushr 8) and 0xFF) / 255f
@@ -1007,12 +1021,18 @@ class ExportOverlayCompositor(
         if (mode == OverlayBlendMode.NORMAL) return src
         val w = src.width
         val h = src.height
-        val pixels = IntArray(w * h)
+        val pixelCount = w * h
+        if (scratchPixels.size < pixelCount) scratchPixels = IntArray(pixelCount)
+        val pixels = scratchPixels
         src.getPixels(pixels, 0, w, 0, 0, w, h)
-        for (i in pixels.indices) {
+        for (i in 0 until pixelCount) {
             pixels[i] = OverlayVisualStyle.transformPixel(pixels[i], mode)
         }
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val out = if (src.isMutable && src.config == Bitmap.Config.ARGB_8888) {
+            src
+        } else {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        }
         out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
     }
