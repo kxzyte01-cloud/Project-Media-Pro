@@ -26,6 +26,8 @@ import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutGlEffect
 import com.projectmediapro.app.playback.effects.MorphCutLiveState
 import com.projectmediapro.app.playback.effects.MorphCutMath
+import com.projectmediapro.app.playback.effects.CornerPinGlEffect
+import com.projectmediapro.app.playback.effects.CornerPinParams
 import com.projectmediapro.app.playback.effects.CubeLutGlEffect
 import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowGlEffect
@@ -71,6 +73,7 @@ class StudioPlaybackEngine(
     private val cubeLutEffect = CubeLutGlEffect(appContext)
     private val rainEffect = RainGlassGlEffect()
     private val glowEffect = GlowGlEffect()
+    private val cornerPinEffect = CornerPinGlEffect()
     private val maskEffect = ShapeMaskGlEffect()
 
 
@@ -129,6 +132,7 @@ class StudioPlaybackEngine(
     private var mountedLut = false
     private var mountedRain = false
     private var mountedGlow = false
+    private var mountedCornerPin = false
     private var mountedMask = false
     private var morphCutSpans: List<MorphCutClipSpan> = emptyList()
     private var hasEverMountedEffects = false
@@ -139,6 +143,7 @@ class StudioPlaybackEngine(
     private var lastAppliedLut: CubeLutParams? = null
     private var lastAppliedRain: RainGlassParams? = null
     private var lastAppliedGlow: GlowParams? = null
+    private var lastAppliedCornerPin: CornerPinParams? = null
     private var lastAppliedMask: ShapeMaskParams? = null
     private var lastAppliedBeatFx: BeatFxSnapshot? = null
     private val activePipIdsScratch = HashSet<String>(4)
@@ -367,6 +372,7 @@ class StudioPlaybackEngine(
                 activeAtPreserve.lut != lastAppliedLut ||
                 activeAtPreserve.rain != lastAppliedRain ||
                 activeAtPreserve.glow != lastAppliedGlow ||
+                activeAtPreserve.cornerPin != lastAppliedCornerPin ||
                 activeAtPreserve.mask != lastAppliedMask
             )
         if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
@@ -374,11 +380,13 @@ class StudioPlaybackEngine(
             cubeLutEffect.update(activeAtPreserve.lut)
             rainEffect.update(activeAtPreserve.rain)
             glowEffect.update(activeAtPreserve.glow)
+            cornerPinEffect.update(activeAtPreserve.cornerPin)
             maskEffect.update(activeAtPreserve.mask)
             lastAppliedGrade = resolvedGradeAtPreserve
             lastAppliedLut = activeAtPreserve.lut
             lastAppliedRain = activeAtPreserve.rain
             lastAppliedGlow = activeAtPreserve.glow
+            lastAppliedCornerPin = activeAtPreserve.cornerPin
             lastAppliedMask = activeAtPreserve.mask
         }
         if (videoChanged || lanesChanged ||
@@ -745,12 +753,14 @@ class StudioPlaybackEngine(
         val anyLut = timeline.videoSegments.any { it.lut.isActive }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         val anyGlow = timeline.videoSegments.any { it.glow.isActive }
+        val anyCornerPin = timeline.videoSegments.any { it.cornerPin.isActive }
         val anyMask = timeline.videoSegments.any { !it.isStillImage && it.mask.enabled }
         val wantMorphCut = anyMorphCut
         val wantGrade = anyGrade
         val wantLut = anyLut
         val wantRain = anyRain
         val wantGlow = anyGlow
+        val wantCornerPin = anyCornerPin
         val wantMask = anyMask
         if (!force &&
             wantMorphCut == mountedMorphCut &&
@@ -758,6 +768,7 @@ class StudioPlaybackEngine(
             wantLut == mountedLut &&
             wantRain == mountedRain &&
             wantGlow == mountedGlow &&
+            wantCornerPin == mountedCornerPin &&
             wantMask == mountedMask
         ) {
             return false
@@ -779,6 +790,11 @@ class StudioPlaybackEngine(
             glowEffect.update(GlowParams.DISABLED)
             lastAppliedGlow = null
         }
+        mountedCornerPin = wantCornerPin
+        if (!wantCornerPin) {
+            cornerPinEffect.update(CornerPinParams.DISABLED)
+            lastAppliedCornerPin = null
+        }
         mountedMask = wantMask
         if (!wantMask) {
             maskEffect.update(ShapeMaskParams.DISABLED)
@@ -790,6 +806,7 @@ class StudioPlaybackEngine(
             if (wantLut) add(cubeLutEffect)
             if (wantRain) add(rainEffect)
             if (wantGlow) add(glowEffect)
+            if (wantCornerPin) add(cornerPinEffect)
             if (wantMask) add(maskEffect)
         }
         if (effects.isNotEmpty() || hasEverMountedEffects) {
@@ -978,6 +995,10 @@ class StudioPlaybackEngine(
         if (segment.glow != lastAppliedGlow) {
             glowEffect.update(segment.glow)
             lastAppliedGlow = segment.glow
+        }
+        if (segment.cornerPin != lastAppliedCornerPin) {
+            cornerPinEffect.update(segment.cornerPin)
+            lastAppliedCornerPin = segment.cornerPin
         }
         if (segment.mask != lastAppliedMask) {
             maskEffect.update(segment.mask)

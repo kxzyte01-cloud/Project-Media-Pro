@@ -103,6 +103,8 @@ internal fun VolumeSheet(
     var fadeOutMs by remember(clip.id) { mutableLongStateOf(clip.audioFadeOutMs) }
     var eqPreset by remember(clip.id) { mutableStateOf(initEnhance.eqPreset) }
     var voiceDenoise by remember(clip.id) { mutableFloatStateOf(initEnhance.sanitized().voiceDenoiseStrength) }
+    var pitchSemitones by remember(clip.id) { mutableFloatStateOf(initEnhance.sanitized().pitchSemitones) }
+    var formantPreserve by remember(clip.id) { mutableStateOf(initEnhance.formantPreserve) }
     var noiseGate by remember(clip.id) { mutableStateOf(initEnhance.noiseGateEnabled) }
     var autoDuck by remember(clip.id) { mutableStateOf(initEnhance.autoDuckMusicEnabled) }
     var sweepMode by remember(clip.id) { mutableStateOf(initSweep.mode) }
@@ -122,6 +124,8 @@ internal fun VolumeSheet(
             noiseGateEnabled = noiseGate,
             autoDuckMusicEnabled = autoDuck,
             voiceDenoiseStrength = voiceDenoise,
+            pitchSemitones = pitchSemitones,
+            formantPreserve = formantPreserve,
             muffledSweep = MuffledSweepConfig(
                 mode = sweepMode,
                 startMs = clampedStart,
@@ -213,6 +217,49 @@ internal fun VolumeSheet(
             range = 0f..1f,
             onValueChange = { voiceDenoise = it },
         )
+
+        Text("Pitch & Formant Shift", style = MaterialTheme.typography.labelMedium)
+        val pitchPresets = remember {
+            listOf(
+                "-5 st" to -5f,
+                "-2 st" to -2f,
+                "0 st" to 0f,
+                "+2 st" to 2f,
+                "+5 st" to 5f,
+                "+7 st" to 7f,
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = pitchPresets, key = { it.first }) { (label, semi) ->
+                FilterChip(
+                    selected = kotlin.math.abs(pitchSemitones - semi) < 0.25f,
+                    onClick = { pitchSemitones = semi },
+                    label = { Text(label) },
+                )
+            }
+        }
+        LabeledSlider(
+            label = "Pitch Shift",
+            valueText = String.format(Locale.US, "%+.1f st", pitchSemitones),
+            value = pitchSemitones,
+            range = -12f..12f,
+            onValueChange = { pitchSemitones = (it * 2f).roundToInt() / 2f },
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Preserve Voice Formants", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = "Prevents chipmunk or monster voice tone when shifting pitch",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = formantPreserve, onCheckedChange = { formantPreserve = it })
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

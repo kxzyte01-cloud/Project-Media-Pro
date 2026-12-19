@@ -39,6 +39,7 @@ data class Clip(
     val mask: ClipMaskStack? = null,
     val displayName: String = "",
     val morphShape: MorphShapeConfig? = null,
+    val preservePitch: Boolean = true,
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity
@@ -48,6 +49,7 @@ data class Clip(
     val hasCustomAudioMix: Boolean
         get() = muted || volume < 1.0f || audioBoost > DEFAULT_AUDIO_BOOST ||
             audioFadeInMs > 0L || audioFadeOutMs > 0L ||
+            (!preservePitch && (kotlin.math.abs(playbackSpeed - DEFAULT_PLAYBACK_SPEED) > 0.001f || speedRamp != SpeedRampPreset.NONE)) ||
             (audioEnhance != null && !audioEnhance.isIdentity)
     val hasCustomOverlayStyle: Boolean get() = overlayStyle != null && !overlayStyle.sanitized().isIdentity
     val hasActiveChromaKey: Boolean get() = chromaKey.enabled

@@ -74,19 +74,26 @@ data class AudioEnhanceConfig(
     val autoDuckMusicEnabled: Boolean = false,
     val muffledSweep: MuffledSweepConfig? = null,
     val voiceDenoiseStrength: Float = 0f,
+    val pitchSemitones: Float = 0f,
+    val formantPreserve: Boolean = true,
 ) {
     val safeVoiceDenoiseStrength: Float
         get() = if (voiceDenoiseStrength.isFinite()) voiceDenoiseStrength.coerceIn(0f, 1f) else 0f
+
+    val safePitchSemitones: Float
+        get() = if (pitchSemitones.isFinite()) pitchSemitones.coerceIn(-12f, 12f) else 0f
 
     val isIdentity: Boolean
         get() = eqPreset == AudioEqPreset.NONE &&
             !noiseGateEnabled &&
             !autoDuckMusicEnabled &&
             muffledSweep?.isActive != true &&
-            safeVoiceDenoiseStrength <= 0.001f
+            safeVoiceDenoiseStrength <= 0.001f &&
+            kotlin.math.abs(safePitchSemitones) <= 0.05f
 
     fun sanitized(): AudioEnhanceConfig = copy(
         voiceDenoiseStrength = safeVoiceDenoiseStrength,
+        pitchSemitones = safePitchSemitones,
         muffledSweep = muffledSweep?.sanitized()?.takeIf { it.isActive },
     )
 }

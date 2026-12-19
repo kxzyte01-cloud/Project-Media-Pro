@@ -110,13 +110,17 @@ class EditorTimelineCoordinator(
         }
     }
 
-    suspend fun applySpeed(speed: Float, speedRamp: SpeedRampPreset): EditorEditOutcome {
+    suspend fun applySpeed(
+        speed: Float,
+        speedRamp: SpeedRampPreset,
+        preservePitch: Boolean = true,
+    ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             val updated = when (selected.trackType) {
                 TrackType.OVERLAY -> OverlayTrackEngine.setPipSpeed(project, selected.clip.id, speed)
                 TrackType.VIDEO, TrackType.AUDIO ->
-                    ClipTransformEngine.setSpeed(project, selected.clip.id, speed, speedRamp)
+                    ClipTransformEngine.setSpeed(project, selected.clip.id, speed, speedRamp, preservePitch)
                 TrackType.TEXT -> project
             }
             updated.takeIf { it != project }

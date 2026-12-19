@@ -5,6 +5,7 @@
 # Keep the native JNI bridge for offline vocal source separation (Spleeter / UVR MDX-Net).
 -keep class com.projectmediapro.feature.captions.SherpaSourceSeparationNativeBridge { *; }
 -keep class com.projectmediapro.app.playback.dsp.NativeVoiceDenoiser { *; }
+-keep class com.projectmediapro.app.playback.dsp.NativePitchShifter { *; }
 
 
 # Keep sherpa-onnx Kotlin/Java JNI classes and native methods for R8 release builds.

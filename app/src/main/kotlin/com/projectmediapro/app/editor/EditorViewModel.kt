@@ -222,7 +222,7 @@ class EditorViewModel(
                 timelineCoordinator.trimRightToPlayhead(event.timelinePositionMs)
             }
             is EditorEvent.ApplySpeed -> launchSerial {
-                timelineCoordinator.applySpeed(event.speed, event.speedRamp)
+                timelineCoordinator.applySpeed(event.speed, event.speedRamp, event.preservePitch)
             }
             is EditorEvent.ApplyTransform -> launchSerial {
                 timelineCoordinator.applyTransform(

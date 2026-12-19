@@ -343,6 +343,11 @@ object EditorPlaybackMapper {
             sweep = sweep,
             autoDuckEnabled = enhance?.autoDuckMusicEnabled == true,
             voiceDenoiseStrength = enhance?.sanitized()?.voiceDenoiseStrength ?: 0f,
+            pitchSemitones = enhance?.sanitized()?.pitchSemitones ?: 0f,
+            formantPreserve = enhance?.formantPreserve ?: true,
+            preservePitch = clip.preservePitch,
+            playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
+            speedRamp = clip.speedRamp,
         )
     }
 

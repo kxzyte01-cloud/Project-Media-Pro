@@ -367,6 +367,7 @@ data class ClipVisualEffects(
     val motionBlur: MotionBlurConfig? = null,
     val glow: GlowConfig? = null,
     val customLut: CustomLutConfig? = null,
+    val cornerPin: CornerPinConfig? = null,
 ) {
     val hasFades: Boolean
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
@@ -393,6 +394,9 @@ data class ClipVisualEffects(
     val hasCustomLut: Boolean
         get() = customLut != null && !customLut.sanitized().isIdentity
 
+    val hasCornerPin: Boolean
+        get() = cornerPin != null && !cornerPin.sanitized().isIdentity
+
     val isIdentity: Boolean
         get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
@@ -416,7 +420,8 @@ data class ClipVisualEffects(
             !hasRainGlass &&
             !hasMotionBlur &&
             !hasGlow &&
-            !hasCustomLut
+            !hasCustomLut &&
+            !hasCornerPin
 
     fun sanitized(maxClipDurationMs: Long? = null): ClipVisualEffects {
         val maxFadeMs = if (maxClipDurationMs != null && maxClipDurationMs > 0L) {
@@ -438,6 +443,7 @@ data class ClipVisualEffects(
         val cleanBlur = motionBlur?.sanitized()?.takeUnless { it.isIdentity }
         val cleanGlow = glow?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLut = customLut?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanCornerPin = cornerPin?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
         val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
@@ -473,6 +479,7 @@ data class ClipVisualEffects(
             motionBlur = cleanBlur,
             glow = cleanGlow,
             customLut = cleanLut,
+            cornerPin = cleanCornerPin,
         )
     }
 
@@ -693,5 +700,95 @@ data class ClipVisualEffects(
 
         private fun clampFloat(value: Float, min: Float, max: Float, fallback: Float = 0f): Float =
             if (value.isNaN() || value.isInfinite()) fallback else value.coerceIn(min, max)
+    }
+}
+
+/**
+ * Natron/OpenFX-Misc-inspired 4-Point CornerPin perspective warp configuration.
+ * Coordinates are normalized top-down screen space: (0,0) = top-left, (1,1) = bottom-right.
+ */
+@Serializable
+data class CornerPinConfig(
+    val enabled: Boolean = false,
+    val topLeftX: Float = 0f,
+    val topLeftY: Float = 0f,
+    val topRightX: Float = 1f,
+    val topRightY: Float = 0f,
+    val bottomLeftX: Float = 0f,
+    val bottomLeftY: Float = 1f,
+    val bottomRightX: Float = 1f,
+    val bottomRightY: Float = 1f,
+    val edgeFeather: Float = DEFAULT_FEATHER,
+) {
+    val isIdentity: Boolean
+        get() = !enabled || (
+            kotlin.math.abs(topLeftX) <= 0.001f &&
+                kotlin.math.abs(topLeftY) <= 0.001f &&
+                kotlin.math.abs(topRightX - 1f) <= 0.001f &&
+                kotlin.math.abs(topRightY) <= 0.001f &&
+                kotlin.math.abs(bottomLeftX) <= 0.001f &&
+                kotlin.math.abs(bottomLeftY - 1f) <= 0.001f &&
+                kotlin.math.abs(bottomRightX - 1f) <= 0.001f &&
+                kotlin.math.abs(bottomRightY - 1f) <= 0.001f
+            )
+
+    fun sanitized(): CornerPinConfig = CornerPinConfig(
+        enabled = enabled,
+        topLeftX = safeCoord(topLeftX, 0f),
+        topLeftY = safeCoord(topLeftY, 0f),
+        topRightX = safeCoord(topRightX, 1f),
+        topRightY = safeCoord(topRightY, 0f),
+        bottomLeftX = safeCoord(bottomLeftX, 0f),
+        bottomLeftY = safeCoord(bottomLeftY, 1f),
+        bottomRightX = safeCoord(bottomRightX, 1f),
+        bottomRightY = safeCoord(bottomRightY, 1f),
+        edgeFeather = if (edgeFeather.isFinite()) edgeFeather.coerceIn(0f, MAX_FEATHER) else DEFAULT_FEATHER,
+    )
+
+    companion object {
+        const val MIN_COORD: Float = -0.5f
+        const val MAX_COORD: Float = 1.5f
+        const val DEFAULT_FEATHER: Float = 0.008f
+        const val MAX_FEATHER: Float = 0.08f
+
+        val IDENTITY = CornerPinConfig(enabled = false)
+        val BILLBOARD_LEFT = CornerPinConfig(
+            enabled = true,
+            topLeftX = 0.14f, topLeftY = 0.14f,
+            topRightX = 0.92f, topRightY = 0.04f,
+            bottomLeftX = 0.14f, bottomLeftY = 0.86f,
+            bottomRightX = 0.92f, bottomRightY = 0.96f,
+        )
+        val BILLBOARD_RIGHT = CornerPinConfig(
+            enabled = true,
+            topLeftX = 0.08f, topLeftY = 0.04f,
+            topRightX = 0.86f, topRightY = 0.14f,
+            bottomLeftX = 0.08f, bottomLeftY = 0.96f,
+            bottomRightX = 0.86f, bottomRightY = 0.86f,
+        )
+        val TILT_UP = CornerPinConfig(
+            enabled = true,
+            topLeftX = 0.16f, topLeftY = 0.12f,
+            topRightX = 0.84f, topRightY = 0.12f,
+            bottomLeftX = 0.03f, bottomLeftY = 0.94f,
+            bottomRightX = 0.97f, bottomRightY = 0.94f,
+        )
+        val TILT_DOWN = CornerPinConfig(
+            enabled = true,
+            topLeftX = 0.03f, topLeftY = 0.06f,
+            topRightX = 0.97f, topRightY = 0.06f,
+            bottomLeftX = 0.16f, bottomLeftY = 0.88f,
+            bottomRightX = 0.84f, bottomRightY = 0.88f,
+        )
+        val SCREEN_MOCKUP = CornerPinConfig(
+            enabled = true,
+            topLeftX = 0.18f, topLeftY = 0.16f,
+            topRightX = 0.85f, topRightY = 0.10f,
+            bottomLeftX = 0.12f, bottomLeftY = 0.84f,
+            bottomRightX = 0.88f, bottomRightY = 0.90f,
+        )
+
+        private fun safeCoord(v: Float, fallback: Float): Float =
+            if (v.isFinite()) v.coerceIn(MIN_COORD, MAX_COORD) else fallback
     }
 }

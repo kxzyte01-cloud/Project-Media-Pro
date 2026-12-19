@@ -1,7 +1,13 @@
 package com.projectmediapro.core.model
 
 object ClipTransformEngine {
-    fun setSpeed(project: Project, clipId: String, speed: Float, speedRamp: SpeedRampPreset = SpeedRampPreset.NONE): Project {
+    fun setSpeed(
+        project: Project,
+        clipId: String,
+        speed: Float,
+        speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
+        preservePitch: Boolean = true,
+    ): Project {
         val safeSpeed = if (speedRamp == SpeedRampPreset.NONE) TimelineSanitizer.sanitizeSpeed(speed) else Clip.DEFAULT_PLAYBACK_SPEED
         return TrackMutations.modifyClipTrack(project = project, clipId = clipId, trackFilter = { it == TrackType.VIDEO || it == TrackType.AUDIO }) { clips, clipIndex ->
             val clip = clips[clipIndex]
@@ -12,9 +18,9 @@ object ClipTransformEngine {
             val newDurationMs = SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, safeSpeed, speedRamp)
             val updatedEffects = clip.visualEffects?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
             val updatedAnimation = clip.animation?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
-            if (clip.playbackSpeed == safeSpeed && clip.speedRamp == speedRamp && clip.durationMs == newDurationMs && clip.visualEffects == updatedEffects && clip.animation == updatedAnimation) return@modifyClipTrack null
+            if (clip.playbackSpeed == safeSpeed && clip.speedRamp == speedRamp && clip.preservePitch == preservePitch && clip.durationMs == newDurationMs && clip.visualEffects == updatedEffects && clip.animation == updatedAnimation) return@modifyClipTrack null
             clips.toMutableList().apply {
-                set(clipIndex, clip.copy(playbackSpeed = safeSpeed, speedRamp = speedRamp, durationMs = newDurationMs, trimStartMs = trimStartMs, trimEndMs = trimEndMs, sourceDurationMs = sourceDurationMs, visualEffects = updatedEffects, animation = updatedAnimation))
+                set(clipIndex, clip.copy(playbackSpeed = safeSpeed, speedRamp = speedRamp, preservePitch = preservePitch, durationMs = newDurationMs, trimStartMs = trimStartMs, trimEndMs = trimEndMs, sourceDurationMs = sourceDurationMs, visualEffects = updatedEffects, animation = updatedAnimation))
             }
         }
     }

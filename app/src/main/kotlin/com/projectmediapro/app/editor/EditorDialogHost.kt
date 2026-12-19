@@ -76,6 +76,17 @@ import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.MotionBlurConfig
 import com.projectmediapro.core.model.RainGlassConfig
 import com.projectmediapro.core.model.CustomLutConfig
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import com.projectmediapro.app.playback.effects.CornerPinMath
+import com.projectmediapro.core.model.CornerPinConfig
 import com.projectmediapro.core.model.GlowConfig
 import com.projectmediapro.core.model.RainBlurType
 import com.projectmediapro.core.model.TrackType
@@ -772,6 +783,7 @@ internal fun ClipEffectsSheet(
     val init = (clip.visualEffects ?: ClipVisualEffects()).sanitized()
     val initRain = init.rainGlass ?: RainGlassConfig()
     val initGlow = init.glow ?: GlowConfig()
+    val initCornerPin = (init.cornerPin ?: CornerPinConfig()).sanitized()
     val initBlur = init.motionBlur ?: MotionBlurConfig()
     val initLut = init.customLut ?: CustomLutConfig()
 
@@ -859,6 +871,18 @@ internal fun ClipEffectsSheet(
     var glowIntensity by remember(clip.id) { mutableFloatStateOf(initGlow.intensity) }
     var glowColorArgb by remember(clip.id) { mutableIntStateOf(initGlow.glowColorArgb) }
 
+    var cpEnabled by remember(clip.id) { mutableStateOf(initCornerPin.enabled) }
+    var cpTlX by remember(clip.id) { mutableFloatStateOf(initCornerPin.topLeftX) }
+    var cpTlY by remember(clip.id) { mutableFloatStateOf(initCornerPin.topLeftY) }
+    var cpTrX by remember(clip.id) { mutableFloatStateOf(initCornerPin.topRightX) }
+    var cpTrY by remember(clip.id) { mutableFloatStateOf(initCornerPin.topRightY) }
+    var cpBlX by remember(clip.id) { mutableFloatStateOf(initCornerPin.bottomLeftX) }
+    var cpBlY by remember(clip.id) { mutableFloatStateOf(initCornerPin.bottomLeftY) }
+    var cpBrX by remember(clip.id) { mutableFloatStateOf(initCornerPin.bottomRightX) }
+    var cpBrY by remember(clip.id) { mutableFloatStateOf(initCornerPin.bottomRightY) }
+    var cpFeather by remember(clip.id) { mutableFloatStateOf(initCornerPin.edgeFeather) }
+    var activeCornerIdx by remember(clip.id) { mutableIntStateOf(-1) }
+
     var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
     var transitionIn by remember(clip.id) { mutableStateOf(init.transitionIn) }
     var fadeInMs by remember(clip.id) { mutableFloatStateOf(init.fadeInMs.toFloat()) }
@@ -932,6 +956,18 @@ internal fun ClipEffectsSheet(
         } else {
             null
         },
+        cornerPin = CornerPinConfig(
+            enabled = cpEnabled,
+            topLeftX = cpTlX,
+            topLeftY = cpTlY,
+            topRightX = cpTrX,
+            topRightY = cpTrY,
+            bottomLeftX = cpBlX,
+            bottomLeftY = cpBlY,
+            bottomRightX = cpBrX,
+            bottomRightY = cpBrY,
+            edgeFeather = cpFeather,
+        ).sanitized().takeUnless { it.isIdentity },
     )
 
     Column(
@@ -1354,6 +1390,175 @@ internal fun ClipEffectsSheet(
                 glowIntensity,
                 0f..100.0f,
             ) { glowIntensity = it }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("4-Point CornerPin (Perspective)", style = MaterialTheme.typography.titleSmall)
+            Switch(checked = cpEnabled, onCheckedChange = { cpEnabled = it })
+        }
+
+        if (cpEnabled) {
+            val cpPresets = remember {
+                listOf(
+                    "Flat" to CornerPinConfig(enabled = true),
+                    "Billboard L" to CornerPinConfig.BILLBOARD_LEFT,
+                    "Billboard R" to CornerPinConfig.BILLBOARD_RIGHT,
+                    "Tilt Up" to CornerPinConfig.TILT_UP,
+                    "Tilt Down" to CornerPinConfig.TILT_DOWN,
+                    "Screen" to CornerPinConfig.SCREEN_MOCKUP,
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = cpPresets, key = { it.first }) { (label, preset) ->
+                    val isSelected = kotlin.math.abs(cpTlX - preset.topLeftX) < 0.01f &&
+                        kotlin.math.abs(cpTlY - preset.topLeftY) < 0.01f &&
+                        kotlin.math.abs(cpTrX - preset.topRightX) < 0.01f &&
+                        kotlin.math.abs(cpTrY - preset.topRightY) < 0.01f &&
+                        kotlin.math.abs(cpBlX - preset.bottomLeftX) < 0.01f &&
+                        kotlin.math.abs(cpBlY - preset.bottomLeftY) < 0.01f &&
+                        kotlin.math.abs(cpBrX - preset.bottomRightX) < 0.01f &&
+                        kotlin.math.abs(cpBrY - preset.bottomRightY) < 0.01f
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            cpTlX = preset.topLeftX; cpTlY = preset.topLeftY
+                            cpTrX = preset.topRightX; cpTrY = preset.topRightY
+                            cpBlX = preset.bottomLeftX; cpBlY = preset.bottomLeftY
+                            cpBrX = preset.bottomRightX; cpBrY = preset.bottomRightY
+                            cpFeather = preset.edgeFeather
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            val cpIsConvex = CornerPinMath.isConvexQuad(cpTlX, cpTlY, cpTrX, cpTrY, cpBlX, cpBlY, cpBrX, cpBrY)
+            val cpPrimary = if (cpIsConvex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            val cpTertiary = MaterialTheme.colorScheme.tertiary
+            val cpGrid = MaterialTheme.colorScheme.outlineVariant
+            val cpBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            val cpDensity = LocalDensity.current
+            val cpPadPx = with(cpDensity) { 14.dp.toPx() }
+            val cpHitRadiusPx = with(cpDensity) { 28.dp.toPx() }
+            val latestTlX by rememberUpdatedState(cpTlX)
+            val latestTlY by rememberUpdatedState(cpTlY)
+            val latestTrX by rememberUpdatedState(cpTrX)
+            val latestTrY by rememberUpdatedState(cpTrY)
+            val latestBlX by rememberUpdatedState(cpBlX)
+            val latestBlY by rememberUpdatedState(cpBlY)
+            val latestBrX by rememberUpdatedState(cpBrX)
+            val latestBrY by rememberUpdatedState(cpBrY)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(156.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(cpBg)
+                    .pointerInput(clip.id, cpPadPx, cpHitRadiusPx) {
+                        val pad = cpPadPx
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                val pw = (size.width - pad * 2f).coerceAtLeast(1f)
+                                val ph = (size.height - pad * 2f).coerceAtLeast(1f)
+                                val pts = listOf(
+                                    Offset(pad + latestTlX * pw, pad + latestTlY * ph),
+                                    Offset(pad + latestTrX * pw, pad + latestTrY * ph),
+                                    Offset(pad + latestBlX * pw, pad + latestBlY * ph),
+                                    Offset(pad + latestBrX * pw, pad + latestBrY * ph),
+                                )
+                                var bestIdx = -1
+                                var bestDist = cpHitRadiusPx
+                                pts.forEachIndexed { idx, pt ->
+                                    val d = (pt - start).getDistance()
+                                    if (d < bestDist) {
+                                        bestDist = d
+                                        bestIdx = idx
+                                    }
+                                }
+                                activeCornerIdx = bestIdx
+                            },
+                            onDragEnd = { activeCornerIdx = -1 },
+                            onDragCancel = { activeCornerIdx = -1 },
+                            onDrag = { change, dragAmount ->
+                                val idx = activeCornerIdx
+                                if (idx >= 0) {
+                                    change.consume()
+                                    val pw = (size.width - pad * 2f).coerceAtLeast(1f)
+                                    val ph = (size.height - pad * 2f).coerceAtLeast(1f)
+                                    val dx = dragAmount.x / pw
+                                    val dy = dragAmount.y / ph
+                                    when (idx) {
+                                        0 -> {
+                                            cpTlX = (cpTlX + dx).coerceIn(0f, 0.85f)
+                                            cpTlY = (cpTlY + dy).coerceIn(0f, 0.85f)
+                                        }
+                                        1 -> {
+                                            cpTrX = (cpTrX + dx).coerceIn(0.15f, 1f)
+                                            cpTrY = (cpTrY + dy).coerceIn(0f, 0.85f)
+                                        }
+                                        2 -> {
+                                            cpBlX = (cpBlX + dx).coerceIn(0f, 0.85f)
+                                            cpBlY = (cpBlY + dy).coerceIn(0.15f, 1f)
+                                        }
+                                        3 -> {
+                                            cpBrX = (cpBrX + dx).coerceIn(0.15f, 1f)
+                                            cpBrY = (cpBrY + dy).coerceIn(0.15f, 1f)
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    },
+            ) {
+                val pad = cpPadPx
+                val pw = (size.width - pad * 2f).coerceAtLeast(1f)
+                val ph = (size.height - pad * 2f).coerceAtLeast(1f)
+                fun pt(nx: Float, ny: Float): Offset = Offset(pad + nx * pw, pad + ny * ph)
+                // Reference frame border
+                drawRect(
+                    color = cpGrid,
+                    topLeft = Offset(pad, pad),
+                    size = androidx.compose.ui.geometry.Size(pw, ph),
+                    style = Stroke(width = 1.5f),
+                )
+                val pTl = pt(cpTlX, cpTlY)
+                val pTr = pt(cpTrX, cpTrY)
+                val pBr = pt(cpBrX, cpBrY)
+                val pBl = pt(cpBlX, cpBlY)
+                val quadPath = Path().apply {
+                    moveTo(pTl.x, pTl.y)
+                    lineTo(pTr.x, pTr.y)
+                    lineTo(pBr.x, pBr.y)
+                    lineTo(pBl.x, pBl.y)
+                    close()
+                }
+                drawPath(path = quadPath, color = cpPrimary.copy(alpha = 0.20f))
+                drawPath(path = quadPath, color = cpPrimary, style = Stroke(width = 3f, cap = StrokeCap.Round))
+                listOf(pTl, pTr, pBl, pBr).forEachIndexed { idx, center ->
+                    if (activeCornerIdx == idx) {
+                        drawCircle(cpTertiary.copy(alpha = 0.30f), radius = 18f, center = center)
+                    }
+                    drawCircle(cpTertiary, radius = 9f, center = center)
+                }
+            }
+            Text(
+                text = if (cpIsConvex) {
+                    "Drag any of the 4 corner handles to warp perspective."
+                } else {
+                    "Corners must form a convex quad (currently falling back to flat)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (cpIsConvex) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            )
+            LabeledSlider(
+                label = "Edge Feather",
+                valueText = "${(cpFeather * 1000f).roundToInt()}",
+                value = cpFeather,
+                range = 0f..CornerPinConfig.MAX_FEATHER,
+            ) { cpFeather = it }
         }
 
         Row(

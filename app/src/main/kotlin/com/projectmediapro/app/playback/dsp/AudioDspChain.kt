@@ -2,9 +2,12 @@ package com.projectmediapro.app.playback.dsp
 
 
 import com.projectmediapro.app.playback.PlaybackSanitize
+import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.SpeedRampPreset
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -76,12 +79,38 @@ data class AudioDspConfig(
     val autoDuckEnabled: Boolean = false,
     val duckTargetGain: Float = 1f,
     val voiceDenoiseStrength: Float = 0f,
+    val pitchSemitones: Float = 0f,
+    val formantPreserve: Boolean = true,
+    val preservePitch: Boolean = true,
+    val playbackSpeed: Float = 1f,
+    val speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
 ) {
     val safeVoiceDenoiseStrength: Float
         get() = if (voiceDenoiseStrength.isFinite()) voiceDenoiseStrength.coerceIn(0f, 1f) else 0f
+    val safePitchSemitones: Float
+        get() = if (pitchSemitones.isFinite()) pitchSemitones.coerceIn(-24f, 24f) else 0f
+    val safePlaybackSpeed: Float
+        get() = if (playbackSpeed.isFinite() && playbackSpeed > 0.05f) playbackSpeed.coerceIn(0.1f, 8f) else 1f
+    val needsPitchShifter: Boolean
+        get() = abs(safePitchSemitones) > 0.05f ||
+            (!preservePitch && (abs(safePlaybackSpeed - 1f) > 0.01f || speedRamp != SpeedRampPreset.NONE))
     val activeSweep: DspMuffledSweep?
         get() = sweep?.sanitized()?.takeIf { it.isActive }
 
+    /** Effective pitch shift in semitones at clip-relative [timeMs], combining user pitch + tape-speed sweep. */
+    fun effectivePitchAtMs(timeMs: Long): Float {
+        val speedOffset = if (preservePitch) {
+            0f
+        } else {
+            val speedAtTime = if (speedRamp != SpeedRampPreset.NONE && clipDurationMs > 0L) {
+                SpeedRampEvaluator.speedAt(speedRamp, clipDurationMs, timeMs)
+            } else {
+                safePlaybackSpeed
+            }
+            (12.0 * ln(speedAtTime.toDouble().coerceIn(0.1, 8.0)) / ln(2.0)).toFloat()
+        }
+        return (safePitchSemitones + speedOffset).coerceIn(-24f, 24f)
+    }
 
     val isPassthrough: Boolean
         get() = !muted &&
@@ -93,13 +122,15 @@ data class AudioDspConfig(
             activeSweep == null &&
             !autoDuckEnabled &&
             duckTargetGain >= 0.999f &&
-            safeVoiceDenoiseStrength <= 0.001f
+            safeVoiceDenoiseStrength <= 0.001f &&
+            !needsPitchShifter
 
 
     fun structuralKey(): List<Any?> = listOf(
         eqPreset, noiseGateEnabled, activeSweep?.mode, activeSweep?.cutoffHz,
         activeSweep?.customStartMs, activeSweep?.customEndMs,
         safeVoiceDenoiseStrength > 0.001f,
+        needsPitchShifter,
     )
 }
 
@@ -145,7 +176,12 @@ class AudioDspChain(
     } else {
         null
     }
-    private var denoiseScratch: FloatArray = FloatArray(0)
+    private var pitchShifter: NativePitchShifter? = if (initialConfig.needsPitchShifter) {
+        NativePitchShifter(sampleRate, channelCount)
+    } else {
+        null
+    }
+    private var nativeScratch: FloatArray = FloatArray(0)
 
 
     private var gateEnv: Float = 0f
@@ -192,19 +228,23 @@ class AudioDspChain(
         tunedSweepCutoff = DspMuffledSweep.OPEN_CUTOFF_HZ
         framesSinceTune = 64
         denoiser?.reset()
+        pitchShifter?.reset()
     }
 
 
-    /** Releases native JNI denoiser resources; safe to call multiple times. */
+    /** Releases native JNI denoiser and pitch-shifter resources; safe to call multiple times. */
     fun release() {
         denoiser?.close()
         denoiser = null
+        pitchShifter?.close()
+        pitchShifter = null
     }
 
 
     /**
-     * Batch-processes [frameCount] interleaved 16-bit PCM frames with a single JNI crossing for
-     * offline voice denoising before sample-accurate EQ, gate, sweep, fades, and soft-knee limiting.
+     * Batch-processes [frameCount] interleaved 16-bit PCM frames with single JNI crossings for
+     * offline voice denoising and formant-preserving pitch shifting before sample-accurate EQ,
+     * gate, sweep, fades, and soft-knee limiting.
      */
     fun processBuffer(
         input: ByteBuffer,
@@ -216,7 +256,12 @@ class AudioDspChain(
         if (frameCount <= 0) return
         val activeDenoiser = denoiser
         val denoiseStrength = config.safeVoiceDenoiseStrength
-        if (activeDenoiser == null || denoiseStrength <= 0.001f) {
+        val runDenoise = activeDenoiser != null && denoiseStrength > 0.001f
+        val activePitch = pitchShifter
+        val midTimeMs = ((startFrameIndex + frameCount / 2).toDouble() / framesPerTimelineMs).toLong()
+        val effectiveSemi = if (activePitch != null) config.effectivePitchAtMs(midTimeMs) else 0f
+        val runPitch = activePitch != null && config.needsPitchShifter
+        if (!runDenoise && !runPitch) {
             for (f in 0 until frameCount) {
                 val timeMs = ((startFrameIndex + f).toDouble() / framesPerTimelineMs).toLong()
                 processFrame(input, output, timeMs)
@@ -224,14 +269,20 @@ class AudioDspChain(
             return
         }
         val totalSamples = frameCount * channelCount
-        if (denoiseScratch.size < totalSamples) {
-            denoiseScratch = FloatArray(totalSamples)
+        if (nativeScratch.size < totalSamples) {
+            nativeScratch = FloatArray(totalSamples)
         }
-        val buf = denoiseScratch
+        val buf = nativeScratch
         for (i in 0 until totalSamples) {
             buf[i] = input.short.toFloat() / 32768f
         }
-        activeDenoiser.processInterleaved(buf, frameCount, denoiseStrength)
+        if (runDenoise) {
+            activeDenoiser?.processInterleaved(buf, frameCount, denoiseStrength)
+        }
+        if (runPitch) {
+            val useFormant = if (config.preservePitch) config.formantPreserve else false
+            activePitch?.processInterleaved(buf, frameCount, effectiveSemi, useFormant)
+        }
         for (f in 0 until frameCount) {
             val timeMs = ((startFrameIndex + f).toDouble() / framesPerTimelineMs).toLong()
             processFrameFromFloat(buf, f * channelCount, output, timeMs)

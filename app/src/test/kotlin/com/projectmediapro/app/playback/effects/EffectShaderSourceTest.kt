@@ -214,4 +214,17 @@ class EffectShaderSourceTest {
         assertTrue("must blend by uIntensity", src.contains("mix(baseTex.rgb, graded"))
         assertTrue("must preserve alpha", src.contains("baseTex.a"))
     }
+
+    @Test
+    fun `corner pin shader is GLES2 safe with uniform parity and horizon clipping`() {
+        assertGles2Safe(
+            CornerPinGlEffect.FRAGMENT_SHADER,
+            CornerPinGlEffect.FRAGMENT_UNIFORMS,
+            "CornerPin",
+        )
+        val src = CornerPinGlEffect.FRAGMENT_SHADER
+        assertTrue("must clip behind vanishing horizon", src.contains("w <= 0.0001"))
+        assertTrue("must feather quad edges", src.contains("uEdgeFeather"))
+        assertTrue("must output premultiplied alpha", src.contains("vec4(tex.rgb * mask, tex.a * mask)"))
+    }
 }

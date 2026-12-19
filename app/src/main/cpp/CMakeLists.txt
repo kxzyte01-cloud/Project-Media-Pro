@@ -5,7 +5,8 @@ project(mediapro_whisper CXX C)
 # in SherpaSourceSeparationNativeBridge and CI packaging checks without bundling whisper.cpp.
 add_library(mediapro_whisper SHARED
         ${CMAKE_CURRENT_SOURCE_DIR}/mediapro_source_sep_jni.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/mediapro_voice_denoise_jni.cpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/mediapro_voice_denoise_jni.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mediapro_pitch_shift_jni.cpp)
 set_target_properties(mediapro_whisper PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(mediapro_whisper PRIVATE log dl)
 target_compile_options(mediapro_whisper PRIVATE -O3)

@@ -43,6 +43,8 @@ import com.projectmediapro.app.playback.effects.MorphCutClipSpan
 import com.projectmediapro.app.playback.effects.MorphCutGlEffect
 import com.projectmediapro.app.playback.effects.MorphCutMath
 import com.projectmediapro.app.playback.DeviceMemoryBudget
+import com.projectmediapro.app.playback.effects.CornerPinGlEffect
+import com.projectmediapro.app.playback.effects.CornerPinParams
 import com.projectmediapro.app.playback.effects.CubeLutGlEffect
 import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowGlEffect
@@ -327,8 +329,9 @@ class Media3VideoExporter(
         val hasAnyLut = exportVideoIntervals.any { it.third.visualEffects?.hasCustomLut == true }
         val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
         val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true }
+        val hasAnyCornerPin = exportVideoIntervals.any { it.third.visualEffects?.hasCornerPin == true }
         val hasAnyMask = exportVideoIntervals.any { it.third.hasActiveMask }
-        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyRain || hasAnyGlow || hasAnyMask || project.videoClips().any { clip ->
+        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyMask || project.videoClips().any { clip ->
             clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -383,6 +386,18 @@ class Media3VideoExporter(
                 ),
             )
         }
+        if (hasAnyCornerPin) {
+            val cornerPinIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, CornerPinParams.fromConfig(clip.visualEffects?.cornerPin))
+            }
+            compositionVideoEffects.add(
+                CornerPinGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(cornerPinIntervals, ptsUs / 1_000L, CornerPinParams.DISABLED)
+                    },
+                ),
+            )
+        }
         if (hasAnyMask) {
             val maskIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, ShapeMaskParams.fromStack(clip.mask))
@@ -394,16 +409,16 @@ class Media3VideoExporter(
                     },
                 ),
             )
-            if (project.canvasBackground != CanvasBackground.BLACK) {
-                compositionVideoEffects.add(
-                    CanvasBackgroundGlEffect(
-                        targetWidth = spec.width,
-                        targetHeight = spec.height,
-                        background = project.canvasBackground,
-                        customColorArgb = project.canvasBackgroundColorArgb,
-                    ),
-                )
-            }
+        }
+        if ((hasAnyMask || hasAnyCornerPin) && project.canvasBackground != CanvasBackground.BLACK) {
+            compositionVideoEffects.add(
+                CanvasBackgroundGlEffect(
+                    targetWidth = spec.width,
+                    targetHeight = spec.height,
+                    background = project.canvasBackground,
+                    customColorArgb = project.canvasBackgroundColorArgb,
+                ),
+            )
         }
         var activeCompositor: ExportOverlayCompositor? = null
         if (hasOverlays) {

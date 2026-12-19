@@ -1,6 +1,10 @@
 package com.projectmediapro.app.editor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -263,6 +267,7 @@ internal fun SpeedSheet(
 ) {
     var speed by remember(clip.id) { mutableFloatStateOf(TimelineSanitizer.effectiveSpeed(clip)) }
     var ramp by remember(clip.id) { mutableStateOf(if (isOverlay) SpeedRampPreset.NONE else clip.speedRamp) }
+    var preservePitch by remember(clip.id) { mutableStateOf(clip.preservePitch) }
 
     Column(
         modifier = Modifier
@@ -280,6 +285,21 @@ internal fun SpeedSheet(
             onValueChange = { speed = it },
         )
         if (!isOverlay) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Preserve Pitch", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (preservePitch) "Keeps voice natural across speed changes" else "Off — tape-style speed-linked pitch sweep",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = preservePitch, onCheckedChange = { preservePitch = it })
+            }
             Text("Speed Ramp Preset", style = MaterialTheme.typography.labelMedium)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = SpeedRampPreset.entries, key = { it.name }) { preset ->
@@ -292,7 +312,15 @@ internal fun SpeedSheet(
             }
         }
         Button(
-            onClick = { onEvent(EditorEvent.ApplySpeed(speed, if (isOverlay) SpeedRampPreset.NONE else ramp)) },
+            onClick = {
+                onEvent(
+                    EditorEvent.ApplySpeed(
+                        speed = speed,
+                        speedRamp = if (isOverlay) SpeedRampPreset.NONE else ramp,
+                        preservePitch = if (isOverlay) true else preservePitch,
+                    ),
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Apply Speed")
@@ -831,15 +859,78 @@ internal fun KeyframesSheet(
         val handleColor = MaterialTheme.colorScheme.tertiary
         val gridColor = MaterialTheme.colorScheme.outlineVariant
         val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        var draggingHandle by remember(clip.id) { mutableIntStateOf(0) } // 0 = none, 1 = P1, 2 = P2
+        val latestX1 by rememberUpdatedState(bezierX1)
+        val latestY1 by rememberUpdatedState(bezierY1)
+        val latestX2 by rememberUpdatedState(bezierX2)
+        val latestY2 by rememberUpdatedState(bezierY2)
+        val latestEasing by rememberUpdatedState(easing)
+        val curveDensity = LocalDensity.current
+        val curvePadXPx = with(curveDensity) { 14.dp.toPx() }
+        val curvePadYPx = with(curveDensity) { 12.dp.toPx() }
+        val curveHitRadiusPx = with(curveDensity) { 28.dp.toPx() }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(176.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(bgColor),
+                .background(bgColor)
+                .pointerInput(clip.id, curvePadXPx, curvePadYPx, curveHitRadiusPx) {
+                    val padX = curvePadXPx
+                    val padY = curvePadYPx
+                    val yMin = -1.5f
+                    val yMax = 1.5f
+                    val ySpan = yMax - yMin
+                    fun handleScreen(nx: Float, ny: Float, w: Float, h: Float): Offset {
+                        val pw = (w - padX * 2f).coerceAtLeast(1f)
+                        val ph = (h - padY * 2f).coerceAtLeast(1f)
+                        val normY = ((ny.coerceIn(yMin, yMax) - yMin) / ySpan).coerceIn(0f, 1f)
+                        return Offset(padX + nx.coerceIn(0f, 1f) * pw, padY + (1f - normY) * ph)
+                    }
+                    detectDragGestures(
+                        onDragStart = { start ->
+                            val w = size.width.toFloat()
+                            val h = size.height.toFloat()
+                            val p1 = handleScreen(latestX1, latestY1, w, h)
+                            val p2 = handleScreen(latestX2, latestY2, w, h)
+                            val d1 = (p1 - start).getDistance()
+                            val d2 = (p2 - start).getDistance()
+                            val pick = when {
+                                d1 <= d2 && d1 <= curveHitRadiusPx -> 1
+                                d2 < d1 && d2 <= curveHitRadiusPx -> 2
+                                else -> 0
+                            }
+                            if (pick != 0) {
+                                if (latestEasing != KeyframeEasing.CUBIC_BEZIER) {
+                                    easing = KeyframeEasing.CUBIC_BEZIER
+                                }
+                                draggingHandle = pick
+                            }
+                        },
+                        onDragEnd = { draggingHandle = 0 },
+                        onDragCancel = { draggingHandle = 0 },
+                        onDrag = { change, dragAmount ->
+                            val active = draggingHandle
+                            if (active != 0) {
+                                change.consume()
+                                val pw = (size.width - padX * 2f).coerceAtLeast(1f)
+                                val ph = (size.height - padY * 2f).coerceAtLeast(1f)
+                                val dx = dragAmount.x / pw
+                                val dy = -(dragAmount.y / ph) * ySpan
+                                if (active == 1) {
+                                    bezierX1 = (bezierX1 + dx).coerceIn(0f, 1f)
+                                    bezierY1 = (bezierY1 + dy).coerceIn(yMin, yMax)
+                                } else {
+                                    bezierX2 = (bezierX2 + dx).coerceIn(0f, 1f)
+                                    bezierY2 = (bezierY2 + dy).coerceIn(yMin, yMax)
+                                }
+                            }
+                        },
+                    )
+                },
         ) {
-            val padX = 18f
-            val padY = 14f
+            val padX = curvePadXPx
+            val padY = curvePadYPx
             val plotW = (size.width - padX * 2f).coerceAtLeast(1f)
             val plotH = (size.height - padY * 2f).coerceAtLeast(1f)
             // Map full [-1.5, 1.5] overshoot/undershoot range cleanly inside the Canvas bounds.
@@ -854,12 +945,16 @@ internal fun KeyframesSheet(
                 )
             }
 
-            // 0.0 and 1.0 reference baselines + linear diagonal
+            // Subtle 25/50/75% gridlines + 0.0 and 1.0 baselines + linear diagonal
+            for (g in listOf(0.25f, 0.5f, 0.75f)) {
+                drawLine(gridColor.copy(alpha = 0.25f), toScreen(g, 0f), toScreen(g, 1f), strokeWidth = 1f)
+                drawLine(gridColor.copy(alpha = 0.25f), toScreen(0f, g), toScreen(1f, g), strokeWidth = 1f)
+            }
             drawLine(gridColor, toScreen(0f, 0f), toScreen(1f, 0f), strokeWidth = 1.5f)
             drawLine(gridColor, toScreen(0f, 1f), toScreen(1f, 1f), strokeWidth = 1.5f)
             drawLine(gridColor.copy(alpha = 0.6f), toScreen(0f, 0f), toScreen(1f, 1f), strokeWidth = 1.5f)
 
-            val steps = 40
+            val steps = 48
             val path = Path()
             for (i in 0..steps) {
                 val t = i.toFloat() / steps.toFloat()
@@ -870,52 +965,66 @@ internal fun KeyframesSheet(
             drawPath(
                 path = path,
                 color = curveColor,
-                style = Stroke(width = 4f, cap = StrokeCap.Round),
+                style = Stroke(width = 4.5f, cap = StrokeCap.Round),
             )
 
+            val p0 = toScreen(0f, 0f)
+            val p3 = toScreen(1f, 1f)
+            drawCircle(curveColor, radius = 5f, center = p0)
+            drawCircle(curveColor, radius = 5f, center = p3)
+
             if (easing == KeyframeEasing.CUBIC_BEZIER) {
-                val p0 = toScreen(0f, 0f)
                 val p1 = toScreen(bezierX1, bezierY1)
                 val p2 = toScreen(bezierX2, bezierY2)
-                val p3 = toScreen(1f, 1f)
-                drawLine(handleColor.copy(alpha = 0.7f), p0, p1, strokeWidth = 2f)
-                drawLine(handleColor.copy(alpha = 0.7f), p3, p2, strokeWidth = 2f)
-                drawCircle(handleColor, radius = 7f, center = p1)
-                drawCircle(handleColor, radius = 7f, center = p2)
+                drawLine(handleColor.copy(alpha = 0.75f), p0, p1, strokeWidth = 2.2f)
+                drawLine(handleColor.copy(alpha = 0.75f), p3, p2, strokeWidth = 2.2f)
+                if (draggingHandle == 1) {
+                    drawCircle(handleColor.copy(alpha = 0.30f), radius = 18f, center = p1)
+                }
+                if (draggingHandle == 2) {
+                    drawCircle(handleColor.copy(alpha = 0.30f), radius = 18f, center = p2)
+                }
+                drawCircle(handleColor, radius = 9f, center = p1)
+                drawCircle(handleColor, radius = 9f, center = p2)
             }
         }
 
         if (easing == KeyframeEasing.CUBIC_BEZIER) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        bezierX1 = 0.16f; bezierY1 = 1.0f; bezierX2 = 0.30f; bezierY2 = 1.0f
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Snappy", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(
-                    onClick = {
-                        bezierX1 = 0.34f; bezierY1 = 1.45f; bezierX2 = 0.64f; bezierY2 = 1.0f
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Pop", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(
-                    onClick = {
-                        bezierX1 = 0.70f; bezierY1 = 0.0f; bezierX2 = 0.30f; bezierY2 = 1.0f
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Slow-Mo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "Drag P1 (%.2f, %.2f) or P2 (%.2f, %.2f) on the curve",
+                    bezierX1, bezierY1, bezierX2, bezierY2,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val bezierPresets = remember {
+                listOf(
+                    "Reset" to floatArrayOf(0.25f, 0.1f, 0.25f, 1.0f),
+                    "Snappy" to floatArrayOf(0.16f, 1.0f, 0.30f, 1.0f),
+                    "Pop" to floatArrayOf(0.34f, 1.45f, 0.64f, 1.0f),
+                    "Anticipate" to floatArrayOf(0.36f, -0.45f, 0.66f, 1.0f),
+                    "Whip" to floatArrayOf(0.85f, 0.0f, 0.15f, 1.0f),
+                    "Expo Out" to floatArrayOf(0.16f, 1.0f, 0.22f, 1.0f),
+                    "Slow-Mo" to floatArrayOf(0.70f, 0.0f, 0.30f, 1.0f),
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = bezierPresets, key = { it.first }) { (label, pts) ->
+                    FilterChip(
+                        selected = kotlin.math.abs(bezierX1 - pts[0]) < 0.02f &&
+                            kotlin.math.abs(bezierY1 - pts[1]) < 0.02f &&
+                            kotlin.math.abs(bezierX2 - pts[2]) < 0.02f &&
+                            kotlin.math.abs(bezierY2 - pts[3]) < 0.02f,
+                        onClick = {
+                            bezierX1 = pts[0]
+                            bezierY1 = pts[1]
+                            bezierX2 = pts[2]
+                            bezierY2 = pts[3]
+                        },
+                        label = { Text(label) },
+                    )
                 }
             }
             LabeledSlider("P1 X", String.format(Locale.US, "%.2f", bezierX1), bezierX1, 0f..1f) { bezierX1 = it }

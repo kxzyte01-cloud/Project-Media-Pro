@@ -97,7 +97,11 @@ sealed interface EditorEvent {
     data class SplitAtPlayhead(val timelinePositionMs: Long) : EditorEvent
     data class TrimLeftToPlayhead(val timelinePositionMs: Long) : EditorEvent
     data class TrimRightToPlayhead(val timelinePositionMs: Long) : EditorEvent
-    data class ApplySpeed(val speed: Float, val speedRamp: SpeedRampPreset = SpeedRampPreset.NONE) : EditorEvent
+    data class ApplySpeed(
+        val speed: Float,
+        val speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
+        val preservePitch: Boolean = true,
+    ) : EditorEvent
     data class ApplyTransform(
         val rotationDegrees: Int,
         val flipHorizontal: Boolean,

@@ -4,6 +4,7 @@ package com.projectmediapro.app.playback
 import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import com.projectmediapro.app.playback.effects.ChromaKeyParams
 import com.projectmediapro.app.playback.effects.ColorGradeParams
+import com.projectmediapro.app.playback.effects.CornerPinParams
 import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
@@ -74,6 +75,7 @@ data class PlaybackVideoSegment(
     val mask: ShapeMaskParams = ShapeMaskParams.DISABLED,
     val glow: GlowParams = GlowParams.DISABLED,
     val lut: CubeLutParams = CubeLutParams.DISABLED,
+    val cornerPin: CornerPinParams = CornerPinParams.DISABLED,
 ) {
     val hasTransitions: Boolean
         get() = visualEffects?.hasGradeTransitions == true || (animation != null && !animation.isIdentity)
