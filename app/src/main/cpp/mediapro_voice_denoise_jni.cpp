@@ -3,7 +3,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <new>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -204,8 +208,20 @@ struct ChannelDenoiserState {
 
 struct MultiChannelDenoiser {
     int channelCount = 1;
+    std::mutex mutex;
     std::vector<ChannelDenoiserState> channels;
 };
+
+std::mutex gDenoiserRegistryMutex;
+std::unordered_map<jlong, std::shared_ptr<MultiChannelDenoiser>> gDenoiserRegistry;
+std::atomic<jlong> gNextDenoiserHandle{1};
+
+std::shared_ptr<MultiChannelDenoiser> lookupDenoiser(jlong handle) {
+    if (handle <= 0L) return nullptr;
+    std::lock_guard<std::mutex> lock(gDenoiserRegistryMutex);
+    auto it = gDenoiserRegistry.find(handle);
+    return (it != gDenoiserRegistry.end()) ? it->second : nullptr;
+}
 
 } // namespace
 
@@ -220,19 +236,20 @@ Java_com_projectmediapro_app_playback_dsp_NativeVoiceDenoiser_nativeCreate(
 ) {
     const int sr = std::clamp(static_cast<int>(sampleRate), kMinSampleRate, kMaxSampleRate);
     const int ch = std::clamp(static_cast<int>(channelCount), 1, kMaxChannels);
-    auto* ctx = new (std::nothrow) MultiChannelDenoiser();
-    if (!ctx) return 0L;
     try {
+        auto ctx = std::make_shared<MultiChannelDenoiser>();
         ctx->channelCount = ch;
         ctx->channels.resize(static_cast<size_t>(ch));
         for (int i = 0; i < ch; ++i) {
             ctx->channels[i].init(sr);
         }
+        const jlong handle = gNextDenoiserHandle.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(gDenoiserRegistryMutex);
+        gDenoiserRegistry.emplace(handle, std::move(ctx));
+        return handle;
     } catch (...) {
-        delete ctx;
         return 0L;
     }
-    return reinterpret_cast<jlong>(ctx);
 }
 
 JNIEXPORT void JNICALL
@@ -244,9 +261,10 @@ Java_com_projectmediapro_app_playback_dsp_NativeVoiceDenoiser_nativeProcess(
     jint frameCount,
     jfloat strength
 ) {
-    if (handle == 0L || pcmInterleaved == nullptr || frameCount <= 0) return;
+    if (handle <= 0L || pcmInterleaved == nullptr || frameCount <= 0) return;
     if (frameCount > kMaxFramesPerCall) return;
-    auto* ctx = reinterpret_cast<MultiChannelDenoiser*>(handle);
+    auto ctx = lookupDenoiser(handle);
+    if (!ctx) return;
     const int ch = ctx->channelCount;
     const jsize arrLen = env->GetArrayLength(pcmInterleaved);
     const int64_t required = static_cast<int64_t>(frameCount) * static_cast<int64_t>(ch);
@@ -256,11 +274,16 @@ Java_com_projectmediapro_app_playback_dsp_NativeVoiceDenoiser_nativeProcess(
     jfloat* data = env->GetFloatArrayElements(pcmInterleaved, nullptr);
     if (!data) return;
 
-    for (int f = 0; f < frameCount; ++f) {
-        const int base = f * ch;
-        for (int c = 0; c < ch; ++c) {
-            data[base + c] = ctx->channels[c].processSample(data[base + c], safeStrength);
+    try {
+        std::lock_guard<std::mutex> lock(ctx->mutex);
+        for (int f = 0; f < frameCount; ++f) {
+            const int base = f * ch;
+            for (int c = 0; c < ch; ++c) {
+                data[base + c] = ctx->channels[c].processSample(data[base + c], safeStrength);
+            }
         }
+    } catch (...) {
+        // Guarantee ReleaseFloatArrayElements executes and never unwinds across JNI.
     }
     env->ReleaseFloatArrayElements(pcmInterleaved, data, 0);
 }
@@ -271,8 +294,9 @@ Java_com_projectmediapro_app_playback_dsp_NativeVoiceDenoiser_nativeReset(
     jclass,
     jlong handle
 ) {
-    if (handle == 0L) return;
-    auto* ctx = reinterpret_cast<MultiChannelDenoiser*>(handle);
+    auto ctx = lookupDenoiser(handle);
+    if (!ctx) return;
+    std::lock_guard<std::mutex> lock(ctx->mutex);
     for (auto& chState : ctx->channels) {
         chState.reset();
     }
@@ -284,9 +308,9 @@ Java_com_projectmediapro_app_playback_dsp_NativeVoiceDenoiser_nativeDestroy(
     jclass,
     jlong handle
 ) {
-    if (handle == 0L) return;
-    auto* ctx = reinterpret_cast<MultiChannelDenoiser*>(handle);
-    delete ctx;
+    if (handle <= 0L) return;
+    std::lock_guard<std::mutex> lock(gDenoiserRegistryMutex);
+    gDenoiserRegistry.erase(handle);
 }
 
 } // extern "C"

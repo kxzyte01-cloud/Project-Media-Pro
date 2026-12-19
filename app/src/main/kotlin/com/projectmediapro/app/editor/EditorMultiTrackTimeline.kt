@@ -761,8 +761,8 @@ private fun TimeRulerBar(
             }
             Box(
                 modifier = Modifier
-                    .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 18.dp, y = 0.dp)
-                    .size(36.dp)
+                    .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 24.dp, y = 0.dp)
+                    .size(48.dp)
                     .clickable { onBeatTap(marker) },
                 contentAlignment = Alignment.Center,
             ) {

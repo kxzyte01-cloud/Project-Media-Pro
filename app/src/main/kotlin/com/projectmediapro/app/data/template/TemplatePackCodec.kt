@@ -168,7 +168,7 @@ object TemplatePackCodec {
             val remappedSlots = source.slots.map { slot ->
                 val oldUri = slot.filledMediaUri
                 val newUri = if (!oldUri.isNullOrBlank()) {
-                    extractedByFileName[oldUri.substringAfterLast('/')]
+                    extractedByFileName[oldUri.replace('\\', '/').substringAfterLast('/')]
                         ?: throw IOException(
                             "Template pack is missing bundled media for slot ${slot.id}: $oldUri",
                         )

@@ -203,8 +203,10 @@ class AudioDspChain(
     private val duckReleaseCoeff = coeff(0.300f)
 
 
-    private fun coeff(tauSeconds: Float): Float =
-        exp(-1.0 / (sampleRate.toDouble() * tauSeconds)).toFloat()
+    private fun coeff(tauSeconds: Float): Float {
+        val denom = sampleRate.coerceAtLeast(1).toDouble() * tauSeconds.coerceAtLeast(1e-4f)
+        return exp(-1.0 / denom).toFloat()
+    }
 
 
     fun matches(sampleRate: Int, channelCount: Int, candidate: AudioDspConfig): Boolean =

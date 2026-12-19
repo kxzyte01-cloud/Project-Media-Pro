@@ -23,7 +23,15 @@ class NativeVoiceDenoiser(
     private val safeSampleRate = sampleRate.coerceIn(8_000, 96_000)
     private val safeChannels = channelCount.coerceIn(1, 8)
     private val nativeHandle = AtomicLong(
-        if (nativeLibraryLoaded) nativeCreate(safeSampleRate, safeChannels) else 0L,
+        if (nativeLibraryLoaded) {
+            try {
+                nativeCreate(safeSampleRate, safeChannels)
+            } catch (_: Throwable) {
+                0L
+            }
+        } else {
+            0L
+        },
     )
     private val fallbackChannels: Array<JvmChannelState>? = if (nativeHandle.get() == 0L) {
         Array(safeChannels) { JvmChannelState(safeSampleRate) }
@@ -42,7 +50,21 @@ class NativeVoiceDenoiser(
         synchronized(lock) {
             val handle = nativeHandle.get()
             if (handle != 0L) {
-                nativeProcess(handle, pcm, frameCount, safeStrength)
+                if (frameCount <= MAX_NATIVE_FRAMES_PER_CALL) {
+                    nativeProcess(handle, pcm, frameCount, safeStrength)
+                } else {
+                    val chunk = FloatArray(MAX_NATIVE_FRAMES_PER_CALL * safeChannels)
+                    var offsetFrames = 0
+                    while (offsetFrames < frameCount) {
+                        val n = minOf(MAX_NATIVE_FRAMES_PER_CALL, frameCount - offsetFrames)
+                        val sampleOffset = offsetFrames * safeChannels
+                        val sampleCount = n * safeChannels
+                        System.arraycopy(pcm, sampleOffset, chunk, 0, sampleCount)
+                        nativeProcess(handle, chunk, n, safeStrength)
+                        System.arraycopy(chunk, 0, pcm, sampleOffset, sampleCount)
+                        offsetFrames += n
+                    }
+                }
                 return
             }
             val fb = fallbackChannels ?: return
@@ -179,6 +201,7 @@ class NativeVoiceDenoiser(
     }
 
     companion object {
+        private const val MAX_NATIVE_FRAMES_PER_CALL: Int = 16_384
         private val nativeLibraryLoaded: Boolean = try {
             System.loadLibrary("mediapro_whisper")
             true

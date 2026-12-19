@@ -1,6 +1,7 @@
 package com.projectmediapro.feature.captions
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptionDisplaySanitizerTest {
@@ -91,5 +92,31 @@ class CaptionDisplaySanitizerTest {
         val stabilized = CaptionDisplaySanitizer.stabilizeLineTimings(lines)
         assertEquals(nearMax, stabilized[0].startTimeUs)
         assertEquals(Long.MAX_VALUE, stabilized[0].endTimeUs)
+    }
+
+    @Test
+    fun `midnight ride condensed skewed active pop enforces non-colliding word space floor`() {
+        val spec = KineticLyricTemplates.specFor(CaptionTemplateId.MIDNIGHT_RIDE)
+        val sizePx = 64f
+        val narrowMeasuredSpace = sizePx * 0.16f
+        val spaced = CaptionCanvasRenderer.computeWordSpaceWidthPx(
+            measuredSpacePx = narrowMeasuredSpace,
+            textSizePx = sizePx,
+            textSkewX = spec.textSkewX,
+            activePop = spec.activePop,
+            isCondensed = spec.font == KineticFont.CONDENSED_BOLD,
+        )
+        assertTrue(
+            "MIDNIGHT_RIDE word gap ($spaced) must exceed narrow condensed measured space ($narrowMeasuredSpace)",
+            spaced >= sizePx * 0.40f,
+        )
+        val upright = CaptionCanvasRenderer.computeWordSpaceWidthPx(
+            measuredSpacePx = sizePx * 0.35f,
+            textSizePx = sizePx,
+            textSkewX = 0f,
+            activePop = 1.0f,
+            isCondensed = false,
+        )
+        assertEquals(sizePx * 0.35f, upright, 0.001f)
     }
 }

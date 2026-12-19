@@ -153,6 +153,7 @@ class StudioPlaybackEngine(
     private var resumeAfterTransientLoss = false
     private var diagnosticCounter = 0L
     private val retryCounts = HashMap<String, Int>()
+    private var lastVideoRetryAtMs: Long = 0L
     @Volatile
     private var released = false
     val isReleased: Boolean get() = released
@@ -274,7 +275,11 @@ class StudioPlaybackEngine(
         if (released) return
         if (hasActiveBeatFx == active) return
         hasActiveBeatFx = active
-        rebuildVideoEffects(force = false)
+        if (rebuildVideoEffects(force = false)) {
+            val pos = _playheadMs.value
+            for (lane in lanes.values) lane.seekToTimeline(pos)
+            scheduleTick()
+        }
     }
 
 
@@ -305,7 +310,8 @@ class StudioPlaybackEngine(
         if (videoChanged) {
             lastVideoKey = videoKey
             retryCounts.remove("Video")
-            rebuildVideoItems()
+            lastVideoRetryAtMs = 0L
+            rebuildVideoItems(preserveMs)
         }
         val kindsPresent = next.audioLanes.map { it.kind }.toSet()
         val staleKinds = lanes.keys.filter { it !in kindsPresent }
@@ -389,10 +395,18 @@ class StudioPlaybackEngine(
             lastAppliedCornerPin = activeAtPreserve.cornerPin
             lastAppliedMask = activeAtPreserve.mask
         }
-        if (videoChanged || lanesChanged ||
-            (effectsChanged && clock.playableCount > 0) ||
-            (visualParamsChanged && !_isPlaying.value && clock.playableCount > 0)
-        ) {
+        val clampedPreserve = preserveMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
+        if (videoChanged || (effectsChanged && clock.playableCount > 0)) {
+            // Video player was already positioned via seek-before-prepare in rebuildVideoItems/rebuildVideoEffects.
+            lastAppliedMorphCut = null
+            for (lane in lanes.values) lane.seekToTimeline(clampedPreserve)
+            _playheadMs.value = clampedPreserve
+            tick()
+        } else if (lanesChanged) {
+            for (lane in lanes.values) lane.seekToTimeline(clampedPreserve)
+            _playheadMs.value = clampedPreserve
+            tick()
+        } else if (visualParamsChanged && !_isPlaying.value && clock.playableCount > 0) {
             seekInternal(preserveMs, isScrubbing = false)
         }
         scheduleTick()
@@ -414,7 +428,13 @@ class StudioPlaybackEngine(
             master.playbackState == Player.STATE_ENDED ||
                 (masterEndMs > 0L && _playheadMs.value >= (masterEndMs - END_REWIND_THRESHOLD_MS).coerceAtLeast(0L))
             )
-        if (atEnd) {
+        if (master === videoPlayer && videoPlayer.playbackState == Player.STATE_IDLE && videoPlayer.mediaItemCount > 0) {
+            val targetMs = if (atEnd) 0L else _playheadMs.value
+            seekVideoBeforePrepare(targetMs)
+            videoPlayer.prepare()
+            for (lane in lanes.values) lane.seekToTimeline(targetMs)
+            _playheadMs.value = targetMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
+        } else if (atEnd) {
             seekInternal(0L, isScrubbing = false)
         }
         videoPlayer.setSeekParameters(SeekParameters.EXACT)
@@ -674,7 +694,10 @@ class StudioPlaybackEngine(
         }
         val master = masterPlayer() ?: return
         master.playWhenReady = playing
-        if (playing && master.playbackState == Player.STATE_IDLE) master.prepare()
+        if (playing && master.playbackState == Player.STATE_IDLE) {
+            if (master === videoPlayer) seekVideoBeforePrepare(_playheadMs.value)
+            master.prepare()
+        }
         val masterReady = master.playbackState == Player.STATE_READY
         val slavesPlaying = playing && masterReady
         for (lane in lanes.values) {
@@ -709,7 +732,19 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun rebuildVideoItems() {
+    private fun seekVideoBeforePrepare(timelineMs: Long) {
+        val clamped = timelineMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
+        pendingSeekTargetMs = clamped
+        pendingSeekDeadlineMs = nowMs() + SEEK_SETTLE_TIMEOUT_MS
+        videoPlayer.setSeekParameters(SeekParameters.EXACT)
+        val target = clock.timelineToSource(clamped)
+        if (target != null && target.playerIndex < videoPlayer.mediaItemCount) {
+            videoPlayer.seekTo(target.playerIndex, target.sourcePositionMs)
+        }
+    }
+
+
+    private fun rebuildVideoItems(initialTimelineMs: Long = _playheadMs.value) {
         val items = ArrayList<MediaItem>(clock.playableCount)
         for (entry in clock.entries) {
             if (entry.playerIndex == null) continue
@@ -740,7 +775,16 @@ class StudioPlaybackEngine(
         if (items.isEmpty()) {
             videoPlayer.clearMediaItems()
         } else {
-            videoPlayer.setMediaItems(items)
+            val clamped = initialTimelineMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
+            pendingSeekTargetMs = clamped
+            pendingSeekDeadlineMs = nowMs() + SEEK_SETTLE_TIMEOUT_MS
+            videoPlayer.setSeekParameters(SeekParameters.EXACT)
+            val target = clock.timelineToSource(clamped)
+            if (target != null && target.playerIndex in items.indices) {
+                videoPlayer.setMediaItems(items, target.playerIndex, target.sourcePositionMs)
+            } else {
+                videoPlayer.setMediaItems(items, 0, 0L)
+            }
             videoPlayer.prepare()
         }
         lastSegmentIndex = -1
@@ -811,14 +855,15 @@ class StudioPlaybackEngine(
         }
         if (effects.isNotEmpty() || hasEverMountedEffects) {
             hasEverMountedEffects = true
-            val wasPrepared = videoPlayer.playbackState != Player.STATE_IDLE
-            if (wasPrepared) {
+            if (videoPlayer.playbackState != Player.STATE_IDLE) {
                 videoPlayer.stop()
             }
             videoPlayer.setVideoEffects(effects)
-            if (wasPrepared && !deferPrepare && videoPlayer.mediaItemCount > 0) {
+            if (!deferPrepare && videoPlayer.mediaItemCount > 0) {
+                seekVideoBeforePrepare(_playheadMs.value)
                 videoPlayer.prepare()
                 if (transportPlaying) {
+                    videoPlayer.playWhenReady = true
                     _isPlaying.value = videoPlayer.playWhenReady
                     scheduleTick()
                 }
@@ -875,8 +920,9 @@ class StudioPlaybackEngine(
                     bufferingStallStartMs = now
                     val resumeAt = _playheadMs.value
                     videoPlayer.stop()
+                    seekVideoBeforePrepare(resumeAt)
                     videoPlayer.prepare()
-                    seekInternal(resumeAt, isScrubbing = false)
+                    for (lane in lanes.values) lane.seekToTimeline(resumeAt)
                     videoPlayer.playWhenReady = true
                     _isPlaying.value = transportPlaying
                     scheduleTick()
@@ -1067,22 +1113,40 @@ class StudioPlaybackEngine(
 
     private fun reportError(label: String, error: PlaybackException, fatal: Boolean): Boolean {
         val retries = retryCounts[label] ?: 0
+        val now = nowMs()
+        val videoCooldownReady = label != "Video" || lastVideoRetryAtMs == 0L || (now - lastVideoRetryAtMs) >= VIDEO_RETRY_COOLDOWN_MS
         val detail = "${error.errorCodeName}: ${error.cause?.javaClass?.simpleName ?: error.message ?: "unknown"}"
-        if (!fatal && retries < 1) {
+        if (!fatal && retries < 1 && videoCooldownReady) {
             retryCounts[label] = retries + 1
+            if (label == "Video") lastVideoRetryAtMs = now
             _diagnostic.value = PlaybackDiagnostic(
                 id = ++diagnosticCounter,
                 message = "$label playback error ($detail) — recovering",
                 fatal = false,
             )
             when {
-                label == "Video" -> videoPlayer.prepare()
+                label == "Video" -> {
+                    val resumePlaying = transportPlaying || videoPlayer.playWhenReady
+                    val resumeAt = _playheadMs.value
+                    videoPlayer.stop()
+                    seekVideoBeforePrepare(resumeAt)
+                    videoPlayer.prepare()
+                    videoPlayer.playWhenReady = resumePlaying
+                    if (resumePlaying) _isPlaying.value = true
+                }
                 label.startsWith("Lane ") -> {
                     val kind = AudioLaneKind.entries.firstOrNull { label == "Lane $it" }
-                    if (kind != null) lanes[kind]?.player?.prepare()
+                    lanes[kind]?.let { lane ->
+                        lane.player.stop()
+                        lane.seekToTimeline(_playheadMs.value)
+                        lane.player.prepare()
+                    }
                 }
                 label.startsWith("PiP ") -> {
-                    pipPool.playerFor(label.removePrefix("PiP "))?.prepare()
+                    pipPool.playerFor(label.removePrefix("PiP "))?.let { pip ->
+                        pip.stop()
+                        pip.prepare()
+                    }
                 }
                 else -> masterPlayer()?.prepare()
             }
@@ -1118,5 +1182,6 @@ class StudioPlaybackEngine(
         const val END_REWIND_THRESHOLD_MS: Long = 50L
         const val BUFFERING_STALL_TIMEOUT_MS: Long = 1_800L
         const val MAX_BUFFERING_RECOVERIES: Int = 2
+        const val VIDEO_RETRY_COOLDOWN_MS: Long = 5_000L
     }
 }

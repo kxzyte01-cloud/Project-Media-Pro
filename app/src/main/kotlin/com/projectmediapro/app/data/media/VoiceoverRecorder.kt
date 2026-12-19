@@ -75,6 +75,8 @@ class VoiceoverRecorder(
     @Volatile
     private var recorder: MediaRecorder? = null
     private var pollJob: Job? = null
+    @Volatile
+    private var released = false
     private var outputFile: File? = null
     private var relativePath: String? = null
     @Volatile
@@ -90,7 +92,9 @@ class VoiceoverRecorder(
 
 
     suspend fun start(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (released) return@withContext Result.failure(IllegalStateException("VoiceoverRecorder already released"))
         transitionMutex.withLock {
+            if (released) return@withLock Result.failure(IllegalStateException("VoiceoverRecorder already released"))
             if (recorder != null || isRecording) return@withLock Result.success(Unit)
             val relative = storage.clipRelativePath(projectId, idProvider(), "m4a")
             val target = storage.resolve(relative)
@@ -225,6 +229,7 @@ class VoiceoverRecorder(
 
 
     fun release() {
+        released = true
         pollJob?.cancel()
         CoroutineScope(Dispatchers.IO + NonCancellable).launch {
             teardownActiveRecorderLocked()

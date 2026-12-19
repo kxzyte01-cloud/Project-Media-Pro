@@ -1,10 +1,12 @@
 package com.projectmediapro.app.data.project
 
 import java.io.ByteArrayOutputStream
+import com.projectmediapro.app.data.AtomicFileStore
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.UUID
 import java.io.OutputStream
 
 internal object BackupArchiveIo {
@@ -48,16 +50,17 @@ internal object BackupArchiveIo {
             }
         }
         var written = 0L
+        val temp = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.tmp")
         try {
-            FileOutputStream(target).use { out ->
+            FileOutputStream(temp).use { out ->
                 written = copyBounded(input, out, maxBytes)
                 out.flush()
                 out.fd.sync()
             }
+            AtomicFileStore.atomicMove(temp, target)
             return written
-        } catch (failure: Exception) {
-            if (target.exists()) target.delete()
-            throw failure
+        } finally {
+            if (temp.exists()) temp.delete()
         }
     }
 }

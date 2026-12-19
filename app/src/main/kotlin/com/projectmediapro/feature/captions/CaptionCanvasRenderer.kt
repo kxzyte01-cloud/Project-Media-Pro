@@ -14,6 +14,7 @@ import com.projectmediapro.core.model.LyricMetaphorAnalyzer
 import com.projectmediapro.core.model.LyricMotif
 import com.projectmediapro.core.model.MotionCurves
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
@@ -711,7 +712,13 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 widths[k] = fillPaint.measureText(texts[k])
                 widest = max(widest, widths[k] * rowScale)
             }
-            spaceW = fillPaint.measureText(" ")
+            spaceW = computeWordSpaceWidthPx(
+                measuredSpacePx = fillPaint.measureText(" "),
+                textSizePx = sizePx,
+                textSkewX = spec.textSkewX,
+                activePop = spec.activePop,
+                isCondensed = spec.font == KineticFont.CONDENSED_BOLD,
+            )
             if (widest > maxW && attempt < 8 && sizePx > MIN_WRAP_TEXT_PX) {
                 sizePx = max(MIN_WRAP_TEXT_PX, sizePx * (maxW / widest) * 0.985f)
                 attempt++
@@ -1636,6 +1643,30 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         else -> {
             val idle = ambientInterludeRenderer ?: AmbientInterludeStageRenderer().also { ambientInterludeRenderer = it }
             idle.draw(templateId, canvas, widthPx, heightPx, localMs, beatGlow, playbackSpeed)
+        }
+    }
+
+    companion object {
+        /**
+         * Typography-aware minimum word-gap floor preventing word collisions on condensed,
+         * italic-skewed, or active-popping templates (e.g., MIDNIGHT_RIDE).
+         * Shared by live preview and ExportOverlayCompositor via CaptionCanvasRenderer.
+         */
+        internal fun computeWordSpaceWidthPx(
+            measuredSpacePx: Float,
+            textSizePx: Float,
+            textSkewX: Float,
+            activePop: Float,
+            isCondensed: Boolean,
+        ): Float {
+            val safeMeasured = if (measuredSpacePx.isFinite()) max(0f, measuredSpacePx) else 0f
+            val safeSize = if (textSizePx.isFinite()) max(0f, textSizePx) else 0f
+            val safeSkew = if (textSkewX.isFinite()) abs(textSkewX) else 0f
+            val safePop = if (activePop.isFinite()) max(0f, activePop - 1f) else 0f
+            val baseRatio = if (isCondensed) 0.28f else 0.22f
+            val dynamicMargin = if (isCondensed || safeSkew > 0.01f) 0.05f else 0f
+            val minFloor = safeSize * (baseRatio + safeSkew * 0.55f + safePop * 0.45f + dynamicMargin)
+            return max(safeMeasured, minFloor)
         }
     }
 

@@ -405,7 +405,12 @@ class OnnxModelManager(
             finalDir.deleteRecursively()
             if (hadExisting && backupDir.exists()) {
                 if (!backupDir.renameTo(finalDir)) {
-                    runCatching { backupDir.deleteRecursively() }
+                    val copiedBack = runCatching {
+                        backupDir.copyRecursively(finalDir, overwrite = true)
+                    }.getOrDefault(false)
+                    if (copiedBack) {
+                        runCatching { backupDir.deleteRecursively() }
+                    }
                 }
             }
             throw IllegalStateException("Could not promote model directory.")

@@ -293,6 +293,7 @@ struct ChannelPitchState {
 
 struct MultiChannelPitchShifter {
     int channelCount = 1;
+    std::mutex mutex;
     std::vector<ChannelPitchState> channels;
 };
 
@@ -361,6 +362,7 @@ Java_com_projectmediapro_app_playback_dsp_NativePitchShifter_nativeProcess(
     if (!data) return;
 
     try {
+        std::lock_guard<std::mutex> lock(ctx->mutex);
         for (int f = 0; f < frameCount; ++f) {
             const int base = f * ch;
             for (int c = 0; c < ch; ++c) {
@@ -381,6 +383,7 @@ Java_com_projectmediapro_app_playback_dsp_NativePitchShifter_nativeReset(
 ) {
     auto ctx = lookupPitchShifter(handle);
     if (!ctx) return;
+    std::lock_guard<std::mutex> lock(ctx->mutex);
     for (auto& chState : ctx->channels) {
         chState.reset();
     }

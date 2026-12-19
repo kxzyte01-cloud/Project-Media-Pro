@@ -640,8 +640,18 @@ class EditorViewModel(
             store.updateLoaded { it.copy(error = EditorError.TEMPLATE_SAVE_FAILED) }
             return
         }
+        var claimed = false
+        store.updateLoaded { current ->
+            claimed = false
+            if (current.isBusy) {
+                current
+            } else {
+                claimed = true
+                current.copy(isSavingTemplate = true, error = null)
+            }
+        }
+        if (!claimed) return
         viewModelScope.launch {
-            store.updateLoaded { it.copy(isSavingTemplate = true, error = null) }
             try {
                 val cleanName = rawName.trim().ifBlank { loaded.project.title }
                 val replaceableIds = buildSet {

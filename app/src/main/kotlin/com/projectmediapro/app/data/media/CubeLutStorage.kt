@@ -2,6 +2,7 @@ package com.projectmediapro.app.data.media
 
 import android.content.Context
 import com.projectmediapro.app.data.AtomicFileStore
+import com.projectmediapro.app.data.project.BackupArchiveIo
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.projectmediapro.app.playback.effects.BuiltInCubeLutPack
@@ -9,7 +10,6 @@ import com.projectmediapro.app.playback.effects.CubeLutData
 import com.projectmediapro.app.playback.effects.CubeLutParser
 import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.Locale
@@ -175,12 +175,7 @@ object CubeLutStorage {
                     throw IllegalArgumentException("LUT archive exceeds maximum entry limit ($MAX_ZIP_ENTRIES).")
                 }
                 val entryName = entry.name
-                val hasParentSegment = entryName.split('/', '\\').any { it == ".." }
-                if (entryName.isBlank() ||
-                    hasParentSegment ||
-                    entryName.startsWith("/") ||
-                    entryName.startsWith("\\")
-                ) {
+                if (!BackupArchiveIo.isSafeEntryName(entryName, allowTrailingSlash = entry.isDirectory)) {
                     throw IllegalArgumentException("Unsafe path inside LUT archive.")
                 }
                 val probeCanonical = File(canonicalDir, entryName).canonicalFile
@@ -255,17 +250,13 @@ object CubeLutStorage {
         val target = resolveSafeFile(dir, id)
             ?: throw IllegalArgumentException("Invalid LUT identifier.")
         val encoded = CubeLutParser.encodeBinary(parsed)
-        val tmp = File(dir, "$id.tmp")
-        try {
-            FileOutputStream(tmp).use { fos ->
-                fos.write(encoded)
-                fos.fd.sync()
-            }
-            AtomicFileStore.atomicMove(tmp, target)
-        } catch (t: Throwable) {
-            tmp.delete()
-            throw t
-        }
+        AtomicFileStore.writeBytesAtomically(
+            directory = dir,
+            targetFile = target,
+            tempPrefix = id,
+            bytes = encoded,
+            failureMessage = "Failed to save LUT",
+        )
         synchronized(cacheLock) {
             cache[id] = parsed
         }

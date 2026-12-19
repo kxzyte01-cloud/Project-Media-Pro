@@ -161,7 +161,11 @@ class EditorProjectStore(
             throw cancelled
         } catch (ignored: Exception) {
             onSaveFailure()
-            val rollbackIndex = runCatching { withContext(ioDispatcher) { media.index(previousProject) } }.getOrElse {
+            val rollbackIndex = try {
+                withContext(ioDispatcher) { media.index(previousProject) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 EditorMediaIndex(
                     clipFilePaths = latest.clipFilePaths,
                     overlayFilePaths = latest.overlayFilePaths,
@@ -357,8 +361,13 @@ class EditorProjectStore(
                 missingClipIds = List(latest.missingMediaCount) { "" },
             )
             val rollbackIndex = if (projectChanged) {
-                runCatching { withContext(ioDispatcher) { media.index(previousProject) } }
-                    .getOrElse { fallbackIndex }
+                try {
+                    withContext(ioDispatcher) { media.index(previousProject) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    fallbackIndex
+                }
             } else {
                 fallbackIndex
             }

@@ -1046,7 +1046,11 @@ class ExportOverlayCompositor(
             sampleSize *= 2
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val raw = BitmapFactory.decodeFile(path, opts) ?: return null
+        val raw = try {
+            BitmapFactory.decodeFile(path, opts)
+        } catch (_: OutOfMemoryError) {
+            null
+        } ?: return null
         return applyExifOrientation(path, raw)
     }
 

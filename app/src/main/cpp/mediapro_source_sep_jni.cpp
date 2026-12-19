@@ -324,13 +324,25 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
             packedResult = env->NewFloatArray(totalLen);
             if (packedResult != nullptr) {
                 env->SetFloatArrayRegion(packedResult, 0, outN, vocals.samples[0]);
-                const float *rightSrc = (vocals.num_channels >= 2 && vocals.samples[1] != nullptr)
-                    ? vocals.samples[1]
-                    : vocals.samples[0];
-                env->SetFloatArrayRegion(packedResult, outN, outN, rightSrc);
-                if (outSampleRateArr != nullptr && env->GetArrayLength(outSampleRateArr) >= 1) {
-                    const jint outSr = out->sample_rate > 0 ? static_cast<jint>(out->sample_rate) : sampleRate;
-                    env->SetIntArrayRegion(outSampleRateArr, 0, 1, &outSr);
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                    packedResult = nullptr;
+                } else {
+                    const float *rightSrc = (vocals.num_channels >= 2 && vocals.samples[1] != nullptr)
+                        ? vocals.samples[1]
+                        : vocals.samples[0];
+                    env->SetFloatArrayRegion(packedResult, outN, outN, rightSrc);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                        packedResult = nullptr;
+                    } else if (outSampleRateArr != nullptr && env->GetArrayLength(outSampleRateArr) >= 1) {
+                        const jint outSr = out->sample_rate > 0 ? static_cast<jint>(out->sample_rate) : sampleRate;
+                        env->SetIntArrayRegion(outSampleRateArr, 0, 1, &outSr);
+                        if (env->ExceptionCheck()) {
+                            env->ExceptionClear();
+                            packedResult = nullptr;
+                        }
+                    }
                 }
             }
         }

@@ -796,8 +796,8 @@ class EditorExportCoordinator(
         if (!claimed) return
         val runId = activeExportRunId.incrementAndGet()
         val outputFile = File(tempDirectory, "export_${idProvider()}.mp4")
-        foregroundController.start()
         try {
+            foregroundController.start()
             withContext(ioDispatcher) {
                 outputFile.parentFile?.mkdirs()
                 videoExporter.export(
@@ -992,8 +992,8 @@ class EditorExportCoordinator(
         val failedLabels = mutableListOf<String>()
         var lastError: EditorError? = null
 
-        foregroundController.start()
         try {
+            foregroundController.start()
             for ((index, range) in ranges.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 if (activeExportRunId.get() != runId) return
@@ -1065,6 +1065,11 @@ class EditorExportCoordinator(
                     if (activeExportRunId.get() != runId) return
                     val safeTitle = freshLoaded.project.title.trim().take(20).ifBlank { "Project" }
                     val safeLabel = range.label.trim().take(12).ifBlank { "Clip" }
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        failedLabels.add(range.label)
+                        lastError = EditorError.EXPORT_UNSUPPORTED
+                        continue
+                    }
                     val saved = withContext(ioDispatcher) {
                         exportSaver.saveToGallery(outputFile, "${safeTitle}_${safeLabel}_${index + 1}")
                     }
@@ -1112,6 +1117,15 @@ class EditorExportCoordinator(
                 store.updateLoaded { it.copy(export = ExportUiState.Idle) }
             }
             throw cancelled
+        } catch (failure: Exception) {
+            if (activeExportRunId.get() == runId) {
+                store.updateLoaded {
+                    it.copy(
+                        export = ExportUiState.Idle,
+                        error = if (isNoSpaceError(failure)) EditorError.EXPORT_NO_SPACE else EditorError.EXPORT_FAILED,
+                    )
+                }
+            }
         } finally {
             if (activeExportRunId.get() == runId) {
                 foregroundController.stop()
@@ -1123,7 +1137,7 @@ class EditorExportCoordinator(
         activeExportRunId.incrementAndGet()
         foregroundController.stop()
         val active = exportJob
-        cancellingExportJob = active
+        if (active != null) cancellingExportJob = active
         active?.cancel()
         exportJob = null
         store.updateLoaded { it.copy(export = ExportUiState.Idle) }

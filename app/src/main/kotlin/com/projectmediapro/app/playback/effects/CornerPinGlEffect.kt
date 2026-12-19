@@ -330,7 +330,11 @@ class CornerPinGlEffect(
 
     companion object {
         const val FRAGMENT_SHADER: String =
-            "precision mediump float;\n" +
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+                "precision highp float;\n" +
+                "#else\n" +
+                "precision mediump float;\n" +
+                "#endif\n" +
                 "varying vec2 vTexCoord;\n" +
                 "uniform sampler2D uTexSampler;\n" +
                 "uniform float uEnabled;\n" +

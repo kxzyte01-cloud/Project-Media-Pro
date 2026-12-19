@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -168,12 +171,20 @@ fun EditorDialogHost(
             .coerceAtLeast(60_000L)
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = dismiss,
+        sheetState = sheetState,
         scrimColor = if (isVisualTuningSheet) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.52f),
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
         when (dialog) {
             EditorDialog.Beats -> BeatsSheet(
                 loaded = loaded,
@@ -330,6 +341,7 @@ fun EditorDialogHost(
                 onSeekTo = { ms -> onEvent(EditorEvent.SeekTimeline(ms, isScrubbing = false)) },
                 onDismiss = dismiss,
             )
+        }
         }
     }
 }
@@ -1599,10 +1611,10 @@ internal fun ClipEffectsSheet(
                     customLutName = ""
                     customLutIntensity = 1f
                     brightness = 0f
-                    contrast = 1f
+                    contrast = 0f
                     highlights = 0f
                     shadows = 0f
-                    saturation = 1f
+                    saturation = 0f
                     warmth = 0f
                     tint = 0f
                     vignette = 0f

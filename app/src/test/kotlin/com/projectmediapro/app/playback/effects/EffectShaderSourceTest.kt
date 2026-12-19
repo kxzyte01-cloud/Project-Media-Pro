@@ -98,14 +98,20 @@ class EffectShaderSourceTest {
     }
 
     @Test
-    fun `rain glass implements v5 crystal front-of-glass refraction dispersion specular caustics 8-tap IGN fog and meandering physics`() {
+    fun `rain glass implements photoreal convex refraction dispersion pinpoint specular scene caustic and 2-harmonic rivulets`() {
         val src = RainGlassGlEffect.FRAGMENT_SHADER
         assertTrue("no analytic normal", src.contains("normalize(vec3(q"))
         assertTrue("no screen-space refraction mapping", src.contains("toScreen(g + og"))
+        assertTrue("no convex lens refraction boost", src.contains("uRefraction * 2.55"))
+        assertTrue("no razor-sharp drop edge", src.contains("smoothstep(0.88, 1.0, length(q))"))
         assertTrue("no chromatic dispersion", src.contains("water.r") && src.contains("water.b"))
-        assertTrue("no specular highlight", src.contains("pow(nl, 44.0)"))
-        assertTrue("no bottom caustic arc", src.contains("lowerArc"))
+        assertTrue("no pinpoint specular glint", src.contains("pow(max(nl, 1e-4), 64.0)"))
+        assertTrue("must not include broad milky pow(nl, 10.0) wash", !src.contains("pow(nl, 10.0)"))
+        assertTrue("no scene-driven bottom caustic", src.contains("water * 0.24 * lowerArc"))
+        assertTrue("must not add flat gray lowerArc fill", !src.contains("vec3(0.06, 0.07, 0.08)"))
+        assertTrue("no crisp meniscus contact shadow", src.contains("rimShadow"))
         assertTrue("fog loop must stay at 8 taps for budget GPUs", src.contains("for (int i = 0; i < 8; i++)"))
+        assertTrue("gaussian bokeh loop must stay at 12 taps", src.contains("for (int i = 0; i < 12; i++)"))
         assertTrue("no conditional refraction guard", src.contains("if (dm > 0.02)"))
         assertTrue("no preset wind slant", src.contains("uWindSlant"))
         assertTrue("no preset streak boost", src.contains("uStreakBoost"))
@@ -114,12 +120,13 @@ class EffectShaderSourceTest {
         assertTrue("no fp16 mod-128 hash guard", src.contains("mod(p, 128.0)"))
         assertTrue("no aspect-ratio scaling", src.contains("max(uAspect, 0.001)"))
         assertTrue("wall-clock risk: shader must only use uTimeSec", !src.contains("uWallTime"))
-        assertTrue("v5 missing serpentine lateral wobble", src.contains("wAmp * sin(TAU * 0.75 * wrc + wPh)"))
-        assertTrue("v5 missing speed-reactive teardrop elongation", src.contains("float elong = mix(1.06, 1.20, spd)"))
-        assertTrue("v5 missing wet-wake sheen mask", src.contains("wakeMask"))
-        assertTrue("v5 missing Interleaved Gradient Noise Vogel bokeh dithering", src.contains("52.9829189 * fract(dot(gl_FragCoord.xy"))
-        assertTrue("v5 micro-mist must scale smoothly with density", src.contains("dens * uMicroBoost * 0.30"))
-        assertTrue("v5 must preserve input alpha", src.contains("baseTex.a"))
+        assertTrue("missing 2-harmonic serpentine lateral wobble", src.contains("0.70 * sin(TAU * 0.65 * wrc + wPh)"))
+        assertTrue("missing speed-reactive teardrop elongation", src.contains("float elong = mix(1.18, 1.48, spd)"))
+        assertTrue("missing wet-wake sheen mask", src.contains("wakeMask"))
+        assertTrue("missing Interleaved Gradient Noise Vogel bokeh dithering", src.contains("52.9829189 * fract(dot(gl_FragCoord.xy"))
+        assertTrue("micro-mist must scale smoothly with density", src.contains("dens * uMicroBoost * 0.34"))
+        assertTrue("must not lift dark scenes with 0.70 gray haze", !src.contains("mix(dot(col, LUMA), 0.70"))
+        assertTrue("must preserve input alpha", src.contains("baseTex.a"))
     }
 
     @Test

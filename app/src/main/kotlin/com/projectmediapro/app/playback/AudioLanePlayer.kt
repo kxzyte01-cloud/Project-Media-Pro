@@ -235,8 +235,9 @@ class AudioLanePlayer(
         if (playing && inActiveClip && player.playbackState != Player.STATE_BUFFERING) {
             val expectedPlayerPos = clock.timelineToPlayerPosition(timelineMs)
             val driftMs = clock.playerToTimeline(player.currentPosition) - timelineMs
-            if (player.playbackState == Player.STATE_ENDED ||
-                AudioLaneScheduler.shouldResync(driftMs, nowMs() - lastResyncAtMs, isBuffering = false)
+            val sinceLastResync = nowMs() - lastResyncAtMs
+            if ((player.playbackState == Player.STATE_ENDED && sinceLastResync >= AudioLaneScheduler.DRIFT_RESYNC_COOLDOWN_MS) ||
+                AudioLaneScheduler.shouldResync(driftMs, sinceLastResync, isBuffering = false)
             ) {
                 lastResyncAtMs = nowMs()
                 player.seekTo(expectedPlayerPos)

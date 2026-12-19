@@ -27,7 +27,15 @@ class NativePitchShifter(
     private val safeSampleRate = sampleRate.coerceIn(8_000, 96_000)
     private val safeChannels = channelCount.coerceIn(1, 8)
     private val nativeHandle = AtomicLong(
-        if (nativeLibraryLoaded) nativeCreate(safeSampleRate, safeChannels) else 0L,
+        if (nativeLibraryLoaded) {
+            try {
+                nativeCreate(safeSampleRate, safeChannels)
+            } catch (_: Throwable) {
+                0L
+            }
+        } else {
+            0L
+        },
     )
     private val fallbackChannels: Array<JvmPitchChannelState>? = if (nativeHandle.get() == 0L) {
         Array(safeChannels) { JvmPitchChannelState(safeSampleRate) }

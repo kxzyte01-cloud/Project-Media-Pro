@@ -72,35 +72,42 @@ class PipPreviewPool(
             entry = null
             _version.value += 1
         }
+        val speed = PlaybackSanitize.speed(clip.playbackSpeed)
+        val localTimelineMs = (timelineMs - clip.startTimeMs.coerceAtLeast(0L))
+            .coerceIn(0L, clip.durationMs)
+        val span = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(1L)
+        val sourcePos = (localTimelineMs * speed).roundToLong().coerceIn(0L, span)
+        var freshlyCreated = false
         if (entry == null) {
             while (entries.size >= maxPlayers.coerceAtLeast(1)) {
                 val lru = entries.entries.minByOrNull { it.value.lastUsedMs } ?: break
                 lru.value.player.release()
                 entries.remove(lru.key)
             }
-            entry = createEntry(clip, key, now)
+            entry = createEntry(clip, key, now, initialSourcePosMs = sourcePos)
             entries[clip.clipId] = entry
             _version.value += 1
+            freshlyCreated = true
         }
         entry.lastUsedMs = now
         entry.chroma.update(clip.chroma)
-        val speed = PlaybackSanitize.speed(clip.playbackSpeed)
         if (entry.player.playbackParameters.speed != speed) entry.player.setPlaybackSpeed(speed)
         val targetVolume = if (clip.muted) 0f else PlaybackSanitize.volume(clip.volume) * monitorVolume
         if (entry.player.volume != targetVolume) entry.player.volume = targetVolume
-        val localTimelineMs = (timelineMs - clip.startTimeMs.coerceAtLeast(0L))
-            .coerceIn(0L, clip.durationMs)
-        val span = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(1L)
-        val sourcePos = (localTimelineMs * speed).roundToLong().coerceIn(0L, span)
-        val drift = abs(entry.player.currentPosition - sourcePos)
-        if ((!playing && drift > 0L) || drift > SEEK_DRIFT_THRESHOLD_MS) {
-            if (now - entry.lastSeekAtMs >= SEEK_MIN_INTERVAL_MS || !playing) {
-                entry.lastSeekAtMs = now
-                entry.player.seekTo(sourcePos)
+        if (!freshlyCreated) {
+            val drift = abs(entry.player.currentPosition - sourcePos)
+            if ((!playing && drift > 0L) || drift > SEEK_DRIFT_THRESHOLD_MS) {
+                if (now - entry.lastSeekAtMs >= SEEK_MIN_INTERVAL_MS || !playing) {
+                    entry.lastSeekAtMs = now
+                    entry.player.seekTo(sourcePos)
+                }
             }
         }
         if (entry.player.playWhenReady != playing) entry.player.playWhenReady = playing
-        if (playing && entry.player.playbackState == Player.STATE_IDLE) entry.player.prepare()
+        if (playing && entry.player.playbackState == Player.STATE_IDLE) {
+            entry.player.seekTo(sourcePos)
+            entry.player.prepare()
+        }
     }
 
 
@@ -144,7 +151,12 @@ class PipPreviewPool(
     }
 
 
-    private fun createEntry(clip: PlaybackPipClip, key: List<Any?>, now: Long): Entry {
+    private fun createEntry(
+        clip: PlaybackPipClip,
+        key: List<Any?>,
+        now: Long,
+        initialSourcePosMs: Long,
+    ): Entry {
         val chroma = ChromaKeyGlEffect().also { it.update(clip.chroma) }
         val player = ExoPlayer.Builder(context)
             .setLoadControl(
@@ -186,7 +198,7 @@ class PipPreviewPool(
             itemBuilder.setClippingConfiguration(clipBuilder.build())
         }
         val item = itemBuilder.build()
-        player.setMediaItem(item)
+        player.setMediaItem(item, initialSourcePosMs.coerceAtLeast(0L))
         player.prepare()
         return Entry(clip.clipId, player, chroma, key, now, now)
     }
