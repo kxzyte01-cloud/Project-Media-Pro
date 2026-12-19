@@ -747,12 +747,13 @@ class ExportOverlayCompositor(
 
     /** CPU BT.601 YCbCr chroma key matching [ChromaKeyGlEffect] for exported PiP video frames. */
     private fun applyCpuYCbCrChromaKey(src: Bitmap, config: ChromaKeyConfig): Bitmap {
+        val safeCfg = config.sanitized()
         val w = src.width
         val h = src.height
         val pixels = IntArray(w * h)
         src.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val argb = config.keyColorArgb()
+        val argb = safeCfg.keyColorArgb()
         val kr = ((argb shr 16) and 0xFF) / 255f
         val kg = ((argb shr 8) and 0xFF) / 255f
         val kb = (argb and 0xFF) / 255f
@@ -760,47 +761,101 @@ class ExportOverlayCompositor(
         val keyCr = 0.500000f * kr - 0.418688f * kg - 0.081312f * kb
         val keyChroma = max(kr, max(kg, kb)) - min(kr, min(kg, kb))
 
-        val sim = config.similarity.coerceAtLeast(0.01f)
-        val smoothW = config.smoothness.coerceAtLeast(0.005f)
-        val spillStrength = config.spillSuppression.coerceIn(0f, 1f)
+        val sim = safeCfg.similarity.coerceAtLeast(0.01f)
+        val smoothW = safeCfg.smoothness.coerceAtLeast(0.005f)
+        val spillStrength = safeCfg.spillSuppression.coerceIn(0f, 1f)
+        val edgeChoke = safeCfg.edgeChoke.coerceIn(-1f, 1f)
+        val edgeFeather = safeCfg.edgeFeather.coerceIn(0f, 1f)
+        val refineMatte = abs(edgeChoke) > 0.001f || edgeFeather > 0.001f
         val greenKey = kg >= kr && kg >= kb
         val blueKey = !greenKey && kb >= kr && kb >= kg
 
+        val baseMasks = if (refineMatte) FloatArray(w * h) else null
+        val dists = FloatArray(w * h)
         for (i in pixels.indices) {
             val px = pixels[i]
-            val origA = ((px ushr 24) and 0xFF) / 255f
-            var r = ((px ushr 16) and 0xFF) / 255f
-            var g = ((px ushr 8) and 0xFF) / 255f
-            var b = (px and 0xFF) / 255f
-
+            val r = ((px ushr 16) and 0xFF) / 255f
+            val g = ((px ushr 8) and 0xFF) / 255f
+            val b = (px and 0xFF) / 255f
             val cb = -0.168736f * r - 0.331264f * g + 0.500000f * b
             val cr = 0.500000f * r - 0.418688f * g - 0.081312f * b
             val dCb = cb - keyCb
             val dCr = cr - keyCr
             val dist = sqrt(dCb * dCb + dCr * dCr)
-
-            val mask = smoothstep(sim, sim + smoothW, dist)
-            val spillMask = (1f - smoothstep(sim, sim + smoothW * 2.5f + 0.12f, dist)).coerceIn(0f, 1f)
-            val spillAmt = spillStrength * spillMask
-            if (keyChroma > 0.05f && spillAmt > 0.001f) {
-                if (greenKey) {
-                    val lim = max(r, b)
-                    g += (min(g, lim) - g) * spillAmt
-                } else if (blueKey) {
-                    val lim = max(r, g)
-                    b += (min(b, lim) - b) * spillAmt
-                } else {
-                    val lim = max(g, b)
-                    r += (min(r, lim) - r) * spillAmt
-                }
+            dists[i] = dist
+            if (baseMasks != null) {
+                baseMasks[i] = smoothstep(sim, sim + smoothW, dist)
             }
+        }
 
-            val outA = (mask * origA).coerceIn(0f, 1f)
-            val aInt = (outA * 255f).roundToInt().coerceIn(0, 255)
-            val rInt = (r * 255f).roundToInt().coerceIn(0, 255)
-            val gInt = (g * 255f).roundToInt().coerceIn(0, 255)
-            val bInt = (b * 255f).roundToInt().coerceIn(0, 255)
-            pixels[i] = (aInt shl 24) or (rInt shl 16) or (gInt shl 8) or bInt
+        val stepPx = if (refineMatte) {
+            (1f + edgeFeather * 3.5f + abs(edgeChoke) * 2.0f).roundToInt().coerceAtLeast(1)
+        } else {
+            1
+        }
+
+        for (y in 0 until h) {
+            val rowOff = y * w
+            val yPlus = (y + stepPx).coerceIn(0, h - 1) * w
+            val yMinus = (y - stepPx).coerceIn(0, h - 1) * w
+            for (x in 0 until w) {
+                val i = rowOff + x
+                val px = pixels[i]
+                val origA = ((px ushr 24) and 0xFF) / 255f
+                var r = ((px ushr 16) and 0xFF) / 255f
+                var g = ((px ushr 8) and 0xFF) / 255f
+                var b = (px and 0xFF) / 255f
+                val dist = dists[i]
+
+                var mask = baseMasks?.get(i) ?: smoothstep(sim, sim + smoothW, dist)
+                if (baseMasks != null) {
+                    val xPlus = (x + stepPx).coerceIn(0, w - 1)
+                    val xMinus = (x - stepPx).coerceIn(0, w - 1)
+                    val m0 = baseMasks[yPlus + xPlus]
+                    val m1 = baseMasks[yPlus + xMinus]
+                    val m2 = baseMasks[yMinus + xPlus]
+                    val m3 = baseMasks[yMinus + xMinus]
+                    if (edgeChoke < -0.001f) {
+                        val eroded = min(mask, min(min(m0, m1), min(m2, m3)))
+                        mask += (eroded - mask) * (-edgeChoke).coerceIn(0f, 1f)
+                    } else if (edgeChoke > 0.001f) {
+                        val dilated = max(mask, max(max(m0, m1), max(m2, m3)))
+                        mask += (dilated - mask) * edgeChoke.coerceIn(0f, 1f)
+                    }
+                    if (edgeFeather > 0.001f) {
+                        val avgM = (mask * 2f + m0 + m1 + m2 + m3) * 0.1666667f
+                        mask += (avgM - mask) * edgeFeather.coerceIn(0f, 1f)
+                    }
+                }
+
+                val spillMask = (1f - smoothstep(sim, sim + smoothW * 2.5f + 0.12f, dist)).coerceIn(0f, 1f)
+                val spillAmt = spillStrength * spillMask
+                if (keyChroma > 0.05f && spillAmt > 0.001f) {
+                    val origLuma = 0.299f * r + 0.587f * g + 0.114f * b
+                    if (greenKey) {
+                        val lim = max(r, b)
+                        g += (min(g, lim) - g) * spillAmt
+                    } else if (blueKey) {
+                        val lim = max(r, g)
+                        b += (min(b, lim) - b) * spillAmt
+                    } else {
+                        val lim = max(g, b)
+                        r += (min(r, lim) - r) * spillAmt
+                    }
+                    val newLuma = 0.299f * r + 0.587f * g + 0.114f * b
+                    val lumaDelta = (origLuma - newLuma) * 0.55f
+                    r = (r + lumaDelta).coerceIn(0f, 1f)
+                    g = (g + lumaDelta).coerceIn(0f, 1f)
+                    b = (b + lumaDelta).coerceIn(0f, 1f)
+                }
+
+                val outA = (mask * origA).coerceIn(0f, 1f)
+                val aInt = (outA * 255f).roundToInt().coerceIn(0, 255)
+                val rInt = (r * 255f).roundToInt().coerceIn(0, 255)
+                val gInt = (g * 255f).roundToInt().coerceIn(0, 255)
+                val bInt = (b * 255f).roundToInt().coerceIn(0, 255)
+                pixels[i] = (aInt shl 24) or (rInt shl 16) or (gInt shl 8) or bInt
+            }
         }
 
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

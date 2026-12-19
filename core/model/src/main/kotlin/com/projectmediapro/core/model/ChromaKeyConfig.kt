@@ -11,6 +11,8 @@ data class ChromaKeyConfig(
     val similarity: Float = DEFAULT_SIMILARITY,
     val smoothness: Float = DEFAULT_SMOOTHNESS,
     val spillSuppression: Float = DEFAULT_SPILL,
+    val edgeChoke: Float = 0f,
+    val edgeFeather: Float = 0f,
 ) {
     val isIdentity: Boolean
         get() = !enabled
@@ -22,6 +24,8 @@ data class ChromaKeyConfig(
             similarity = ChromaKeyMath.sanitizeFinite(similarity, DEFAULT_SIMILARITY).coerceIn(0f, 1f),
             smoothness = ChromaKeyMath.sanitizeFinite(smoothness, DEFAULT_SMOOTHNESS).coerceIn(0f, 1f),
             spillSuppression = ChromaKeyMath.sanitizeFinite(spillSuppression, DEFAULT_SPILL).coerceIn(0f, 1f),
+            edgeChoke = ChromaKeyMath.sanitizeFinite(edgeChoke, 0f).coerceIn(-1f, 1f),
+            edgeFeather = ChromaKeyMath.sanitizeFinite(edgeFeather, 0f).coerceIn(0f, 1f),
         )
     }
 

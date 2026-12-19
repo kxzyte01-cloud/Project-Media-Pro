@@ -215,6 +215,10 @@ object EditorPlaybackMapper {
             halftone = safe.halftone.coerceIn(0f, 1f),
             flowWarp = safe.flowWarp.coerceIn(0f, 1f),
             flowAura = safe.flowAura.coerceIn(0f, 1f),
+            selectiveHueStrength = safe.selectiveHueStrength.coerceIn(0f, 1f),
+            selectiveHueTarget = safe.selectiveHueTarget,
+            crtRetro = safe.crtRetro.coerceIn(0f, 1f),
+            slitScan = safe.slitScan.coerceIn(0f, 1f),
             motionBlurIntensity = blur?.intensity ?: 0f,
             motionBlurAngleDegrees = blur?.angleDegrees ?: 0f,
         ).sanitized()
@@ -309,6 +313,8 @@ object EditorPlaybackMapper {
             similarity = safe.similarity,
             smoothness = safe.smoothness,
             spillSuppression = safe.spillSuppression,
+            edgeChoke = safe.edgeChoke,
+            edgeFeather = safe.edgeFeather,
             blendMode = blendMode,
         ).sanitized()
     }

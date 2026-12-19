@@ -124,8 +124,8 @@ class MorphShapeTest {
         assertNull(updatedClip.morphShape?.gradientEndColorArgb)
 
         // Verify schemaVersion = 1 JSON round-trip
-        val json = ProjectSerializer.encode(updated)
-        val decoded = ProjectSerializer.decode(json)
+        val json = ProjectSerializer.serialize(updated)
+        val decoded = ProjectSerializer.deserialize(json)
         assertEquals(Project.CURRENT_SCHEMA_VERSION, decoded.schemaVersion)
         val decodedClip = decoded.overlayClips().single()
         assertNotNull(decodedClip.morphShape)

@@ -56,6 +56,10 @@ data class ColorGradeParams(
     val halftone: Float = 0f,
     val flowWarp: Float = 0f,
     val flowAura: Float = 0f,
+    val selectiveHueStrength: Float = 0f,
+    val selectiveHueTarget: Float = 0f,
+    val crtRetro: Float = 0f,
+    val slitScan: Float = 0f,
     val motionBlurIntensity: Float = 0f,
     val motionBlurAngleDegrees: Float = 0f,
     val fadeScrimAlpha: Float = 0f,
@@ -106,6 +110,14 @@ data class ColorGradeParams(
         halftone = clamp01(halftone),
         flowWarp = clamp01(flowWarp),
         flowAura = clamp01(flowAura),
+        selectiveHueStrength = clamp01(selectiveHueStrength),
+        selectiveHueTarget = if (selectiveHueTarget.isFinite()) {
+            ((selectiveHueTarget % 360f) + 360f) % 360f
+        } else {
+            0f
+        },
+        crtRetro = clamp01(crtRetro),
+        slitScan = clamp01(slitScan),
         motionBlurIntensity = clamp01(motionBlurIntensity),
         motionBlurAngleDegrees = if (motionBlurAngleDegrees.isFinite()) {
             ((motionBlurAngleDegrees % 360f) + 360f) % 360f
@@ -180,6 +192,7 @@ data class ColorGradeParams(
                 it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
                 it.filmGrain == 0f && it.halation == 0f && it.halftone == 0f &&
                 it.flowWarp == 0f && it.flowAura == 0f &&
+                it.selectiveHueStrength == 0f && it.crtRetro == 0f && it.slitScan == 0f &&
                 it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&
                 it.transitionScale == 1f && it.transitionOffsetX == 0f && it.transitionOffsetY == 0f && it.transitionRotationDegrees == 0f &&
                 it.transitionRadialBlur == 0f && it.transitionLumaBurn == 0f && !it.transitionMirrorEdges &&
@@ -250,12 +263,16 @@ data class ChromaKeyParams(
     val similarity: Float = 0.40f,
     val smoothness: Float = 0.08f,
     val spillSuppression: Float = 0.50f,
+    val edgeChoke: Float = 0f,
+    val edgeFeather: Float = 0f,
     val blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
 ) {
     fun sanitized(): ChromaKeyParams = copy(
         similarity = if (similarity.isFinite()) similarity.coerceIn(0.01f, 1f) else 0.40f,
         smoothness = if (smoothness.isFinite()) smoothness.coerceIn(0f, 0.5f) else 0.08f,
         spillSuppression = clamp01(spillSuppression),
+        edgeChoke = clampSigned(edgeChoke),
+        edgeFeather = clamp01(edgeFeather),
     )
 
 

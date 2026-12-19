@@ -56,8 +56,14 @@ class ChromaKeyGlEffect : GlEffect {
             )
         }
 
-        override fun configure(inputWidth: Int, inputHeight: Int): Size =
-            Size(inputWidth, inputHeight)
+        private var texelW: Float = 1f / 1920f
+        private var texelH: Float = 1f / 1080f
+
+        override fun configure(inputWidth: Int, inputHeight: Int): Size {
+            texelW = 1f / inputWidth.coerceAtLeast(1).toFloat()
+            texelH = 1f / inputHeight.coerceAtLeast(1).toFloat()
+            return Size(inputWidth, inputHeight)
+        }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
             try {
@@ -69,6 +75,9 @@ class ChromaKeyGlEffect : GlEffect {
                 glProgram.setFloatUniform("uSimilarity", p.similarity)
                 glProgram.setFloatUniform("uSmoothness", p.smoothness)
                 glProgram.setFloatUniform("uSpill", p.spillSuppression)
+                glProgram.setFloatUniform("uEdgeChoke", p.edgeChoke)
+                glProgram.setFloatUniform("uEdgeFeather", p.edgeFeather)
+                glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
                 val blendCode = when (p.blendMode) {
                     OverlayBlendMode.NORMAL -> 0f
                     OverlayBlendMode.SCREEN_LUMA -> 1f
@@ -101,12 +110,19 @@ class ChromaKeyGlEffect : GlEffect {
                 "uniform float uSimilarity;\n" +
                 "uniform float uSmoothness;\n" +
                 "uniform float uSpill;\n" +
+                "uniform float uEdgeChoke;\n" +
+                "uniform float uEdgeFeather;\n" +
+                "uniform vec2 uTexelSize;\n" +
                 "uniform float uBlendMode;\n" +
                 // BT.601 Cb/Cr chroma coordinates (luminance-invariant for uneven screen lighting)
                 "vec2 rgbToCbCr(vec3 c) {\n" +
                 "  float cb = -0.168736 * c.r - 0.331264 * c.g + 0.500000 * c.b;\n" +
                 "  float cr =  0.500000 * c.r - 0.418688 * c.g - 0.081312 * c.b;\n" +
                 "  return vec2(cb, cr);\n" +
+                "}\n" +
+                "float evalKeyMask(vec3 rgb, vec2 keyCbCr, float sim, float smoothW) {\n" +
+                "  float d = distance(rgbToCbCr(rgb), keyCbCr);\n" +
+                "  return smoothstep(sim, sim + smoothW, d);\n" +
                 "}\n" +
                 "void main() {\n" +
                 "  vec4 tex = texture2D(uTexSampler, vTexCoord);\n" +
@@ -117,14 +133,36 @@ class ChromaKeyGlEffect : GlEffect {
                 "  vec3 c = tex.rgb;\n" +
                 "  float outAlpha = tex.a;\n" +
                 "  if (uEnabled >= 0.5) {\n" +
-                "    float dist = distance(rgbToCbCr(tex.rgb), rgbToCbCr(uKeyColor));\n" +
+                "    vec2 keyCbCr = rgbToCbCr(uKeyColor);\n" +
+                "    float dist = distance(rgbToCbCr(tex.rgb), keyCbCr);\n" +
                 "    float sim = max(uSimilarity, 0.01);\n" +
                 "    float smoothW = max(uSmoothness, 0.005);\n" +
                 "    float mask = smoothstep(sim, sim + smoothW, dist);\n" +
+                // Natron/OpenFX-Misc-inspired matte refinement: 4-tap choke (erode/dilate) + edge feather
+                "    if (abs(uEdgeChoke) > 0.001 || uEdgeFeather > 0.001) {\n" +
+                "      float rad = 1.0 + uEdgeFeather * 3.5 + abs(uEdgeChoke) * 2.0;\n" +
+                "      vec2 stepUv = uTexelSize * rad;\n" +
+                "      float m0 = evalKeyMask(texture2D(uTexSampler, clamp(vTexCoord + vec2( stepUv.x,  stepUv.y), 0.001, 0.999)).rgb, keyCbCr, sim, smoothW);\n" +
+                "      float m1 = evalKeyMask(texture2D(uTexSampler, clamp(vTexCoord + vec2(-stepUv.x,  stepUv.y), 0.001, 0.999)).rgb, keyCbCr, sim, smoothW);\n" +
+                "      float m2 = evalKeyMask(texture2D(uTexSampler, clamp(vTexCoord + vec2( stepUv.x, -stepUv.y), 0.001, 0.999)).rgb, keyCbCr, sim, smoothW);\n" +
+                "      float m3 = evalKeyMask(texture2D(uTexSampler, clamp(vTexCoord + vec2(-stepUv.x, -stepUv.y), 0.001, 0.999)).rgb, keyCbCr, sim, smoothW);\n" +
+                "      if (uEdgeChoke < -0.001) {\n" +
+                "        float eroded = min(mask, min(min(m0, m1), min(m2, m3)));\n" +
+                "        mask = mix(mask, eroded, clamp(-uEdgeChoke, 0.0, 1.0));\n" +
+                "      } else if (uEdgeChoke > 0.001) {\n" +
+                "        float dilated = max(mask, max(max(m0, m1), max(m2, m3)));\n" +
+                "        mask = mix(mask, dilated, clamp(uEdgeChoke, 0.0, 1.0));\n" +
+                "      }\n" +
+                "      if (uEdgeFeather > 0.001) {\n" +
+                "        float avgM = (mask * 2.0 + m0 + m1 + m2 + m3) * 0.1666667;\n" +
+                "        mask = mix(mask, avgM, clamp(uEdgeFeather, 0.0, 1.0));\n" +
+                "      }\n" +
+                "    }\n" +
                 "    float spillMask = clamp(1.0 - smoothstep(sim, sim + smoothW * 2.5 + 0.12, dist), 0.0, 1.0);\n" +
                 "    float spillAmt = uSpill * spillMask;\n" +
                 "    float keyChroma = max(uKeyColor.r, max(uKeyColor.g, uKeyColor.b)) - min(uKeyColor.r, min(uKeyColor.g, uKeyColor.b));\n" +
                 "    if (keyChroma > 0.05 && spillAmt > 0.001) {\n" +
+                "      float origLuma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
                 "      if (uKeyColor.g >= uKeyColor.r && uKeyColor.g >= uKeyColor.b) {\n" +
                 "        float limit = max(c.r, c.b);\n" +
                 "        c.g = mix(c.g, min(c.g, limit), spillAmt);\n" +
@@ -135,6 +173,8 @@ class ChromaKeyGlEffect : GlEffect {
                 "        float limit = max(c.g, c.b);\n" +
                 "        c.r = mix(c.r, min(c.r, limit), spillAmt);\n" +
                 "      }\n" +
+                "      float newLuma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+                "      c = clamp(c + vec3((origLuma - newLuma) * 0.55), 0.0, 1.0);\n" +
                 "    }\n" +
                 "    outAlpha = clamp(mask * tex.a, 0.0, 1.0);\n" +
                 "  }\n" +
@@ -169,7 +209,8 @@ class ChromaKeyGlEffect : GlEffect {
                 "}\n"
 
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
-            "uTexSampler", "uEnabled", "uKeyColor", "uSimilarity", "uSmoothness", "uSpill", "uBlendMode",
+            "uTexSampler", "uEnabled", "uKeyColor", "uSimilarity", "uSmoothness", "uSpill",
+            "uEdgeChoke", "uEdgeFeather", "uTexelSize", "uBlendMode",
         )
     }
 }

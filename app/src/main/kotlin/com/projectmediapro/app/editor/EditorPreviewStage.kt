@@ -937,6 +937,9 @@ private fun MainStillImageLayer(
             gradeParams.halftone > 0f ||
             gradeParams.flowWarp > 0f ||
             gradeParams.flowAura > 0f ||
+            gradeParams.selectiveHueStrength > 0f ||
+            gradeParams.crtRetro > 0f ||
+            gradeParams.slitScan > 0f ||
             gradeParams.motionBlurIntensity > 0f ||
             fx?.rainGlass?.enabled == true ||
             fx?.hasGlow == true ||

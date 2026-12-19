@@ -135,6 +135,8 @@ class EffectShaderSourceTest {
         assertTrue("must guard achromatic key colors", src.contains("keyChroma"))
         assertTrue("must output premultiplied alpha", src.contains("vec4(c * outAlpha, outAlpha)"))
         assertTrue("must preserve alpha when disabled", src.contains("gl_FragColor = tex;"))
+        assertTrue("must support matte choke and edge feather", src.contains("uEdgeChoke") && src.contains("uEdgeFeather"))
+        assertTrue("must preserve luminance during despill", src.contains("origLuma") && src.contains("newLuma"))
     }
 
     @Test
@@ -157,6 +159,10 @@ class EffectShaderSourceTest {
         assertTrue(src.contains("uScrimAlpha"))
         assertTrue(src.contains("uFlash"))
         assertTrue(src.contains("glitchOff"))
+        assertTrue(src.contains("uNatronFx"))
+        assertTrue(src.contains("shKeep"))
+        assertTrue(src.contains("crtBezelMask"))
+        assertTrue(src.contains("ssBand"))
     }
 
     @Test

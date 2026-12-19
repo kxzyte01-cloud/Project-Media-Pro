@@ -610,12 +610,14 @@ internal fun ChromaKeySheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val initial = clip.chromaKey
+    val initial = clip.chromaKey.sanitized()
     var enabled by remember(clip.id) { mutableStateOf(initial.enabled) }
     var keyColorHex by remember(clip.id) { mutableStateOf(initial.keyColorHex) }
     var similarity by remember(clip.id) { mutableFloatStateOf(initial.similarity) }
     var smoothness by remember(clip.id) { mutableFloatStateOf(initial.smoothness) }
     var spill by remember(clip.id) { mutableFloatStateOf(initial.spillSuppression) }
+    var edgeChoke by remember(clip.id) { mutableFloatStateOf(initial.edgeChoke) }
+    var edgeFeather by remember(clip.id) { mutableFloatStateOf(initial.edgeFeather) }
 
     val colorPresets = remember {
         listOf(
@@ -696,6 +698,20 @@ internal fun ChromaKeySheet(
             range = 0f..1f,
             onValueChange = { spill = it },
         )
+        LabeledSlider(
+            label = "Matte Choke",
+            valueText = "${(edgeChoke * 100f).roundToInt()}%",
+            value = edgeChoke,
+            range = -1f..1f,
+            onValueChange = { edgeChoke = it },
+        )
+        LabeledSlider(
+            label = "Edge Feather",
+            valueText = "${(edgeFeather * 100f).roundToInt()}%",
+            value = edgeFeather,
+            range = 0f..1f,
+            onValueChange = { edgeFeather = it },
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -709,6 +725,8 @@ internal fun ChromaKeySheet(
                     similarity = defaults.similarity
                     smoothness = defaults.smoothness
                     spill = defaults.spillSuppression
+                    edgeChoke = defaults.edgeChoke
+                    edgeFeather = defaults.edgeFeather
                     onEvent(EditorEvent.ApplyChromaKey(defaults))
                 },
                 modifier = Modifier.weight(1f),
@@ -725,6 +743,8 @@ internal fun ChromaKeySheet(
                                 similarity = similarity,
                                 smoothness = smoothness,
                                 spillSuppression = spill,
+                                edgeChoke = edgeChoke,
+                                edgeFeather = edgeFeather,
                             ),
                         ),
                     )
@@ -778,17 +798,22 @@ internal fun ClipEffectsSheet(
         lutStatusMessage = null
         scope.launch {
             try {
-                val imported = withContext(Dispatchers.IO) {
-                    CubeLutStorage.importFromUri(context, uri)
+                val importedList = withContext(Dispatchers.IO) {
+                    CubeLutStorage.importAllFromUri(context, uri)
                 }
+                val firstImported = importedList.first()
                 val refreshed = withContext(Dispatchers.IO) {
                     CubeLutStorage.listLuts(context)
                 }
                 availableLuts = refreshed
-                customLutId = imported.id
-                customLutName = imported.title
+                customLutId = firstImported.id
+                customLutName = firstImported.title
                 if (customLutIntensity <= 0.01f) customLutIntensity = 1f
-                lutStatusMessage = "Imported \"${imported.title}\" (${imported.size}³)"
+                lutStatusMessage = if (importedList.size == 1) {
+                    "Imported \"${firstImported.title}\" (${firstImported.size}³)"
+                } else {
+                    "Imported ${importedList.size} LUTs (selected \"${firstImported.title}\")"
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -812,6 +837,10 @@ internal fun ClipEffectsSheet(
     var halftone by remember(clip.id) { mutableFloatStateOf(init.halftone) }
     var flowWarp by remember(clip.id) { mutableFloatStateOf(init.flowWarp) }
     var flowAura by remember(clip.id) { mutableFloatStateOf(init.flowAura) }
+    var selectiveHueStrength by remember(clip.id) { mutableFloatStateOf(init.selectiveHueStrength) }
+    var selectiveHueTarget by remember(clip.id) { mutableFloatStateOf(init.selectiveHueTarget) }
+    var crtRetro by remember(clip.id) { mutableFloatStateOf(init.crtRetro) }
+    var slitScan by remember(clip.id) { mutableFloatStateOf(init.slitScan) }
     var deletingLutId by remember { mutableStateOf<String?>(null) }
 
     var rainEnabled by remember(clip.id) { mutableStateOf(initRain.enabled) }
@@ -864,6 +893,10 @@ internal fun ClipEffectsSheet(
         halftone = halftone,
         flowWarp = flowWarp,
         flowAura = flowAura,
+        selectiveHueStrength = selectiveHueStrength,
+        selectiveHueTarget = selectiveHueTarget,
+        crtRetro = crtRetro,
+        slitScan = slitScan,
         transitionIn = transitionIn,
         fadeInMs = if (transitionIn == ClipTransition.NONE) 0L else fadeInMs.roundToInt().toLong(),
         transitionOut = transitionOut,
@@ -938,6 +971,10 @@ internal fun ClipEffectsSheet(
                     halftone = 0f
                     flowWarp = 0f
                     flowAura = 0f
+                    selectiveHueStrength = 0f
+                    selectiveHueTarget = 0f
+                    crtRetro = 0f
+                    slitScan = 0f
                 },
             ) {
                 Text("Reset Color")
@@ -966,7 +1003,7 @@ internal fun ClipEffectsSheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("Custom .cube 3D LUT", style = MaterialTheme.typography.labelMedium)
+            Text("3D LUTs (.cube)", style = MaterialTheme.typography.labelMedium)
             TextButton(
                 enabled = !importingLut && deletingLutId == null,
                 onClick = {
@@ -979,13 +1016,14 @@ internal fun ClipEffectsSheet(
                     }
                 },
             ) {
-                Text(if (importingLut) "Importing..." else "Import .cube")
+                Text(if (importingLut) "Importing..." else "Import .cube / .zip")
             }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item(key = "lut_none") {
                 FilterChip(
                     selected = customLutId.isBlank(),
+                    enabled = !importingLut && deletingLutId == null,
                     onClick = {
                         customLutId = ""
                         customLutName = ""
@@ -1003,10 +1041,13 @@ internal fun ClipEffectsSheet(
                         if (customLutIntensity <= 0.01f) customLutIntensity = 1f
                     },
                     label = { Text(lut.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    trailingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
+                    trailingIcon = if (lut.isBuiltIn) {
+                        null
+                    } else {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
                                 .clickable(enabled = deletingLutId == null && !importingLut) {
                                     deletingLutId = lut.id
                                     scope.launch {
@@ -1037,11 +1078,12 @@ internal fun ClipEffectsSheet(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Delete ${lut.title}",
-                                modifier = Modifier.size(16.dp),
-                            )
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete ${lut.title}",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     },
                 )
@@ -1078,6 +1120,50 @@ internal fun ClipEffectsSheet(
         LabeledSlider("Halftone", "${(halftone * 100).roundToInt()}%", halftone, 0f..1f) { halftone = it }
         LabeledSlider("Flow Warp", "${(flowWarp * 100).roundToInt()}%", flowWarp, 0f..1f) { flowWarp = it }
         LabeledSlider("Flow Aura", "${(flowAura * 100).roundToInt()}%", flowAura, 0f..1f) { flowAura = it }
+
+        Text("Selective Color (HueCorrect)", style = MaterialTheme.typography.labelMedium)
+        val huePresets = remember {
+            listOf(
+                "Red" to 0f,
+                "Yellow" to 60f,
+                "Green" to 120f,
+                "Cyan" to 180f,
+                "Blue" to 240f,
+                "Magenta" to 300f,
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = huePresets, key = { it.first }) { (label, deg) ->
+                val selected = kotlin.math.abs(selectiveHueTarget - deg) < 15f ||
+                    (deg == 0f && selectiveHueTarget >= 345f)
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        selectiveHueTarget = deg
+                        if (selectiveHueStrength < 0.05f) {
+                            selectiveHueStrength = 0.5f
+                        }
+                    },
+                    label = { Text(label) },
+                )
+            }
+        }
+        LabeledSlider(
+            label = "Selective Color",
+            valueText = "${(selectiveHueStrength * 100).roundToInt()}%",
+            value = selectiveHueStrength,
+            range = 0f..1f,
+        ) { selectiveHueStrength = it }
+        if (selectiveHueStrength > 0.01f) {
+            LabeledSlider(
+                label = "Hue Target",
+                valueText = "${selectiveHueTarget.roundToInt()}°",
+                value = selectiveHueTarget,
+                range = 0f..360f,
+            ) { selectiveHueTarget = it }
+        }
+        LabeledSlider("CRT Retro", "${(crtRetro * 100).roundToInt()}%", crtRetro, 0f..1f) { crtRetro = it }
+        LabeledSlider("Slit-Scan", "${(slitScan * 100).roundToInt()}%", slitScan, 0f..1f) { slitScan = it }
         LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f) { blurIntensity = it }
 
         Text("Transition In", style = MaterialTheme.typography.labelMedium)

@@ -355,6 +355,10 @@ data class ClipVisualEffects(
     val halftone: Float = 0f,
     val flowWarp: Float = 0f,
     val flowAura: Float = 0f,
+    val selectiveHueStrength: Float = 0f,
+    val selectiveHueTarget: Float = 0f,
+    val crtRetro: Float = 0f,
+    val slitScan: Float = 0f,
     val transitionIn: ClipTransition = ClipTransition.NONE,
     val fadeInMs: Long = 0L,
     val transitionOut: ClipTransition = ClipTransition.NONE,
@@ -405,6 +409,9 @@ data class ClipVisualEffects(
             halftone == 0f &&
             flowWarp == 0f &&
             flowAura == 0f &&
+            selectiveHueStrength == 0f &&
+            crtRetro == 0f &&
+            slitScan == 0f &&
             !hasFades &&
             !hasRainGlass &&
             !hasMotionBlur &&
@@ -450,6 +457,14 @@ data class ClipVisualEffects(
             halftone = clampFloat(halftone, 0f, 1f),
             flowWarp = clampFloat(flowWarp, 0f, 1f),
             flowAura = clampFloat(flowAura, 0f, 1f),
+            selectiveHueStrength = clampFloat(selectiveHueStrength, 0f, 1f),
+            selectiveHueTarget = if (selectiveHueTarget.isFinite()) {
+                ((selectiveHueTarget % 360f) + 360f) % 360f
+            } else {
+                0f
+            },
+            crtRetro = clampFloat(crtRetro, 0f, 1f),
+            slitScan = clampFloat(slitScan, 0f, 1f),
             transitionIn = if (cleanInMs > 0L) transitionIn else ClipTransition.NONE,
             fadeInMs = cleanInMs,
             transitionOut = if (cleanOutMs > 0L) transitionOut else ClipTransition.NONE,

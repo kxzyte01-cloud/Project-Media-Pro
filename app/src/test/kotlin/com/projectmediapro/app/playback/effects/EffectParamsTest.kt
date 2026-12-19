@@ -312,4 +312,58 @@ class EffectParamsTest {
         assertEquals(1920 to 1080, MorphCutMath.computeWorkingDimensions(3840, 2160, 1920))
         assertEquals(720 to 1280, MorphCutMath.computeWorkingDimensions(1080, 1920, 1280))
     }
+
+    @Test
+    fun `natron matte choke feather selective hue crt retro and slit scan sanitize cleanly`() {
+        val ckWild = ChromaKeyParams(
+            enabled = true,
+            edgeChoke = -5f,
+            edgeFeather = 9f,
+        ).sanitized()
+        assertEquals(-1f, ckWild.edgeChoke, 0.001f)
+        assertEquals(1f, ckWild.edgeFeather, 0.001f)
+
+        val ckNan = ChromaKeyParams(
+            enabled = true,
+            edgeChoke = Float.NaN,
+            edgeFeather = Float.POSITIVE_INFINITY,
+        ).sanitized()
+        assertEquals(0f, ckNan.edgeChoke, 0.001f)
+        assertEquals(0f, ckNan.edgeFeather, 0.001f)
+
+        val gradeWild = ColorGradeParams(
+            selectiveHueStrength = 4f,
+            selectiveHueTarget = -30f,
+            crtRetro = 2.5f,
+            slitScan = -1f,
+        ).sanitized()
+        assertEquals(1f, gradeWild.selectiveHueStrength, 0.001f)
+        assertEquals(330f, gradeWild.selectiveHueTarget, 0.001f)
+        assertEquals(1f, gradeWild.crtRetro, 0.001f)
+        assertEquals(0f, gradeWild.slitScan, 0.001f)
+        assertTrue(!gradeWild.isIdentity)
+
+        val gradeNan = ColorGradeParams(
+            selectiveHueStrength = Float.NaN,
+            selectiveHueTarget = Float.NaN,
+            crtRetro = Float.NEGATIVE_INFINITY,
+            slitScan = Float.NaN,
+        ).sanitized()
+        assertTrue(gradeNan.isIdentity)
+        assertEquals(0f, gradeNan.selectiveHueStrength, 0.001f)
+        assertEquals(0f, gradeNan.selectiveHueTarget, 0.001f)
+        assertEquals(0f, gradeNan.crtRetro, 0.001f)
+        assertEquals(0f, gradeNan.slitScan, 0.001f)
+
+        val negHue = com.projectmediapro.core.model.ClipVisualEffects(
+            selectiveHueStrength = -0.5f,
+            selectiveHueTarget = 400f,
+            crtRetro = 1.8f,
+            slitScan = -0.2f,
+        ).sanitized()
+        assertEquals(0f, negHue.selectiveHueStrength, 0.001f)
+        assertEquals(40f, negHue.selectiveHueTarget, 0.001f)
+        assertEquals(1f, negHue.crtRetro, 0.001f)
+        assertEquals(0f, negHue.slitScan, 0.001f)
+    }
 }

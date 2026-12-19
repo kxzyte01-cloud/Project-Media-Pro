@@ -110,6 +110,10 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uHalftone", p.halftone)
                 glProgram.setFloatUniform("uFlowWarp", p.flowWarp)
                 glProgram.setFloatUniform("uFlowAura", p.flowAura)
+                glProgram.setFloatsUniform(
+                    "uNatronFx",
+                    floatArrayOf(p.selectiveHueStrength, p.selectiveHueTarget, p.crtRetro, p.slitScan),
+                )
                 glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
                 glProgram.setFloatsUniform(
                     "uBlurVec",
@@ -204,6 +208,7 @@ class LiveColorGradeGlEffect(
                 "uniform float uFlowWarp;\n" +
                 "uniform float uFlowAura;\n" +
                 "uniform float uFlowPhase;\n" +
+                "uniform vec4 uNatronFx;\n" +
                 "uniform vec2 uTexelSize;\n" +
                 "uniform vec2 uBlurVec;\n" +
                 "uniform float uBlurIntensity;\n" +
@@ -366,6 +371,18 @@ class LiveColorGradeGlEffect(
                 "    float warpAmt = clamp(uFlowWarp, 0.0, 1.0) * 0.022;\n" +
                 "    uv += vec2(curl.x / max(flAspect, 0.001), curl.y) * warpAmt;\n" +
                 "  }\n" +
+                "  if (uNatronFx.w > 0.001) {\n" +
+                "    float ssAmt = clamp(uNatronFx.w, 0.0, 1.0);\n" +
+                "    float ssWave = sin(uv.y * 22.0 + uFlowPhase * 3.0) * 0.028 + sin(uv.y * 54.0 - uFlowPhase * 5.0) * 0.010;\n" +
+                "    uv.x += ssWave * ssAmt;\n" +
+                "  }\n" +
+                "  float crtBezelMask = 1.0;\n" +
+                "  if (uNatronFx.z > 0.001) {\n" +
+                "    vec2 crtD = uv - vec2(0.5);\n" +
+                "    float crtR2 = dot(crtD, crtD);\n" +
+                "    uv = vec2(0.5) + crtD * (1.0 + clamp(uNatronFx.z, 0.0, 1.0) * 0.24 * crtR2);\n" +
+                "    crtBezelMask = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);\n" +
+                "  }\n" +
                 "  float glTransMask = 1.0;\n" +
                 "  if (uGlTransProgress > 0.001 && uGlTransMode > 0.5) {\n" +
                 "    float gtAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);\n" +
@@ -491,6 +508,30 @@ class LiveColorGradeGlEffect(
                 "  c.r += uWarmth * 0.08 + uTint * 0.04;\n" +
                 "  c.g -= uTint * 0.08;\n" +
                 "  c.b -= uWarmth * 0.08 - uTint * 0.04;\n" +
+                // Natron HueCorrect-inspired selective color isolation (uNatronFx.x = strength, .y = targetDeg)
+                "  if (uNatronFx.x > 0.001) {\n" +
+                "    vec3 shC = clamp(c, 0.0, 1.0);\n" +
+                "    float shMax = max(shC.r, max(shC.g, shC.b));\n" +
+                "    float shMin = min(shC.r, min(shC.g, shC.b));\n" +
+                "    float shDelta = shMax - shMin;\n" +
+                "    float shHue = 0.0;\n" +
+                "    if (shDelta > 0.001) {\n" +
+                "      if (shMax == shC.r) {\n" +
+                "        shHue = mod((shC.g - shC.b) / shDelta, 6.0);\n" +
+                "      } else if (shMax == shC.g) {\n" +
+                "        shHue = ((shC.b - shC.r) / shDelta) + 2.0;\n" +
+                "      } else {\n" +
+                "        shHue = ((shC.r - shC.g) / shDelta) + 4.0;\n" +
+                "      }\n" +
+                "      shHue = mod(shHue * 60.0 + 360.0, 360.0);\n" +
+                "    }\n" +
+                "    float shDiff = abs(shHue - uNatronFx.y);\n" +
+                "    shDiff = min(shDiff, 360.0 - shDiff);\n" +
+                "    float shKeep = (1.0 - smoothstep(22.0, 58.0, shDiff)) * smoothstep(0.03, 0.14, shDelta);\n" +
+                "    float shLuma = dot(shC, vec3(0.299, 0.587, 0.114));\n" +
+                "    vec3 shOut = mix(vec3(shLuma), mix(vec3(shLuma), shC, 1.14), shKeep);\n" +
+                "    c = mix(c, shOut, clamp(uNatronFx.x, 0.0, 1.0));\n" +
+                "  }\n" +
                 "  if (uHalation > 0.001) {\n" +
                 "    vec2 hRad = uTexelSize * 4.5;\n" +
                 "    vec3 h0 = applyLookGrade(texture2D(uTexSampler, resolveUv(uv + vec2( hRad.x,  hRad.y))).rgb);\n" +
@@ -543,6 +584,20 @@ class LiveColorGradeGlEffect(
                 "    vec3 screenAura = 1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - auraCol * (auraAmt * 0.62));\n" +
                 "    c = mix(c, screenAura, auraAmt);\n" +
                 "  }\n" +
+                "  if (uNatronFx.z > 0.001) {\n" +
+                "    float crtAmt = clamp(uNatronFx.z, 0.0, 1.0);\n" +
+                "    float scan = 0.86 + 0.14 * sin(fract(uv.y * 120.0) * 6.2831853);\n" +
+                "    float triad = sin(fract(uv.x * 160.0) * 6.2831853);\n" +
+                "    vec3 maskRgb = vec3(1.0 + 0.06 * triad, 1.0 - 0.04 * abs(triad), 1.0 - 0.06 * triad);\n" +
+                "    vec2 crtEdge = abs(uv - vec2(0.5)) * 2.0;\n" +
+                "    float crtVig = 1.0 - smoothstep(0.76, 1.08, max(crtEdge.x, crtEdge.y)) * 0.55;\n" +
+                "    c = mix(c, c * scan * maskRgb * crtVig * crtBezelMask, crtAmt);\n" +
+                "  }\n" +
+                "  if (uNatronFx.w > 0.001) {\n" +
+                "    float ssPulse = 0.5 + 0.5 * sin(fract(vTexCoord.y * 7.0) * 6.2831853 + uFlowPhase * 4.0);\n" +
+                "    float ssBand = smoothstep(0.86, 0.99, ssPulse) * clamp(uNatronFx.w, 0.0, 1.0);\n" +
+                "    c += vec3(0.18, 0.82, 0.98) * (ssBand * 0.22);\n" +
+                "  }\n" +
                 "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
                 "  if (uLumaBurn > 0.001) {\n" +
@@ -564,7 +619,8 @@ class LiveColorGradeGlEffect(
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
             "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uLookIntensity",
             "uBrightness", "uContrast", "uSaturation", "uWarmth", "uTint",
-            "uHighlights", "uShadows", "uVignette", "uSharpen", "uFilmGrain", "uHalation", "uHalftone", "uFlowWarp", "uFlowAura", "uFlowPhase", "uTexelSize",
+            "uHighlights", "uShadows", "uVignette", "uSharpen", "uFilmGrain", "uHalation", "uHalftone", "uFlowWarp", "uFlowAura", "uFlowPhase",
+            "uNatronFx", "uTexelSize",
             "uBlurVec", "uBlurIntensity", "uScrimAlpha", "uScrimWhite",
             "uTransScale", "uTransOffset", "uTransRotRad", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
             "uSwirl", "uRipple", "uPixelate", "uPrismSplit",
