@@ -71,6 +71,59 @@ object OverlayTrackEngine {
         }
     }
 
+    fun addBrushStrokeClip(
+        project: Project,
+        clipId: String,
+        config: BrushStrokeConfig,
+        newTrackId: String,
+        startTimeMs: Long = 0L,
+        displayName: String = "",
+    ): Project {
+        val clean = config.sanitized()
+        if (clean.isEmpty) return project
+        val totalVideoMs = videoDurationMs(project)
+        val clampedStart = if (totalVideoMs > 0L) {
+            startTimeMs.coerceIn(0L, (totalVideoMs - TimelineSanitizer.MIN_CLIP_DURATION_MS).coerceAtLeast(0L))
+        } else {
+            startTimeMs.coerceAtLeast(0L)
+        }
+        val remainingMs = if (totalVideoMs > clampedStart) totalVideoMs - clampedStart else TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS
+        val initialDurationMs = minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, remainingMs)
+            .coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+        val resolvedName = displayName.trim().ifEmpty { clean.defaultDisplayName() }
+        val brushClip = Clip(
+            id = clipId,
+            mediaUri = "",
+            startTimeMs = clampedStart,
+            durationMs = initialDurationMs,
+            overlayCenterX = 0.5f,
+            overlayCenterY = 0.5f,
+            overlayWidthFraction = 1.0f,
+            displayName = resolvedName,
+            brushStroke = clean,
+        )
+        return TrackMutations.appendClip(project, brushClip, newTrackId, TrackType.OVERLAY)
+    }
+
+    fun updateBrushStroke(
+        project: Project,
+        clipId: String,
+        config: BrushStrokeConfig,
+        displayName: String? = null,
+    ): Project {
+        val clean = config.sanitized()
+        if (clean.isEmpty) return project
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (!clip.isBrushStroke) return@modifyClipTrack null
+            val nextName = displayName?.trim()?.ifEmpty { clean.defaultDisplayName() } ?: clean.defaultDisplayName()
+            if (clip.brushStroke == clean && clip.displayName == nextName) return@modifyClipTrack null
+            clips.toMutableList().apply {
+                set(clipIndex, clip.copy(brushStroke = clean, displayName = nextName))
+            }
+        }
+    }
+
     fun updateTransform(project: Project, clipId: String, centerX: Float, centerY: Float, widthFraction: Float): Project {
         val (clampedX, clampedY, clampedWidth) = TimelineSanitizer.sanitizeOverlayTransform(centerX, centerY, widthFraction, Clip.DEFAULT_OVERLAY_CENTER_X, Clip.DEFAULT_OVERLAY_CENTER_Y, Clip.DEFAULT_OVERLAY_WIDTH_FRACTION)
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->

@@ -44,4 +44,5 @@ data class Slot(
     val animation: ClipAnimationConfig? = null,
     val mask: ClipMaskStack? = null,
     val morphShape: MorphShapeConfig? = null,
+    val brushStroke: BrushStrokeConfig? = null,
 )

@@ -30,7 +30,7 @@ internal fun storageMediaIndex(storage: ProjectMediaStorage): EditorMediaIndexPo
         override fun index(project: Project): EditorMediaIndex {
             val overlayPaths = buildMap {
                 for (clip in project.overlayClips()) {
-                    if (clip.isMorphShape) continue
+                    if (clip.isMorphShape || clip.isBrushStroke) continue
                     val file = if (clip.isVideo) {
                         storage.resolvePreviewFile(clip.mediaUri)
                     } else {

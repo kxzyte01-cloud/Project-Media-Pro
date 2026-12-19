@@ -40,6 +40,7 @@ data class Clip(
     val displayName: String = "",
     val morphShape: MorphShapeConfig? = null,
     val preservePitch: Boolean = true,
+    val brushStroke: BrushStrokeConfig? = null,
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity
@@ -54,6 +55,7 @@ data class Clip(
     val hasCustomOverlayStyle: Boolean get() = overlayStyle != null && !overlayStyle.sanitized().isIdentity
     val hasActiveChromaKey: Boolean get() = chromaKey.enabled
     val isMorphShape: Boolean get() = morphShape != null
+    val isBrushStroke: Boolean get() = brushStroke != null
     val effectiveVolume: Float get() = if (muted) 0f else TimelineSanitizer.sanitizeVolume(volume)
 
     companion object {

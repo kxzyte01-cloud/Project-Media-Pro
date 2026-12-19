@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FirstPage
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
@@ -157,6 +158,7 @@ fun EditorBottomToolbar(
         selected?.clip?.id,
         selected?.clip?.isVideo,
         selected?.clip?.isMorphShape,
+        selected?.clip?.isBrushStroke,
         selected?.clip?.isStillImage,
         selected?.clip?.muted,
         selected?.trackType,
@@ -170,6 +172,7 @@ fun EditorBottomToolbar(
                 add(ToolbarActionItem("add_overlay", "+ Overlay", Icons.Rounded.AddPhotoAlternate, Color(0xFF818CF8), onPickOverlay))
                 add(ToolbarActionItem("add_text", "+ Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenAddText) })
                 add(ToolbarActionItem("add_shape", "+ Shape", Icons.Rounded.Category, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenAddMorphShape) })
+                add(ToolbarActionItem("add_draw", "+ Draw", Icons.Rounded.Edit, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenAddBrushStroke) })
                 add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
                 add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
                 add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })
@@ -262,6 +265,9 @@ fun EditorBottomToolbar(
                 } else if (selected.trackType == TrackType.OVERLAY) {
                     if (selected.clip.isMorphShape) {
                         add(ToolbarActionItem("edit_shape", "Edit Shape", Icons.Rounded.Category, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenEditMorphShape) })
+                    }
+                    if (selected.clip.isBrushStroke) {
+                        add(ToolbarActionItem("edit_draw", "Edit Draw", Icons.Rounded.Edit, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenEditBrushStroke) })
                     }
                     if (selected.clip.isVideo) {
                         add(ToolbarActionItem("chroma", "Chroma Key", Icons.Rounded.Key, Color(0xFF34D399)) { onEvent(EditorEvent.OpenChromaKey) })
