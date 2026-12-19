@@ -809,7 +809,6 @@ class EditorViewModel(
                 val captionsAndBeatsCoordinator = EditorCaptionsAndBeatsCoordinator(
                     store = store,
                     mediaStorage = mediaStorage,
-                    captionRepository = captionRepository,
                     pcmAudioExtractor = pcmAudioExtractor,
                     transcriptionEngine = transcriptionEngine,
                     onnxModelManager = onnxModelManager,

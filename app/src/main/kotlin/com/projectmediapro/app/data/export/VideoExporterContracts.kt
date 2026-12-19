@@ -164,7 +164,7 @@ class AndroidExportSaver(
         try {
             FileInputStream(sourceFile).use { input ->
                 FileOutputStream(targetFile).use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+                    copyCancellable(input, output)
                 }
             }
             // Never return a raw file:// URI on API 26–28 (prevents FileUriExposedException on share).

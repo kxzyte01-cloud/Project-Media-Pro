@@ -486,12 +486,29 @@ internal fun SilenceCutSheet(
                 )
             }
             if (scan.applyMorphCut) {
+                var draftMorphMs by remember {
+                    mutableFloatStateOf(scan.morphCutDurationMs.toFloat())
+                }
+                LaunchedEffect(scan.morphCutDurationMs) {
+                    val currentSnapped = ((draftMorphMs / 10f).roundToInt() * 10L)
+                        .coerceIn(ClipVisualEffects.MIN_MORPH_CUT_MS, ClipVisualEffects.MAX_MORPH_CUT_MS)
+                    if (currentSnapped != scan.morphCutDurationMs) {
+                        draftMorphMs = scan.morphCutDurationMs.toFloat()
+                    }
+                }
                 LabeledSlider(
                     label = "Morph Cut Duration",
-                    valueText = "${scan.morphCutDurationMs} ms",
-                    value = scan.morphCutDurationMs.toFloat(),
+                    valueText = "${draftMorphMs.roundToInt()} ms",
+                    value = draftMorphMs,
                     range = ClipVisualEffects.MIN_MORPH_CUT_MS.toFloat()..ClipVisualEffects.MAX_MORPH_CUT_MS.toFloat(),
-                    onValueChange = { onEvent(EditorEvent.UpdateSilenceMorphCutMs(it.toLong())) },
+                    onValueChange = {
+                        draftMorphMs = it
+                        val snapped = ((it / 10f).roundToInt() * 10L)
+                            .coerceIn(ClipVisualEffects.MIN_MORPH_CUT_MS, ClipVisualEffects.MAX_MORPH_CUT_MS)
+                        if (snapped != scan.morphCutDurationMs) {
+                            onEvent(EditorEvent.UpdateSilenceMorphCutMs(snapped))
+                        }
+                    },
                 )
             }
             Row(

@@ -1,6 +1,7 @@
 package com.projectmediapro.app.data.media
 
 import android.content.Context
+import com.projectmediapro.app.data.AtomicFileStore
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -166,11 +167,11 @@ object VideoProxyGenerator {
             }
 
             if (ok && ProjectMediaHealthChecker.isHealthyMediaFile(tempFile)) {
-                if (proxyFile.exists()) proxyFile.delete()
-                if (tempFile.renameTo(proxyFile)) {
+                runCatching {
+                    AtomicFileStore.atomicMove(tempFile, proxyFile)
                     true
-                } else {
-                    tempFile.delete()
+                }.getOrElse {
+                    runCatching { if (tempFile.exists()) tempFile.delete() }
                     false
                 }
             } else {

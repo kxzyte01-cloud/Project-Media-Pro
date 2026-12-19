@@ -212,7 +212,7 @@ class CrimsonCutoutDuotoneTemplate : BaseLyricTemplate() {
                         tc, inkP, w.text, -tw * 0.5f, inkP.textSize * 0.34f, camPose, drawPrimary = false,
                     )
                 }
-                inkP.setShadowLayer(4f * u, 0f, 2f * u, alphaOf(0xFF380000.toInt(), 0.35f * fade))
+                inkP.setShadowLayer((4f * u).coerceAtMost(25f), 0f, 2f * u, alphaOf(0xFF380000.toInt(), 0.35f * fade))
                 tc.drawText(w.text, -tw * 0.5f, inkP.textSize * 0.34f, inkP)
                 tc.restore()
             }

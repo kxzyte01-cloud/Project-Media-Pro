@@ -185,7 +185,11 @@ class LiveColorGradeGlEffect(
 
 
         const val FRAGMENT_SHADER: String =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+            "precision highp float;\n" +
+            "#else\n" +
             "precision mediump float;\n" +
+            "#endif\n" +
                 "varying vec2 vTexCoord;\n" +
                 "uniform sampler2D uTexSampler;\n" +
                 "uniform vec3 uLift;\n" +

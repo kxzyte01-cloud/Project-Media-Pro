@@ -25,7 +25,8 @@ policy violation — CI runs `scripts/check_network_clients.py` (scanning Kotlin
 
 `android.permission.RECORD_AUDIO` is strictly for user-initiated voiceover recording.
 `android.permission.ACCESS_NETWORK_STATE` must stay removed via `tools:node="remove"`.
-The only permissions allowed in the built APK are `INTERNET`, `RECORD_AUDIO`, and
+The only permissions allowed in the built APK are `INTERNET`, `RECORD_AUDIO`,
+`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROCESSING`, `FOREGROUND_SERVICE_DATA_SYNC`, and
 `com.projectmediapro.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (aapt2 CI gate).
 
 

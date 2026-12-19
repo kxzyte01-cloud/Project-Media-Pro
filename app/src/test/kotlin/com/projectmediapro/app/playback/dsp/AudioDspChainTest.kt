@@ -9,6 +9,7 @@ import kotlin.math.sin
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import com.projectmediapro.core.model.SpeedRampPreset
 import org.junit.Test
 
 
@@ -45,6 +46,21 @@ class AudioDspChainTest {
         return out
     }
 
+
+    @Test
+    fun `speed ramp effectivePitchAtMs tracks curve over clip duration`() {
+        val cfg = AudioDspConfig(
+            playbackSpeed = 1f,
+            preservePitch = false,
+            speedRamp = SpeedRampPreset.HERO,
+            clipDurationMs = 10_000L,
+        )
+        val pitchStart = cfg.effectivePitchAtMs(0L)
+        val pitchMid = cfg.effectivePitchAtMs(5_000L)
+        val pitchEnd = cfg.effectivePitchAtMs(10_000L)
+        assertTrue("Expected ramp pitch to vary between start ($pitchStart) and mid ($pitchMid)", abs(pitchStart - pitchMid) > 1.0f)
+        assertTrue("Expected ramp pitch to vary between mid ($pitchMid) and end ($pitchEnd)", abs(pitchMid - pitchEnd) > 1.0f)
+    }
 
     @Test
     fun `passthrough config is bit-exact`() {

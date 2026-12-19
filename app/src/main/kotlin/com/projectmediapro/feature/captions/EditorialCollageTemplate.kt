@@ -61,7 +61,16 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
     private var blur8: BlurMaskFilter? = null
     private var blur10: BlurMaskFilter? = null
 
-    private class BW(var x: Float, var y: Float, var size: Float, var voice: Int, var band: Int, var w: Float)
+    private class BW(
+        var x: Float,
+        var y: Float,
+        var size: Float,
+        var voice: Int,
+        var band: Int,
+        var w: Float,
+        var cachedText: String = "",
+        var cachedUpperCodePoints: List<String> = emptyList(),
+    )
 
     private val bw = ArrayList<BW>(16)
     private val bandY = FloatArray(6)
@@ -344,14 +353,19 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
                     textP.typeface = stampTf
                     textP.letterSpacing = 0f
                     textP.textSize = b.size * 0.72f
-                    val cps = ArrayList<String>(w.text.length)
-                    var ci = 0
-                    while (ci < w.text.length) {
-                        val cp = Character.codePointAt(w.text, ci)
-                        val end = ci + Character.charCount(cp)
-                        cps.add(w.text.substring(ci, end).uppercase(Locale.ROOT))
-                        ci = end
+                    if (b.cachedText != w.text) {
+                        val list = ArrayList<String>(w.text.length)
+                        var ci = 0
+                        while (ci < w.text.length) {
+                            val cp = Character.codePointAt(w.text, ci)
+                            val end = ci + Character.charCount(cp)
+                            list.add(w.text.substring(ci, end).uppercase(Locale.ROOT))
+                            ci = end
+                        }
+                        b.cachedText = w.text
+                        b.cachedUpperCodePoints = list
                     }
+                    val cps = b.cachedUpperCodePoints
                     val n = cps.size
                     val box = b.size
                     var x = -(n * (box + 3f * u)) * 0.5f
@@ -362,7 +376,7 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
                         canvas.rotate(ang)
                         rect.set(-box * 0.5f, -box * 0.62f, box * 0.5f, box * 0.38f)
                         fillP.color = alphaOf(0xFFF4F0E2.toInt(), a)
-                        fillP.setShadowLayer(3f * u, 0f, 1.5f * u, alphaOf(0xFF400404.toInt(), 0.5f * a))
+                        fillP.setShadowLayer((3f * u).coerceAtMost(25f), 0f, 1.5f * u, alphaOf(0xFF400404.toInt(), 0.5f * a))
                         canvas.drawRoundRect(rect, 3f * u, 3f * u, fillP)
                         fillP.clearShadowLayer()
                         strokeP.color = alphaOf(0xFF5A0606.toInt(), a)

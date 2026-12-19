@@ -114,7 +114,7 @@ object TimelineRangeSlicer {
             val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip)
             if (clipDurMs <= 0L) continue
             val clipStartMs = cursorMs
-            val clipEndMs = cursorMs + clipDurMs
+            val clipEndMs = TimelineSanitizer.saturatingAdd(cursorMs, clipDurMs)
             cursorMs = clipEndMs
 
             val overlapStart = max(clipStartMs, rangeStartMs)
@@ -152,7 +152,7 @@ object TimelineRangeSlicer {
             val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip)
             if (clipDurMs <= 0L) continue
             val clipStartMs = clip.startTimeMs.coerceAtLeast(0L)
-            val clipEndMs = clipStartMs + clipDurMs
+            val clipEndMs = TimelineSanitizer.saturatingAdd(clipStartMs, clipDurMs)
 
             val overlapStart = max(clipStartMs, rangeStartMs)
             val overlapEnd = min(clipEndMs, rangeEndMs)

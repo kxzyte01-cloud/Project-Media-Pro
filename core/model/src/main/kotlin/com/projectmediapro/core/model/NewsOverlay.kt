@@ -175,6 +175,8 @@ data class NewsOverlayItem(
             secondaryColorArgb = preset.secondaryColorArgb,
             textColorArgb = preset.textColorArgb,
             highlightColorArgb = preset.highlightColorArgb,
+            fontScale = preset.fontScale,
+            cornerRadiusDp = preset.cornerRadiusDp,
             useCustomColors = true,
         ),
     )

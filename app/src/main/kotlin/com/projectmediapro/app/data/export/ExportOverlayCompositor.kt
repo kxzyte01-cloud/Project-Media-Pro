@@ -92,7 +92,12 @@ class ExportOverlayCompositor(
     }
 
     private val lock = Any()
-    private val newsRenderer = NewsCanvasRenderer()
+    private val newsRenderer = NewsCanvasRenderer().apply { refreshSystemClockAnchor() }
+    private val fontsRootPrefix: String? = runCatching {
+        val fontsDir = java.io.File(mediaStorage.rootDirectory().parentFile ?: mediaStorage.rootDirectory(), "fonts").canonicalFile
+        val p = fontsDir.path
+        if (p.endsWith(java.io.File.separator)) p else "$p${java.io.File.separator}"
+    }.getOrNull()
     private val morphShapeRenderer = MorphShapeCanvasRenderer()
     private val brushStrokeRenderer = BrushStrokeCanvasRenderer()
     private var hostReleased = false
@@ -348,8 +353,10 @@ class ExportOverlayCompositor(
             return pipFrameCache[clip.id]
         }
 
-        val targetW = (safeW * clip.overlayWidthFraction.coerceIn(0.15f, 1.0f)).roundToInt().coerceIn(64, 1080)
-        val raw = runCatching {
+        val targetW = (safeW * clip.overlayWidthFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION))
+            .roundToInt()
+            .coerceIn(64, 1080)
+        val raw = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 val metaW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val metaH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
@@ -367,9 +374,14 @@ class ExportOverlayCompositor(
                     targetH,
                 )
             } else {
+                // shortcut: API 26 lacks getScaledFrameAtTime (API 27+); catch OOM and fall back to cached frame if 4K PiP exceeds RAM.
                 retriever.getFrameAtTime(sourceMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
             }
-        }.getOrNull() ?: return pipFrameCache[clip.id]
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Throwable) {
+            null
+        } ?: return pipFrameCache[clip.id]
 
         val sized = if (raw.width > targetW) {
             val scaledH = ((raw.height.toFloat() / raw.width.toFloat().coerceAtLeast(1f)) * targetW)
@@ -607,7 +619,7 @@ class ExportOverlayCompositor(
         }
         val effectiveW = (srcRect?.width() ?: bmp.width).toFloat().coerceAtLeast(1f)
         val effectiveH = (srcRect?.height() ?: bmp.height).toFloat().coerceAtLeast(1f)
-        val widthFrac = clip.overlayWidthFraction.coerceIn(0.1f, 1.0f)
+        val widthFrac = clip.overlayWidthFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
         val targetW = safeW * widthFrac * resolved.scale
         val aspect = effectiveW / effectiveH
         val targetH = targetW / aspect
@@ -715,8 +727,13 @@ class ExportOverlayCompositor(
         val customPath = style?.customFontPath
         val customBase = if (!customPath.isNullOrBlank() && customPath !in failedCustomFontPaths) {
             customFontCache[customPath] ?: runCatching {
-                val f = java.io.File(customPath)
-                if (f.isFile) Typeface.createFromFile(f) else null
+                val f = java.io.File(customPath).canonicalFile
+                val allowedPrefix = fontsRootPrefix
+                if (f.isFile && allowedPrefix != null && f.path.startsWith(allowedPrefix)) {
+                    Typeface.createFromFile(f)
+                } else {
+                    null
+                }
             }.getOrNull()?.also { customFontCache[customPath] = it }
                 ?: run {
                     failedCustomFontPaths.add(customPath)

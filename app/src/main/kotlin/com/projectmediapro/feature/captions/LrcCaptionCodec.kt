@@ -23,6 +23,10 @@ object LrcCaptionCodec {
     private const val MIN_LINE_US = 450_000L
     private const val DEFAULT_TAIL_US = 3_500_000L
     private const val MAX_SINGLE_LINE_CAP_US = 8_000_000L
+    private const val MAX_INPUT_CHARS = 1_048_576
+    private const val MAX_LINES = 10_000
+    private const val MAX_EVENTS = 20_000
+    private const val MAX_OFFSET_MS = 3_600_000L
 
     fun looksLikeLrc(text: String): Boolean {
         val sample = text.removePrefix("\uFEFF")
@@ -34,14 +38,15 @@ object LrcCaptionCodec {
         lrcText: String,
         style: CaptionStyle = CaptionStyle(),
     ): CaptionDocument {
-        val normalized = lrcText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-        val rows = normalized.split('\n')
+        val bounded = if (lrcText.length > MAX_INPUT_CHARS) lrcText.substring(0, MAX_INPUT_CHARS) else lrcText
+        val normalized = bounded.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        val rows = normalized.split('\n').take(MAX_LINES)
 
         var fileOffsetUs = 0L
         for (rawRow in rows) {
             val offsetMatch = offsetTagRegex.find(rawRow)
             if (offsetMatch != null) {
-                val ms = offsetMatch.groupValues[1].toLongOrNull() ?: 0L
+                val ms = (offsetMatch.groupValues[1].toLongOrNull() ?: 0L).coerceIn(-MAX_OFFSET_MS, MAX_OFFSET_MS)
                 // LRC spec: positive [offset:+500] shifts lyrics earlier by 500ms
                 fileOffsetUs = -ms * 1_000L
                 break
@@ -50,6 +55,7 @@ object LrcCaptionCodec {
         val events = ArrayList<RawLrcEvent>()
 
         for (rawRow in rows) {
+            if (events.size >= MAX_EVENTS) break
             val trimmed = offsetTagRegex.replace(rawRow, "").trim()
             if (trimmed.isEmpty()) continue
 
@@ -58,6 +64,9 @@ object LrcCaptionCodec {
 
             val body = lineTagRegex.replace(trimmed, "").trim()
             for (m in tagMatches) {
+                if (events.size >= MAX_EVENTS) break
+                val rawSec = m.groupValues[2].toIntOrNull() ?: continue
+                if (rawSec !in 0..59) continue
                 val tsUs = parseTimestampUs(m.groupValues[1], m.groupValues[2], m.groupValues[3]) + fileOffsetUs
                 events.add(RawLrcEvent(timeUs = max(0L, tsUs), body = body))
             }

@@ -30,7 +30,7 @@ internal fun resolveActivePlaybackSpeed(project: Project, positionMs: Long): Flo
 }
 
 private fun instantaneousClipSpeed(clip: Clip, positionMs: Long): Float {
-    val base = TimelineSanitizer.effectiveSpeed(clip).coerceIn(0.25f, 4f)
+    val base = TimelineSanitizer.effectiveSpeed(clip).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
     if (clip.speedRamp == SpeedRampPreset.NONE) return base
     val start = clip.startTimeMs.coerceAtLeast(0L)
     val relMs = (positionMs - start).coerceAtLeast(0L)
@@ -45,7 +45,7 @@ private fun instantaneousClipSpeed(clip: Clip, positionMs: Long): Float {
         preset = clip.speedRamp,
         sourceTimeUs = srcMs * 1_000L,
         sourceDurationUs = sourceSpanMs * 1_000L,
-    ).coerceIn(0.25f, 4f)
+    ).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
 }
 
 /**

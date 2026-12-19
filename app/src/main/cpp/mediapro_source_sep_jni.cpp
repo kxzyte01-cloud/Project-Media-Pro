@@ -187,7 +187,7 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     cfg.model.spleeter.vocals = vocalsPath;
     cfg.model.spleeter.accompaniment = accompanimentPath;
     cfg.model.uvr.model = "";
-    cfg.model.num_threads = numThreads > 0 ? numThreads : 2;
+    cfg.model.num_threads = (numThreads > 0) ? (numThreads > 8 ? 8 : numThreads) : 2;
     cfg.model.debug = 0;
     cfg.model.provider = "cpu";
 
@@ -230,7 +230,7 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     cfg.model.spleeter.vocals = "";
     cfg.model.spleeter.accompaniment = "";
     cfg.model.uvr.model = uvrPath;
-    cfg.model.num_threads = numThreads > 0 ? numThreads : 2;
+    cfg.model.num_threads = (numThreads > 0) ? (numThreads > 8 ? 8 : numThreads) : 2;
     cfg.model.debug = 0;
     cfg.model.provider = "cpu";
 
@@ -264,7 +264,7 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
         jint sampleRate,
         jintArray outSampleRateArr) {
     if (!ensureCApiLoaded() || handle == 0L || leftArr == nullptr || rightArr == nullptr ||
-        sampleRate <= 0) {
+        sampleRate < 8000 || sampleRate > 96000) {
         return nullptr;
     }
     const jsize leftLen = env->GetArrayLength(leftArr);

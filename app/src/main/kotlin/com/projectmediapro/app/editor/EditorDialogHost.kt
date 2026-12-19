@@ -1587,6 +1587,66 @@ internal fun ClipEffectsSheet(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(
+                onClick = {
+                    val defaultRain = RainGlassConfig()
+                    val defaultGlow = GlowConfig()
+                    filter = VideoFilterPreset.NONE
+                    lookIntensity = 1f
+                    customLutId = ""
+                    customLutName = ""
+                    customLutIntensity = 1f
+                    brightness = 0f
+                    contrast = 1f
+                    highlights = 0f
+                    shadows = 0f
+                    saturation = 1f
+                    warmth = 0f
+                    tint = 0f
+                    vignette = 0f
+                    sharpen = 0f
+                    filmGrain = 0f
+                    halation = 0f
+                    halftone = 0f
+                    flowWarp = 0f
+                    flowAura = 0f
+                    selectiveHueStrength = 0f
+                    selectiveHueTarget = 0f
+                    crtRetro = 0f
+                    slitScan = 0f
+                    transitionIn = ClipTransition.NONE
+                    fadeInMs = 0f
+                    transitionOut = ClipTransition.NONE
+                    fadeOutMs = 0f
+                    rainEnabled = defaultRain.enabled
+                    rainPreset = defaultRain.preset
+                    rainDensity = defaultRain.density
+                    rainDropSize = defaultRain.dropSize
+                    rainFallSpeed = defaultRain.fallSpeed
+                    rainRefraction = defaultRain.refraction
+                    rainFogBlur = defaultRain.fogBlur
+                    rainGloss = defaultRain.gloss
+                    rainBlurType = defaultRain.blurType
+                    glowEnabled = defaultGlow.enabled
+                    glowScattering = defaultGlow.scattering
+                    glowThreshold = defaultGlow.threshold
+                    glowIntensity = defaultGlow.intensity
+                    glowColorArgb = defaultGlow.glowColorArgb
+                    blurIntensity = 0f
+                    cpEnabled = false
+                    cpTlX = 0f; cpTlY = 0f; cpTrX = 1f; cpTrY = 0f
+                    cpBlX = 0f; cpBlY = 1f; cpBrX = 1f; cpBrY = 1f
+                    cpFeather = 0f
+                    activeCornerIdx = -1
+                },
+            ) {
+                Text("Reset All")
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(

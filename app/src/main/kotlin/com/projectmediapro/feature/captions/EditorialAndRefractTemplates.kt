@@ -231,8 +231,9 @@ internal class SpeechCadenceEssayTemplate {
             beatGlow > 0.35f -> 0.16f
             else -> 0.11f
         }
+        val bgAlphaScale = if (style.backgroundAlpha.isFinite() && style.backgroundAlpha > 0f) style.backgroundAlpha.coerceIn(0f, 1f) else 1f
         scrimPaint.shader = cachedScrimShader
-        scrimPaint.alpha = (255f * scrimStrength * env).toInt().coerceIn(0, 255)
+        scrimPaint.alpha = (255f * scrimStrength * bgAlphaScale * env).toInt().coerceIn(0, 255)
         canvas.drawRect(0f, 0f, widthPx.toFloat(), heightPx.toFloat(), scrimPaint)
 
         val maxWindow = when (cadence) {
@@ -513,20 +514,20 @@ internal class RefractGlassLyricTemplate {
         line: CaptionLine,
         style: CaptionStyle,
         customFace: Typeface?,
-        @Suppress("UNUSED_PARAMETER") playbackSpeed: Float,
-        @Suppress("UNUSED_PARAMETER") pacingMode: LyricsPacingMode,
+        playbackSpeed: Float,
+        pacingMode: LyricsPacingMode,
     ): Boolean {
         if (widthPx <= 0 || heightPx <= 0 || line.words.isEmpty()) return false
         val localUs = localMs * 1_000L
-        val elapsedMs = (localUs - line.startTimeUs) / 1_000f
-        val remainingMs = (line.endTimeUs - localUs) / 1_000f
+        val speedScale = if (playbackSpeed.isFinite()) playbackSpeed.coerceIn(0.25f, 4f) else 1f
+        val elapsedMs = ((localUs - line.startTimeUs) / 1_000f) * speedScale
+        val remainingMs = ((line.endTimeUs - localUs) / 1_000f) * speedScale
         val env = RefractGlassMath.lineEnvelope(elapsedMs, remainingMs)
         if (env <= 0.004f) return false
 
         val words = line.words
         val rawActiveIdx = EditorialCadenceMath.activeWordIndex(words, localUs).coerceIn(0, words.lastIndex)
-        // Page long unpaced lines into clean 8-word plaques so words 64+ are never dropped
-        val maxWindow = 8
+        val maxWindow = if (pacingMode == LyricsPacingMode.FAST) 5 else 8
         val windowStart = if (words.size <= maxWindow) 0 else (rawActiveIdx / maxWindow) * maxWindow
         val windowEnd = min(words.size, windowStart + maxWindow)
         val count = (windowEnd - windowStart).coerceAtMost(wordWidths.size)

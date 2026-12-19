@@ -28,6 +28,7 @@ object OrphanedTempFileCleaner {
         "projects",
         "captions",
         "fonts",
+        "luts",
         "templates",
         "whisper_models",
         "onnx_models",

@@ -302,24 +302,33 @@ class OnnxModelManager(
                 val totalBytes = if (contentLength > 0L) contentLength else variant.expectedArchiveBytes
                 val digest = MessageDigest.getInstance("SHA-256")
 
-                if (variant.isTarBz2) {
-                    extractTarBz2Stream(
-                        rawStream = connection.inputStream,
-                        digest = digest,
-                        totalBytes = totalBytes,
-                        maxCompressedBytes = variant.maxAllowedBytes,
-                        maxExtractedBytes = variant.maxAllowedBytes * 3L,
-                        targetDir = stagingDir,
-                    )
+                val archiveFile = if (variant.isTarBz2) {
+                    File(stagingDir, "${variant.id}.download.tar.bz2")
                 } else {
-                    val outFile = File(stagingDir, variant.requiredMarkerFile)
-                    copyDirectFileStream(
-                        rawStream = connection.inputStream,
-                        digest = digest,
-                        totalBytes = totalBytes,
-                        maxAllowedBytes = variant.maxAllowedBytes,
-                        targetFile = outFile,
-                    )
+                    File(stagingDir, variant.requiredMarkerFile)
+                }
+                copyDirectFileStream(
+                    rawStream = connection.inputStream,
+                    digest = digest,
+                    totalBytes = totalBytes,
+                    maxAllowedBytes = variant.maxAllowedBytes,
+                    targetFile = archiveFile,
+                )
+                val shaHex = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
+                if (!shaHex.equals(expectedSha, ignoreCase = true)) {
+                    throw SecurityException("SHA-256 verification failed for ${variant.id}.")
+                }
+
+                if (variant.isTarBz2) {
+                    _state.value = OnnxModelState.Downloading(99, "Extracting")
+                    archiveFile.inputStream().use { verifiedIn ->
+                        extractVerifiedTarBz2Stream(
+                            rawStream = verifiedIn,
+                            maxExtractedBytes = variant.maxAllowedBytes * 3L,
+                            targetDir = stagingDir,
+                        )
+                    }
+                    runCatching { archiveFile.delete() }
                 }
 
                 val markerFile = findMarkerFile(stagingDir, variant.requiredMarkerFile)
@@ -338,10 +347,6 @@ class OnnxModelManager(
                     !hasSpleeterFiles(markerFile.parentFile)
                 ) {
                     throw IllegalStateException("Downloaded archive missing Spleeter vocals or accompaniment ONNX files.")
-                }
-                val shaHex = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
-                if (!shaHex.equals(expectedSha, ignoreCase = true)) {
-                    throw SecurityException("SHA-256 verification failed for ${variant.id}.")
                 }
                 AtomicFileStore.writeUtf8Atomically(
                     directory = stagingDir,
@@ -485,53 +490,17 @@ class OnnxModelManager(
         }
     }
 
-    private suspend fun extractTarBz2Stream(
+    private suspend fun extractVerifiedTarBz2Stream(
         rawStream: InputStream,
-        digest: MessageDigest,
-        totalBytes: Long,
-        maxCompressedBytes: Long,
         maxExtractedBytes: Long,
         targetDir: File,
     ) {
         val canonicalTarget = targetDir.canonicalFile
-        var downloaded = 0L
-        var lastPct = -1
-        val countingStream = object : InputStream() {
-            override fun read(): Int {
-                val b = rawStream.read()
-                if (b >= 0) {
-                    downloaded++
-                    if (downloaded > maxCompressedBytes) {
-                        throw SecurityException("Archive exceeded max allowed compressed size.")
-                    }
-                }
-                return b
-            }
-
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                val n = rawStream.read(b, off, len)
-                if (n > 0) {
-                    downloaded += n
-                    if (downloaded > maxCompressedBytes) {
-                        throw SecurityException("Archive exceeded max allowed compressed size.")
-                    }
-                    val pct = ((downloaded * 100L) / totalBytes.coerceAtLeast(1L)).toInt().coerceIn(0, 99)
-                    if (pct != lastPct) {
-                        lastPct = pct
-                        _state.value = OnnxModelState.Downloading(pct, "Downloading & Extracting")
-                    }
-                }
-                return n
-            }
-
-            override fun close() = rawStream.close()
-        }
-
         val copyBuf = ByteArray(16_384)
         var totalExtracted = 0L
         var entryCount = 0
-        DigestInputStream(countingStream, digest).use { digestIn ->
-            BZip2CompressorInputStream(BufferedInputStream(digestIn), true).use { bzIn ->
+        BufferedInputStream(rawStream).use { bufferedIn ->
+            BZip2CompressorInputStream(bufferedIn, true).use { bzIn ->
                 TarArchiveInputStream(bzIn).use { tarIn ->
                     while (true) {
                         currentCoroutineContext().ensureActive()

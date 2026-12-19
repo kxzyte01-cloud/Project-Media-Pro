@@ -84,8 +84,10 @@ internal object AtomicFileStore {
         }
     }
 
+    const val MAX_JSON_READ_BYTES: Long = 16L * 1024L * 1024L
+
     fun readUtf8OrNull(file: File): String? = try {
-        if (file.isFile) file.readText(Charsets.UTF_8) else null
+        if (file.isFile && file.length() in 0L..MAX_JSON_READ_BYTES) file.readText(Charsets.UTF_8) else null
     } catch (ignored: IOException) {
         null
     } catch (ignored: SecurityException) {

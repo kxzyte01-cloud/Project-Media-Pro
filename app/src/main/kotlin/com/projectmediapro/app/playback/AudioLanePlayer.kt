@@ -95,6 +95,8 @@ class AudioLanePlayer(
         lastSlotIndex = -1
         lastDspConfig = null
         lastAppliedSpeed = 1f
+        player.setPlaybackSpeed(1f)
+        processor.updateSpeed(1f)
         if (slots.isEmpty()) {
             player.clearMediaItems()
             return

@@ -103,7 +103,11 @@ data class AudioDspConfig(
             0f
         } else {
             val speedAtTime = if (speedRamp != SpeedRampPreset.NONE && clipDurationMs > 0L) {
-                SpeedRampEvaluator.speedAt(speedRamp, clipDurationMs, timeMs)
+                SpeedRampEvaluator.speedAt(
+                    preset = speedRamp,
+                    sourceTimeUs = timeMs.coerceIn(0L, clipDurationMs) * 1_000L,
+                    sourceDurationUs = clipDurationMs * 1_000L,
+                )
             } else {
                 safePlaybackSpeed
             }
@@ -224,7 +228,7 @@ class AudioDspChain(
             sweepStages[stage].reset()
         }
         gateEnv = 0f; gateGain = 1f; gateHoldSamples = 0
-        duckGain = config.duckTargetGain.coerceIn(0f, 1f)
+        duckGain = if (config.autoDuckEnabled) 1f else config.duckTargetGain.coerceIn(0f, 1f)
         tunedSweepCutoff = DspMuffledSweep.OPEN_CUTOFF_HZ
         framesSinceTune = 64
         denoiser?.reset()

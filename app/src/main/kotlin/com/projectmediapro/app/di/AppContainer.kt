@@ -163,6 +163,7 @@ class AppContainer(appContext: Context) {
             File(context.filesDir, "templates"),
             File(context.filesDir, "template_media"),
             fontsDirectory,
+            File(context.filesDir, "luts"),
             motionPacksDirectory,
         ),
         modelDirs = listOf(modelsDirectory, onnxModelsDirectory),

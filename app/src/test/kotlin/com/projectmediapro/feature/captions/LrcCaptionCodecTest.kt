@@ -46,4 +46,13 @@ class LrcCaptionCodecTest {
         val srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
         assertFalse(LrcCaptionCodec.looksLikeLrc(srt))
     }
+
+    @Test
+    fun ignoresInvalidSecondsAndClampsExtremeOffset() {
+        val lrc = "[offset:9999999999999999]\n[00:99.00]Invalid seconds line\n[01:05.50]Valid line"
+        val doc = LrcCaptionCodec.decode("p1", lrc)
+        assertEquals(1, doc.lines.size)
+        assertEquals("Valid line", doc.lines[0].text)
+        assertTrue(doc.lines[0].startTimeUs >= 0L)
+    }
 }

@@ -64,7 +64,7 @@ Project Media Pro collects **zero user data**:
 - `android:usesCleartextTraffic="false"` app-wide.
 - `android:allowBackup="false"` with explicit Android 12+ cloud/D2D exclusion rules.
 - Untrusted `.pmptemplate.zip` imports enforce ZIP-slip validation, entry/size caps, strict media extension allowlists, and strip external `customFontPath` and local `imageUri`/`logoUri` fields.
-- The **only** optional network activity is downloading user-selected offline ML models from Hugging Face in **Settings**—strictly over HTTPS with pinned **SHA-256** verification before installation.
+- The **only** optional network activity is downloading user-selected offline ML models from GitHub Releases (`github.com/k2-fsa/sherpa-onnx`) in **Settings**—strictly over HTTPS with pinned **SHA-256** verification before installation.
 
 See [`SECURITY.md`](SECURITY.md) and [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) for full details.
 

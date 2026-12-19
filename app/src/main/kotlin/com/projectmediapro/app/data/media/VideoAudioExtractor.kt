@@ -76,13 +76,11 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             val buffer = ByteBuffer.allocate(maxInputSize)
             val bufferInfo = MediaCodec.BufferInfo()
 
-            val audioMime = audioFormat.getString(MediaFormat.KEY_MIME).orEmpty()
-            val muxerFormat = if (audioMime.equals("audio/opus", ignoreCase = true) ||
-                audioMime.equals("audio/vorbis", ignoreCase = true)
-            ) {
-                MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
-            } else {
-                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            val audioMime = audioFormat.getString(MediaFormat.KEY_MIME).orEmpty().lowercase()
+            val muxerFormat = when (audioMime) {
+                "audio/opus", "audio/vorbis" -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+                "audio/mp4a-latm", "audio/3gpp", "audio/amr-wb" -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+                else -> throw IOException("Unsupported audio codec for lossless extraction: $audioMime")
             }
             val partFile = File(outputFile.parentFile, "${outputFile.name}.part")
             val activeMuxer = MediaMuxer(partFile.absolutePath, muxerFormat)

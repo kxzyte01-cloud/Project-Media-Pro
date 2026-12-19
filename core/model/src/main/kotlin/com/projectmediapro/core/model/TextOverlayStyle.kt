@@ -33,7 +33,11 @@ data class TextOverlayStyle(
     val letterSpacingEm: Float = DEFAULT_LETTER_SPACING_EM,
     val customFontPath: String? = null,
 ) {
-    val fontSizeSp: Float get() = (textSizeFraction * 360f).coerceIn(12f, 56f)
+    val fontSizeSp: Float
+        get() {
+            val safe = if (textSizeFraction.isFinite()) textSizeFraction else DEFAULT_TEXT_SIZE_FRACTION
+            return (safe * 360f).coerceIn(12f, 56f)
+        }
 
     fun sanitized(): TextOverlayStyle = copy(
         textSizeFraction = if (textSizeFraction.isNaN() || textSizeFraction.isInfinite()) {

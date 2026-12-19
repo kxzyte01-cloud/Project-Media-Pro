@@ -1,6 +1,7 @@
 package com.projectmediapro.app.data.media
 
 import android.content.Context
+import com.projectmediapro.app.data.AtomicFileStore
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.projectmediapro.app.playback.effects.BuiltInCubeLutPack
@@ -260,10 +261,7 @@ object CubeLutStorage {
                 fos.write(encoded)
                 fos.fd.sync()
             }
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
+            AtomicFileStore.atomicMove(tmp, target)
         } catch (t: Throwable) {
             tmp.delete()
             throw t

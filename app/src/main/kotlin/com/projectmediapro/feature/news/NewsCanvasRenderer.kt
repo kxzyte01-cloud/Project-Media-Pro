@@ -402,9 +402,16 @@ class NewsCanvasRenderer {
         }
     }
 
-    private val defaultSystemBaseSec: Int by lazy {
+    @Volatile
+    private var defaultSystemBaseSec: Int = computeNowSeconds()
+
+    fun refreshSystemClockAnchor() {
+        defaultSystemBaseSec = computeNowSeconds()
+    }
+
+    private fun computeNowSeconds(): Int {
         val cal = Calendar.getInstance()
-        cal.get(Calendar.HOUR_OF_DAY) * 3600 +
+        return cal.get(Calendar.HOUR_OF_DAY) * 3600 +
             cal.get(Calendar.MINUTE) * 60 +
             cal.get(Calendar.SECOND)
     }

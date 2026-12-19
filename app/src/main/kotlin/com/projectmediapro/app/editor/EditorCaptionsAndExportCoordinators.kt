@@ -31,7 +31,6 @@ import com.projectmediapro.core.model.hasVideoContent
 import com.projectmediapro.core.model.timelineDurationMs
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
-import com.projectmediapro.feature.captions.CaptionRepository
 import com.projectmediapro.feature.captions.CaptionStyle
 import com.projectmediapro.feature.captions.CaptionTemplateId
 import com.projectmediapro.feature.captions.LrcCaptionCodec
@@ -65,8 +64,6 @@ import kotlinx.coroutines.withContext
 class EditorCaptionsAndBeatsCoordinator(
     private val store: EditorProjectStore,
     private val mediaStorage: ProjectMediaStorage,
-    @Suppress("UNUSED_PRIVATE_PROPERTY")
-    private val captionRepository: CaptionRepository,
     private val pcmAudioExtractor: PcmAudioExtractor,
     private val transcriptionEngine: TranscriptionEngine,
     private val onnxModelManager: OnnxModelManager? = null,

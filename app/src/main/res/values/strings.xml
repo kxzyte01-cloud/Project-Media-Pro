@@ -466,8 +466,6 @@
     <string name="editor_export_bitrate_fast">Fast</string>
     <string name="editor_export_bitrate_standard">Balanced</string>
     <string name="editor_export_bitrate_high">High</string>
-    <string name="editor_export_optical_flow_title">Optical Flow</string>
-    <string name="editor_export_optical_flow_hint">Smooths motion &amp; slow-mo frames on export</string>
     <string name="editor_speed_ramp_heading">Velocity Speed Ramp</string>
     <string name="editor_speed_ramp_none">Normal</string>
     <string name="editor_speed_ramp_montage">Montage</string>

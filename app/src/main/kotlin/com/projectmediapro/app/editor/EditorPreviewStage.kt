@@ -1240,16 +1240,24 @@ private fun decodeSampledBitmap(
 
 private fun applyOverlayBlendMode(src: Bitmap, mode: OverlayBlendMode): Bitmap {
     if (mode == OverlayBlendMode.NORMAL) return src
-    val w = src.width
-    val h = src.height
-    val pixels = IntArray(w * h)
-    src.getPixels(pixels, 0, w, 0, 0, w, h)
-    for (i in pixels.indices) {
-        pixels[i] = OverlayVisualStyle.transformPixel(pixels[i], mode)
+    return try {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            pixels[i] = OverlayVisualStyle.transformPixel(pixels[i], mode)
+        }
+        val out = if (src.isMutable && src.config == Bitmap.Config.ARGB_8888) {
+            src
+        } else {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        }
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        out
+    } catch (_: OutOfMemoryError) {
+        src
     }
-    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    out.setPixels(pixels, 0, w, 0, 0, w, h)
-    return out
 }
 
 private fun applyNormalizedCrop(bitmap: Bitmap, crop: ClipCrop): Bitmap {

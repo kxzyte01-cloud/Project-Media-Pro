@@ -405,8 +405,23 @@ fun NewsStudioSheet(
                         if (overlays.isNotEmpty()) {
                             TextButton(
                                 onClick = {
-                                    val matching = NewsBrandPreset.BUILT_IN_PRESETS.firstOrNull { it.themeVariant == theme }
-                                        ?: NewsBrandPreset.BUILT_IN_PRESETS.first()
+                                    val matching = NewsBrandPreset.BUILT_IN_PRESETS.firstOrNull {
+                                        it.themeVariant == theme &&
+                                            it.primaryColorArgb == styleConfig.primaryColorArgb &&
+                                            it.secondaryColorArgb == styleConfig.secondaryColorArgb &&
+                                            it.textColorArgb == styleConfig.textColorArgb &&
+                                            it.highlightColorArgb == styleConfig.highlightColorArgb
+                                    } ?: NewsBrandPreset(
+                                        id = "active_custom_brand",
+                                        name = "Active Brand",
+                                        primaryColorArgb = styleConfig.primaryColorArgb,
+                                        secondaryColorArgb = styleConfig.secondaryColorArgb,
+                                        textColorArgb = styleConfig.textColorArgb,
+                                        highlightColorArgb = styleConfig.highlightColorArgb,
+                                        fontScale = styleConfig.fontScale,
+                                        cornerRadiusDp = styleConfig.cornerRadiusDp,
+                                        themeVariant = theme,
+                                    )
                                     onApplyBrandToAll(matching)
                                 },
                             ) {
@@ -418,8 +433,11 @@ fun NewsStudioSheet(
                         items(items = NewsBrandPreset.BUILT_IN_PRESETS, key = { it.id }) { preset ->
                             FilterChip(
                                 selected = theme == preset.themeVariant &&
+                                    styleConfig.useCustomColors &&
                                     styleConfig.primaryColorArgb == preset.primaryColorArgb &&
-                                    styleConfig.secondaryColorArgb == preset.secondaryColorArgb,
+                                    styleConfig.secondaryColorArgb == preset.secondaryColorArgb &&
+                                    styleConfig.textColorArgb == preset.textColorArgb &&
+                                    styleConfig.highlightColorArgb == preset.highlightColorArgb,
                                 onClick = {
                                     theme = preset.themeVariant
                                     styleConfig = styleConfig.copy(
@@ -560,15 +578,15 @@ fun NewsStudioSheet(
                         NewsSliderRow(
                             label = "Target X",
                             valueText = "${(anchorX * 100f).roundToInt()}%",
-                            value = anchorX,
-                            range = 0.08f..0.92f,
+                            value = anchorX.coerceIn(0.14f, 0.86f),
+                            range = 0.14f..0.86f,
                             onValueChange = { anchorX = it },
                         )
                         NewsSliderRow(
                             label = "Target Y",
                             valueText = "${(anchorY * 100f).roundToInt()}%",
-                            value = anchorY,
-                            range = 0.08f..0.92f,
+                            value = anchorY.coerceIn(0.14f, 0.86f),
+                            range = 0.14f..0.86f,
                             onValueChange = { anchorY = it },
                         )
                         NewsSliderRow(
@@ -1045,7 +1063,7 @@ private fun templateSubtitle(id: NewsTemplateId): String = when (id) {
     NewsTemplateId.DUAL_BOX_SPLIT -> "Twin apertures + signal link"
     NewsTemplateId.ARTICLE_PUSH_IN_25D -> "Tilted newspaper push-in"
     NewsTemplateId.TIMELINE_SCRUBBER -> "Calibrated ticks + vernier"
-    NewsTemplateId.L_BAR_STUDIO_FRAME -> "Telemetry column + crawl"
+    NewsTemplateId.L_BAR_STUDIO_FRAME -> "Telemetry column + headline rail"
 }
 
 private fun defaultHeadlineFor(id: NewsTemplateId): String = when (id) {

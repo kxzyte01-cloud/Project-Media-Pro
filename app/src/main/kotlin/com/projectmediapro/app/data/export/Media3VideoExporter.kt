@@ -208,6 +208,10 @@ class Media3VideoExporter(
             spanCursorMs += clipDurMs
         }
         val morphCutWindows = MorphCutMath.buildExportWindows(exportSpans)
+        val hasAnyCornerPin = resolvedVideoEntries.any { it.first.visualEffects?.hasCornerPin == true }
+        val hasAnyMask = resolvedVideoEntries.any { it.first.hasActiveMask }
+        val hasCompositionCanvasBg =
+            (hasAnyMask || hasAnyCornerPin) && project.canvasBackground != CanvasBackground.BLACK
 
         val videoItems = mutableListOf<EditedMediaItem>()
         val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
@@ -234,6 +238,7 @@ class Media3VideoExporter(
                     duckGainAtTimelineMs = duckGainAtTimelineMs,
                     morphAudioSeamIn = morphIn,
                     morphAudioSeamOut = morphOut,
+                    deferCanvasBgToComposition = hasCompositionCanvasBg,
                 ),
             )
             exportVideoIntervals.add(Triple(videoCursorMs, videoCursorMs + clipDurMs, clip))
@@ -329,8 +334,7 @@ class Media3VideoExporter(
         val hasAnyLut = exportVideoIntervals.any { it.third.visualEffects?.hasCustomLut == true }
         val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
         val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true }
-        val hasAnyCornerPin = exportVideoIntervals.any { it.third.visualEffects?.hasCornerPin == true }
-        val hasAnyMask = exportVideoIntervals.any { it.third.hasActiveMask }
+        // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
         val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyMask || project.videoClips().any { clip ->
             clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
@@ -410,7 +414,7 @@ class Media3VideoExporter(
                 ),
             )
         }
-        if ((hasAnyMask || hasAnyCornerPin) && project.canvasBackground != CanvasBackground.BLACK) {
+        if (hasCompositionCanvasBg) {
             compositionVideoEffects.add(
                 CanvasBackgroundGlEffect(
                     targetWidth = spec.width,
@@ -466,6 +470,7 @@ class Media3VideoExporter(
         duckGainAtTimelineMs: ((Long) -> Float)?,
         morphAudioSeamIn: Boolean = false,
         morphAudioSeamOut: Boolean = false,
+        deferCanvasBgToComposition: Boolean = false,
     ): EditedMediaItem {
         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
         val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
@@ -556,7 +561,7 @@ class Media3VideoExporter(
             )
         }
 
-        if (project.canvasBackground == CanvasBackground.BLACK) {
+        if (project.canvasBackground == CanvasBackground.BLACK || deferCanvasBgToComposition) {
             videoEffects.add(
                 Presentation.createForWidthAndHeight(
                     spec.width,
