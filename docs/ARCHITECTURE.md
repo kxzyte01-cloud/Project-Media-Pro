@@ -15,7 +15,7 @@ Project Media Pro uses a clean, modular, unidirectional-data-flow (UDF) architec
   - `settings/` — Theme persistence (`DataStore`), `AppStorageInspector` (storage usage & 1-tap export cache cleanup), offline Lyrics AI model manager UI, and bundled offline privacy policy.
 - **`:core:model`** (Pure Kotlin/JVM — zero Android imports):
   - `schemaVersion = 1` backward-compatible `@Serializable` models (`Project`, `Track`, `Clip`, `Template`, `Slot`, `TemplateTextClip`, `AudioEnhanceConfig`, `ClipVisualEffects`, `OverlayVisualStyle`, `SpeedRampPreset`).
-  - Pure domain engines (`ProjectTimeline`, `UndoRedoManager`, `TemplateApplier`, `ProjectToTemplateConverter`, `ProjectRemixEngine`, `StarterTemplates`).
+  - Pure domain engines (`ProjectTimeline`, `UndoRedoManager`, `TemplateApplier`, `ProjectToTemplateConverter`, `StarterTemplates`).
 - **`:core:designsystem`** (`com.android.library`, `compileSdk = 36`, `minSdk = 26`):
   - Semantic Material 3 color, spacing, shape, and typography tokens (`ProjectMediaProTheme`, `MediaProSpacing`, `MediaProShapes`, `MediaProTopBar`, `SectionHeader`).
 
