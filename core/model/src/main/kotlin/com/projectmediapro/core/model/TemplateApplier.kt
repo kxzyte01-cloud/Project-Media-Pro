@@ -10,6 +10,36 @@ object TemplateApplier {
         project = appendPositionedAudioSlots(project, template.audioSlots(), resolvedMediaBySlotId, idProvider)
         val totalVideoMs = videoDurationMs(project)
         for (slot in template.overlaySlots()) {
+            val slotMorph = slot.morphShape?.sanitized()
+            if (slotMorph != null) {
+                val desiredMorphDurationMs = if (slot.durationMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) {
+                    slot.durationMs
+                } else if (totalVideoMs > 0L) {
+                    (totalVideoMs - slot.startTimeMs.coerceAtLeast(0L)).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+                } else {
+                    TemplateBuilder.DEFAULT_OVERLAY_DURATION_MS
+                }
+                val placement = clampTimedPlacement(slot.startTimeMs, desiredMorphDurationMs, totalVideoMs) ?: continue
+                val shapeClip = Clip(
+                    id = idProvider(),
+                    mediaUri = "",
+                    startTimeMs = placement.first,
+                    durationMs = placement.second,
+                    overlayCenterX = slot.overlayCenterX,
+                    overlayCenterY = slot.overlayCenterY,
+                    overlayWidthFraction = slot.overlayWidthFraction,
+                    overlayStyle = slot.overlayStyle,
+                    rotationDegrees = slot.rotationDegrees,
+                    flipHorizontal = slot.flipHorizontal,
+                    flipVertical = slot.flipVertical,
+                    animation = slot.animation?.sanitized(placement.second)?.takeUnless { it.isIdentity },
+                    mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity },
+                    displayName = slot.label.ifBlank { slotMorph.defaultDisplayName() },
+                    morphShape = slotMorph,
+                )
+                project = TrackMutations.appendClip(project, shapeClip, idProvider(), TrackType.OVERLAY)
+                continue
+            }
             val media = resolvedMediaBySlotId[slot.id] ?: continue
             val isPipVideo = media.isVideo
             if (isPipVideo && media.durationMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) continue

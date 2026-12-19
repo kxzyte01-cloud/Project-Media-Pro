@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Transform
@@ -155,6 +156,7 @@ fun EditorBottomToolbar(
     val actions = remember(
         selected?.clip?.id,
         selected?.clip?.isVideo,
+        selected?.clip?.isMorphShape,
         selected?.clip?.isStillImage,
         selected?.clip?.muted,
         selected?.trackType,
@@ -167,6 +169,7 @@ fun EditorBottomToolbar(
                 add(ToolbarActionItem("add_audio", "+ Audio", Icons.Rounded.MusicNote, Color(0xFF34D399), onPickAudio))
                 add(ToolbarActionItem("add_overlay", "+ Overlay", Icons.Rounded.AddPhotoAlternate, Color(0xFF818CF8), onPickOverlay))
                 add(ToolbarActionItem("add_text", "+ Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenAddText) })
+                add(ToolbarActionItem("add_shape", "+ Shape", Icons.Rounded.Category, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenAddMorphShape) })
                 add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
                 add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
                 add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })
@@ -257,6 +260,9 @@ fun EditorBottomToolbar(
                     )
                     add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
                 } else if (selected.trackType == TrackType.OVERLAY) {
+                    if (selected.clip.isMorphShape) {
+                        add(ToolbarActionItem("edit_shape", "Edit Shape", Icons.Rounded.Category, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenEditMorphShape) })
+                    }
                     if (selected.clip.isVideo) {
                         add(ToolbarActionItem("chroma", "Chroma Key", Icons.Rounded.Key, Color(0xFF34D399)) { onEvent(EditorEvent.OpenChromaKey) })
                         add(ToolbarActionItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })

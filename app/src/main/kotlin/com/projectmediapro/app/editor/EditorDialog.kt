@@ -17,6 +17,7 @@ sealed interface EditorDialog {
     data class OverlayPosition(val clipId: String) : EditorDialog
     data class OverlayTiming(val clipId: String) : EditorDialog
     data class TextEdit(val clipId: String?) : EditorDialog
+    data class MorphShapeEdit(val clipId: String?) : EditorDialog
     data class TextPosition(val clipId: String) : EditorDialog
     data class TextTiming(val clipId: String) : EditorDialog
     data class Keyframes(val clipId: String) : EditorDialog

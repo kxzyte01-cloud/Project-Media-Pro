@@ -18,9 +18,10 @@ object ProjectToTemplateConverter {
             }
         }
         project.overlayClips().forEachIndexed { index, clip ->
-            val isReplaceable = clip.id in replaceableClipIds
-            val lockedPath = if (isReplaceable) null else lockedMediaPathsByClipId[clip.id]
-            slots.add(Slot(id = idProvider(), label = "Overlay ${index + 1}", requiredType = TrackType.OVERLAY, filledMediaUri = lockedPath, role = SlotRole.OVERLAY, isReplaceable = isReplaceable || lockedPath == null, durationMs = clip.durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), overlayCenterX = clip.overlayCenterX, overlayCenterY = clip.overlayCenterY, overlayWidthFraction = clip.overlayWidthFraction, overlayStyle = clip.overlayStyle, isVideo = clip.isVideo, muted = clip.muted, chromaKey = clip.chromaKey, animation = clip.animation?.takeUnless { it.isIdentity }, mask = clip.mask?.sanitized()?.takeUnless { it.isIdentity }))
+            val isReplaceable = if (clip.isMorphShape) false else (clip.id in replaceableClipIds)
+            val lockedPath = if (clip.isMorphShape || isReplaceable) null else lockedMediaPathsByClipId[clip.id]
+            val slotLabel = if (clip.isMorphShape) clip.displayName.ifBlank { "Shape ${index + 1}" } else "Overlay ${index + 1}"
+            slots.add(Slot(id = idProvider(), label = slotLabel, requiredType = TrackType.OVERLAY, filledMediaUri = lockedPath, role = SlotRole.OVERLAY, isReplaceable = if (clip.isMorphShape) false else (isReplaceable || lockedPath == null), durationMs = clip.durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), startTimeMs = clip.startTimeMs.coerceAtLeast(0L), overlayCenterX = clip.overlayCenterX, overlayCenterY = clip.overlayCenterY, overlayWidthFraction = clip.overlayWidthFraction, overlayStyle = clip.overlayStyle, rotationDegrees = clip.rotationDegrees, flipHorizontal = clip.flipHorizontal, flipVertical = clip.flipVertical, isVideo = clip.isVideo, muted = clip.muted, chromaKey = clip.chromaKey, animation = clip.animation?.takeUnless { it.isIdentity }, mask = clip.mask?.sanitized()?.takeUnless { it.isIdentity }, morphShape = clip.morphShape?.sanitized()))
         }
         val textClips = project.textClips().filter { it.textContent.isNotBlank() }.map { clip ->
             TemplateTextClip(id = idProvider(), textContent = clip.textContent, startTimeMs = clip.startTimeMs.coerceAtLeast(0L), durationMs = clip.durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), centerX = clip.overlayCenterX, centerY = clip.overlayCenterY, widthFraction = clip.overlayWidthFraction, textStyle = clip.textStyle, animation = clip.animation?.takeUnless { it.isIdentity })

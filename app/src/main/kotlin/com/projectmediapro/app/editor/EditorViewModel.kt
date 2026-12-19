@@ -168,6 +168,13 @@ class EditorViewModel(
             EditorEvent.OpenOverlayTiming -> openClipDialog(TrackType.OVERLAY) { EditorDialog.OverlayTiming(it) }
             EditorEvent.OpenAddText -> openGlobalDialog(EditorDialog.TextEdit(clipId = null))
             EditorEvent.OpenEditText -> openClipDialog(TrackType.TEXT) { EditorDialog.TextEdit(it) }
+            EditorEvent.OpenAddMorphShape -> openGlobalDialog(EditorDialog.MorphShapeEdit(clipId = null))
+            EditorEvent.OpenEditMorphShape -> {
+                val loc = store.loadedOrNull?.selectedLocation()
+                if (loc != null && loc.trackType == TrackType.OVERLAY && loc.clip.isMorphShape) {
+                    store.updateLoaded { it.copy(activeDialog = EditorDialog.MorphShapeEdit(loc.clip.id)) }
+                }
+            }
             EditorEvent.OpenTextPosition -> openClipDialog(TrackType.TEXT) { EditorDialog.TextPosition(it) }
             EditorEvent.OpenTextTiming -> openClipDialog(TrackType.TEXT) { EditorDialog.TextTiming(it) }
             EditorEvent.OpenKeyframes -> openClipDialog(TrackType.OVERLAY, TrackType.TEXT) {
@@ -321,6 +328,16 @@ class EditorViewModel(
                     timelineCoordinator.applyText(
                         text = event.text,
                         style = event.style,
+                        playheadMs = playback.currentPositionMs(),
+                        editingClipId = targetClipId,
+                    )
+                }
+            }
+            is EditorEvent.ApplyMorphShape -> {
+                val targetClipId = event.clipId ?: (store.loadedOrNull?.activeDialog as? EditorDialog.MorphShapeEdit)?.clipId
+                launchSerial {
+                    timelineCoordinator.applyMorphShape(
+                        config = event.config,
                         playheadMs = playback.currentPositionMs(),
                         editingClipId = targetClipId,
                     )

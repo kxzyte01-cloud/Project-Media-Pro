@@ -14,6 +14,7 @@ import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsOverlayEngine
 import com.projectmediapro.core.model.NewsOverlayItem
@@ -371,6 +372,34 @@ class EditorTimelineCoordinator(
         if (selected.trackType != TrackType.OVERLAY) return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             val updated = OverlayTrackEngine.updateTiming(project, selected.clip.id, startTimeMs, durationMs)
+            updated.takeIf { it != project }
+        }
+    }
+
+
+    suspend fun applyMorphShape(
+        config: MorphShapeConfig,
+        playheadMs: Long,
+        editingClipId: String? = null,
+    ): EditorEditOutcome {
+        val dialog = store.loadedOrNull?.activeDialog as? EditorDialog.MorphShapeEdit
+        val editingId = editingClipId ?: dialog?.clipId
+        if (editingId != null) {
+            return store.transition(preferredSelectedClipId = editingId, undoable = true) { project ->
+                val updated = OverlayTrackEngine.updateMorphShape(project, editingId, config)
+                updated.takeIf { it != project }
+            }
+        }
+        val newClipId = idProvider()
+        val newTrackId = idProvider()
+        return store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+            val updated = OverlayTrackEngine.addMorphShapeClip(
+                project = project,
+                clipId = newClipId,
+                config = config,
+                newTrackId = newTrackId,
+                startTimeMs = playheadMs.coerceAtLeast(0L),
+            )
             updated.takeIf { it != project }
         }
     }

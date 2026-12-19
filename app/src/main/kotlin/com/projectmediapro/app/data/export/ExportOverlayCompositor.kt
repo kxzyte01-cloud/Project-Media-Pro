@@ -21,6 +21,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.editor.ClipMaskBitmapHelper
+import com.projectmediapro.app.editor.MorphShapeCanvasRenderer
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
@@ -91,6 +92,7 @@ class ExportOverlayCompositor(
 
     private val lock = Any()
     private val newsRenderer = NewsCanvasRenderer()
+    private val morphShapeRenderer = MorphShapeCanvasRenderer()
     private var hostReleased = false
     private var lastFrameWasBlank = false
     private var lastRenderedPtsUs: Long = Long.MIN_VALUE
@@ -128,6 +130,7 @@ class ExportOverlayCompositor(
     init {
         val maxOverlayDim = max(safeW, safeH).coerceAtMost(1080)
         for (clip in overlays) {
+            if (clip.isMorphShape) continue
             val file = mediaStorage.resolve(clip.mediaUri) ?: continue
             if (!file.exists() || file.length() <= 0L) continue
             if (clip.isVideo) {
@@ -214,6 +217,11 @@ class ExportOverlayCompositor(
             val start = clip.startTimeMs.coerceAtLeast(0L)
             val dur = TimelineSanitizer.effectiveDurationMs(clip)
             val elapsed = (timeMs - start).coerceAtLeast(0L)
+            if (clip.isMorphShape) {
+                drawMorphShapeOverlay(canvas, clip, elapsed, dur)
+                drew = true
+                continue
+            }
             val frameBitmap = if (clip.isVideo) {
                 resolvePipFrame(clip, elapsed)
             } else {
@@ -384,6 +392,81 @@ class ExportOverlayCompositor(
         }
         pipLastBucket[clip.id] = bucket
         return processed
+    }
+
+
+    private fun drawMorphShapeOverlay(
+        canvas: Canvas,
+        clip: Clip,
+        elapsedMs: Long,
+        durationMs: Long,
+    ) {
+        val morphConfig = clip.morphShape ?: return
+        val baseResolved = KeyframeInterpolator.evaluateAtTime(
+            baseCenterX = clip.overlayCenterX,
+            baseCenterY = clip.overlayCenterY,
+            keyframes = clip.keyframes,
+            elapsedTime = elapsedMs,
+            totalDuration = durationMs,
+        )
+        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+            base = baseResolved,
+            anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
+        )
+        val style = clip.overlayStyle?.sanitized()
+        val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
+        if (combinedOpacity <= 0.005f) return
+
+        val widthFrac = clip.overlayWidthFraction.coerceIn(
+            Clip.MIN_OVERLAY_WIDTH_FRACTION,
+            Clip.MAX_OVERLAY_WIDTH_FRACTION,
+        )
+        val diameterPx = (safeW * widthFrac * resolved.scale).coerceAtLeast(2f)
+        val cx = resolved.centerX.coerceIn(-0.5f, 1.5f) * safeW
+        val cy = resolved.centerY.coerceIn(-0.5f, 1.5f) * safeH
+        val dst = RectF(
+            cx - diameterPx * 0.5f,
+            cy - diameterPx * 0.5f,
+            cx + diameterPx * 0.5f,
+            cy + diameterPx * 0.5f,
+        )
+
+        val maskBmp = if (clip.hasActiveMask) {
+            ClipMaskBitmapHelper.getOrCreateMask(clip.mask, diameterPx, diameterPx)
+        } else {
+            null
+        }
+        canvas.save()
+        if (abs(resolved.rotationDegrees) > 0.01f) {
+            canvas.rotate(resolved.rotationDegrees, cx, cy)
+        }
+        val maskLayerId = if (maskBmp != null) {
+            val id = canvas.saveLayer(dst, null)
+            canvas.clipRect(dst)
+            id
+        } else {
+            -1
+        }
+
+        morphShapeRenderer.drawMorphShape(
+            canvas = canvas,
+            config = morphConfig,
+            centerX = cx,
+            centerY = cy,
+            diameterPx = diameterPx,
+            elapsedMs = elapsedMs,
+            durationMs = durationMs,
+            opacity = combinedOpacity,
+            extraRotationDeg = clip.rotationDegrees.toFloat(),
+            flipHorizontal = clip.flipHorizontal,
+            flipVertical = clip.flipVertical,
+        )
+
+        if (maskBmp != null && maskLayerId >= 0) {
+            canvas.drawBitmap(maskBmp, null, dst, maskPaint)
+            canvas.restoreToCount(maskLayerId)
+        }
+        canvas.restore()
     }
 
     private fun drawOverlayBitmap(

@@ -132,6 +132,7 @@ fun EditorDialogHost(
         is EditorDialog.ClipMask -> dialog.clipId
         is EditorDialog.SilenceCut -> dialog.clipId
         is EditorDialog.TextEdit -> dialog.clipId
+        is EditorDialog.MorphShapeEdit -> dialog.clipId
         EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
         EditorDialog.Canvas, EditorDialog.Captions, EditorDialog.NewsStudio -> null
     }
@@ -145,7 +146,8 @@ fun EditorDialogHost(
         dialog is EditorDialog.ClipEffects ||
         dialog is EditorDialog.ClipMask ||
         dialog is EditorDialog.OverlayPosition ||
-        dialog is EditorDialog.TextPosition
+        dialog is EditorDialog.TextPosition ||
+        dialog is EditorDialog.MorphShapeEdit
     val projectDurationMs = remember(loaded.project) {
         TimelineSanitizer.latestClipEndMs(loaded.project.tracks)
             .coerceAtLeast(loaded.project.durationMs)
@@ -245,6 +247,10 @@ fun EditorDialogHost(
             is EditorDialog.TextEdit -> {
                 val existing = dialog.clipId?.let { loaded.clipFor(it) }
                 TextEditSheet(existing = existing, onEvent = onEvent, onDismiss = dismiss)
+            }
+            is EditorDialog.MorphShapeEdit -> {
+                val existing = dialog.clipId?.let { loaded.clipFor(it) }
+                MorphShapeSheet(existing = existing, onEvent = onEvent, onDismiss = dismiss)
             }
             is EditorDialog.TextPosition -> TextPositionSheet(
                 clip = requireNotNull(resolvedClip),
@@ -804,6 +810,8 @@ internal fun ClipEffectsSheet(
     var filmGrain by remember(clip.id) { mutableFloatStateOf(init.filmGrain) }
     var halation by remember(clip.id) { mutableFloatStateOf(init.halation) }
     var halftone by remember(clip.id) { mutableFloatStateOf(init.halftone) }
+    var flowWarp by remember(clip.id) { mutableFloatStateOf(init.flowWarp) }
+    var flowAura by remember(clip.id) { mutableFloatStateOf(init.flowAura) }
     var deletingLutId by remember { mutableStateOf<String?>(null) }
 
     var rainEnabled by remember(clip.id) { mutableStateOf(initRain.enabled) }
@@ -854,6 +862,8 @@ internal fun ClipEffectsSheet(
         filmGrain = filmGrain,
         halation = halation,
         halftone = halftone,
+        flowWarp = flowWarp,
+        flowAura = flowAura,
         transitionIn = transitionIn,
         fadeInMs = if (transitionIn == ClipTransition.NONE) 0L else fadeInMs.roundToInt().toLong(),
         transitionOut = transitionOut,
@@ -926,6 +936,8 @@ internal fun ClipEffectsSheet(
                     filmGrain = 0f
                     halation = 0f
                     halftone = 0f
+                    flowWarp = 0f
+                    flowAura = 0f
                 },
             ) {
                 Text("Reset Color")
@@ -1064,6 +1076,8 @@ internal fun ClipEffectsSheet(
         LabeledSlider("Film Grain", "${(filmGrain * 100).roundToInt()}%", filmGrain, 0f..1f) { filmGrain = it }
         LabeledSlider("Halation", "${(halation * 100).roundToInt()}%", halation, 0f..1f) { halation = it }
         LabeledSlider("Halftone", "${(halftone * 100).roundToInt()}%", halftone, 0f..1f) { halftone = it }
+        LabeledSlider("Flow Warp", "${(flowWarp * 100).roundToInt()}%", flowWarp, 0f..1f) { flowWarp = it }
+        LabeledSlider("Flow Aura", "${(flowAura * 100).roundToInt()}%", flowAura, 0f..1f) { flowAura = it }
         LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f) { blurIntensity = it }
 
         Text("Transition In", style = MaterialTheme.typography.labelMedium)

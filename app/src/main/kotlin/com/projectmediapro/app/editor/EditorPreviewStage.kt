@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.media.ExifInterface
 import android.view.TextureView
 import android.view.ViewGroup
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,6 +63,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -386,6 +389,7 @@ private fun PreviewDynamicLayers(
     val project = loaded.project
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val pipPoolVersion by engine.pipPoolVersion.collectAsStateWithLifecycle()
+    val morphShapeRenderer = remember { MorphShapeCanvasRenderer() }
     val beatFx = remember(project.beatMarkers, project.soundReactiveEnabled, playheadMs) {
         EditorPlaybackMapper.evaluateBeatFx(project, playheadMs)
     }
@@ -428,7 +432,7 @@ private fun PreviewDynamicLayers(
                 val style = overlay.overlayStyle?.sanitized()
                 val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
                 if (combinedOpacity > 0.005f) {
-                    val widthFrac = overlay.overlayWidthFraction.coerceIn(0.15f, 1.0f)
+                    val widthFrac = overlay.overlayWidthFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
                     val boxW = stageMaxWidth * widthFrac
                     val offsetXPx = ((resolved.centerX - 0.5f) * stageWidthPx).roundToInt()
                     val offsetYPx = ((resolved.centerY - 0.5f) * stageHeightPx).roundToInt()
@@ -489,7 +493,31 @@ private fun PreviewDynamicLayers(
                             Modifier
                         }
                         Box(modifier = Modifier.fillMaxWidth().then(overlayMaskModifier)) {
-                            if (overlay.isVideo) {
+                            val morphConfig = overlay.morphShape
+                            if (morphConfig != null) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f),
+                                ) {
+                                    val diameter = minOf(size.width, size.height)
+                                    drawIntoCanvas { canvas ->
+                                        morphShapeRenderer.drawMorphShape(
+                                            canvas = canvas.nativeCanvas,
+                                            config = morphConfig,
+                                            centerX = size.width * 0.5f,
+                                            centerY = size.height * 0.5f,
+                                            diameterPx = diameter,
+                                            elapsedMs = localOffsetMs,
+                                            durationMs = durMs,
+                                            opacity = 1f,
+                                            extraRotationDeg = overlay.rotationDegrees.toFloat(),
+                                            flipHorizontal = overlay.flipHorizontal,
+                                            flipVertical = overlay.flipVertical,
+                                        )
+                                    }
+                                }
+                            } else if (overlay.isVideo) {
                                 val pipPlayer = remember(overlay.id, pipPoolVersion) { engine.pipPlayer(overlay.id) }
                                 val vs = pipPlayer?.videoSize
                                 val pipRatio = if (vs != null && vs.width > 0 && vs.height > 0) {
@@ -907,6 +935,8 @@ private fun MainStillImageLayer(
             gradeParams.filmGrain > 0f ||
             gradeParams.halation > 0f ||
             gradeParams.halftone > 0f ||
+            gradeParams.flowWarp > 0f ||
+            gradeParams.flowAura > 0f ||
             gradeParams.motionBlurIntensity > 0f ||
             fx?.rainGlass?.enabled == true ||
             fx?.hasGlow == true ||

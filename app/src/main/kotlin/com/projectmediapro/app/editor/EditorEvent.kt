@@ -18,6 +18,7 @@ import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsOverlayItem
 import com.projectmediapro.core.model.OverlayKeyframe
@@ -72,6 +73,8 @@ sealed interface EditorEvent {
     data object OpenOverlayTiming : EditorEvent
     data object OpenAddText : EditorEvent
     data object OpenEditText : EditorEvent
+    data object OpenAddMorphShape : EditorEvent
+    data object OpenEditMorphShape : EditorEvent
     data object OpenTextPosition : EditorEvent
     data object OpenTextTiming : EditorEvent
     data object OpenKeyframes : EditorEvent
@@ -153,6 +156,7 @@ sealed interface EditorEvent {
     ) : EditorEvent
     data class ApplyOverlayTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ApplyText(val text: String, val style: TextOverlayStyle, val clipId: String? = null) : EditorEvent
+    data class ApplyMorphShape(val config: MorphShapeConfig, val clipId: String? = null) : EditorEvent
     data class ApplyTextPosition(val centerX: Float, val centerY: Float, val widthFraction: Float) : EditorEvent
     data class ApplyTextTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ResizeTimedClip(val clipId: String, val startTimeMs: Long, val durationMs: Long) : EditorEvent

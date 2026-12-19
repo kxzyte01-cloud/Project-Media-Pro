@@ -43,4 +43,5 @@ data class Slot(
     val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
     val animation: ClipAnimationConfig? = null,
     val mask: ClipMaskStack? = null,
+    val morphShape: MorphShapeConfig? = null,
 )
