@@ -106,7 +106,7 @@ class MotionLyricPathMathTest {
                 followTangent = true,
             ),
         )
-        val roundTripped = MotionLyricSpecCodec.parse(MotionLyricSpecCodec.encode(curved))
+        val roundTripped = MotionLyricSpecCodec.parse(MotionLyricSpecCodec.serialize(curved))
         assertEquals(curved.path, roundTripped.path)
     }
 }
