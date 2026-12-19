@@ -132,8 +132,8 @@ class FileTemplateRepository(
     private fun templateFile(id: String): File = File(directory, "$id$FILE_SUFFIX")
 
     private fun readTemplateSafely(file: File): Template? = try {
-        val raw = AtomicFileStore.readUtf8OrNull(file) ?: return null
-        TemplateSerializer.deserialize(raw)
+        val raw = AtomicFileStore.readUtf8OrNull(file)
+        if (raw != null) TemplateSerializer.deserialize(raw) else null
     } catch (ignored: IOException) {
         null
     } catch (ignored: SerializationException) {

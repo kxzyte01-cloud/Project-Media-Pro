@@ -76,6 +76,7 @@ import com.projectmediapro.core.model.NewsPackagePreset
 import com.projectmediapro.core.model.NewsStyleConfig
 import com.projectmediapro.core.model.NewsTemplateId
 import com.projectmediapro.core.model.NewsThemeVariant
+import com.projectmediapro.core.model.TickerItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Calendar
@@ -161,7 +162,7 @@ fun NewsStudioSheet(
             baseContent.systemClockStartMinutes
         }
         val effectiveTickerItems = if (base != null && tickerText != base.tickerText) {
-            tickerText.split("///").map { it.trim() }.filter { it.isNotEmpty() }
+            tickerText.split("///").map { it.trim() }.filter { it.isNotEmpty() }.map { TickerItem(text = it) }
         } else {
             baseContent.tickerItems
         }

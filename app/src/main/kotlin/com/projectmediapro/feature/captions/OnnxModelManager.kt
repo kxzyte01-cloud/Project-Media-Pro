@@ -545,9 +545,6 @@ class OnnxModelManager(
                             throw SecurityException("Archive trailing stream exceeded max allowed size.")
                         }
                     }
-                    while (digestIn.read(copyBuf) >= 0) {
-                        currentCoroutineContext().ensureActive()
-                    }
                 }
             }
         }
