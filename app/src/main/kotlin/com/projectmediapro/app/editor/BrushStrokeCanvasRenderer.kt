@@ -87,7 +87,7 @@ class BrushStrokeCanvasRenderer {
             heightPx = heightPx,
             minDim = minDim,
             progress = 1f,
-            globalOpacity = opacity,
+            layerOpacity = opacity,
         )
     }
 
