@@ -782,8 +782,9 @@ class ExportOverlayCompositor(
         val top = cy - layout.height / 2f
 
         canvas.save()
-        if (abs(resolved.rotationDegrees) > 0.01f) {
-            canvas.rotate(resolved.rotationDegrees, cx, cy)
+        val totalTextRotation = resolved.rotationDegrees + clip.rotationDegrees.toFloat()
+        if (abs(totalTextRotation) > 0.01f) {
+            canvas.rotate(totalTextRotation, cx, cy)
         }
         if (abs(resolved.scale - 1f) > 0.005f) {
             canvas.scale(resolved.scale, resolved.scale, cx, cy)
@@ -853,7 +854,7 @@ class ExportOverlayCompositor(
 
     private fun drawCaptionLine(canvas: Canvas, text: String) {
         val style = captionDocument?.style
-        val geom = resolveFallbackCaptionGeometry(style, safeW, safeH)
+        val geom = ExportCaptionGeometry.resolveFallback(style, safeW, safeH)
         val scaleFactor = safeW / 360f
         captionPaint.textSize = geom.textSizePx
 
@@ -879,9 +880,11 @@ class ExportOverlayCompositor(
             top + layout.height + padY,
         )
         val radius = 10f * scaleFactor
-        canvas.drawRoundRect(rect, radius, radius, captionBgPaint)
-
         canvas.save()
+        if (abs(geom.rotationDegrees) >= 0.05f) {
+            canvas.rotate(geom.rotationDegrees, cx, cy)
+        }
+        canvas.drawRoundRect(rect, radius, radius, captionBgPaint)
         canvas.translate(cx - maxLayoutW / 2f, top)
         layout.draw(canvas)
         canvas.restore()
@@ -1103,8 +1106,13 @@ internal data class FallbackCaptionGeometry(
     val textSizePx: Float,
     val centerX: Float,
     val centerY: Float,
+    val rotationDegrees: Float = 0f,
 )
 
+/**
+ * Pure JVM-safe caption geometry resolver shared by [ExportOverlayCompositor] and unit tests
+ * without triggering [androidx.media3.effect.BitmapOverlay] / OpenGL static initialization.
+ */
 internal object ExportCaptionGeometry {
     fun resolveFallback(
         style: CaptionStyle?,
@@ -1115,10 +1123,12 @@ internal object ExportCaptionGeometry {
         val fontScale = (if (style != null && style.fontSizeScale.isFinite()) style.fontSizeScale else 1f).coerceIn(0.4f, 2.5f)
         val xFrac = (if (style != null && style.xFraction.isFinite()) style.xFraction else 0.5f).coerceIn(0.05f, 0.95f)
         val yFrac = (if (style != null && style.yFraction.isFinite()) style.yFraction else 0.84f).coerceIn(0.05f, 0.95f)
+        val rot = if (style != null && style.rotationDegrees.isFinite()) style.rotationDegrees else 0f
         return FallbackCaptionGeometry(
             textSizePx = (18f * scaleFactor * fontScale).coerceIn(14f, 160f),
             centerX = widthPx * xFrac,
             centerY = heightPx * yFrac,
+            rotationDegrees = rot,
         )
     }
 }
