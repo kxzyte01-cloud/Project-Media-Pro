@@ -75,6 +75,7 @@ import androidx.compose.foundation.Canvas
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.news.NewsStudioSheet
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
@@ -563,7 +564,7 @@ internal fun BeatsSheet(
         }
 
         item(key = "beats_cut_actions") {
-            val hasVideo = loaded.project.videoTrack.clips.isNotEmpty()
+            val hasVideo = loaded.project.videoClips().isNotEmpty()
             val cutDisabledReason = BeatSyncActionGuard.disabledReason(
                 beatCount = markers.size,
                 hasVideo = hasVideo,

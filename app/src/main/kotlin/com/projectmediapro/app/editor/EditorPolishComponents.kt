@@ -353,7 +353,7 @@ internal fun PrecisionSliderRow(
                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                 },
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 52.dp, minHeight = 32.dp)
+                    .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .then(
                         if (allowNumericEntry) {

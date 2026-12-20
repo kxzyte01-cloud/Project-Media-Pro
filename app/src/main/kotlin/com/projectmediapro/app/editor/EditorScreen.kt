@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
@@ -490,16 +491,16 @@ fun EditorScreen(
                                 }
                                 Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                     Box(modifier = Modifier.weight(0.55f).fillMaxSize()) {
-                                    EditorPreviewStage(
-                                        loaded = uiState,
-                                        engine = engine,
-                                        playheadFlow = playheadFlow,
-                                        isPlayingFlow = isPlayingFlow,
-                                        masterMutedFlow = masterMutedFlow,
-                                        diagnosticFlow = diagnosticFlow,
-                                        onEvent = dispatchEvent,
-                                    )
-                                }
+                                        EditorPreviewStage(
+                                            loaded = uiState,
+                                            engine = engine,
+                                            playheadFlow = playheadFlow,
+                                            isPlayingFlow = isPlayingFlow,
+                                            masterMutedFlow = masterMutedFlow,
+                                            diagnosticFlow = diagnosticFlow,
+                                            onEvent = dispatchEvent,
+                                        )
+                                    }
                                     EditorDockedPanelHost(
                                         loaded = uiState,
                                         playheadFlow = playheadFlow,
@@ -546,6 +547,7 @@ fun EditorScreen(
                                         mediaStorage = mediaStorage,
                                         onEvent = dispatchEvent,
                                         onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
+                                        newVoiceoverRecorder = viewModel.newVoiceoverRecorder,
                                         modifier = Modifier.fillMaxWidth().weight(0.45f),
                                     )
                                 } else {

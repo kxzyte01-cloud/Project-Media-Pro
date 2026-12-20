@@ -30,11 +30,19 @@ object TextTrackEngine {
         }
     }
 
-    fun updateTransform(project: Project, clipId: String, centerX: Float, centerY: Float, widthFraction: Float): Project {
+    fun updateTransform(
+        project: Project,
+        clipId: String,
+        centerX: Float,
+        centerY: Float,
+        widthFraction: Float,
+        rotationDegrees: Int? = null,
+    ): Project {
         val (clampedX, clampedY, clampedWidth) = TimelineSanitizer.sanitizeOverlayTransform(centerX, centerY, widthFraction, Clip.DEFAULT_TEXT_CENTER_X, Clip.DEFAULT_TEXT_CENTER_Y, Clip.DEFAULT_TEXT_WIDTH_FRACTION)
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
             val clip = clips[clipIndex]
-            if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth) return@modifyClipTrack null
+            val nextRotation = rotationDegrees?.let { ((it % 360) + 360) % 360 } ?: clip.rotationDegrees
+            if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth && clip.rotationDegrees == nextRotation) return@modifyClipTrack null
             val baseX = if (clip.overlayCenterX.isFinite()) clip.overlayCenterX else Clip.DEFAULT_TEXT_CENTER_X
             val baseY = if (clip.overlayCenterY.isFinite()) clip.overlayCenterY else Clip.DEFAULT_TEXT_CENTER_Y
             val dx = clampedX - baseX
@@ -46,7 +54,18 @@ object TextTrackEngine {
                     kf.copy(centerX = (kx + dx).coerceIn(0f, 1f), centerY = (ky + dy).coerceIn(0f, 1f))
                 }
             } else clip.keyframes
-            clips.toMutableList().apply { set(clipIndex, clip.copy(overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, keyframes = shiftedKeyframes)) }
+            clips.toMutableList().apply {
+                set(
+                    clipIndex,
+                    clip.copy(
+                        overlayCenterX = clampedX,
+                        overlayCenterY = clampedY,
+                        overlayWidthFraction = clampedWidth,
+                        rotationDegrees = nextRotation,
+                        keyframes = shiftedKeyframes,
+                    ),
+                )
+            }
         }
     }
 
@@ -81,6 +100,17 @@ object TextTrackEngine {
             if (trackChanged) track.copy(clips = updatedClips) else track
         }
         return if (changed) project.copy(tracks = updatedTracks) else project
+    }
+
+    fun duplicateClip(project: Project, clipId: String, newClipId: String): Project {
+        if (newClipId.isBlank() || newClipId == clipId) return project
+        if (project.tracks.any { track -> track.clips.any { it.id == newClipId } }) return project
+        return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
+            val duplicate = clips[clipIndex].copy(id = newClipId)
+            buildList(clips.size + 1) {
+                clips.forEachIndexed { index, existing -> add(existing); if (index == clipIndex) add(duplicate) }
+            }
+        }
     }
 
     fun removeClip(project: Project, clipId: String): Project =

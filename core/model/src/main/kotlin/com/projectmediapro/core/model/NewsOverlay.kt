@@ -122,6 +122,7 @@ data class NewsMotionConfig(
     val anchorX: Float = 0.5f,
     val anchorY: Float = 0.5f,
     val scale: Float = 1f,
+    val rotationDegrees: Float = 0f,
     val safeZoneLock: Boolean = true,
 )
 

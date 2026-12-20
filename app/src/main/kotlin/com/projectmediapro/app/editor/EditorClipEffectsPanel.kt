@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -452,7 +453,7 @@ internal fun ClipEffectsSheet(
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
-                                .clickable(enabled = deletingLutId == null && !importingLut) {
+                                    .clickable(enabled = deletingLutId == null && !importingLut, role = Role.Button) {
                                     deletingLutId = lut.id
                                     scope.launch {
                                         try {

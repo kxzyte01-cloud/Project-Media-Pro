@@ -533,7 +533,7 @@ internal fun OverlayPositionSheet(
                         centerX = cx,
                         centerY = cy,
                         widthFraction = wf,
-                        overlayStyle = updatedStyle,
+                        style = updatedStyle,
                         rotationDegrees = RotationSliderMath.normalizeOverlayTextDegrees(rotDeg),
                     ),
                 )
@@ -1602,7 +1602,7 @@ internal fun CaptionsSheet(
                 Text("Caption Font", style = MaterialTheme.typography.labelMedium)
                 OutlinedButton(
                     onClick = { onEvent(EditorEvent.RequestImportCustomFont) },
-                    modifier = Modifier.heightIn(min = 40.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Import .ttf / .otf")
                 }

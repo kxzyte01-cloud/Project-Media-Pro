@@ -44,13 +44,13 @@ internal object BackupArchiveIo {
     }
 
     fun writeFileBounded(input: InputStream, target: File, maxBytes: Long): Long {
-        target.parentFile?.let { parent ->
-            if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
-                throw IOException("Could not create directory: ${parent.absolutePath}")
-            }
+        val parent = target.parentFile
+            ?: throw IOException("Target file has no parent directory: ${target.name}")
+        if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Could not create directory: ${parent.absolutePath}")
         }
         var written = 0L
-        val temp = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.tmp")
+        val temp = File(parent, "${target.name}.${UUID.randomUUID()}.tmp")
         try {
             FileOutputStream(temp).use { out ->
                 written = copyBounded(input, out, maxBytes)
