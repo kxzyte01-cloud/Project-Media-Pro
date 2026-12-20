@@ -306,10 +306,17 @@ class EditorMediaCoordinator(
         )
         var committed = false
         try {
+            if (store.loadedOrNull?.isBusy == true) {
+                store.updateLoaded { it.copy(error = EditorError.SAVE_FAILED) }
+                return
+            }
             val outcome = store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
                 AudioTrackEngine.addPositionedClip(project, clip, newTrackId, AudioLane.VOICEOVER)
             }
             committed = outcome == EditorEditOutcome.APPLIED
+            if (!committed) {
+                store.updateLoaded { it.copy(error = EditorError.SAVE_FAILED) }
+            }
         } finally {
             if (!committed) withContext(NonCancellable + ioDispatcher) { mediaStorage.deleteClipFile(relativePath) }
         }

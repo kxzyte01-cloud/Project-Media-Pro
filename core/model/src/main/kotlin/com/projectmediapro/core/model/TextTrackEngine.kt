@@ -35,10 +35,16 @@ object TextTrackEngine {
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
             val clip = clips[clipIndex]
             if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth) return@modifyClipTrack null
-            val dx = clampedX - clip.overlayCenterX
-            val dy = clampedY - clip.overlayCenterY
+            val baseX = if (clip.overlayCenterX.isFinite()) clip.overlayCenterX else Clip.DEFAULT_TEXT_CENTER_X
+            val baseY = if (clip.overlayCenterY.isFinite()) clip.overlayCenterY else Clip.DEFAULT_TEXT_CENTER_Y
+            val dx = clampedX - baseX
+            val dy = clampedY - baseY
             val shiftedKeyframes = if (clip.keyframes.isNotEmpty() && (dx != 0f || dy != 0f)) {
-                clip.keyframes.map { kf -> kf.copy(centerX = (kf.centerX + dx).coerceIn(0f, 1f), centerY = (kf.centerY + dy).coerceIn(0f, 1f)) }
+                clip.keyframes.map { kf ->
+                    val kx = if (kf.centerX.isFinite()) kf.centerX else baseX
+                    val ky = if (kf.centerY.isFinite()) kf.centerY else baseY
+                    kf.copy(centerX = (kx + dx).coerceIn(0f, 1f), centerY = (ky + dy).coerceIn(0f, 1f))
+                }
             } else clip.keyframes
             clips.toMutableList().apply { set(clipIndex, clip.copy(overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, keyframes = shiftedKeyframes)) }
         }

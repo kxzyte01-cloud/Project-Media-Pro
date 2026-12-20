@@ -20,10 +20,36 @@ object AudioTrackEngine {
             clips.toMutableList().apply { set(clipIndex, clip.copy(startTimeMs = safeStart)) }
         }
 
+    fun updateTiming(project: Project, clipId: String, startTimeMs: Long, durationMs: Long): Project =
+        TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.AUDIO) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            val safeStart = startTimeMs.coerceAtLeast(0L)
+            val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
+            val maxSource = TimelineSanitizer.effectiveSourceDurationMs(clip)
+            val speed = TimelineSanitizer.effectiveSpeed(clip)
+            val clampedDur = durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+            val desiredSpan = (clampedDur.toDouble() * speed.toDouble()).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+            val rawTrimEnd = TimelineSanitizer.saturatingAdd(trimStart, desiredSpan)
+            val nextTrimEnd = if (maxSource > trimStart) rawTrimEnd.coerceAtMost(maxSource) else rawTrimEnd
+            val actualDuration = TimelineSanitizer.scaledDurationMs(nextTrimEnd - trimStart, speed)
+            val safeFadeIn = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, actualDuration)
+            val safeFadeOut = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, actualDuration)
+            if (clip.startTimeMs == safeStart && clip.durationMs == actualDuration && clip.trimEndMs == nextTrimEnd && clip.audioFadeInMs == safeFadeIn && clip.audioFadeOutMs == safeFadeOut) {
+                return@modifyClipTrack null
+            }
+            clips.toMutableList().apply {
+                set(clipIndex, clip.copy(startTimeMs = safeStart, durationMs = actualDuration, trimEndMs = nextTrimEnd, audioFadeInMs = safeFadeIn, audioFadeOutMs = safeFadeOut))
+            }
+        }
+
     fun nudgeClip(project: Project, clipId: String, deltaMs: Long): Project =
         TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.AUDIO) { clips, clipIndex ->
             val clip = clips[clipIndex]
-            val nextStart = (clip.startTimeMs + deltaMs).coerceAtLeast(0L)
+            val nextStart = if (deltaMs > 0L) {
+                TimelineSanitizer.saturatingAdd(clip.startTimeMs.coerceAtLeast(0L), deltaMs)
+            } else {
+                (clip.startTimeMs.coerceAtLeast(0L) + deltaMs).coerceAtLeast(0L)
+            }
             if (nextStart == clip.startTimeMs) return@modifyClipTrack null
             clips.toMutableList().apply { set(clipIndex, clip.copy(startTimeMs = nextStart)) }
         }
@@ -105,7 +131,7 @@ object AudioTrackEngine {
     fun setAudioMix(project: Project, clipId: String, volume: Float, audioBoost: Float = Clip.DEFAULT_AUDIO_BOOST, fadeInMs: Long = 0L, fadeOutMs: Long = 0L, audioEnhance: AudioEnhanceConfig? = null): Project {
         val clampedVolume = TimelineSanitizer.sanitizeVolume(volume)
         val clampedBoost = if (clampedVolume < 1.0f) Clip.DEFAULT_AUDIO_BOOST else TimelineSanitizer.sanitizeAudioBoost(audioBoost)
-        val resolvedEnhance = audioEnhance?.takeUnless { it.isIdentity }
+        val resolvedEnhance = audioEnhance?.sanitized()?.takeUnless { it.isIdentity }
         var changed = false
         val updatedTracks = project.tracks.map { track ->
             if (track.type != TrackType.AUDIO) return@map track
@@ -130,7 +156,7 @@ object AudioTrackEngine {
     fun applyMixToAll(project: Project, volume: Float, audioBoost: Float = Clip.DEFAULT_AUDIO_BOOST, fadeInMs: Long = 0L, fadeOutMs: Long = 0L, audioEnhance: AudioEnhanceConfig? = null): Project {
         val safeVolume = TimelineSanitizer.sanitizeVolume(volume)
         val safeBoost = if (safeVolume < 1.0f) Clip.DEFAULT_AUDIO_BOOST else TimelineSanitizer.sanitizeAudioBoost(audioBoost)
-        val resolvedEnhance = audioEnhance?.takeUnless { it.isIdentity }
+        val resolvedEnhance = audioEnhance?.sanitized()?.takeUnless { it.isIdentity }
         var changed = false
         val updatedTracks = project.tracks.map { track ->
             if (track.type != TrackType.AUDIO) return@map track

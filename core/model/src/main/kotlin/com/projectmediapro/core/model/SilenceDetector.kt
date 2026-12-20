@@ -199,7 +199,7 @@ object SilenceDetector {
         val merged = ArrayList<LongRange>(cleaned.size)
         for (r in cleaned) {
             val prev = merged.lastOrNull()
-            if (prev != null && r.first <= prev.last + MIN_GAP_TO_MERGE_SPEECH_MS) {
+            if (prev != null && (prev.last > Long.MAX_VALUE - MIN_GAP_TO_MERGE_SPEECH_MS || r.first <= prev.last + MIN_GAP_TO_MERGE_SPEECH_MS)) {
                 merged[merged.lastIndex] = prev.first..max(prev.last, r.last)
             } else {
                 merged.add(r)

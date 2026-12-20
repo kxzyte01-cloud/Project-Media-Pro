@@ -129,10 +129,16 @@ object OverlayTrackEngine {
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
             val clip = clips[clipIndex]
             if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth) return@modifyClipTrack null
-            val dx = clampedX - clip.overlayCenterX
-            val dy = clampedY - clip.overlayCenterY
+            val baseX = if (clip.overlayCenterX.isFinite()) clip.overlayCenterX else Clip.DEFAULT_OVERLAY_CENTER_X
+            val baseY = if (clip.overlayCenterY.isFinite()) clip.overlayCenterY else Clip.DEFAULT_OVERLAY_CENTER_Y
+            val dx = clampedX - baseX
+            val dy = clampedY - baseY
             val shiftedKeyframes = if (clip.keyframes.isNotEmpty() && (dx != 0f || dy != 0f)) {
-                clip.keyframes.map { kf -> kf.copy(centerX = (kf.centerX + dx).coerceIn(0f, 1f), centerY = (kf.centerY + dy).coerceIn(0f, 1f)) }
+                clip.keyframes.map { kf ->
+                    val kx = if (kf.centerX.isFinite()) kf.centerX else baseX
+                    val ky = if (kf.centerY.isFinite()) kf.centerY else baseY
+                    kf.copy(centerX = (kx + dx).coerceIn(0f, 1f), centerY = (ky + dy).coerceIn(0f, 1f))
+                }
             } else clip.keyframes
             clips.toMutableList().apply { set(clipIndex, clip.copy(overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, keyframes = shiftedKeyframes)) }
         }
@@ -150,10 +156,11 @@ object OverlayTrackEngine {
                 val maxSource = TimelineSanitizer.effectiveSourceDurationMs(clip)
                 val speed = TimelineSanitizer.effectiveSpeed(clip)
                 val desiredSpan = (clampedDurationMs.toDouble() * speed.toDouble()).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+                val rawTrimEnd = TimelineSanitizer.saturatingAdd(trimStart, desiredSpan)
                 val nextTrimEnd = if (maxSource > trimStart) {
-                    (trimStart + desiredSpan).coerceAtMost(maxSource)
+                    rawTrimEnd.coerceAtMost(maxSource)
                 } else {
-                    trimStart + desiredSpan
+                    rawTrimEnd
                 }
                 val actualDuration = TimelineSanitizer.scaledDurationMs(nextTrimEnd - trimStart, speed)
                 clip.copy(startTimeMs = clampedStartMs, durationMs = actualDuration, trimEndMs = nextTrimEnd)
@@ -188,8 +195,8 @@ object OverlayTrackEngine {
             if (!clip.isVideo) return@modifyClipTrack null
             val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
             val newDurationMs = SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, safeSpeed, SpeedRampPreset.NONE)
-            if (clip.playbackSpeed == safeSpeed && clip.durationMs == newDurationMs) return@modifyClipTrack null
-            clips.toMutableList().apply { set(index, clip.copy(playbackSpeed = safeSpeed, durationMs = newDurationMs)) }
+            if (clip.playbackSpeed == safeSpeed && clip.durationMs == newDurationMs && clip.speedRamp == SpeedRampPreset.NONE) return@modifyClipTrack null
+            clips.toMutableList().apply { set(index, clip.copy(playbackSpeed = safeSpeed, durationMs = newDurationMs, speedRamp = SpeedRampPreset.NONE)) }
         }
     }
 

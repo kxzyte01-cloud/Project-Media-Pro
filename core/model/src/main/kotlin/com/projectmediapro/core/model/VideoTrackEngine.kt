@@ -119,8 +119,11 @@ object VideoTrackEngine {
             }
             val timelineDurationMs = SpeedRampEvaluator.scaledDurationMs(newEndMs - newStartMs, clip.playbackSpeed, clip.speedRamp)
             val updatedEffects = clip.visualEffects?.sanitized(timelineDurationMs)?.takeUnless { it.isIdentity }
+            val updatedAnimation = clip.animation?.sanitized(timelineDurationMs)?.takeUnless { it.isIdentity }
+            val safeFadeIn = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, timelineDurationMs)
+            val safeFadeOut = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, timelineDurationMs)
             clips.toMutableList().apply {
-                set(clipIndex, clip.copy(durationMs = timelineDurationMs, trimStartMs = newStartMs, trimEndMs = newEndMs, sourceDurationMs = sourceDurationMs, visualEffects = updatedEffects))
+                set(clipIndex, clip.copy(durationMs = timelineDurationMs, trimStartMs = newStartMs, trimEndMs = newEndMs, sourceDurationMs = sourceDurationMs, audioFadeInMs = safeFadeIn, audioFadeOutMs = safeFadeOut, visualEffects = updatedEffects, animation = updatedAnimation))
             }
         }
 
@@ -246,6 +249,9 @@ object VideoTrackEngine {
             val nextSpan = (nextTrimEnd - nextTrimStart).coerceAtLeast(1L)
             val nextDuration = SpeedRampEvaluator.scaledDurationMs(nextSpan, clip.playbackSpeed, clip.speedRamp)
             val nextEffects = clip.visualEffects?.sanitized(nextDuration)?.takeUnless { it.isIdentity }
+            val nextAnimation = clip.animation?.sanitized(nextDuration)?.takeUnless { it.isIdentity }
+            val nextFadeIn = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, nextDuration)
+            val nextFadeOut = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, nextDuration)
             clips.toMutableList().apply {
                 set(
                     clipIndex,
@@ -256,7 +262,10 @@ object VideoTrackEngine {
                         trimEndMs = nextTrimEnd,
                         sourceDurationMs = newDurationMs,
                         volume = if (clip.isStillImage) 1.0f else clip.volume,
+                        audioFadeInMs = nextFadeIn,
+                        audioFadeOutMs = nextFadeOut,
                         visualEffects = nextEffects,
+                        animation = nextAnimation,
                         isStillImage = false,
                         isVideo = true,
                         displayName = newDisplayName,
@@ -339,7 +348,7 @@ object VideoTrackEngine {
                 if (nextSpanMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return@modifyClipTrack null
                 val nextDurationMs = SpeedRampEvaluator.scaledDurationMs(nextSpanMs, speed, clip.speedRamp)
                 if (nextDurationMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return@modifyClipTrack null
-                clip.copy(id = newClipId, durationMs = nextDurationMs, trimStartMs = nextStartMs, trimEndMs = nextEndMs, sourceDurationMs = sourceDurationMs, audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, nextDurationMs), audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, nextDurationMs), visualEffects = clip.visualEffects?.sanitized(nextDurationMs)?.takeUnless { it.isIdentity })
+                clip.copy(id = newClipId, durationMs = nextDurationMs, trimStartMs = nextStartMs, trimEndMs = nextEndMs, sourceDurationMs = sourceDurationMs, audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, nextDurationMs), audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, nextDurationMs), visualEffects = clip.visualEffects?.sanitized(nextDurationMs)?.takeUnless { it.isIdentity }, animation = clip.animation?.sanitized(nextDurationMs)?.takeUnless { it.isIdentity })
             }
             buildList(clips.size + 1) {
                 clips.forEachIndexed { index, existing -> add(existing); if (index == clipIndex) add(copied) }

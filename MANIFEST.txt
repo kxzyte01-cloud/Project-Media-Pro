@@ -1,21 +1,32 @@
-Project Media Pro — RUN 2: Editor UI/UX Polish (P1/P2) Patch Manifest
-Branch: Project-Media-Pro---Application-Code
-Total files: 17
+# Project Media Pro — Final Deep Audit Patch Manifest (v2)
+# Target branch: Project-Media-Pro---Application-Code | Modified files: 28
+# Format: path | finding ID | one-line reason
 
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/CanvasDirectManipulation.kt (22176 bytes, sha256:b4b845d03231)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/CanvasDirectManipulationOverlay.kt (35941 bytes, sha256:4aae67160599)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipAnimationSheet.kt (15197 bytes, sha256:1b7c2169fd32)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEditSheets.kt (98067 bytes, sha256:fe7151e13ed2)
-[NEW] app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEffectsPanel.kt (57711 bytes, sha256:fa544f5cfbc2)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorDialogHost.kt (43239 bytes, sha256:8fa76379d3aa)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorEvent.kt (12878 bytes, sha256:82b42ed6d83d)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorMultiTrackTimeline.kt (74136 bytes, sha256:08041f76b596)
-[NEW] app/src/main/kotlin/com/projectmediapro/app/editor/EditorPolishComponents.kt (19208 bytes, sha256:1741cfde1593)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorScreen.kt (43580 bytes, sha256:1d2d16bec197)
-[NEW] app/src/main/kotlin/com/projectmediapro/app/editor/EditorThumbnailCards.kt (14860 bytes, sha256:a9848cf8401a)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorTimelineCoordinator.kt (40473 bytes, sha256:459c6b4cbd10)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorToolbarAndOverlays.kt (52299 bytes, sha256:e0cb1e67fd30)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorViewModel.kt (45776 bytes, sha256:0d01e4272283)
-[MODIFIED] app/src/main/kotlin/com/projectmediapro/feature/news/NewsStudioSheet.kt (54052 bytes, sha256:ecc0cbb4bdac)
-[MODIFIED] app/src/test/kotlin/com/projectmediapro/app/editor/CanvasDirectManipulationTest.kt (16875 bytes, sha256:0f3a24666f41)
-[NEW] app/src/test/kotlin/com/projectmediapro/app/editor/EditorUiPolishTest.kt (9605 bytes, sha256:ee7f40ed0d2b)
+app/src/main/kotlin/com/projectmediapro/app/data/export/Media3VideoExporter.kt | AUD-3-005 | Drain main-looper transformer.cancel() via yield before deleting outputFile and releasing compositor
+app/src/main/kotlin/com/projectmediapro/app/data/project/BackupArchiveIo.kt | AUD-3-017 | Prevent signed Long overflow in copyBounded maxBytes check
+app/src/main/kotlin/com/projectmediapro/app/data/project/FileProjectRepository.kt | AUD-3-008 | Rewrite newsOverlay imageUri and logoUri project prefixes during duplicateProject
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEditSheets.kt | AUD-3-016 | Increase chip delete IconButton touch targets from 40dp to 48dp
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEffectsPanel.kt | AUD-3-016 | Increase custom LUT delete control touch target from 40dp to 48dp
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorDialogHost.kt | AUD-3-016 | Remove redundant navigationBarsPadding inside ModalBottomSheet while preserving imePadding
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorMediaCoordinator.kt | AUD-3-013 | Guard insertVoiceover with isBusy inside try/finally and report SAVE_FAILED on failure
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorPolishComponents.kt | AUD-3-016 | Remove duplicate navigationBarsPadding on DockedEditorPanel and add tnum to PrecisionSliderRow
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorScreen.kt | AUD-3-016 | Show MissingMediaBanner in landscape docked mode and pass viewModel.newVoiceoverRecorder to hosts
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorTimelineCoordinator.kt | AUD-3-015 | Route TrackType.AUDIO resizeTimedClip to AudioTrackEngine.updateTiming instead of moveClip
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorUiState.kt | AUD-3-001 | Add missing selectedNewsOverlayId and isCaptionsSelected fields to EditorUiState.Loaded
+app/src/main/kotlin/com/projectmediapro/app/editor/EditorViewModel.kt | AUD-3-014 | Sync selection clearing after coordinator mutations and wire DeviceMemoryBudget.aiIntraOpThreads
+app/src/main/kotlin/com/projectmediapro/app/playback/AudioLanePlayer.kt | AUD-3-017 | Seek audio lane to mapped timeline position before prepare() on STATE_IDLE recovery
+app/src/main/kotlin/com/projectmediapro/app/playback/PipPreviewPool.kt | AUD-3-004 | Exclude activeTickIds from LRU eviction to stop 16ms decoder thrashing on 4 GB devices
+app/src/main/kotlin/com/projectmediapro/app/playback/PlaybackFocusController.kt | AUD-3-003 | Ignore unknown audio focus codes instead of emitting FocusChange.UNDUCK
+app/src/main/kotlin/com/projectmediapro/app/playback/StudioPlaybackEngine.kt | AUD-3-002/003 | Stop transport on buffering-stall exhaustion and stop UNDUCK from calling play()
+app/src/main/kotlin/com/projectmediapro/app/playback/dsp/BiquadFilters.kt | AUD-3-017 | Guard all five biquad factories with sampleRate.coerceAtLeast(1) to prevent div-by-zero NaN
+core/model/src/main/kotlin/com/projectmediapro/core/model/AudioEnhance.kt | AUD-3-010 | Prevent signed Long overflow in AudioDuckingEnvelope.mergeWindows
+core/model/src/main/kotlin/com/projectmediapro/core/model/AudioTrackEngine.kt | AUD-3-010/015 | Saturate nudgeClip, sanitize audioEnhance in mix mutations, and add updateTiming for audio resize
+core/model/src/main/kotlin/com/projectmediapro/core/model/BeatSyncEngine.kt | AUD-3-011 | Guard against Long.MIN_VALUE negation overflow in nearestBeatDeviation
+core/model/src/main/kotlin/com/projectmediapro/core/model/ClipTransformEngine.kt | AUD-3-010 | Sanitize audioEnhance before persisting in applyAudioMixToAll
+core/model/src/main/kotlin/com/projectmediapro/core/model/ClipVisualEffects.kt | AUD-3-012 | Guard all float fields with isFinite() in ClipTransitionTransform.combine
+core/model/src/main/kotlin/com/projectmediapro/core/model/MotionCurves.kt | AUD-3-012 | Guard cubicBezier and spring against NaN/Inf inputs
+core/model/src/main/kotlin/com/projectmediapro/core/model/NewsOverlay.kt | AUD-3-009 | Use TimelineSanitizer.saturatingAdd in endTimeMs and evaluateAnimation
+core/model/src/main/kotlin/com/projectmediapro/core/model/OverlayTrackEngine.kt | AUD-3-012 | Guard NaN keyframe shift, saturate trimEnd addition, and clear speedRamp in setPipSpeed
+core/model/src/main/kotlin/com/projectmediapro/core/model/SilenceDetector.kt | AUD-3-012 | Prevent signed Long overflow in silencesFromVoicedIntervals merge window
+core/model/src/main/kotlin/com/projectmediapro/core/model/TextTrackEngine.kt | AUD-3-012 | Guard NaN base/keyframe coordinates in TextTrackEngine.updateTransform
+core/model/src/main/kotlin/com/projectmediapro/core/model/VideoTrackEngine.kt | AUD-3-011 | Sanitize clip animation and audio fade durations in trimClip, replaceClipMedia, and copyPlayheadSlice

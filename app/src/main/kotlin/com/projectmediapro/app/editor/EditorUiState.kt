@@ -73,6 +73,8 @@ sealed interface EditorUiState {
         val overlayFilePaths: Map<String, String> = emptyMap(),
         val clipFilePaths: Map<String, String> = emptyMap(),
         val selectedClipId: String? = null,
+        val selectedNewsOverlayId: String? = null,
+        val isCaptionsSelected: Boolean = false,
         val canUndo: Boolean = false,
         val canRedo: Boolean = false,
         val activeDialog: EditorDialog? = null,

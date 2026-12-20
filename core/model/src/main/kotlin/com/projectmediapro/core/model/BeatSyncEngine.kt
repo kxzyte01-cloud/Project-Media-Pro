@@ -124,6 +124,7 @@ object BeatSyncEngine {
         var bestAbs = Long.MAX_VALUE
         for (beat in beatTimes) {
             val d = beat - boundaryMs
+            if (d == Long.MIN_VALUE) continue
             val a = if (d < 0L) -d else d
             if (a <= windowMs && a < bestAbs) { best = d; bestAbs = a }
         }

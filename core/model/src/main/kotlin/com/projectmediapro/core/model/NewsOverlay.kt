@@ -165,7 +165,7 @@ data class NewsOverlayItem(
     val motion: NewsMotionConfig = NewsMotionConfig(),
 ) {
     val endTimeMs: Long
-        get() = startTimeMs.coerceAtLeast(0L) + durationMs.coerceAtLeast(MIN_DURATION_MS)
+        get() = TimelineSanitizer.saturatingAdd(startTimeMs.coerceAtLeast(0L), durationMs.coerceAtLeast(MIN_DURATION_MS))
 
     fun withBrandPreset(preset: NewsBrandPreset): NewsOverlayItem = copy(
         theme = preset.themeVariant,
@@ -433,7 +433,7 @@ object NewsOverlayLayout {
     fun evaluateAnimation(item: NewsOverlayItem, timeMs: Long): NewsAnimState {
         val start = item.startTimeMs.coerceAtLeast(0L)
         val duration = item.durationMs.coerceAtLeast(NewsOverlayItem.MIN_DURATION_MS)
-        val end = start + duration
+        val end = TimelineSanitizer.saturatingAdd(start, duration)
         if (timeMs < start || timeMs > end) {
             return NewsAnimState(false, 0f, 0f, 0f, 0f, 0f, true)
         }

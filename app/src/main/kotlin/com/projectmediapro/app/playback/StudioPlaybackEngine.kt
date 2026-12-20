@@ -235,9 +235,10 @@ class StudioPlaybackEngine(
                     pauseInternal(abandonFocus = false)
                 }
                 PlaybackFocusController.FocusChange.DUCK -> focusDuckGain = 0.35f
-                PlaybackFocusController.FocusChange.GAIN,
-                PlaybackFocusController.FocusChange.UNDUCK,
-                -> {
+                PlaybackFocusController.FocusChange.UNDUCK -> {
+                    focusDuckGain = 1f
+                }
+                PlaybackFocusController.FocusChange.GAIN -> {
                     focusDuckGain = 1f
                     if (resumeAfterTransientLoss) {
                         resumeAfterTransientLoss = false
@@ -927,11 +928,13 @@ class StudioPlaybackEngine(
                     _isPlaying.value = transportPlaying
                     scheduleTick()
                 } else {
-                    bufferingStallStartMs = now
+                    resumeAfterTransientLoss = false
+                    setTransport(false)
+                    focus.abandon()
                     _diagnostic.value = PlaybackDiagnostic(
                         id = ++diagnosticCounter,
                         message = "Video decoder stalled while buffering; try pausing or reducing active effects.",
-                        fatal = false,
+                        fatal = true,
                     )
                 }
             }

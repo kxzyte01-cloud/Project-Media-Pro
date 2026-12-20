@@ -300,17 +300,31 @@ data class ClipTransitionTransform(
             thisGlActive -> thisGlProg
             else -> 0f
         }
+        val s1 = if (scale.isFinite()) scale else 1f
+        val s2 = if (other.scale.isFinite()) other.scale else 1f
+        val tx1 = if (translationXFraction.isFinite()) translationXFraction else 0f
+        val tx2 = if (other.translationXFraction.isFinite()) other.translationXFraction else 0f
+        val ty1 = if (translationYFraction.isFinite()) translationYFraction else 0f
+        val ty2 = if (other.translationYFraction.isFinite()) other.translationYFraction else 0f
+        val r1 = if (rotationDegrees.isFinite()) rotationDegrees else 0f
+        val r2 = if (other.rotationDegrees.isFinite()) other.rotationDegrees else 0f
+        val b1 = if (blurIntensity.isFinite()) blurIntensity else 0f
+        val b2 = if (other.blurIntensity.isFinite()) other.blurIntensity else 0f
+        val rb1 = if (radialBlur.isFinite()) radialBlur else 0f
+        val rb2 = if (other.radialBlur.isFinite()) other.radialBlur else 0f
+        val lb1 = if (lumaBurn.isFinite()) lumaBurn else 0f
+        val lb2 = if (other.lumaBurn.isFinite()) other.lumaBurn else 0f
         return ClipTransitionTransform(
-            scale = (scale * other.scale).coerceIn(0.35f, 2.0f),
-            translationXFraction = (translationXFraction + other.translationXFraction).coerceIn(-1f, 1f),
-            translationYFraction = (translationYFraction + other.translationYFraction).coerceIn(-1f, 1f),
-            rotationDegrees = (rotationDegrees + other.rotationDegrees).coerceIn(-180f, 180f),
-            scrimAlpha = combinedAlpha,
+            scale = (s1 * s2).coerceIn(0.35f, 2.0f),
+            translationXFraction = (tx1 + tx2).coerceIn(-1f, 1f),
+            translationYFraction = (ty1 + ty2).coerceIn(-1f, 1f),
+            rotationDegrees = (r1 + r2).coerceIn(-180f, 180f),
+            scrimAlpha = if (combinedAlpha.isFinite()) combinedAlpha else 0f,
             scrimIsWhite = if (a2 > a1) other.scrimIsWhite else scrimIsWhite,
-            blurIntensity = maxOf(blurIntensity, other.blurIntensity),
-            blurAngleDegrees = if (other.blurIntensity > blurIntensity) other.blurAngleDegrees else blurAngleDegrees,
-            radialBlur = maxOf(radialBlur, other.radialBlur),
-            lumaBurn = maxOf(lumaBurn, other.lumaBurn),
+            blurIntensity = maxOf(b1, b2),
+            blurAngleDegrees = if (b2 > b1) (if (other.blurAngleDegrees.isFinite()) other.blurAngleDegrees else 0f) else (if (blurAngleDegrees.isFinite()) blurAngleDegrees else 0f),
+            radialBlur = maxOf(rb1, rb2),
+            lumaBurn = maxOf(lb1, lb2),
             mirrorEdges = mirrorEdges || other.mirrorEdges,
             swirlStrength = safeSwirl.coerceIn(-1f, 1f),
             rippleStrength = safeRipple.coerceIn(0f, 1f),

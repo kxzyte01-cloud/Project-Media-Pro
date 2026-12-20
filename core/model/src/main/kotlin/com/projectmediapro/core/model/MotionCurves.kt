@@ -30,6 +30,7 @@ object MotionCurves {
     }
 
     fun cubicBezier(t: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        if (!t.isFinite() || !x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite()) return 0f
         val x = t.coerceIn(0f, 1f)
         if (x <= 0f) return 0f
         if (x >= 1f) return 1f
@@ -62,10 +63,13 @@ object MotionCurves {
     fun lyricPopIn(t: Float): Float = cubicBezier(t, 0.16f, 1.0f, 0.3f, 1.0f)
 
     fun spring(t: Float, damping: Float = 0.55f, frequency: Float = 3.2f): Float {
+        if (!t.isFinite()) return 0f
         val x = t.coerceIn(0f, 1f)
         if (x >= 1f) return 1f
-        val zeta = damping.coerceIn(0.1f, 0.95f)
-        val omega = frequency.coerceAtLeast(0.5f) * 2f * PI.toFloat()
+        val safeDamping = if (damping.isFinite()) damping else 0.55f
+        val safeFreq = if (frequency.isFinite()) frequency else 3.2f
+        val zeta = safeDamping.coerceIn(0.1f, 0.95f)
+        val omega = safeFreq.coerceAtLeast(0.5f) * 2f * PI.toFloat()
         val wd = omega * sqrt(1f - zeta * zeta)
         val decay = exp(-zeta * omega * x)
         val osc = cos(wd * x) + (zeta * omega / wd) * sin(wd * x)

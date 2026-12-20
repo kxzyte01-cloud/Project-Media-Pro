@@ -685,7 +685,7 @@ internal fun TextEditSheet(
                                 if (customFontPath == path) customFontPath = null
                                 onEvent(EditorEvent.DeleteCustomFont(path))
                             },
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = "Delete font", modifier = Modifier.size(16.dp))
                         }
@@ -1474,7 +1474,7 @@ internal fun CaptionsSheet(
                         trailingIcon = {
                             IconButton(
                                 onClick = { onEvent(EditorEvent.DeleteMotionPack(pack.packJsonPath)) },
-                                modifier = Modifier.size(40.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -1636,7 +1636,7 @@ internal fun CaptionsSheet(
                         trailingIcon = {
                             IconButton(
                                 onClick = { onEvent(EditorEvent.DeleteCustomFont(fontPath)) },
-                                modifier = Modifier.size(40.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,

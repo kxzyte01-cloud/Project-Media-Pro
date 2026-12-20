@@ -79,11 +79,15 @@ class PipPreviewPool(
         val sourcePos = (localTimelineMs * speed).roundToLong().coerceIn(0L, span)
         var freshlyCreated = false
         if (entry == null) {
-            while (entries.size >= maxPlayers.coerceAtLeast(1)) {
-                val lru = entries.entries.minByOrNull { it.value.lastUsedMs } ?: break
+            val capacity = maxPlayers.coerceAtLeast(1)
+            while (entries.size >= capacity) {
+                val lru = entries.entries
+                    .filter { it.key !in activeTickIds }
+                    .minByOrNull { it.value.lastUsedMs } ?: break
                 lru.value.player.release()
                 entries.remove(lru.key)
             }
+            if (entries.size >= capacity) return
             entry = createEntry(clip, key, now, initialSourcePosMs = sourcePos)
             entries[clip.clipId] = entry
             _version.value += 1

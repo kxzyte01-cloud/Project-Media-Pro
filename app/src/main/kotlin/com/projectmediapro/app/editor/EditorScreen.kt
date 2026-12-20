@@ -481,8 +481,15 @@ fun EditorScreen(
                                 hasCaptions = uiState.captionDocument != null,
                             )
                         if (isDockedPanelOpen && isLandscape) {
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                Box(modifier = Modifier.weight(0.55f).fillMaxSize()) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (uiState.missingMediaCount > 0) {
+                                    MissingMediaBanner(
+                                        missingCount = uiState.missingMediaCount,
+                                        onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
+                                    )
+                                }
+                                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    Box(modifier = Modifier.weight(0.55f).fillMaxSize()) {
                                     EditorPreviewStage(
                                         loaded = uiState,
                                         engine = engine,
@@ -493,14 +500,16 @@ fun EditorScreen(
                                         onEvent = dispatchEvent,
                                     )
                                 }
-                                EditorDockedPanelHost(
-                                    loaded = uiState,
-                                    playheadFlow = playheadFlow,
-                                    mediaStorage = mediaStorage,
-                                    onEvent = dispatchEvent,
-                                    onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
-                                    modifier = Modifier.weight(0.45f).fillMaxSize(),
-                                )
+                                    EditorDockedPanelHost(
+                                        loaded = uiState,
+                                        playheadFlow = playheadFlow,
+                                        mediaStorage = mediaStorage,
+                                        onEvent = dispatchEvent,
+                                        onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
+                                        newVoiceoverRecorder = viewModel.newVoiceoverRecorder,
+                                        modifier = Modifier.weight(0.45f).fillMaxSize(),
+                                    )
+                                }
                             }
                         } else {
                             Column(modifier = Modifier.fillMaxSize()) {
@@ -587,6 +596,7 @@ fun EditorScreen(
                             mediaStorage = mediaStorage,
                             onEvent = dispatchEvent,
                             onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
+                            newVoiceoverRecorder = viewModel.newVoiceoverRecorder,
                         )
                     }
 

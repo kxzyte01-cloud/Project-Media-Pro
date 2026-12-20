@@ -543,7 +543,7 @@ class EditorTimelineCoordinator(
             val updated = when (location.trackType) {
                 TrackType.OVERLAY -> OverlayTrackEngine.updateTiming(project, clipId, startTimeMs, durationMs)
                 TrackType.TEXT -> TextTrackEngine.updateTiming(project, clipId, startTimeMs, durationMs)
-                TrackType.AUDIO -> AudioTrackEngine.moveClip(project, clipId, startTimeMs)
+                TrackType.AUDIO -> AudioTrackEngine.updateTiming(project, clipId, startTimeMs, durationMs)
                 TrackType.VIDEO -> project
             }
             updated.takeIf { it != project }

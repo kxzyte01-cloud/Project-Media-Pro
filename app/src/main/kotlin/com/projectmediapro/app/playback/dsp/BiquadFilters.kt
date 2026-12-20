@@ -61,7 +61,7 @@ class Biquad(coeffs: BiquadCoeffs, channelCount: Int) {
 
 
         fun lowPass(sampleRate: Int, cutoffHz: Float, q: Float): BiquadCoeffs {
-            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate
+            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate.coerceAtLeast(1)
             val alpha = sin(w0) / (2.0 * q.coerceAtLeast(0.05f))
             val cosW = cos(w0)
             val a0 = 1.0 + alpha
@@ -76,7 +76,7 @@ class Biquad(coeffs: BiquadCoeffs, channelCount: Int) {
 
 
         fun highPass(sampleRate: Int, cutoffHz: Float, q: Float): BiquadCoeffs {
-            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate
+            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate.coerceAtLeast(1)
             val alpha = sin(w0) / (2.0 * q.coerceAtLeast(0.05f))
             val cosW = cos(w0)
             val a0 = 1.0 + alpha
@@ -92,7 +92,7 @@ class Biquad(coeffs: BiquadCoeffs, channelCount: Int) {
 
         fun lowShelf(sampleRate: Int, cutoffHz: Float, gainDb: Float): BiquadCoeffs {
             val a = 10.0.pow((if (gainDb.isFinite()) gainDb else 0f).coerceIn(-48f, 48f) / 40.0)
-            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate
+            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate.coerceAtLeast(1)
             val cosW = cos(w0)
             val alpha = sin(w0) / 2.0 * sqrt((a + 1.0 / a) * (1.0 / 1.0 - 1.0) + 2.0)
             val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
@@ -109,7 +109,7 @@ class Biquad(coeffs: BiquadCoeffs, channelCount: Int) {
 
         fun highShelf(sampleRate: Int, cutoffHz: Float, gainDb: Float): BiquadCoeffs {
             val a = 10.0.pow((if (gainDb.isFinite()) gainDb else 0f).coerceIn(-48f, 48f) / 40.0)
-            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate
+            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate.coerceAtLeast(1)
             val cosW = cos(w0)
             val alpha = sin(w0) / 2.0 * sqrt((a + 1.0 / a) * (1.0 / 1.0 - 1.0) + 2.0)
             val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
@@ -126,7 +126,7 @@ class Biquad(coeffs: BiquadCoeffs, channelCount: Int) {
 
         fun peaking(sampleRate: Int, cutoffHz: Float, gainDb: Float, q: Float): BiquadCoeffs {
             val a = 10.0.pow((if (gainDb.isFinite()) gainDb else 0f).coerceIn(-48f, 48f) / 40.0)
-            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate
+            val w0 = 2.0 * PI * safeFc(sampleRate, cutoffHz) / sampleRate.coerceAtLeast(1)
             val alpha = sin(w0) / (2.0 * q.coerceAtLeast(0.05f))
             val cosW = cos(w0)
             val a0 = 1.0 + alpha / a

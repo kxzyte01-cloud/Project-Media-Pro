@@ -119,7 +119,7 @@ object AudioDuckingEnvelope {
         for (i in 1 until sorted.size) {
             val nextStart = sorted[i].startMs.coerceAtLeast(0L)
             val nextEnd = sorted[i].endMs.coerceAtLeast(nextStart)
-            if (nextStart <= currentEnd + MERGE_GAP_MS) {
+            if (currentEnd > Long.MAX_VALUE - MERGE_GAP_MS || nextStart <= currentEnd + MERGE_GAP_MS) {
                 if (nextEnd > currentEnd) currentEnd = nextEnd
             } else {
                 merged.add(SpeechWindowMs(currentStart, currentEnd))

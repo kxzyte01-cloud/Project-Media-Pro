@@ -125,7 +125,9 @@ class Media3VideoExporter(
                         onProgress = onProgress,
                     )
                 } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable + Dispatchers.Main) { /* drain main-looper transformer.cancel() */ }
+                    withContext(NonCancellable + Dispatchers.Main) {
+                        kotlinx.coroutines.yield()
+                    }
                     runCatching { if (outputFile.exists()) outputFile.delete() }
                     throw cancelled
                 } finally {
@@ -149,7 +151,9 @@ class Media3VideoExporter(
                         onProgress = onProgress,
                     )
                 } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable + Dispatchers.Main) { /* drain main-looper transformer.cancel() */ }
+                    withContext(NonCancellable + Dispatchers.Main) {
+                        kotlinx.coroutines.yield()
+                    }
                     runCatching { if (outputFile.exists()) outputFile.delete() }
                     throw cancelled
                 } catch (fallbackErr: Exception) {
@@ -919,9 +923,14 @@ class Media3VideoExporter(
 
             cont.invokeOnCancellation {
                 finished.set(true)
-                mainHandler.post {
+                val cancelAction = Runnable {
                     mainHandler.removeCallbacksAndMessages(null)
                     runCatching { transformer.cancel() }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    cancelAction.run()
+                } else {
+                    mainHandler.post(cancelAction)
                 }
             }
 

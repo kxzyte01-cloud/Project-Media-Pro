@@ -547,17 +547,21 @@ class EditorViewModel(
                 captionsAndBeatsCoordinator.importSrtCaptions(event.srtText)
             }
             EditorEvent.ClearCaptions -> launchSerial {
-                store.updateLoaded { it.copy(isCaptionsSelected = false) }
                 captionsAndBeatsCoordinator.clearCaptions()
+                if (store.loadedOrNull?.captionDocument == null) {
+                    store.updateLoaded { it.copy(isCaptionsSelected = false) }
+                }
             }
             is EditorEvent.AddNewsOverlay -> launchSerial { timelineCoordinator.addNewsOverlay(event.item) }
             is EditorEvent.AddNewsOverlayBatch -> launchSerial { timelineCoordinator.addNewsOverlays(event.items) }
             is EditorEvent.UpdateNewsOverlay -> launchSerial { timelineCoordinator.updateNewsOverlay(event.item) }
             is EditorEvent.RemoveNewsOverlay -> launchSerial {
-                store.updateLoaded {
-                    if (it.selectedNewsOverlayId == event.overlayId) it.copy(selectedNewsOverlayId = null) else it
+                val outcome = timelineCoordinator.removeNewsOverlay(event.overlayId)
+                if (outcome == EditorEditOutcome.APPLIED) {
+                    store.updateLoaded {
+                        if (it.selectedNewsOverlayId == event.overlayId) it.copy(selectedNewsOverlayId = null) else it
+                    }
                 }
-                timelineCoordinator.removeNewsOverlay(event.overlayId)
             }
             is EditorEvent.ApplyNewsBrandPresetToAll -> launchSerial { timelineCoordinator.applyNewsBrandPresetToAll(event.preset) }
             EditorEvent.ReportCaptionError -> {
@@ -846,7 +850,8 @@ class EditorViewModel(
                 )
                 val timelineCoordinator = EditorTimelineCoordinator(store = store)
                 val sileroVadDetector: (suspend (ShortArray) -> List<LongRange>?)? = onnxModelManager?.let { mgr ->
-                    val sherpa = ReflectiveSherpaBackend()
+                    val budget = com.projectmediapro.app.playback.DeviceMemoryBudget.resolve(context)
+                    val sherpa = ReflectiveSherpaBackend(intraOpThreads = budget.aiIntraOpThreads)
                     val maxVadSamples = 16_000 * 480 // 8-minute cap aligned with 4 GB RAM budget
                     val detector: suspend (ShortArray) -> List<LongRange>? = { samples ->
                         val vadFile = mgr.resolveModelPaths().sileroVadFile

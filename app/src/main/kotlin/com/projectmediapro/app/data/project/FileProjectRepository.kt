@@ -172,10 +172,19 @@ class FileProjectRepository(
             val suffix = copySuffix.trim().ifEmpty { "Copy" }
             val maxBaseLen = (ProjectRepository.MAX_TITLE_LENGTH - suffix.length - 3).coerceAtLeast(1)
             val now = clock()
+            val rewrittenNews = source.newsOverlays.map { item ->
+                val img = item.content.imageUri
+                val logo = item.content.logoUri
+                val nextImg = if (img.startsWith(oldPrefix)) newPrefix + img.removePrefix(oldPrefix) else img
+                val nextLogo = if (logo.startsWith(oldPrefix)) newPrefix + logo.removePrefix(oldPrefix) else logo
+                if (nextImg == img && nextLogo == logo) item
+                else item.copy(content = item.content.copy(imageUri = nextImg, logoUri = nextLogo))
+            }
             val cloned = source.copy(
                 id = newId,
                 title = normalizeTitle("${source.title.trim().take(maxBaseLen)} ($suffix)"),
                 tracks = rewrittenTracks,
+                newsOverlays = rewrittenNews,
                 createdAt = now,
                 updatedAt = now,
             )

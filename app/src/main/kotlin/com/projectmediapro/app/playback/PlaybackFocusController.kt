@@ -47,7 +47,7 @@ class PlaybackFocusController(context: Context) {
                 FocusChange.LOSS_TRANSIENT
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> FocusChange.DUCK
-            else -> FocusChange.UNDUCK
+            else -> return@OnAudioFocusChangeListener
         }
         callback?.onFocusChange(mapped)
     }

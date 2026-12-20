@@ -30,8 +30,8 @@ internal object BackupArchiveIo {
         while (true) {
             val read = input.read(buffer)
             if (read < 0) break
+            if (read > maxBytes - total) throw IOException("Archive entry exceeds maximum allowed size")
             total += read
-            if (total > maxBytes) throw IOException("Archive entry exceeds maximum allowed size")
             output.write(buffer, 0, read)
         }
         return total

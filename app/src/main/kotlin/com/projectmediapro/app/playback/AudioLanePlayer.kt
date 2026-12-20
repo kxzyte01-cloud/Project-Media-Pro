@@ -245,7 +245,10 @@ class AudioLanePlayer(
         }
         val shouldPlay = playing && timelineMs < clock.totalTimelineMs
         if (player.playWhenReady != shouldPlay) player.playWhenReady = shouldPlay
-        if (shouldPlay && player.playbackState == Player.STATE_IDLE) player.prepare()
+        if (shouldPlay && player.playbackState == Player.STATE_IDLE) {
+            player.seekTo(clock.timelineToPlayerPosition(timelineMs))
+            player.prepare()
+        }
     }
 
 
