@@ -86,6 +86,7 @@ import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.CustomFontStorage
 import com.projectmediapro.app.data.media.MotionLyricPackStorage
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.app.data.template.ProjectTemplateSaver
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import kotlinx.coroutines.CancellationException
@@ -117,6 +118,7 @@ fun EditorScreen(
     customFontStorage: CustomFontStorage? = null,
     motionLyricPackStorage: MotionLyricPackStorage? = null,
     projectTemplateSaver: ProjectTemplateSaver? = null,
+    newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
     onClearError: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -507,7 +509,7 @@ fun EditorScreen(
                                         mediaStorage = mediaStorage,
                                         onEvent = dispatchEvent,
                                         onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
-                                        newVoiceoverRecorder = viewModel.newVoiceoverRecorder,
+                                        newVoiceoverRecorder = newVoiceoverRecorder,
                                         modifier = Modifier.weight(0.45f).fillMaxSize(),
                                     )
                                 }
@@ -547,7 +549,7 @@ fun EditorScreen(
                                         mediaStorage = mediaStorage,
                                         onEvent = dispatchEvent,
                                         onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
-                                        newVoiceoverRecorder = viewModel.newVoiceoverRecorder,
+                                        newVoiceoverRecorder = newVoiceoverRecorder,
                                         modifier = Modifier.fillMaxWidth().weight(0.45f),
                                     )
                                 } else {
@@ -598,7 +600,7 @@ fun EditorScreen(
                             mediaStorage = mediaStorage,
                             onEvent = dispatchEvent,
                             onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
-                            newVoiceoverRecorder = viewModel.newVoiceoverRecorder,
+                            newVoiceoverRecorder = newVoiceoverRecorder,
                         )
                     }
 

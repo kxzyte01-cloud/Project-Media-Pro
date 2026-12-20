@@ -248,6 +248,7 @@ fun AppNavHost(
                     onnxModelManager = container.onnxModelManager,
                     lyricsEngine = container.lyricsIsolationAndAlignEngine,
                     exportForegroundController = container.exportForegroundController,
+                    aiIntraOpThreads = container.aiIntraOpThreads,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -265,6 +266,7 @@ fun AppNavHost(
                 customFontStorage = container.customFontStorage,
                 motionLyricPackStorage = container.motionLyricPackStorage,
                 projectTemplateSaver = container.projectTemplateSaver,
+                newVoiceoverRecorder = container::newVoiceoverRecorder,
                 onClearError = viewModel::clearError,
             )
         }

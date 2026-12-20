@@ -837,6 +837,7 @@ class EditorViewModel(
             onnxModelManager: OnnxModelManager? = null,
             lyricsEngine: LyricsIsolationAndAlignEngine? = null,
             exportForegroundController: ExportForegroundController = NoOpExportForegroundController,
+            aiIntraOpThreads: Int = com.projectmediapro.app.playback.DeviceMemoryBudget.LOW_AI_THREADS,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -850,8 +851,7 @@ class EditorViewModel(
                 )
                 val timelineCoordinator = EditorTimelineCoordinator(store = store)
                 val sileroVadDetector: (suspend (ShortArray) -> List<LongRange>?)? = onnxModelManager?.let { mgr ->
-                    val budget = com.projectmediapro.app.playback.DeviceMemoryBudget.resolve(context)
-                    val sherpa = ReflectiveSherpaBackend(intraOpThreads = budget.aiIntraOpThreads)
+                    val sherpa = ReflectiveSherpaBackend(intraOpThreads = aiIntraOpThreads)
                     val maxVadSamples = 16_000 * 480 // 8-minute cap aligned with 4 GB RAM budget
                     val detector: suspend (ShortArray) -> List<LongRange>? = { samples ->
                         val vadFile = mgr.resolveModelPaths().sileroVadFile

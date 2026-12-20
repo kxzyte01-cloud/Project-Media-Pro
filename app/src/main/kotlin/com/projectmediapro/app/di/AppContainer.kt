@@ -146,7 +146,7 @@ class AppContainer(appContext: Context) {
     val modelsDirectory: File = File(context.filesDir, "whisper_models")
     val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
     val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory)
-    private val aiIntraOpThreads: Int by lazy { DeviceMemoryBudget.resolve(context).aiIntraOpThreads }
+    val aiIntraOpThreads: Int by lazy { DeviceMemoryBudget.resolve(context).aiIntraOpThreads }
     val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine = LyricsIsolationAndAlignEngine(
         stereoExtractor = MediaCodecStereoPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory),
         monoExtractor = pcmAudioExtractor,
