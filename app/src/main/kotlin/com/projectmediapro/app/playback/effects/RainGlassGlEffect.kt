@@ -13,15 +13,15 @@ import androidx.media3.effect.GlShaderProgram
 import com.projectmediapro.core.model.RainBlurType
 
 /**
- * Optical Raindrop-on-Glass v6 GLES 2.0 fragment shader (zero derivatives, highp-preferred
+ * Optical Raindrop-on-Glass v7 GLES 2.0 fragment shader (zero derivatives, highp-preferred
  * with mod-128 hashing, real-time on budget and flagship GPUs):
- * - NodeVideo-parity Blur range `0.00`..`2.00`: razor-sharp clear glass at `0.00`, scaling
- *   up to deep opaque condensation at `2.00` while raindrops and wet trails stay crystal clear.
- * - Dual blur modes: [RainBlurType.GLASS] (crystalline per-pixel frosted scatter) vs
- *   [RainBlurType.GAUSSIAN] (smooth 12-tap weighted bokeh behind sharp drops).
- * - True convex-lens UV refraction & magnification with RGB chromatic prism dispersion.
- * - Cut-proof serpentine meandering stick-slip gravity drops with speed-reactive teardrop
- *   elongation, world-anchored pinch-off micro-beads, and subtle wet-wake film sheen.
+ * - Photorealistic NodeVideo-style transparent glass-lens drops (zero milky white fill):
+ *   strong convex refraction of the sharp underlying video, crisp meniscus contact shadow,
+ *   subtle scene-driven bottom caustic, and pinpoint specular glint.
+ * - Multi-scale organic rain: 2 stick-slip meandering gravity rivulet layers with dense
+ *   world-anchored pinch-off micro-bead trails + 2 fine organic condensation droplet layers.
+ * - Dual blur modes: [RainBlurType.GLASS] (8-tap frosted glass scatter) vs
+ *   [RainBlurType.GAUSSIAN] (12-tap smooth Vogel bokeh) wiped crystal clear behind rivulets.
  * - Optional [paramsProvider] for composition-level export across multi-clip timelines.
  *
  * Timebase is strictly presentationTimeUs so scrubbing and exported MP4 match frame-for-frame.
@@ -65,7 +65,7 @@ class RainGlassGlEffect(
         }
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
-            frameAspect = if (inputWidth > 0) inputHeight.toFloat() / inputWidth.toFloat() else 1f
+            frameAspect = if (inputWidth > 0 && inputHeight > 0) inputHeight.toFloat() / inputWidth.toFloat() else 1f
             return Size(inputWidth, inputHeight)
         }
 
@@ -78,7 +78,7 @@ class RainGlassGlEffect(
                 glProgram.setFloatUniform("uDensity", p.density)
                 glProgram.setFloatUniform("uDropSize", p.dropSize)
                 glProgram.setFloatUniform("uFallSpeed", p.fallSpeed)
-                glProgram.setFloatUniform("uRefraction", p.refraction * 0.075f)
+                glProgram.setFloatUniform("uRefraction", p.refraction * 0.085f)
                 glProgram.setFloatUniform("uFogBlur", p.fogBlur)
                 glProgram.setFloatUniform("uBlurType", if (p.blurType == RainBlurType.GAUSSIAN) 1f else 0f)
                 glProgram.setFloatUniform("uGloss", p.gloss)
@@ -98,8 +98,11 @@ class RainGlassGlEffect(
         }
 
         override fun release() {
-            glProgram.delete()
-            super.release()
+            try {
+                glProgram.delete()
+            } finally {
+                super.release()
+            }
         }
     }
 
@@ -143,12 +146,15 @@ class RainGlassGlEffect(
                 "  float m = (1.0 - smoothstep(0.88, 1.0, length(q))) * amp;\n" +
                 "  if (m > best.z) best = vec3(q, m);\n" +
                 "}\n" +
+                "float meander(float y, float wAmp, float wPh) {\n" +
+                "  return wAmp * (sin(TAU * 0.75 * y + wPh) + 0.45 * sin(TAU * 1.625 * y + wPh * 1.7));\n" +
+                "}\n" +
                 "void slideLayer(vec2 g, float W, float cw, float ch, float baseR, float sizeK,\n" +
                 "                float seed, float prob, inout vec3 best, inout float clearMask, inout float wakeMask) {\n" +
                 "  float col = floor(g.x / cw);\n" +
                 "  float lx = (fract(g.x / cw) - 0.5) * cw;\n" +
                 "  vec3 hc = hash32(vec2(col + seed, 91.0));\n" +
-                "  float rate = max(uFallSpeed, 0.0) * (0.66 + 0.54 * hc.x);\n" +
+                "  float rate = max(uFallSpeed, 0.0) * (0.62 + 0.58 * hc.x);\n" +
                 "  float v = g.y / ch + mod(uTimeSec * rate, 128.0) + hc.y * 31.0;\n" +
                 "  float rowId = mod(floor(v), 128.0);\n" +
                 "  float ly = fract(v) - 0.5;\n" +
@@ -156,46 +162,45 @@ class RainGlassGlEffect(
                 "  vec3 h = hash32(id);\n" +
                 "  if (h.x >= prob) return;\n" +
                 "  float k = hash32(id.yx + 47.0).x;\n" +
-                "  float rad = min(baseR * (0.78 + 0.40 * k) * sizeK, 0.99 * min(cw * 0.28, ch * 0.18));\n" +
-                "  float ph = TAU * (fract(uTimeSec * rate * 0.5) + h.y);\n" +
-                "  float yc = (h.z - 0.5) * 0.14 + 0.15 * sin(ph + 0.85 * sin(ph));\n" +
-                "  float jx = (h.y - 0.5) * 0.18 * cw;\n" +
+                "  float maxHorizR = (0.28 * cw) / (1.0 + abs(W) * 1.48);\n" +
+                "  float rad = min(baseR * (0.76 + 0.44 * k) * sizeK, 0.99 * min(maxHorizR, ch * 0.16));\n" +
+                "  float ph = TAU * (fract(uTimeSec * rate * 0.45) + h.y);\n" +
+                "  float yc = (h.z - 0.5) * 0.16 + 0.16 * sin(ph + 0.5 * sin(ph));\n" +
+                "  float jx = (h.y - 0.5) * 0.22 * cw;\n" +
                 "  float wAmp = 0.075 * cw;\n" +
                 "  float wPh = TAU * hc.z;\n" +
                 "  float wr = rowId + 0.5 + ly;\n" +
                 "  float wrc = rowId + 0.5 + yc;\n" +
-                "  float spd = clamp(uFallSpeed * 0.42, 0.0, 1.0);\n" +
+                "  float spd = clamp(uFallSpeed * 0.45, 0.0, 1.0);\n" +
                 "  float elong = mix(1.18, 1.48, spd);\n" +
                 "  float neckTaper = mix(0.16, 0.30, spd);\n" +
                 "  float dy = (ly - yc) * ch;\n" +
-                "  float wobC = wAmp * (0.70 * sin(TAU * 0.65 * wrc + wPh) + 0.30 * sin(TAU * 1.35 * wrc + wPh * 1.7));\n" +
-                "  float dx = lx - jx - wobC;\n" +
+                "  float dx = lx - jx - meander(wrc, wAmp, wPh);\n" +
                 "  vec2 q = vec2(dx - W * dy, dy) / rad;\n" +
                 "  q.y /= elong;\n" +
                 "  q.x /= 1.0 - neckTaper * clamp(q.y, 0.0, 1.0);\n" +
                 "  pick(best, q, 1.0);\n" +
-                "  clearMask = max(clearMask, 1.0 - smoothstep(0.86, 1.08, length(q)));\n" +
+                "  clearMask = max(clearMask, 1.0 - smoothstep(0.84, 1.08, length(q)));\n" +
                 "  float t = ly - yc;\n" +
-                "  float len = min(0.40 * uStreakBoost, 0.48 - yc);\n" +
-                "  float wobR = wAmp * (0.70 * sin(TAU * 0.65 * wr + wPh) + 0.30 * sin(TAU * 1.35 * wr + wPh * 1.7));\n" +
-                "  float pathX = lx - jx - wobR;\n" +
+                "  float len = min(0.52 * uStreakBoost, max(0.49 - yc, 0.0));\n" +
+                "  float pathX = lx - jx - meander(wr, wAmp, wPh);\n" +
                 "  float wake = smoothstep(0.0, rad / ch, t)\n" +
-                "             * (1.0 - smoothstep(0.32 * len, len, t))\n" +
-                "             * (1.0 - smoothstep(0.36, 0.88, abs(pathX) / rad));\n" +
+                "             * (1.0 - smoothstep(0.40 * len, len, t))\n" +
+                "             * (1.0 - smoothstep(0.32, 0.88, abs(pathX) / rad));\n" +
                 "  clearMask = max(clearMask, wake);\n" +
                 "  wakeMask = max(wakeMask, wake);\n" +
                 "  float bi = floor(wr * 11.0);\n" +
                 "  vec3 hb = hash32(vec2(bi + seed * 3.0, col + seed));\n" +
-                "  float bwr = (bi + 0.5 + (hb.y - 0.5) * 0.32) / 11.0;\n" +
+                "  float bwr = (bi + 0.5 + (hb.y - 0.5) * 0.38) / 11.0;\n" +
                 "  float tc = bwr - wrc;\n" +
                 "  float ry0 = elong * rad / ch;\n" +
-                "  float amp = smoothstep(ry0, ry0 + 0.05, tc) * (1.0 - smoothstep(0.55 * len, len, tc));\n" +
-                "  if (hb.z < 0.80 && amp > 0.0) {\n" +
-                "    float shrink = mix(1.0, 0.42, clamp(tc / max(len, 0.01), 0.0, 1.0));\n" +
-                "    float br = rad * (0.14 + 0.08 * hb.x) * shrink;\n" +
+                "  float trailFade = 1.0 - smoothstep(0.45 * len, len, tc);\n" +
+                "  float amp = smoothstep(ry0 * 0.85, ry0 + 0.04, tc) * trailFade;\n" +
+                "  if (hb.z < 0.84 && amp > 0.0) {\n" +
+                "    float shrink = mix(0.65, 1.0, trailFade);\n" +
+                "    float br = rad * (0.14 + 0.14 * hb.x) * shrink;\n" +
                 "    float bdy = (wr - bwr) * ch;\n" +
-                "    float wobB = wAmp * (0.70 * sin(TAU * 0.65 * bwr + wPh) + 0.30 * sin(TAU * 1.35 * bwr + wPh * 1.7));\n" +
-                "    float bdx = lx - jx - wobB - (hb.x - 0.5) * 0.36 * rad;\n" +
+                "    float bdx = lx - jx - meander(bwr, wAmp, wPh) - (hb.x - 0.5) * 0.34 * rad;\n" +
                 "    pick(best, vec2(bdx - W * bdy, bdy) / br, amp);\n" +
                 "  }\n" +
                 "}\n" +
@@ -210,25 +215,21 @@ class RainGlassGlEffect(
                 "  vec3 k = hash32(id.yx + 63.0);\n" +
                 "  float w = TAU * (60.0 + floor(k.x * 40.0)) / 512.0;\n" +
                 "  float breathe = 1.0 + 0.03 * sin(mod(uTimeSec, 512.0) * w + TAU * k.y);\n" +
-                "  float r = min(baseR * (0.58 + 0.64 * h.y) * sizeK * breathe, 0.32);\n" +
+                "  float r = min(baseR * (0.55 + 0.72 * h.y) * sizeK * breathe, 0.36);\n" +
                 "  float sx = sqrt(1.0 + W * W);\n" +
-                "  vec2 ext = vec2(r * sx, r);\n" +
+                "  vec2 ext = vec2(r * sx, r / 0.94);\n" +
                 "  vec2 c = clamp(vec2(h.z, k.z), ext, 1.0 - ext);\n" +
                 "  vec2 d = f - c;\n" +
-                "  vec2 q = vec2(d.x - W * d.y, d.y) / r;\n" +
-                "  q.x *= 0.88 + 0.26 * k.y;\n" +
-                "  q.y *= 0.90 + 0.22 * h.y;\n" +
-                "  pick(best, q, keep);\n" +
-                "  if (k.x < 0.58) {\n" +
-                "    float r2 = r * 0.48;\n" +
+                "  vec2 qs = vec2(d.x - W * d.y, d.y * 0.94) / r;\n" +
+                "  qs.x *= 1.0 + 0.07 * sin(qs.y * 3.1 + h.y * TAU);\n" +
+                "  pick(best, qs, keep);\n" +
+                "  if (k.x < 0.65) {\n" +
+                "    float r2 = r * (0.42 + 0.24 * k.y);\n" +
                 "    float a = TAU * k.y;\n" +
                 "    vec2 ext2 = vec2(r2 * sx, r2);\n" +
-                "    vec2 c2 = clamp(c + (r + r2) * 1.05 * vec2(cos(a), sin(a)), ext2, 1.0 - ext2);\n" +
+                "    vec2 c2 = clamp(c + (r + r2) * 1.12 * vec2(cos(a), sin(a)), ext2, 1.0 - ext2);\n" +
                 "    vec2 d2 = f - c2;\n" +
-                "    vec2 q2 = vec2(d2.x - W * d2.y, d2.y) / r2;\n" +
-                "    q2.x *= 0.90 + 0.22 * h.z;\n" +
-                "    q2.y *= 0.88 + 0.24 * k.z;\n" +
-                "    pick(best, q2, keep);\n" +
+                "    pick(best, vec2(d2.x - W * d2.y, d2.y) / r2, keep);\n" +
                 "  }\n" +
                 "}\n" +
                 "void main() {\n" +
@@ -249,12 +250,12 @@ class RainGlassGlEffect(
                 "  if (uDensity > 0.001) {\n" +
                 "    float dens = clamp(uDensity, 0.0, 1.0);\n" +
                 "    float DS = clamp(uDropSize, 0.5, 2.0);\n" +
-                "    float sizeK = mix(0.62, 1.30, (DS - 0.5) / 1.5);\n" +
-                "    slideLayer(g, W, 0.084, 0.235, 0.0145, sizeK, 3.0, dens * 0.82, best, clearMask, wakeMask);\n" +
-                "    slideLayer(g, W, 0.052, 0.160, 0.0088, sizeK, 41.0, dens * 0.68, best, clearMask, wakeMask);\n" +
-                "    float keep = 1.0 - clamp(clearMask * 1.60, 0.0, 1.0);\n" +
-                "    staticLayer(g, W, 0.036, 11.0, dens * 0.58, 0.16, sizeK, keep, best);\n" +
-                "    staticLayer(g, W, 0.0175, 73.0, clamp(dens * uMicroBoost * 0.34, 0.0, 0.78), 0.13, sizeK, keep, best);\n" +
+                "    float sizeK = mix(0.60, 1.32, (DS - 0.5) / 1.5);\n" +
+                "    slideLayer(g, W, 0.084, 0.280, 0.0155, sizeK, 3.0, dens * 0.85, best, clearMask, wakeMask);\n" +
+                "    slideLayer(g, W, 0.052, 0.200, 0.0098, sizeK, 41.0, dens * 0.72, best, clearMask, wakeMask);\n" +
+                "    float keep = 1.0 - clamp(clearMask * 1.65, 0.0, 1.0);\n" +
+                "    staticLayer(g, W, 0.032, 11.0, dens * 0.58, 0.19, sizeK, keep, best);\n" +
+                "    staticLayer(g, W, 0.017, 73.0, clamp(dens * uMicroBoost * 0.48, 0.0, 0.85), 0.21, sizeK, keep, best);\n" +
                 "  }\n" +
                 "  float dm = best.z;\n" +
                 "  vec3 col = colSharp;\n" +
@@ -262,35 +263,30 @@ class RainGlassGlEffect(
                 "  if (blurAmt > 0.004 && dm < 0.99) {\n" +
                 "    float wetClear = 1.0 - clearMask * 0.95;\n" +
                 "    if (uBlurType < 0.5) {\n" +
-                "      // GLASS: crystalline frosted-glass micro-scatter (zero milky dark-scene lift).\n" +
-                "      float radius = (0.003 + 0.021 * blurAmt) * wetClear;\n" +
+                "      // GLASS: clean frosted-glass scatter with crisp wiped trails.\n" +
+                "      float radius = (0.0025 + 0.018 * blurAmt) * wetClear;\n" +
                 "      if (radius > 0.0005) {\n" +
-                "        vec3 frostHash = hash32(floor(gl_FragCoord.xy * 0.75));\n" +
-                "        vec2 baseJitter = (frostHash.xy - 0.5) * radius * 0.85;\n" +
-                "        vec3 acc = texel(uv + vec2(baseJitter.x * A, baseJitter.y));\n" +
-                "        float wsum = 1.0;\n" +
-                "        float ang = TAU * frostHash.z;\n" +
+                "        float ang = TAU * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n" +
                 "        vec2 dir = vec2(cos(ang), sin(ang));\n" +
+                "        vec3 acc = colSharp * 1.15;\n" +
+                "        float wsum = 1.15;\n" +
                 "        for (int i = 0; i < 8; i++) {\n" +
                 "          dir = vec2(dir.x * -0.73736888 - dir.y * 0.67549029, dir.x * 0.67549029 + dir.y * -0.73736888);\n" +
-                "          float rTap = (0.35 + 0.65 * sqrt((float(i) + 0.5) / 8.0)) * radius;\n" +
-                "          vec2 o = dir * rTap + baseJitter * 0.35;\n" +
+                "          float rTap = (0.30 + 0.70 * sqrt((float(i) + 0.5) / 8.0)) * radius;\n" +
+                "          vec2 o = dir * rTap;\n" +
                 "          vec3 s = texel(uv + vec2(o.x * A, o.y));\n" +
-                "          float wt = 0.85 + 0.75 * dot(s, LUMA);\n" +
+                "          float wt = 0.85 + 0.65 * dot(s, LUMA);\n" +
                 "          acc += s * wt;\n" +
                 "          wsum += wt;\n" +
                 "        }\n" +
                 "        col = acc / max(wsum, 1e-4);\n" +
-                "        float grain = (frostHash.z - 0.5) * 0.024 * min(blurAmt, 1.5) * wetClear;\n" +
-                "        col += vec3(grain);\n" +
-                "        vec3 haze = uFogTint * (dot(col, LUMA) * 0.92);\n" +
-                "        col = mix(col, haze, clamp(0.12 * blurAmt, 0.0, 0.24) * wetClear);\n" +
+                "        col = mix(col, col * uFogTint, clamp(0.08 * blurAmt, 0.0, 0.16) * wetClear);\n" +
                 "      }\n" +
                 "    } else {\n" +
                 "      // GAUSSIAN: silky 12-tap weighted bokeh behind crystal-clear refracted drops.\n" +
-                "      float radius = (0.004 + 0.025 * blurAmt) * wetClear;\n" +
+                "      float radius = (0.0035 + 0.024 * blurAmt) * wetClear;\n" +
                 "      if (radius > 0.0005) {\n" +
-                "        float w0 = 1.35 + 0.65 * dot(colSharp, LUMA);\n" +
+                "        float w0 = 1.30 + 0.65 * dot(colSharp, LUMA);\n" +
                 "        vec3 acc = colSharp * w0;\n" +
                 "        float wsum = w0;\n" +
                 "        float ang = TAU * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n" +
@@ -306,33 +302,31 @@ class RainGlassGlEffect(
                 "          wsum += wt;\n" +
                 "        }\n" +
                 "        col = acc / max(wsum, 1e-4);\n" +
-                "        vec3 haze = uFogTint * (dot(col, LUMA) * 0.94);\n" +
-                "        col = mix(col, haze, clamp(0.10 * blurAmt, 0.0, 0.20) * wetClear);\n" +
+                "        col = mix(col, col * uFogTint, clamp(0.06 * blurAmt, 0.0, 0.14) * wetClear);\n" +
                 "      }\n" +
                 "    }\n" +
                 "  }\n" +
                 "  if (wakeMask > 0.02 && dm < 0.85) {\n" +
                 "    float lumaTrail = dot(col, LUMA);\n" +
-                "    col += col * 0.035 * wakeMask * (1.0 - dm) * uGloss * smoothstep(0.15, 0.85, lumaTrail);\n" +
+                "    col += vec3(0.016, 0.018, 0.022) * wakeMask * (1.0 - dm) * uGloss * smoothstep(0.20, 0.90, lumaTrail);\n" +
                 "  }\n" +
                 "  if (dm > 0.02) {\n" +
                 "    vec2 q = best.xy;\n" +
                 "    float d = clamp(length(q), 0.0, 1.0);\n" +
-                "    vec3 N = normalize(vec3(q, sqrt(max(1.0 - d * d, 0.04))));\n" +
-                "    vec2 o = -clamp(N.xy * (uRefraction * 2.55), -0.32, 0.32);\n" +
+                "    vec3 N = normalize(vec3(q, sqrt(max(1.0 - d * d, 0.05))));\n" +
+                "    vec2 o = -clamp(N.xy * (uRefraction * 2.55), -0.34, 0.34);\n" +
                 "    vec2 og = vec2(o.x + W * o.y, o.y);\n" +
                 "    vec3 water;\n" +
-                "    water.r = texel(toScreen(g + og * 0.955, A, W)).r;\n" +
+                "    water.r = texel(toScreen(g + og * 0.95, A, W)).r;\n" +
                 "    water.g = texel(toScreen(g + og, A, W)).g;\n" +
-                "    water.b = texel(toScreen(g + og * 1.045, A, W)).b;\n" +
-                "    float lowerArc = smoothstep(0.36, 0.90, d) * clamp(0.42 - 0.92 * q.y, 0.0, 1.0);\n" +
-                "    float lumaW = dot(water, LUMA);\n" +
-                "    water += water * 0.24 * lowerArc * uGloss * (0.45 + 0.55 * smoothstep(0.12, 0.85, lumaW));\n" +
-                "    float rimShadow = smoothstep(0.76, 0.98, d) * (1.0 - 0.50 * lowerArc);\n" +
+                "    water.b = texel(toScreen(g + og * 1.05, A, W)).b;\n" +
+                "    float lowerArc = smoothstep(0.36, 0.90, d) * clamp(0.38 - 0.95 * q.y, 0.0, 1.0);\n" +
+                "    water += water * 0.24 * lowerArc * uGloss;\n" +
+                "    float rimShadow = smoothstep(0.76, 0.98, d) * (1.0 - 0.55 * lowerArc);\n" +
                 "    water *= 1.0 - 0.28 * rimShadow;\n" +
                 "    float nl = max(dot(N, normalize(vec3(-0.38105, 0.55153, 0.74203))), 0.0);\n" +
-                "    water += 0.78 * pow(max(nl, 1e-4), 64.0) * uGloss;\n" +
-                "    water += pow(max(1.0 - N.z, 1e-4), 4.2) * 0.12 * uGloss * mix(vec3(1.0), uFogTint, 0.30);\n" +
+                "    water += 0.52 * pow(max(nl, 1e-4), 64.0) * uGloss;\n" +
+                "    water += pow(max(1.0 - N.z, 1e-4), 4.2) * 0.09 * uGloss * mix(vec3(1.0), uFogTint, 0.30);\n" +
                 "    col = mix(col, water, dm);\n" +
                 "  }\n" +
                 "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), baseTex.a);\n" +

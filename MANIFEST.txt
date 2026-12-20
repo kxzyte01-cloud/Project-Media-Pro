@@ -1,34 +1,12 @@
-Project Media Pro — Deep Audit v2 + Complete CI Compile-Fix Patch
-Target branch: Project-Media-Pro---Application-Code
-Modified files (30):
-
-  app/src/main/kotlin/com/projectmediapro/app/data/export/Media3VideoExporter.kt  (sha256:699c82300fd7e5ce)
-  app/src/main/kotlin/com/projectmediapro/app/data/project/BackupArchiveIo.kt  (sha256:65fbfb1f7c59cbfa)
-  app/src/main/kotlin/com/projectmediapro/app/data/project/FileProjectRepository.kt  (sha256:77e10a1cf74c7d15)
-  app/src/main/kotlin/com/projectmediapro/app/di/AppContainer.kt  (sha256:ea4d49bda8d8f31b)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEditSheets.kt  (sha256:abc25870054c5bbf)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEffectsPanel.kt  (sha256:1be570ffebd9b6eb)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorDialogHost.kt  (sha256:5f7ba1aeab38a42c)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorMediaCoordinator.kt  (sha256:4315013fbfe8e350)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorPolishComponents.kt  (sha256:e3134e3151049345)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorScreen.kt  (sha256:149d1ee848b9f5d3)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorTimelineCoordinator.kt  (sha256:f323a8513c255f99)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorUiState.kt  (sha256:1ea1ead07f587df9)
-  app/src/main/kotlin/com/projectmediapro/app/editor/EditorViewModel.kt  (sha256:b2000b6a868b02ed)
-  app/src/main/kotlin/com/projectmediapro/app/navigation/AppNavHost.kt  (sha256:2286f0a776fd633a)
-  app/src/main/kotlin/com/projectmediapro/app/playback/AudioLanePlayer.kt  (sha256:e8a8959be6b91549)
-  app/src/main/kotlin/com/projectmediapro/app/playback/PipPreviewPool.kt  (sha256:cbe3551fbe9fb873)
-  app/src/main/kotlin/com/projectmediapro/app/playback/PlaybackFocusController.kt  (sha256:94ed2b2bd218f538)
-  app/src/main/kotlin/com/projectmediapro/app/playback/StudioPlaybackEngine.kt  (sha256:0c7bcebd85528961)
-  app/src/main/kotlin/com/projectmediapro/app/playback/dsp/BiquadFilters.kt  (sha256:14c6711822f98501)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/AudioEnhance.kt  (sha256:ae742052c465c47d)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/AudioTrackEngine.kt  (sha256:2270f1eb1f71d39c)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/BeatSyncEngine.kt  (sha256:ed0c8d48ce991d12)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/ClipTransformEngine.kt  (sha256:4c0416654ec4c848)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/ClipVisualEffects.kt  (sha256:5993127e6ecda890)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/MotionCurves.kt  (sha256:bed02b28fe83a055)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/NewsOverlay.kt  (sha256:5016d8e0ac66cb61)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/OverlayTrackEngine.kt  (sha256:ad1e85ca378fc8e9)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/SilenceDetector.kt  (sha256:7edb980ea04b4b8d)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/TextTrackEngine.kt  (sha256:fc1bdcb60fecef65)
-  core/model/src/main/kotlin/com/projectmediapro/core/model/VideoTrackEngine.kt  (sha256:9b4db4c887108ba9)
+Patch: raindrop-v7-hardened-patch.zip
+Target Branch: Project-Media-Pro---Application-Code
+Files:
+- app/src/main/kotlin/com/projectmediapro/app/playback/effects/RainGlassGlEffect.kt
+- app/src/test/kotlin/com/projectmediapro/app/playback/effects/EffectShaderSourceTest.kt
+Hardening Fixes Applied Over Original v7 Patch:
+1. [MAJOR] Guarded GLES 2.0 pow(max(nl, 1e-4), 64.0) and pow(max(1.0 - N.z, 1e-4), 4.2) against mobile GPU NaN speckles.
+2. [MAJOR] Capped rivulet wake/trail length at max(0.49 - yc, 0.0) to stop horizontal cell-edge slicing.
+3. [MAJOR] Scaled horizontal radius budget by (1.0 + abs(W) * 1.48) to stop HEAVY_STORM vertical cell-edge slicing.
+4. [MAJOR] Changed meander() 2nd harmonic 1.65 -> 1.625 (1.625 * 128 = 208) to eliminate mod-128 wrap phase jump.
+5. [MAJOR] Wrapped glProgram.delete() in try/finally in release() so super.release() always frees output textures.
+6. [MINOR] Adjusted staticLayer vertical extent to r / 0.94 and guarded configure() for inputHeight > 0.
