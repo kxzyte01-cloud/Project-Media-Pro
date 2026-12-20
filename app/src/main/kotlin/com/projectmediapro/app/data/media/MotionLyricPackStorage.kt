@@ -87,7 +87,15 @@ class MotionLyricPackStorage(
                 }
                 val text = rawBytes.toString(Charsets.UTF_8)
                 MotionLyricSpecCodec.parse(text)
-                File(packDir, MOTION_JSON_ENTRY).writeBytes(rawBytes)
+                // fsync + atomic replace so a crash mid-write can never leave a truncated
+                // motion.json inside pack_<uuid>/ (same invariant as every sibling store).
+                AtomicFileStore.writeBytesAtomically(
+                    directory = packDir,
+                    targetFile = File(packDir, MOTION_JSON_ENTRY),
+                    tempPrefix = "motion",
+                    bytes = rawBytes,
+                    failureMessage = "Failed to persist motion lyric pack",
+                )
             }
 
             val jsonFile = File(packDir, MOTION_JSON_ENTRY)
@@ -134,8 +142,8 @@ class MotionLyricPackStorage(
                     continue
                 }
                 val allowed = entryName == MOTION_JSON_ENTRY ||
-                    entryName.startsWith("fonts/") ||
-                    entryName.startsWith("textures/")
+                    (entryName.startsWith("fonts/") && hasExtension(entryName, ".ttf", ".otf")) ||
+                    (entryName.startsWith("textures/") && hasExtension(entryName, ".png", ".webp"))
                 if (!allowed) {
                     throw IOException("Unexpected entry in motion pack: $entryName")
                 }
@@ -167,5 +175,11 @@ class MotionLyricPackStorage(
         private const val MAX_JSON_BYTES = 512L * 1024L
         private const val MAX_PACK_BYTES = 25L * 1024L * 1024L
         private const val MAX_ENTRIES = 16
+
+        /** Strict media extension allowlist matching the documented pack contract (fonts/, textures/). */
+        private fun hasExtension(entryName: String, vararg extensions: String): Boolean {
+            val lowercase = entryName.substringAfterLast('/', "").lowercase()
+            return extensions.any { lowercase.endsWith(it) }
+        }
     }
 }

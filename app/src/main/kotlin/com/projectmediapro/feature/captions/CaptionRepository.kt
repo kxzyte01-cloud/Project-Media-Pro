@@ -55,7 +55,24 @@ class FileCaptionRepository(private val directory: File) : CaptionRepository {
     private fun readDocument(file: File): CaptionDocument? {
         if (!file.isFile) return null
         return try {
-            json.decodeFromString(CaptionDocument.serializer(), file.readText(Charsets.UTF_8))
+            // Bound the read (1 MiB, mirroring LrcCaptionCodec) and strip a UTF-8 BOM so a
+            // hand-edited file with a BOM decodes instead of silently vanishing the captions.
+            // Manual bounded loop: InputStream.readNBytes(Int) requires API 33 while minSdk = 26.
+            val text = file.inputStream().use { input ->
+                val limit = MAX_DOCUMENT_BYTES.toInt()
+                val buffer = ByteArray(limit + 1)
+                var offset = 0
+                while (offset < buffer.size) {
+                    val read = input.read(buffer, offset, buffer.size - offset)
+                    if (read < 0) break
+                    offset += read
+                }
+                if (offset > limit) {
+                    throw IOException("Caption document exceeds ${limit} bytes: ${file.name}")
+                }
+                String(buffer, 0, offset, Charsets.UTF_8).removePrefix("\uFEFF")
+            }
+            json.decodeFromString(CaptionDocument.serializer(), text)
         } catch (e: IllegalArgumentException) {
             null
         } catch (e: IOException) {
@@ -117,5 +134,6 @@ class FileCaptionRepository(private val directory: File) : CaptionRepository {
     private companion object {
         val UNSAFE_CHARS = Regex("[^A-Za-z0-9._-]")
         const val MAX_STEM_LENGTH = 80
+        const val MAX_DOCUMENT_BYTES = 1L shl 20
     }
 }

@@ -354,10 +354,13 @@ class EditorTimelineCoordinator(
             }
         }
 
-    suspend fun applyChromaKey(config: ChromaKeyConfig): EditorEditOutcome {
+    suspend fun applyChromaKey(
+        config: ChromaKeyConfig,
+        keepActiveDialog: Boolean = false,
+    ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.OVERLAY) return EditorEditOutcome.NO_CHANGE
-        return store.transition(undoable = true) { project ->
+        return store.transition(keepActiveDialog = keepActiveDialog, undoable = true) { project ->
             val updated = OverlayTrackEngine.setChromaKey(project, selected.clip.id, config)
             updated.takeIf { it != project }
         }

@@ -95,14 +95,34 @@ class StudioPlaybackEngine(
 
 
     private val lanes = LinkedHashMap<AudioLaneKind, AudioLanePlayer>()
-    private val pipPool = PipPreviewPool(
+    private var pipOverflowReportedRun = 0
+    // Holder pattern: onPoolOverflow must read the pool's version, but referencing pipPool inside
+    // its own initializer is both a K1 recursive-inference trap and a use-before-initialization
+    // error. The AtomicReference is declared first (initialized before pipPool) and populated via
+    // .also after construction, so the callback only ever observes a fully-built pool.
+    private val pipPoolRef = java.util.concurrent.atomic.AtomicReference<PipPreviewPool?>()
+    private val pipPool: PipPreviewPool = PipPreviewPool(
         context = appContext,
         maxPlayers = memoryBudget.maxPipPlayers,
         nowMs = nowMs,
         memoryBudget = memoryBudget,
         onError = { id, error -> reportError("PiP $id", error, fatal = false) },
+        onPoolOverflow = {
+            // Only one diagnostic per pool generation: repeated per-frame refusals must not spam.
+            val stamp = pipPoolRef.get()?.version?.value ?: -1
+            if (pipOverflowReportedRun != stamp) {
+                pipOverflowReportedRun = stamp
+                _diagnostic.value = PlaybackDiagnostic(
+                    id = ++diagnosticCounter,
+                    message = "Too many picture-in-picture videos for this device; some preview PiPs are paused while the export still includes them.",
+                    fatal = false,
+                )
+            }
+        },
         registerCacheTrimmer = null,
-    )
+    ).also { pool ->
+        pipPoolRef.set(pool)
+    }
     val pipPoolVersion: kotlinx.coroutines.flow.StateFlow<Int> get() = pipPool.version
     private var unregisterCacheTrimmer: (() -> Unit)? = null
     private val auditionProcessor = LiveAudioEnhanceProcessor()
@@ -235,9 +255,7 @@ class StudioPlaybackEngine(
                     pauseInternal(abandonFocus = false)
                 }
                 PlaybackFocusController.FocusChange.DUCK -> focusDuckGain = 0.35f
-                PlaybackFocusController.FocusChange.UNDUCK -> {
-                    focusDuckGain = 1f
-                }
+                PlaybackFocusController.FocusChange.UNDUCK -> focusDuckGain = 1f
                 PlaybackFocusController.FocusChange.GAIN -> {
                     focusDuckGain = 1f
                     if (resumeAfterTransientLoss) {
@@ -418,7 +436,16 @@ class StudioPlaybackEngine(
         checkReleased()
         if (!timeline.hasAnyPlayableContent) return
         stopAudition()
-        if (!focus.request()) return
+        if (!focus.request()) {
+            // Audio focus was denied (e.g. another app holds exclusive focus): play() must never
+            // be a silent no-op — surface a non-fatal diagnostic so the user sees why.
+            _diagnostic.value = PlaybackDiagnostic(
+                id = ++diagnosticCounter,
+                message = "Playback blocked: another app is using audio right now.",
+                fatal = false,
+            )
+            return
+        }
         val master = masterPlayer()
         val totalEndMs = timeline.totalDurationMs.coerceAtLeast(0L)
         val masterEndMs = maxOf(masterEndTimelineMs(master), totalEndMs)
@@ -500,7 +527,14 @@ class StudioPlaybackEngine(
         checkReleased()
         if (!clip.isPlayable) return false
         pause()
-        if (!focus.request()) return false
+        if (!focus.request()) {
+            _diagnostic.value = PlaybackDiagnostic(
+                id = ++diagnosticCounter,
+                message = "Audition blocked: another app is using audio right now.",
+                fatal = false,
+            )
+            return false
+        }
         retryCounts.remove("Audition")
         val auditionSpeed = PlaybackSanitize.speed(clip.playbackSpeed)
         auditionProcessor.update(clip.audio.copy(clipDurationMs = clip.timelineDurationMs))
@@ -799,7 +833,9 @@ class StudioPlaybackEngine(
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         val anyGlow = timeline.videoSegments.any { it.glow.isActive }
         val anyCornerPin = timeline.videoSegments.any { it.cornerPin.isActive }
-        val anyMask = timeline.videoSegments.any { !it.isStillImage && it.mask.enabled }
+        // Parity with Media3VideoExporter's `hasAnyMask` gate (still-image clips included): a mask
+        // applied to any video or still clip must mount ShapeMaskGlEffect in preview exactly as in export.
+        val anyMask = timeline.videoSegments.any { it.mask.enabled }
         val wantMorphCut = anyMorphCut
         val wantGrade = anyGrade
         val wantLut = anyLut

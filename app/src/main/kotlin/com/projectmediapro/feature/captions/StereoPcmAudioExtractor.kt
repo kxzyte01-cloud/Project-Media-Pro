@@ -385,9 +385,11 @@ class MediaCodecStereoPcmAudioExtractor(
         trimEndMs: Long,
     ): StereoAudioBuffer {
         if (!mediaFile.isFile) return StereoAudioBuffer.EMPTY
-        if (trimEndMs > 0L && trimEndMs <= trimStartMs) return StereoAudioBuffer.EMPTY
+        // Contract aligned with the mono PcmAudioExtractor: trimEndMs <= trimStartMs (or <= 0)
+        // means "until the end of the media" — never a hard EMPTY rejection (which aborted the
+        // whole separation pipeline with "empty_audio" where the mono path would still process).
         val startUs = max(0L, trimStartMs) * 1000L
-        val endUs = if (trimEndMs > 0L) trimEndMs * 1000L else Long.MAX_VALUE
+        val endUs = if (trimEndMs > trimStartMs) trimEndMs * 1000L else Long.MAX_VALUE
 
         return StereoFloatAccumulator(MAX_OUTPUT_FRAMES, spoolDirectory = spoolDirectory).use { accumulator ->
             val extractor = MediaExtractor()
@@ -476,6 +478,10 @@ class MediaCodecStereoPcmAudioExtractor(
                         codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputDone = true
                     } else {
+                        // No input codec-config flag mapping: android.media.MediaExtractor exposes
+                        // no SAMPLE_FLAG_CODEC_CONFIG constant at all (verified against AOSP: only
+                        // SAMPLE_FLAG_SYNC=1, SAMPLE_FLAG_ENCRYPTED=2, SAMPLE_FLAG_PARTIAL_FRAME=4),
+                        // and container CSD reaches the decoder via the track format's csd-* buffers.
                         codec.queueInputBuffer(inputIndex, 0, size, sampleTime, 0)
                         extractor.advance()
                     }

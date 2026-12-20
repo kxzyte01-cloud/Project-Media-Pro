@@ -538,18 +538,12 @@ class OnnxModelManager(
                             }
                         }
                     }
-                    // Drain trailing tar padding & bzip2/raw stream to EOF so SHA-256 covers the full archive.
-                    var trailingDrainBytes = 0L
-                    val maxTrailingDrainBytes = 1_048_576L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = bzIn.read(copyBuf)
-                        if (n < 0) break
-                        trailingDrainBytes += n
-                        if (trailingDrainBytes > maxTrailingDrainBytes) {
-                            throw SecurityException("Archive trailing stream exceeded max allowed size.")
-                        }
-                    }
+                    // NOTE: no post-tar "trailing drain" here. The pinned SHA-256 is computed over
+                    // the FULL downloaded archive before extraction starts, so draining trailing
+                    // tar/bzip2 padding after the entry loop cannot extend coverage — it could
+                    // only spuriously reject a valid pinned archive that carries >1 MiB of
+                    // trailing padding. TarArchiveInputStream itself consumes well-formed
+                    // padding, and `use { }` closes the streams.
                 }
             }
         }

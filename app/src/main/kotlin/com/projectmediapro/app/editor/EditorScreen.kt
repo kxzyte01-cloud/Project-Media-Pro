@@ -223,8 +223,8 @@ fun EditorScreen(
         }
     }
 
-    var pendingSnapshotMs by remember { mutableLongStateOf(0L) }
-    var pendingTemplatePackId by remember { mutableStateOf<String?>(null) }
+    var pendingSnapshotMs by rememberSaveable { mutableLongStateOf(0L) }
+    var pendingTemplatePackId by rememberSaveable { mutableStateOf<String?>(null) }
     val createTemplatePackDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri: Uri? ->
@@ -347,10 +347,15 @@ fun EditorScreen(
                     createTemplatePackDocLauncher.launch(effect.suggestedName)
                 }
                 is EditorEffect.ShowMessage -> {
-                    snackbarHostState.showSnackbar(
-                        message = effect.message,
-                        duration = SnackbarDuration.Short,
-                    )
+                    // Fire-and-forget: showSnackbar suspends until dismissal (4 s Short) and must
+                    // never block this sequential collect loop (queued SAF launcher requests
+                    // like RequestExportDocument would be delayed behind the snackbar).
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = effect.message,
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                 }
             }
         }
@@ -418,8 +423,17 @@ fun EditorScreen(
             if (result == SnackbarResult.ActionPerformed) {
                 dispatchEvent(EditorEvent.Undo)
             }
-        } else if (snackbarHostState.currentSnackbarData?.visuals?.actionLabel == "Undo") {
-            snackbarHostState.currentSnackbarData?.dismiss()
+        } else {
+            if (prevCount != null) {
+                // The removal did not commit (rolled back / busy rejection): clear the stale
+                // marker so a later unrelated count drop (e.g. undo of an earlier add or a
+                // missing-media cleanup) cannot fake a "Clip removed" snackbar with an Undo
+                // action that reverts that unrelated edit.
+                pendingDeletedClipCount = null
+            }
+            if (snackbarHostState.currentSnackbarData?.visuals?.actionLabel == "Undo") {
+                snackbarHostState.currentSnackbarData?.dismiss()
+            }
         }
     }
 
@@ -618,7 +632,7 @@ fun EditorScreen(
                     }
 
                     // Media Import Progress Overlay
-                    val activeImportTrack = uiState.importingTrack
+                    val activeImportTrack = if (uiState.isImporting) uiState.importingTrack else null
                     if (activeImportTrack != null) {
                         EditorImportLoadingOverlay(
                             importingTrack = activeImportTrack,

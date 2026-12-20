@@ -10,6 +10,7 @@ import com.projectmediapro.core.model.TimelineSanitizer
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -51,9 +52,12 @@ class AndroidVideoImporter(
                 else -> throw VideoImportException(Reason.NOT_A_VIDEO)
             }
 
-            var sawKnownProgress = false
+            // Atomic: copy-phase callbacks run on the IO dispatcher while the proxy-progress
+            // lambda is invoked from VideoProxyGenerator's main-thread Handler, so a plain
+            // Boolean capture would have no happens-before edge and could miss the final 100%.
+            val sawKnownProgress = AtomicBoolean(false)
             val trackedProgress: (Int) -> Unit = { pct ->
-                if (pct in 0..100) sawKnownProgress = true
+                if (pct in 0..100) sawKnownProgress.set(true)
                 onProgress(pct)
             }
 
@@ -72,7 +76,7 @@ class AndroidVideoImporter(
                     onProgress = trackedProgress,
                     validateFile = ::validateStillImage,
                 )
-                if (sawKnownProgress) onProgress(100)
+                if (sawKnownProgress.get()) onProgress(100)
                 return@withContext ImportedVideo(
                     relativePath = relativePath,
                     durationMs = TimelineSanitizer.DEFAULT_STILL_IMAGE_DURATION_MS,
@@ -115,7 +119,7 @@ class AndroidVideoImporter(
                     rotationDegrees = info.rotationDegrees,
                     onProgress = { proxyPct ->
                         val mapped = (96 + (proxyPct.coerceIn(0, 100) * 3) / 100).coerceIn(96, 99)
-                        sawKnownProgress = true
+                        sawKnownProgress.set(true)
                         onProgress(mapped)
                     },
                 )
@@ -123,7 +127,7 @@ class AndroidVideoImporter(
                 storage.deleteClipFile(relativePath)
                 throw cancelled
             }
-            if (sawKnownProgress) onProgress(100)
+            if (sawKnownProgress.get()) onProgress(100)
             ImportedVideo(
                 relativePath = relativePath,
                 durationMs = info.durationMs,

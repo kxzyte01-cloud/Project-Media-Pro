@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -234,6 +235,11 @@ private fun StillImageDurationSheet(
                         if (parsedMs in minMs..maxMs) {
                             durationMs = parsedMs
                             if (parsedMs > sliderMaxMs) sliderMaxMs = parsedMs
+                        } else {
+                            // Out-of-range input is clamped and committed, never silently
+                            // discarded: leaving the text field showing a value the model
+                            // ignores desyncs text vs slider with zero feedback.
+                            updateDuration(parsedMs)
                         }
                     }
                 }
@@ -268,9 +274,9 @@ internal fun SpeedSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var speed by remember(clip.id) { mutableFloatStateOf(TimelineSanitizer.effectiveSpeed(clip)) }
-    var ramp by remember(clip.id) { mutableStateOf(if (isOverlay) SpeedRampPreset.NONE else clip.speedRamp) }
-    var preservePitch by remember(clip.id) { mutableStateOf(clip.preservePitch) }
+    var speed by remember(clip.id, clip.playbackSpeed) { mutableFloatStateOf(TimelineSanitizer.effectiveSpeed(clip)) }
+    var ramp by remember(clip.id, clip.speedRamp) { mutableStateOf(if (isOverlay) SpeedRampPreset.NONE else clip.speedRamp) }
+    var preservePitch by remember(clip.id, clip.preservePitch) { mutableStateOf(clip.preservePitch) }
 
     Column(
         modifier = Modifier
@@ -406,10 +412,12 @@ internal fun CropSheet(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SheetHeaderRow(title = "Crop Clip", onDismiss = onDismiss)
-        LabeledSlider("Left", "${(left * 100).roundToInt()}%", left, 0f..0.45f) { left = it }
-        LabeledSlider("Right", "${(right * 100).roundToInt()}%", right, 0.55f..1f) { right = it }
-        LabeledSlider("Top", "${(top * 100).roundToInt()}%", top, 0f..0.45f) { top = it }
-        LabeledSlider("Bottom", "${(bottom * 100).roundToInt()}%", bottom, 0.55f..1f) { bottom = it }
+        // Sub-ranges keep a >= ClipCrop.MIN_SPAN (0.2) window on both axes, matching the
+        // sanitizer so nothing the user can apply gets silently widened on save.
+        LabeledSlider("Left", "${(left * 100).roundToInt()}%", left, 0f..0.40f) { left = it }
+        LabeledSlider("Right", "${(right * 100).roundToInt()}%", right, 0.60f..1f) { right = it }
+        LabeledSlider("Top", "${(top * 100).roundToInt()}%", top, 0f..0.40f) { top = it }
+        LabeledSlider("Bottom", "${(bottom * 100).roundToInt()}%", bottom, 0.60f..1f) { bottom = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { onEvent(EditorEvent.ApplyCrop(null)) },
@@ -480,10 +488,10 @@ internal fun OverlayPositionSheet(
     var rotDeg by remember(clip.id, clip.rotationDegrees) {
         mutableFloatStateOf(RotationSliderMath.normalizeOverlayTextDegrees(clip.rotationDegrees.toFloat()).toFloat())
     }
-    var opacity by remember(clip.id) { mutableFloatStateOf(initStyle.opacity) }
-    var cornerRadius by remember(clip.id) { mutableFloatStateOf(initStyle.cornerRadiusFraction) }
-    var borderWidth by remember(clip.id) { mutableFloatStateOf(initStyle.borderWidthFraction) }
-    var blendMode by remember(clip.id) { mutableStateOf(initStyle.blendMode) }
+    var opacity by remember(clip.id, clip.overlayStyle) { mutableFloatStateOf(initStyle.opacity) }
+    var cornerRadius by remember(clip.id, clip.overlayStyle) { mutableFloatStateOf(initStyle.cornerRadiusFraction) }
+    var borderWidth by remember(clip.id, clip.overlayStyle) { mutableFloatStateOf(initStyle.borderWidthFraction) }
+    var blendMode by remember(clip.id, clip.overlayStyle) { mutableStateOf(initStyle.blendMode) }
 
     Column(
         modifier = Modifier
@@ -1732,8 +1740,14 @@ internal fun CaptionsSheet(
             }
 
             // Full scrollable timestamped transcript (0.0s, etc.)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (line in doc.lines) {
+            // Lazy + keyed: a 300-line song must not compose 300 surfaces at once on a 4 GB device.
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.heightIn(max = 420.dp),
+            ) {
+                // CaptionLine has no id field; startTimeUs is the natural stable key (lines are
+                // sorted, unique per start, and this list is static while displayed).
+                itemsIndexed(items = doc.lines, key = { index, line -> "${index}_${line.startTimeUs}" }) { _, line ->
                     val startMs = ((line.startTimeUs + doc.globalOffsetUs) / 1_000L).coerceAtLeast(0L)
                     Surface(
                         color = Color(0xFF111827),

@@ -114,7 +114,9 @@ class ExportOverlayCompositor(
     private val canvases = Array(2) { idx -> Canvas(pingPong[idx]) }
     private var nextBufferIdx = 0
 
-    private val staticImageCache = HashMap<String, Bitmap>()
+    private val staticImageCache = LinkedHashMap<String, Bitmap>(8, 0.75f, true)
+    private val failedStaticDecode = HashSet<String>()
+    private var staticCacheBytes = 0L
     private val pipRetrievers = HashMap<String, MediaMetadataRetriever>()
     private val pipLastBucket = HashMap<String, Long>()
     private val pipFrameCache = HashMap<String, Bitmap>()
@@ -141,39 +143,78 @@ class ExportOverlayCompositor(
     }
 
     init {
-        val maxOverlayDim = max(safeW, safeH).coerceAtMost(1080)
         for (clip in overlays) {
             if (clip.isMorphShape || clip.isBrushStroke) continue
+            if (!clip.isVideo) continue
             val file = mediaStorage.resolve(clip.mediaUri) ?: continue
             if (!file.exists() || file.length() <= 0L) continue
-            if (clip.isVideo) {
-                val retriever = MediaMetadataRetriever()
-                val ok = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
-                if (ok) {
-                    pipRetrievers[clip.id] = retriever
-                } else {
-                    runCatching { retriever.release() }
-                }
+            val retriever = MediaMetadataRetriever()
+            val ok = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
+            if (ok) {
+                pipRetrievers[clip.id] = retriever
             } else {
-                decodeSampledBitmap(file.absolutePath, maxOverlayDim)?.let { bmp ->
-                    val keyed = if (clip.chromaKey.enabled) {
-                        applyCpuYCbCrChromaKey(bmp, clip.chromaKey).also {
-                            if (it !== bmp && !bmp.isRecycled) bmp.recycle()
-                        }
-                    } else {
-                        bmp
-                    }
-                    val blendMode = clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL
-                    val styled = if (blendMode != OverlayBlendMode.NORMAL) {
-                        applyOverlayBlendMode(keyed, blendMode).also {
-                            if (it !== keyed && !keyed.isRecycled) keyed.recycle()
-                        }
-                    } else {
-                        keyed
-                    }
-                    staticImageCache[clip.id] = styled
-                }
+                runCatching { retriever.release() }
             }
+        }
+    }
+
+    /**
+     * Decodes a non-video overlay's still image (capped at [MAX_STATIC_OVERLAY_DIM] on the long
+     * edge) and pre-applies CPU chroma-key + blend-mode preprocessing, mirroring the eager
+     * pipeline previously done in [init] but now invoked lazily per clip so aggregate decoded
+     * bitmap memory stays bounded by [trimStaticOverlayCache] on 4 GB RAM target devices.
+     */
+    private fun decodeStaticOverlay(clip: Clip): Bitmap? {
+        if (clip.id in failedStaticDecode) return null
+        val maxOverlayDim = max(safeW, safeH).coerceAtMost(MAX_STATIC_OVERLAY_DIM)
+        val file = mediaStorage.resolve(clip.mediaUri)
+        if (file == null || !file.exists() || file.length() <= 0L) {
+            failedStaticDecode.add(clip.id)
+            return null
+        }
+        val bmp = decodeSampledBitmap(file.absolutePath, maxOverlayDim)
+        if (bmp == null) {
+            failedStaticDecode.add(clip.id)
+            return null
+        }
+        val keyed = if (clip.chromaKey.enabled) {
+            applyCpuYCbCrChromaKey(bmp, clip.chromaKey).also {
+                if (it !== bmp && !bmp.isRecycled) bmp.recycle()
+            }
+        } else {
+            bmp
+        }
+        val blendMode = clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL
+        val styled = if (blendMode != OverlayBlendMode.NORMAL) {
+            applyOverlayBlendMode(keyed, blendMode).also {
+                if (it !== keyed && !keyed.isRecycled) keyed.recycle()
+            }
+        } else {
+            keyed
+        }
+        return styled
+    }
+
+    private fun getStaticOverlay(clip: Clip): Bitmap? {
+        staticImageCache[clip.id]?.let { return it }
+        val decoded = decodeStaticOverlay(clip) ?: return null
+        staticImageCache.put(clip.id, decoded)?.let { old ->
+            staticCacheBytes -= old.byteCount
+            if (!old.isRecycled) old.recycle()
+        }
+        staticCacheBytes += decoded.byteCount
+        trimStaticOverlayCache(keepId = clip.id)
+        return decoded
+    }
+
+    private fun trimStaticOverlayCache(keepId: String?) {
+        while (staticCacheBytes > MAX_STATIC_CACHE_BYTES || staticImageCache.size > MAX_STATIC_CACHE_ENTRIES) {
+            val eldestEntry = staticImageCache.entries.firstOrNull() ?: break
+            val eldestId = eldestEntry.key
+            if (eldestId == keepId) break
+            val eldest = staticImageCache.remove(eldestId) ?: break
+            staticCacheBytes -= eldest.byteCount
+            if (!eldest.isRecycled) eldest.recycle()
         }
     }
 
@@ -196,8 +237,14 @@ class ExportOverlayCompositor(
             timeMs >= start && timeMs < start + dur && !clip.textContent.isNullOrBlank()
         }
         val adjustedUs = presentationTimeUs - (captionDocument?.globalOffsetUs ?: 0L)
-        val activeCaption = captionDocument?.lines?.firstOrNull {
-            adjustedUs >= it.startTimeUs && adjustedUs < it.endTimeUs
+        // Only scan caption lines when the frame-source path is unavailable: when captionFrameSource
+        // is non-null it always renders captions, so the per-frame firstOrNull scan is dead work.
+        val activeCaption = if (captionFrameSource == null) {
+            captionDocument?.lines?.firstOrNull {
+                adjustedUs >= it.startTimeUs && adjustedUs < it.endTimeUs
+            }
+        } else {
+            null
         }
 
         val hasActiveNews = project.newsOverlays.any { item ->
@@ -243,7 +290,7 @@ class ExportOverlayCompositor(
             val frameBitmap = if (clip.isVideo) {
                 resolvePipFrame(clip, elapsed)
             } else {
-                staticImageCache[clip.id]
+                getStaticOverlay(clip)
             } ?: continue
             drawOverlayBitmap(canvas, clip, frameBitmap, elapsed, dur)
             drew = true
@@ -305,6 +352,7 @@ class ExportOverlayCompositor(
                 if (!bmp.isRecycled) bmp.recycle()
             }
             staticImageCache.clear()
+            staticCacheBytes = 0L
             for (bmp in pipFrameCache.values) {
                 if (!bmp.isRecycled) bmp.recycle()
             }
@@ -313,6 +361,7 @@ class ExportOverlayCompositor(
                 runCatching { retriever.release() }
             }
             pipRetrievers.clear()
+            failedStaticDecode.clear()
             customFontCache.clear()
             failedCustomFontPaths.clear()
             for (bmp in pingPong) {
@@ -388,7 +437,13 @@ class ExportOverlayCompositor(
             null
         } catch (_: Throwable) {
             null
-        } ?: return pipFrameCache[clip.id]
+        } ?: run {
+            // Negative-cache this bucket so a persistently failing decode (e.g. OOM on a 4K PiP
+            // via the API-26 unscaled path) is not retried on every subsequent frame in the bucket.
+            // Return the already-processed cached frame directly so we never re-run chroma-key/blend or recycle it.
+            pipLastBucket[clip.id] = bucket
+            return pipFrameCache[clip.id]
+        }
 
         val sized = if (raw.width > targetW) {
             val scaledH = ((raw.height.toFloat() / raw.width.toFloat().coerceAtLeast(1f)) * targetW)
@@ -1093,6 +1148,12 @@ class ExportOverlayCompositor(
     companion object {
         private const val PIP_QUANTIZE_MS = 33L
         private const val MAX_COMPOSITOR_LONG_EDGE = 1920
+
+        // Lazy static-overlay LRU bounds (4 GB RAM target): at most 16 decoded overlay bitmaps and
+        // 32 MB aggregate before the least-recently-used entries are recycled.
+        private const val MAX_STATIC_OVERLAY_DIM = 1080
+        private const val MAX_STATIC_CACHE_ENTRIES = 16
+        private const val MAX_STATIC_CACHE_BYTES = 32L * 1024L * 1024L
 
         fun hasOverlayContent(project: Project, captionDocument: CaptionDocument?): Boolean =
             project.overlayClips().isNotEmpty() ||

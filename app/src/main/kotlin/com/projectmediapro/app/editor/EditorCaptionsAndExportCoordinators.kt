@@ -727,6 +727,13 @@ class EditorExportCoordinator(
     private var cancellingExportJob: Job? = null
     private val activeExportRunId = AtomicLong(0L)
 
+    /**
+     * Persists the chosen export quality/frame-rate/bitrate on the project model. Deliberately
+     * NOT undoable: export preferences follow the documented store exemption for preference
+     * semantics (like exportStartedAt bookkeeping) rather than timeline content — the same
+     * choice is reachable from multiple sheets/batch flows, and an undo entry here would force
+     * the user to undo a rendering setting to reach an earlier timeline edit.
+     */
     suspend fun selectExportQuality(
         quality: ExportQuality,
         frameRate: ExportFrameRate?,
@@ -796,7 +803,6 @@ class EditorExportCoordinator(
                 current.copy(
                     activeDialog = null,
                     export = ExportUiState.Running(0),
-                    exportStartedAtNanos = startNanos,
                     exportElapsedMs = 0L,
                     error = null,
                 )
@@ -958,6 +964,13 @@ class EditorExportCoordinator(
             store.updateLoaded { it.copy(error = EditorError.EXPORT_FAILED) }
             return
         }
+        // Multi-range batch export persists every range via MediaStore RELATIVE_PATH (API 29+).
+        // Gate BEFORE rendering: on API 26-28 every range would otherwise render end-to-end into
+        // the cache and then be discarded, wasting minutes of encoder work for nothing.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            store.updateLoaded { it.copy(error = EditorError.EXPORT_UNSUPPORTED) }
+            return
+        }
         // Each range renders into cache, saves to Gallery/Movies, and deletes its temp cache MP4 before the next.
         // Sum all saved outputs on /data + 1 peak temp cache file + export headroom.
         val maxRangeDurationMs = ranges.maxOf { it.durationMs }
@@ -986,7 +999,6 @@ class EditorExportCoordinator(
                         batchTotal = ranges.size,
                         currentLabel = ranges.first().label,
                     ),
-                    exportStartedAtNanos = startNanos,
                     exportElapsedMs = 0L,
                     error = null,
                 )
@@ -1074,11 +1086,6 @@ class EditorExportCoordinator(
                     if (activeExportRunId.get() != runId) return
                     val safeTitle = freshLoaded.project.title.trim().take(20).ifBlank { "Project" }
                     val safeLabel = range.label.trim().take(12).ifBlank { "Clip" }
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        failedLabels.add(range.label)
-                        lastError = EditorError.EXPORT_UNSUPPORTED
-                        continue
-                    }
                     val saved = withContext(ioDispatcher) {
                         exportSaver.saveToGallery(outputFile, "${safeTitle}_${safeLabel}_${index + 1}")
                     }

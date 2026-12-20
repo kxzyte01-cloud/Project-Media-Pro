@@ -63,17 +63,19 @@ class AndroidExportForegroundController(
 
     override fun updateProgress(percent: Int) {
         val clamped = percent.coerceIn(0, 99)
-        val currentSession: Long
-        synchronized(lock) {
-            if (!active) return
+        // Labeled returns inside the inline synchronized lambda keep the non-local-return
+        // discipline (bare `return` out of inline lambdas is what D8 $NON_LOCAL_RETURN$ flags).
+        val sessionOrNull: Long? = synchronized(lock) {
+            if (!active) return@synchronized null
             val now = clockMs()
             if (!shouldDispatchProgressUpdate(lastDispatchedPercent, clamped, lastDispatchedAtMs, now)) {
-                return
+                return@synchronized null
             }
             lastDispatchedPercent = clamped
             lastDispatchedAtMs = now
-            currentSession = sessionId
+            sessionId
         }
+        val currentSession = sessionOrNull ?: return
         val intent = Intent(appContext, ExportForegroundService::class.java).apply {
             action = ExportForegroundService.ACTION_PROGRESS
             putExtra(ExportForegroundService.EXTRA_PROGRESS, clamped)
@@ -83,13 +85,13 @@ class AndroidExportForegroundController(
     }
 
     override fun stop() {
-        val currentSession: Long
-        synchronized(lock) {
-            if (!active) return
+        val sessionOrNull: Long? = synchronized(lock) {
+            if (!active) return@synchronized null
             active = false
             lastDispatchedPercent = -1
-            currentSession = sessionId
+            sessionId
         }
+        val currentSession = sessionOrNull ?: return
         val intent = Intent(appContext, ExportForegroundService::class.java).apply {
             action = ExportForegroundService.ACTION_STOP
             putExtra(ExportForegroundService.EXTRA_SESSION_ID, currentSession)

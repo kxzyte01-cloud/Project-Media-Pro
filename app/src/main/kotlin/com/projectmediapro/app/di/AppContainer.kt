@@ -102,9 +102,8 @@ class AppContainer(appContext: Context) {
     val templateMediaStorage: ProjectMediaStorage = ProjectMediaStorage(
         rootDirectory = File(context.filesDir, "template_media"),
     )
-    val templateVideoImporter: VideoImporter = AndroidVideoImporter(context = context, storage = templateMediaStorage)
-    val templateAudioImporter: AudioImporter = AndroidAudioImporter(context = context, storage = templateMediaStorage)
-    val templateOverlayImporter: OverlayImporter = AndroidOverlayImporter(context = context, storage = templateMediaStorage)
+    // NOTE: template media imports intentionally reuse the PROJECT media importers (see
+    // templateProjectCreator below); no separate template_*Importer wiring is needed.
 
 
     val templateRepository: TemplateRepository = FileTemplateRepository(

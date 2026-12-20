@@ -249,7 +249,11 @@ fun UseTemplateScreen(
     var activeSlotId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val mediaPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
+        // Custom contract: OpenDocument does not set FLAG_GRANT_PERSISTABLE_URI_PERMISSION, so
+        // takePersistableUriPermission() after a stock OpenDocument launch always throws
+        // SecurityException (swallowed as a no-op). Requesting the persistable flag up front
+        // makes the grant survive process death while Build-Temp copies media at build time.
+        contract = OpenDocumentPersistable(),
     ) { uri: Uri? ->
         val slotId = activeSlotId
         activeSlotId = null
@@ -264,14 +268,14 @@ fun UseTemplateScreen(
         }
     }
 
-    LaunchedEffect(uiState.errorMessage) {
+        LaunchedEffect(uiState.errorMessage) {
         val msg = uiState.errorMessage
         if (msg != null) {
-            try {
-                snackbarHostState.showSnackbar(msg)
-            } finally {
-                onEvent(UseTemplateEvent.DismissError)
-            }
+            // Dismiss AFTER the snackbar returns: the old `finally` form cleared the error while
+            // a newer error's effect was keyed on the same null transition, silently dropping
+            // back-to-back errors (error1 cancelled -> null -> error2's effect never showed).
+            snackbarHostState.showSnackbar(msg)
+            onEvent(UseTemplateEvent.DismissError)
         }
     }
 
@@ -464,4 +468,20 @@ fun UseTemplateScreen(
             }
         }
     }
+}
+
+/**
+ * SAF picker contract identical to [androidx.activity.result.contract.ActivityResultContracts.OpenDocument]
+ * except the launch intent carries [android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION],
+ * so a subsequent [android.content.ContentResolver.takePersistableUriPermission] call succeeds
+ * (with the stock contract it always throws SecurityException because no persistable grant exists).
+ */
+private class OpenDocumentPersistable : androidx.activity.result.contract.ActivityResultContract<Array<String>, Uri?>() {
+    override fun createIntent(context: android.content.Context, input: Array<String>): android.content.Intent =
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            .createIntent(context, input)
+            .addFlags(android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+
+    override fun parseResult(resultCode: Int, intent: android.content.Intent?): Uri? =
+        intent?.data
 }

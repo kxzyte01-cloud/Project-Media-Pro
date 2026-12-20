@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -173,6 +174,9 @@ internal fun DockedEditorPanel(
 ) {
     BackHandler(onBack = onDismiss)
     var dragAccumPx by remember { mutableFloatStateOf(0f) }
+    // Density-aware swipe-down-to-close threshold: raw 72px would demand a ~3x longer physical
+    // drag on high-density screens vs mdpi, so resolve 72dp to device pixels once per composition.
+    val swipeDownToClosePx = with(LocalDensity.current) { 72.dp.toPx() }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -192,7 +196,7 @@ internal fun DockedEditorPanel(
                         detectVerticalDragGestures(
                             onDragStart = { dragAccumPx = 0f },
                             onDragEnd = {
-                                if (dragAccumPx > 72f) onDismiss()
+                                if (dragAccumPx > swipeDownToClosePx) onDismiss()
                                 dragAccumPx = 0f
                             },
                             onDragCancel = { dragAccumPx = 0f },

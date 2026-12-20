@@ -143,6 +143,7 @@ sealed interface EditorEvent {
         val audioEnhance: AudioEnhanceConfig? = null,
     ) : EditorEvent
     data object ToggleSelectedMute : EditorEvent
+    data object AuditionSelectedAudioClip : EditorEvent
     data class SplitSelectedAudioAtPlayhead(val timelinePositionMs: Long) : EditorEvent
     data class InsertVoiceover(val relativePath: String, val durationMs: Long, val startTimeMs: Long) : EditorEvent
 
@@ -154,7 +155,7 @@ sealed interface EditorEvent {
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
     data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent
     data class ApplyCanvas(val aspect: CanvasAspect, val background: CanvasBackground, val customColorArgb: Long? = null) : EditorEvent
-    data class ApplyChromaKey(val config: ChromaKeyConfig) : EditorEvent
+    data class ApplyChromaKey(val config: ChromaKeyConfig, val keepDialogOpen: Boolean = false) : EditorEvent
 
 
     // ---- Overlay / text ----

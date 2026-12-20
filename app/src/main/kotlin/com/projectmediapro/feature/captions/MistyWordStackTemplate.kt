@@ -107,9 +107,13 @@ class MistyWordStackTemplate : BaseLyricTemplate() {
             }
             vert[i] = nWords >= 4 && conn && !vertUsed
             if (vert[i]) vertUsed = true
-            textP.typeface = if (i == anchor) tfMed else tf
-            textP.letterSpacing = if (conn) 0.02f else 0f
+            // Mirror the draw-time face exactly: draw() renders the anchor AND all non-connector
+            // ("medium") words with tfMed, so reserved overlap boxes must be measured with the
+            // same face — otherwise drawn glyphs are wider than their reserved boxes and
+            // non-connector words can visually collide in the stacked layout.
+            textP.typeface = if (i == anchor || !conn) tfMed else tf
             sizes[i] = TextFit.fit(textP, t, vw * 0.5f, sizes[i])
+            textP.letterSpacing = if (sizes[i] < vh * 0.06f) 0.02f else 0f
             ws[i] = textP.measureText(t)
         }
         val aw = ws[anchor]

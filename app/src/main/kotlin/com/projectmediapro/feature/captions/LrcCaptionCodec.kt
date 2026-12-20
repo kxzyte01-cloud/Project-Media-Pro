@@ -162,6 +162,11 @@ object LrcCaptionCodec {
         var trailingEndUs = -1L
         for (i in matches.indices) {
             val m = matches[i]
+            // Same 0..59 seconds guard the line-level parser applies: a malformed word tag like
+            // <00:75.00> must not compute a linear 75 s timestamp (corrupting the sorted word
+            // schedule); treat the whole line as non-enhanced and fall back to plain parsing.
+            val rawSec = m.groupValues[2].toIntOrNull() ?: return null
+            if (rawSec !in 0..59) return null
             val tsUs = max(
                 lineStartUs,
                 parseTimestampUs(m.groupValues[1], m.groupValues[2], m.groupValues[3]) + fileOffsetUs,

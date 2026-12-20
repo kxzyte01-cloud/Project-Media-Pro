@@ -100,6 +100,10 @@ class VoiceoverRecorder(
             val target = storage.resolve(relative)
                 ?: return@withLock Result.failure(IllegalStateException("Invalid storage path"))
             target.parentFile?.mkdirs()
+            // Record into a .part sibling and atomically rename into the committed clip path on
+            // successful stop: a hard kill mid-take can then never leave a moov-less, unplayable
+            // .m4a at the real clip path (the .part is swept by OrphanedTempFileCleaner).
+            val partFile = File(target.parentFile, target.name + ".part")
             try {
                 requireEnoughSpace(
                     directory = target.parentFile ?: storage.rootDirectory(),
@@ -123,11 +127,11 @@ class VoiceoverRecorder(
                 rec.setAudioSamplingRate(SAMPLE_RATE_HZ)
                 rec.setAudioChannels(1)
                 rec.setAudioEncodingBitRate(BIT_RATE_BPS)
-                rec.setOutputFile(target.absolutePath)
+                rec.setOutputFile(partFile.absolutePath)
                 rec.prepare()
                 rec.start()
                 recorder = rec
-                outputFile = target
+                outputFile = partFile
                 relativePath = relative
                 startedAtMs = SystemClock.elapsedRealtime()
                 pausedAccumulatedMs = 0L
@@ -216,6 +220,15 @@ class VoiceoverRecorder(
             if (durationMs <= 0L) {
                 file.delete()
                 return@withLock Result.failure(IllegalStateException("Empty recording"))
+            }
+            // Commit the finished take: atomic rename within the same media directory.
+            val committedTarget = storage.resolve(relative)
+                ?: return@withLock Result.failure(IllegalStateException("Invalid storage path"))
+            if (!file.renameTo(committedTarget) &&
+                !(file.exists() && committedTarget.isFile && file.length() == committedTarget.length())
+            ) {
+                file.delete()
+                return@withLock Result.failure(IllegalStateException("Failed to commit voiceover recording"))
             }
             Result.success(RecordedVoiceover(relative, durationMs))
         }

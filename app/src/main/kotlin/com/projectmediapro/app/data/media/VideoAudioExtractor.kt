@@ -91,6 +91,8 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
 
             var firstSampleUs = -1L
             var lastSampleUs = -1L
+            var prevSampleUs = -1L
+            var lastDeltaUs = 0L
             var sampleCount = 0
 
             while (true) {
@@ -99,9 +101,11 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
                 val sampleTimeUs = extractor.sampleTime
-                if (endUs > 0L && sampleTimeUs > endUs) break
+                if (endUs > 0L && sampleTimeUs >= endUs) break
                 if (sampleTimeUs >= startUs) {
                     if (firstSampleUs < 0L) firstSampleUs = sampleTimeUs
+                    if (prevSampleUs >= 0L) lastDeltaUs = (sampleTimeUs - prevSampleUs).coerceAtLeast(0L)
+                    prevSampleUs = sampleTimeUs
                     lastSampleUs = sampleTimeUs
                     bufferInfo.size = sampleSize
                     bufferInfo.presentationTimeUs = (sampleTimeUs - firstSampleUs).coerceAtLeast(0L)
@@ -115,8 +119,17 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
 
             if (sampleCount == 0) throw IOException("No audio samples were extracted from this video clip")
 
-            val measuredDurationMs = if (lastSampleUs > firstSampleUs) {
-                (lastSampleUs - firstSampleUs) / MICROS_PER_MS
+            // Include the LAST sample's own duration (approximated by the measured inter-sample
+            // delta of the codec's constant frame cadence) so the reported duration is not one
+            // frame (~21-40 ms) shorter than the audio actually muxed into the output file.
+            val measuredDurationMs = if (lastSampleUs > firstSampleUs || lastDeltaUs > 0L) {
+                val spanUs = (lastSampleUs - firstSampleUs) + lastDeltaUs
+                val cappedSpanUs = if (endUs > 0L && endUs > firstSampleUs) {
+                    spanUs.coerceAtMost(endUs - firstSampleUs)
+                } else {
+                    spanUs
+                }
+                cappedSpanUs / MICROS_PER_MS
             } else if (endUs > startUs) {
                 (endUs - startUs) / MICROS_PER_MS
             } else {

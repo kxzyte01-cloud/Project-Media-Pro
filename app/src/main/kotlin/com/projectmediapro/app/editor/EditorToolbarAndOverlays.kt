@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FirstPage
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LastPage
 import androidx.compose.material.icons.rounded.Mic
@@ -137,7 +138,7 @@ object EditorToolbarPolicy {
             "clear_sel", "duration", "animate", "mask", "effects", "more", "delete",
         )
         ToolbarSelectionKind.AUDIO -> listOf(
-            "clear_sel", "split_audio", "volume", "mute_audio", "speed", "from_here", "till_here", "delete",
+            "clear_sel", "split_audio", "audition", "volume", "mute_audio", "speed", "from_here", "till_here", "delete",
         )
         ToolbarSelectionKind.OVERLAY -> listOf(
             "clear_sel", "ov_pos", "animate", "mask", "ov_dup", "ov_reset", "more", "delete",
@@ -330,6 +331,7 @@ fun EditorBottomToolbar(
                 )
                 if (selected.trackType == TrackType.AUDIO) {
                     add(ToolbarActionItem("split_audio", "Split", Icons.Rounded.ContentCut) { onEvent(EditorEvent.SplitSelectedAudioAtPlayhead(playheadProvider())) })
+                    add(ToolbarActionItem("audition", "Audition", Icons.Rounded.Headphones, Color(0xFF34D399)) { onEvent(EditorEvent.AuditionSelectedAudioClip) })
                     add(ToolbarActionItem("volume", "Audio Mix", Icons.AutoMirrored.Rounded.VolumeUp, Color(0xFF34D399)) { onEvent(EditorEvent.OpenVolume) })
                     add(
                         ToolbarActionItem(

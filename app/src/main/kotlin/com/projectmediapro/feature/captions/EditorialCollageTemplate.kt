@@ -70,6 +70,8 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
         var w: Float,
         var cachedText: String = "",
         var cachedUpperCodePoints: List<String> = emptyList(),
+        // Lazily-computed uppercase form reused across frames (draw loop must stay zero-alloc).
+        var cachedUpper: String = "",
     )
 
     private val bw = ArrayList<BW>(16)
@@ -232,6 +234,10 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
 
         var aw = 0
         for (i in 0 until line.words.size) if (positionMs >= line.words[i].startMs) aw = i
+        // Layout renders at most the first 16 words: clamp the active-word math to the rendered
+        // range so the camera/entry timing never tracks a word that is not on screen.
+        val renderedWordCount = min(16, line.words.size)
+        if (aw >= renderedWordCount) aw = renderedWordCount - 1
         val activeBand = if (aw < bw.size) bw[aw].band else heroBand
         val entry = SyncMath.entryMs(SyncMath.wordDur(line.words[aw]), pacingMode, sp) * 2f
         val pan = SyncMath.damped(
@@ -325,7 +331,8 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
                     textP.textSize = b.size
                     textP.letterSpacing = -0.02f
                     textP.color = alphaOf(ink, a)
-                    canvas.drawText(w.text.uppercase(Locale.ROOT), -b.w * 0.5f, b.size * 0.34f, textP)
+                    if (b.cachedUpper.isEmpty()) b.cachedUpper = w.text.uppercase(Locale.ROOT)
+                    canvas.drawText(b.cachedUpper, -b.w * 0.5f, b.size * 0.34f, textP)
                 }
                 1 -> {
                     textP.typeface = script
@@ -346,7 +353,8 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
                     textP.style = Paint.Style.STROKE
                     textP.strokeWidth = 2f * u
                     textP.color = alphaOf(contrastInk, 0.75f * a)
-                    canvas.drawText(w.text.uppercase(Locale.ROOT), -b.w * 0.5f, b.size * 0.4f, textP)
+                    if (b.cachedUpper.isEmpty()) b.cachedUpper = w.text.uppercase(Locale.ROOT)
+                    canvas.drawText(b.cachedUpper, -b.w * 0.5f, b.size * 0.4f, textP)
                     textP.style = Paint.Style.FILL
                 }
                 3 -> {
@@ -398,7 +406,8 @@ class EditorialCollageTemplate : BaseLyricTemplate() {
                     glowP.textSize = b.size
                     glowP.color = alphaOf(0xFFFF9900.toInt(), 0.55f * a * pacingMode.bloomMul)
                     glowP.maskFilter = blur10
-                    val up = w.text.uppercase(Locale.ROOT)
+                    if (b.cachedUpper.isEmpty()) b.cachedUpper = w.text.uppercase(Locale.ROOT)
+                    val up = b.cachedUpper
                     canvas.drawText(up, -b.w * 0.5f, b.size * 0.34f, glowP)
                     textP.color = alphaOf(gold, a)
                     canvas.drawText(up, -b.w * 0.5f, b.size * 0.34f, textP)

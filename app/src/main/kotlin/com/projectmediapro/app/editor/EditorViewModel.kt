@@ -85,7 +85,12 @@ class EditorViewModel(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (ignored: Exception) {
-                    store.updateLoaded { it.copy(error = EditorError.SAVE_FAILED) }
+                    // Last-resort guard: coordinators already map their specific failures into
+                    // state.error and swallow them, so anything escaping to here is unexpected.
+                    // Never clobber a more specific error a coordinator may have just set.
+                    store.updateLoaded { state ->
+                        if (state.error != null) state else state.copy(error = EditorError.SAVE_FAILED)
+                    }
                 }
             }
         }
@@ -353,6 +358,9 @@ class EditorViewModel(
                 )
             }
             EditorEvent.ToggleSelectedMute -> launchSerial { timelineCoordinator.toggleSelectedMute() }
+            EditorEvent.AuditionSelectedAudioClip -> {
+                store.loadedOrNull?.let { loaded -> playback.toggleAuditionSelected(loaded) }
+            }
             is EditorEvent.SplitSelectedAudioAtPlayhead -> launchSerial {
                 timelineCoordinator.splitSelectedAudioAtPlayhead(event.timelinePositionMs)
             }
@@ -380,7 +388,7 @@ class EditorViewModel(
                 timelineCoordinator.applyCanvas(event.aspect, event.background, event.customColorArgb)
             }
             is EditorEvent.ApplyChromaKey -> launchSerial {
-                timelineCoordinator.applyChromaKey(event.config)
+                timelineCoordinator.applyChromaKey(event.config, keepActiveDialog = event.keepDialogOpen)
             }
 
             // ---- Overlay / text ----

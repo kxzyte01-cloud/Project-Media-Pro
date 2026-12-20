@@ -125,6 +125,10 @@ fun NewsStudioSheet(
     var activeTab by remember { mutableStateOf(NewsStudioTab.TEMPLATES) }
     var category by remember { mutableStateOf(NewsCategoryFilter.ALL) }
     var editingBase by remember { mutableStateOf<NewsOverlayItem?>(null) }
+    // Stable id for the in-progress NEW graphic (base == null): without it every buildDraftItem()
+    // call mints a fresh UUID per keystroke, and the deterministic-noise seed derived from
+    // item.id.hashCode() makes deckle/torn/grease-pencil edges visibly "boil" while typing.
+    var draftId by remember { mutableStateOf(UUID.randomUUID().toString()) }
 
     var templateId by remember { mutableStateOf(NewsTemplateId.BREAKING_DESK_16_9) }
     var headline by remember { mutableStateOf(defaultHeadlineFor(NewsTemplateId.BREAKING_DESK_16_9)) }
@@ -171,7 +175,7 @@ fun NewsStudioSheet(
             baseContent.tickerItems
         }
         return NewsOverlayItem(
-            id = base?.id ?: UUID.randomUUID().toString(),
+            id = base?.id ?: draftId,
             templateId = templateId,
             headline = headline.ifBlank { defaultHeadlineFor(templateId) },
             subline = subline,
@@ -343,7 +347,21 @@ fun NewsStudioSheet(
                                         ),
                                         idProvider = { UUID.randomUUID().toString() },
                                     )
-                                    onAddOverlayBatch(batch)
+                                    // Pin SYSTEM_TIME clocks at creation (same policy as the manual
+                                    // Add/Save path): an unpinned clock anchors to the renderer's
+                                    // construction moment, which differs between the editor-open
+                                    // preview and the export-start compositor.
+                                    val nowMinutes = Calendar.getInstance().let { cal ->
+                                        cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                                    }
+                                    val pinnedBatch = batch.map { item ->
+                                        if (item.content.clockMode == NewsClockMode.SYSTEM_TIME && item.content.systemClockStartMinutes < 0) {
+                                            item.copy(content = item.content.copy(systemClockStartMinutes = nowMinutes))
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                    onAddOverlayBatch(pinnedBatch)
                                     activeTab = NewsStudioTab.LAYERS
                                 },
                                 modifier = Modifier.width(124.dp),
@@ -657,7 +675,11 @@ fun NewsStudioSheet(
                         )
                     }
 
-                    val maxDurationBound = remember(editingBase?.id) { maxOf(20_000f, durationMs.toFloat()) }
+                    // Derive the slider cap from the model's MAX_DURATION_MS (60s) instead of a hard
+                    // 20s floor: new graphics were unreachable beyond 20s while the model allows 60s.
+                    val maxDurationBound = remember(editingBase?.id) {
+                        maxOf(NewsOverlayItem.MAX_DURATION_MS.toFloat(), durationMs.toFloat())
+                    }
                     val durationRange = if (templateId == NewsTemplateId.STINGER_WIPE) {
                         NewsOverlayItem.STINGER_MIN_DURATION_MS.toFloat()..NewsOverlayItem.STINGER_MAX_DURATION_MS.toFloat()
                     } else {
@@ -773,7 +795,10 @@ fun NewsStudioSheet(
                                             }
                                             IconButton(
                                                 onClick = {
-                                                    if (editingBase?.id == item.id) editingBase = null
+                                                    if (editingBase?.id == item.id) {
+                                                        editingBase = null
+                                                        draftId = UUID.randomUUID().toString()
+                                                    }
                                                     onRemoveOverlay(item.id)
                                                 },
                                                 modifier = Modifier.size(48.dp),
@@ -802,7 +827,10 @@ fun NewsStudioSheet(
         ) {
             if (editingBase != null) {
                 OutlinedButton(
-                    onClick = { editingBase = null },
+                    onClick = {
+                        editingBase = null
+                        draftId = UUID.randomUUID().toString()
+                    },
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("New Graphic")
@@ -817,6 +845,7 @@ fun NewsStudioSheet(
                         onAddOverlay(buildDraftItem(overrideStartMs = livePlayheadMs, snapshotClock = true))
                     }
                     editingBase = null
+                    draftId = UUID.randomUUID().toString()
                     activeTab = NewsStudioTab.LAYERS
                 },
                 modifier = Modifier.weight(1.4f),

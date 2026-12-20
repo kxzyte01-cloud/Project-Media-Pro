@@ -1,12 +1,19 @@
-Patch: raindrop-v7-hardened-patch.zip
-Target Branch: Project-Media-Pro---Application-Code
-Files:
-- app/src/main/kotlin/com/projectmediapro/app/playback/effects/RainGlassGlEffect.kt
-- app/src/test/kotlin/com/projectmediapro/app/playback/effects/EffectShaderSourceTest.kt
-Hardening Fixes Applied Over Original v7 Patch:
-1. [MAJOR] Guarded GLES 2.0 pow(max(nl, 1e-4), 64.0) and pow(max(1.0 - N.z, 1e-4), 4.2) against mobile GPU NaN speckles.
-2. [MAJOR] Capped rivulet wake/trail length at max(0.49 - yc, 0.0) to stop horizontal cell-edge slicing.
-3. [MAJOR] Scaled horizontal radius budget by (1.0 + abs(W) * 1.48) to stop HEAVY_STORM vertical cell-edge slicing.
-4. [MAJOR] Changed meander() 2nd harmonic 1.65 -> 1.625 (1.625 * 128 = 208) to eliminate mod-128 wrap phase jump.
-5. [MAJOR] Wrapped glProgram.delete() in try/finally in release() so super.release() always frees output textures.
-6. [MINOR] Adjusted staticLayer vertical extent to r / 0.94 and guarded configure() for inputHeight > 0.
+Project Media Pro - Verified & Merged Final Patch (glm-5-3-verified-final-patch.zip)
+Target branch : Project-Media-Pro---Application-Code
+Total entries : 38 (limit 100; safe for apply-patch-zip.yml)
+
+INCLUDED:
+1. All 32 source/config/wrapper files from glm-5-3-deep-audit-patch.zip
+2. 2 missing files added to fix [FATAL] compile errors from GLM's export:
+   - app/src/main/kotlin/com/projectmediapro/app/editor/EditorEvent.kt (added AuditionSelectedAudioClip + ApplyChromaKey.keepDialogOpen)
+   - app/src/main/kotlin/com/projectmediapro/app/editor/EditorTimelineCoordinator.kt (added applyChromaKey(..., keepActiveDialog = false))
+3. 3 audit regression fixes applied on top of GLM's patch:
+   - app/src/main/kotlin/com/projectmediapro/app/data/export/ExportOverlayCompositor.kt ([MAJOR] return cached PiP frame directly on decode fallback)
+   - app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEditSheets.kt ([MAJOR] composite index+startTimeUs LazyColumn key to prevent duplicate-timestamp crash)
+   - app/src/main/kotlin/com/projectmediapro/app/playback/StudioPlaybackEngine.kt ([MINOR] restored FocusChange.UNDUCK branch for exhaustive when)
+4. 2 hardened RainGlass v7 files merged from raindrop-v7-hardened-patch.zip:
+   - app/src/main/kotlin/com/projectmediapro/app/playback/effects/RainGlassGlEffect.kt
+   - app/src/test/kotlin/com/projectmediapro/app/playback/effects/EffectShaderSourceTest.kt
+
+DELETED (via .delete-files.txt):
+  AUDIT_LEDGER.md

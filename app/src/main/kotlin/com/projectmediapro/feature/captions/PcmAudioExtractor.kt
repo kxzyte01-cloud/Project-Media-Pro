@@ -332,6 +332,10 @@ class MediaCodecPcmAudioExtractor(
                         codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputDone = true
                     } else {
+                        // No input codec-config flag mapping: android.media.MediaExtractor exposes
+                        // no SAMPLE_FLAG_CODEC_CONFIG constant at all (verified against AOSP: only
+                        // SAMPLE_FLAG_SYNC=1, SAMPLE_FLAG_ENCRYPTED=2, SAMPLE_FLAG_PARTIAL_FRAME=4),
+                        // and container CSD reaches the decoder via the track format's csd-* buffers.
                         codec.queueInputBuffer(inputIndex, 0, size, sampleTime, 0)
                         extractor.advance()
                     }

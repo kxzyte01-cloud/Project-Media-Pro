@@ -1,5 +1,7 @@
 package com.projectmediapro.core.model
 
+import kotlin.math.roundToLong
+
 object AudioTrackEngine {
     fun addPositionedClip(project: Project, clip: Clip, newTrackId: String, lane: AudioLane = AudioLane.MUSIC): Project =
         TrackMutations.appendClip(project, clip, newTrackId, TrackType.AUDIO, lane)
@@ -28,10 +30,14 @@ object AudioTrackEngine {
             val maxSource = TimelineSanitizer.effectiveSourceDurationMs(clip)
             val speed = TimelineSanitizer.effectiveSpeed(clip)
             val clampedDur = durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
-            val desiredSpan = (clampedDur.toDouble() * speed.toDouble()).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+            val desiredSpan = (clampedDur.toDouble() * speed.toDouble()).roundToLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
             val rawTrimEnd = TimelineSanitizer.saturatingAdd(trimStart, desiredSpan)
             val nextTrimEnd = if (maxSource > trimStart) rawTrimEnd.coerceAtMost(maxSource) else rawTrimEnd
-            val actualDuration = TimelineSanitizer.scaledDurationMs(nextTrimEnd - trimStart, speed)
+            // Ramp-aware (matches TimelineSanitizer.effectiveDurationMs) so the stored durationMs
+            // never contradicts effectiveDurationMs for audio clips carrying a speed ramp
+            // (preserved by extractFromVideoClip); the base-speed-only scaledDurationMs diverged
+            // by up to ~26% for ramp presets like MONTAGE.
+            val actualDuration = SpeedRampEvaluator.scaledDurationMs(nextTrimEnd - trimStart, speed, clip.speedRamp)
             val safeFadeIn = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, actualDuration)
             val safeFadeOut = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, actualDuration)
             if (clip.startTimeMs == safeStart && clip.durationMs == actualDuration && clip.trimEndMs == nextTrimEnd && clip.audioFadeInMs == safeFadeIn && clip.audioFadeOutMs == safeFadeOut) {
@@ -213,18 +219,6 @@ internal object VideoAudioSharedMute {
             }
         }
 
-    fun toggleVideoClipMute(project: Project, clipId: String): Project =
-        TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.VIDEO) { clips, index ->
-            val clip = clips[index]
-            if (clip.isStillImage) return@modifyClipTrack null
-            val next = if (!clip.muted) clip.copy(muted = true, volumeBeforeMute = TimelineSanitizer.sanitizeVolume(clip.volume), volume = 0f)
-            else {
-                val clean = TimelineSanitizer.sanitizeVolume(clip.volumeBeforeMute)
-                clip.copy(muted = false, volume = if (clean <= 0f) 1.0f else clean)
-            }
-            if (next == clip) null else clips.toMutableList().apply { set(index, next) }
-        }
-
     fun toggleOverlayClipMute(project: Project, clipId: String): Project =
         TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, index ->
             val clip = clips[index]
@@ -237,25 +231,4 @@ internal object VideoAudioSharedMute {
             if (next == clip) null else clips.toMutableList().apply { set(index, next) }
         }
 
-    fun muteAllVideoClips(project: Project): Project {
-        val trackIndex = project.tracks.indexOfFirst { it.type == TrackType.VIDEO }
-        if (trackIndex < 0) return project
-        val clips = project.tracks[trackIndex].clips
-        val eligible = clips.filter { !it.isStillImage }
-        if (eligible.isEmpty()) return project
-        val shouldMute = eligible.any { !it.muted }
-        val updated = clips.map { clip ->
-            if (clip.isStillImage) clip
-            else if (shouldMute) {
-                if (clip.muted) clip else clip.copy(muted = true, volumeBeforeMute = TimelineSanitizer.sanitizeVolume(clip.volume), volume = 0f)
-            } else {
-                if (!clip.muted) clip else {
-                    val clean = TimelineSanitizer.sanitizeVolume(clip.volumeBeforeMute)
-                    clip.copy(muted = false, volume = if (clean <= 0f) 1.0f else clean)
-                }
-            }
-        }
-        if (updated == clips) return project
-        return TrackMutations.updateTrack(project, trackIndex, updated)
-    }
 }

@@ -113,7 +113,7 @@ internal object MediaProbe {
             return VideoInfo(
                 width = width,
                 height = height,
-                rotationDegrees = normalizeRotation(format.intOrDefault(MediaFormat.KEY_ROTATION, 0)),
+                rotationDegrees = resolveRotationDegrees(file, format),
                 frameRate = format.floatOrDefault(MediaFormat.KEY_FRAME_RATE, DEFAULT_FRAME_RATE)
                     .takeIf { it > 0f } ?: DEFAULT_FRAME_RATE,
                 durationMs = durationMs,
@@ -129,6 +129,25 @@ internal object MediaProbe {
     }
 
 
+
+    /**
+     * Container-level rotation (MP4/MOV tkhd matrix) is authoritative and usually absent from the
+     * track [MediaFormat]; read it via [MediaMetadataRetriever] exactly like the export path
+     * (Media3VideoExporter.probeFirstVideoDimensions) and only fall back to track-level
+     * KEY_ROTATION so rotated imports report their true display dimensions.
+     */
+    private fun resolveRotationDegrees(file: File, format: MediaFormat): Int {
+        val retriever = MediaMetadataRetriever()
+        val fromRetriever = try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
+        } catch (ignored: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+        return normalizeRotation(fromRetriever ?: format.intOrDefault(MediaFormat.KEY_ROTATION, 0))
+    }
 
     private fun extractorTrackDurationMs(file: File, mimePrefix: String): Long {
         val extractor = MediaExtractor()

@@ -384,7 +384,13 @@ class AudioDspChain(
     }
 
 
-    /** Block convenience for the export mixer; identical math to [processBuffer]. */
+    /**
+     * Block convenience exercised by the unit-test suite (AudioDspChainTest); identical math to
+     * [processBuffer] at constant timeline speed 1.0 (real-time frames per wall ms). The
+     * production export path injects this chain via [LiveAudioEnhanceProcessor] as a Media3
+     * AudioProcessor instead; if this block API is ever reused for ramped/variable-speed export
+     * mixing, wire the playback-speed frames-per-timeline-ms scaling first.
+     */
     fun processBlock(input: ShortArray, output: ShortArray, frameCount: Int, startTimeMs: Long) {
         val inBuf = ByteBuffer.allocate(frameCount * channelCount * 2)
             .order(java.nio.ByteOrder.nativeOrder())

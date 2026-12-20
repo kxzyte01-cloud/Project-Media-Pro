@@ -148,6 +148,44 @@ object VideoTrackEngine {
             val secondFx = clip.visualEffects?.copy(transitionIn = ClipTransition.NONE, fadeInMs = 0L)?.sanitized(secondDurationMs)?.takeUnless { it.isIdentity }
             val firstAnim = clip.animation?.copy(outPreset = ClipOutAnimation.NONE)?.sanitized(firstDurationMs)?.takeUnless { it.isIdentity }
             val secondAnim = clip.animation?.copy(inPreset = ClipInAnimation.NONE)?.sanitized(secondDurationMs)?.takeUnless { it.isIdentity }
+            // Rebase clip-relative keyframes into each half exactly like TimelineRangeSlicer.sliceClipSpan:
+            // the first part keeps keyframes before the split point, the second part shifts past it.
+            // Keyframes are TIMELINE units (KeyframeInterpolator resolves elapsedTime against
+            // effectiveDurationMs), so fractions resolve against the clip's timeline duration and
+            // the SOURCE-unit split offset is converted to the timeline domain before comparing —
+            // mixing the source span with timeline halves diverged from every later evaluator.
+            val timelineDurMs = TimelineSanitizer.effectiveDurationMs(clip)
+            val splitTimelineOffsetMs = SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                sourceOffsetMs = offsetMs,
+                sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip),
+                baseSpeed = clip.playbackSpeed,
+                preset = clip.speedRamp,
+            )
+            fun kfAbsTimelineMs(kf: OverlayKeyframe): Long =
+                if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) (kf.timeFraction * timelineDurMs.toFloat()).toLong() else kf.timeOffsetMs
+            val firstKeyframes = clip.keyframes.mapNotNull { kf ->
+                val abs = kfAbsTimelineMs(kf)
+                if (abs < splitTimelineOffsetMs) {
+                    kf.copy(
+                        timeOffsetMs = abs,
+                        timeFraction = if (firstDurationMs > 0L) (abs.toFloat() / firstDurationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                    )
+                } else {
+                    null
+                }
+            }
+            val secondKeyframes = clip.keyframes.mapNotNull { kf ->
+                val abs = kfAbsTimelineMs(kf)
+                val shifted = abs - splitTimelineOffsetMs
+                if (shifted >= 0L) {
+                    kf.copy(
+                        timeOffsetMs = shifted,
+                        timeFraction = if (secondDurationMs > 0L) (shifted.toFloat() / secondDurationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                    )
+                } else {
+                    null
+                }
+            }
             val firstPart = clip.copy(
                 durationMs = firstDurationMs,
                 trimStartMs = currentStartMs,
@@ -157,6 +195,7 @@ object VideoTrackEngine {
                 audioFadeOutMs = 0L,
                 visualEffects = firstFx,
                 animation = firstAnim,
+                keyframes = firstKeyframes,
             )
             val secondPart = clip.copy(
                 id = newClipId,
@@ -168,6 +207,7 @@ object VideoTrackEngine {
                 audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, secondDurationMs),
                 visualEffects = secondFx,
                 animation = secondAnim,
+                keyframes = secondKeyframes,
             )
             buildList(clips.size + 1) {
                 clips.forEachIndexed { index, existing ->
