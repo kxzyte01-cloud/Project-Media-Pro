@@ -1,19 +1,5 @@
-Project Media Pro - Verified & Merged Final Patch (glm-5-3-verified-final-patch.zip)
-Target branch : Project-Media-Pro---Application-Code
-Total entries : 38 (limit 100; safe for apply-patch-zip.yml)
-
-INCLUDED:
-1. All 32 source/config/wrapper files from glm-5-3-deep-audit-patch.zip
-2. 2 missing files added to fix [FATAL] compile errors from GLM's export:
-   - app/src/main/kotlin/com/projectmediapro/app/editor/EditorEvent.kt (added AuditionSelectedAudioClip + ApplyChromaKey.keepDialogOpen)
-   - app/src/main/kotlin/com/projectmediapro/app/editor/EditorTimelineCoordinator.kt (added applyChromaKey(..., keepActiveDialog = false))
-3. 3 audit regression fixes applied on top of GLM's patch:
-   - app/src/main/kotlin/com/projectmediapro/app/data/export/ExportOverlayCompositor.kt ([MAJOR] return cached PiP frame directly on decode fallback)
-   - app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEditSheets.kt ([MAJOR] composite index+startTimeUs LazyColumn key to prevent duplicate-timestamp crash)
-   - app/src/main/kotlin/com/projectmediapro/app/playback/StudioPlaybackEngine.kt ([MINOR] restored FocusChange.UNDUCK branch for exhaustive when)
-4. 2 hardened RainGlass v7 files merged from raindrop-v7-hardened-patch.zip:
-   - app/src/main/kotlin/com/projectmediapro/app/playback/effects/RainGlassGlEffect.kt
-   - app/src/test/kotlin/com/projectmediapro/app/playback/effects/EffectShaderSourceTest.kt
-
-DELETED (via .delete-files.txt):
-  AUDIT_LEDGER.md
+Patch: pip-pool-overflow-hotfix.zip
+Target Branch: Project-Media-Pro---Application-Code
+Fixes CI compile error in StudioPlaybackEngine.kt:110 (Cannot find a parameter with this name: onPoolOverflow).
+Files:
+- app/src/main/kotlin/com/projectmediapro/app/playback/PipPreviewPool.kt

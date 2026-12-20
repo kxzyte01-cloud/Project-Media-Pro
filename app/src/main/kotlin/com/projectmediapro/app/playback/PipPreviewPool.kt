@@ -33,6 +33,7 @@ class PipPreviewPool(
     private val nowMs: () -> Long,
     private val memoryBudget: DeviceMemoryBudget? = null,
     private val onError: (String, PlaybackException) -> Unit,
+    private val onPoolOverflow: (() -> Unit)? = null,
     registerCacheTrimmer: ((() -> Unit) -> () -> Unit)? = null,
 ) {
     private class Entry(
@@ -87,7 +88,10 @@ class PipPreviewPool(
                 lru.value.player.release()
                 entries.remove(lru.key)
             }
-            if (entries.size >= capacity) return
+            if (entries.size >= capacity) {
+                onPoolOverflow?.invoke()
+                return
+            }
             entry = createEntry(clip, key, now, initialSourcePosMs = sourcePos)
             entries[clip.clipId] = entry
             _version.value += 1
