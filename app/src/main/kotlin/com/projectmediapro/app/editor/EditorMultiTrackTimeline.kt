@@ -8,6 +8,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -93,6 +96,7 @@ import com.projectmediapro.core.model.videoClips
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private enum class TimelineTrackFilter(val label: String) {
     ALL("All"),
@@ -237,7 +241,7 @@ fun EditorMultiTrackTimeline(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LazyRow(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).horizontalEdgeFade(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -289,12 +293,30 @@ fun EditorMultiTrackTimeline(
             }
         }
 
-        // Multi-Track Canvas with Fixed Center Playhead Overlay
+        // Multi-Track Canvas with Fixed Center Playhead Overlay + 2-finger pinch-to-zoom (P1-F)
+        val latestDpPerSec by rememberUpdatedState(effectiveDpPerSecond)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .systemGestureExclusion(),
+                .systemGestureExclusion()
+                .pointerInput(minDpPerSecond, maxSafeDpPerSecond) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressedCount = event.changes.count { it.pressed }
+                            if (pressedCount >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                if (kotlin.math.abs(zoomChange - 1f) > 0.01f) {
+                                    dpPerSecond = (latestDpPerSec * zoomChange)
+                                        .coerceIn(minDpPerSecond, maxSafeDpPerSecond)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                },
         ) {
             val viewportWidthDp = (maxWidth - headerWidth).coerceAtLeast(1.dp)
             val halfViewportDp = viewportWidthDp / 2f
@@ -463,6 +485,10 @@ fun EditorMultiTrackTimeline(
                             onResizeStillClip = { clipId, newDurationMs ->
                                 onEvent(EditorEvent.SetStillImageDuration(clipId, newDurationMs))
                             },
+                            onTrimVideoClip = { clipId, newTrimStartMs, newTrimEndMs ->
+                                onEvent(EditorEvent.SelectClip(clipId))
+                                onEvent(EditorEvent.ApplyTrim(newTrimStartMs, newTrimEndMs))
+                            },
                         )
                     }
 
@@ -509,6 +535,7 @@ fun EditorMultiTrackTimeline(
                                 onEvent(EditorEvent.ResizeTimedClip(clipId, newStartMs, durMs))
                             },
                             onReorderVideoClip = null,
+                            allowTimedTrim = true,
                         )
                     }
 
@@ -532,6 +559,7 @@ fun EditorMultiTrackTimeline(
                                 onEvent(EditorEvent.ResizeTimedClip(clipId, newStartMs, durMs))
                             },
                             onReorderVideoClip = null,
+                            allowTimedTrim = true,
                         )
                     }
 
@@ -555,7 +583,7 @@ fun EditorMultiTrackTimeline(
                                     Text(
                                         text = "Tap Captions to generate or import",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF64748B),
+                                        color = Color(0xFF94A3B8),
                                         modifier = Modifier
                                             .clickable { onEvent(EditorEvent.OpenCaptions) }
                                             .padding(start = 10.dp),
@@ -567,15 +595,26 @@ fun EditorMultiTrackTimeline(
                                             val durUs = (line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L)
                                             val startDp = ((startUs / 1_000_000f) * effectiveDpPerSecond).dp
                                             val durDp = ((durUs / 1_000_000f) * effectiveDpPerSecond).dp
+                                            val isCapSelected = loaded.isCaptionsSelected
                                             Box(
                                             modifier = Modifier
                                                 .offset(x = startDp)
                                                 .width(durDp.coerceAtLeast(28.dp))
                                                 .fillMaxHeight()
                                                 .clip(RoundedCornerShape(4.dp))
-                                                .background(Color(0xFF4A1936))
-                                                .border(1.dp, Color(0xFFF472B6).copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                                                .clickable { onEvent(EditorEvent.OpenCaptions) }
+                                                .background(if (isCapSelected) Color(0xFF831843) else Color(0xFF4A1936))
+                                                .border(
+                                                    width = if (isCapSelected) 2.dp else 1.dp,
+                                                    color = if (isCapSelected) Color(0xFFF9A8D4) else Color(0xFFF472B6).copy(alpha = 0.6f),
+                                                    shape = RoundedCornerShape(4.dp),
+                                                )
+                                                .clickable {
+                                                    if (isCapSelected) {
+                                                        onEvent(EditorEvent.OpenCaptions)
+                                                    } else {
+                                                        onEvent(EditorEvent.SelectCaptions)
+                                                    }
+                                                }
                                                 .padding(horizontal = 4.dp),
                                             contentAlignment = Alignment.CenterStart,
                                         ) {
@@ -615,7 +654,7 @@ fun EditorMultiTrackTimeline(
                                     Text(
                                         text = "Tap News below to add broadcast graphics",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF64748B),
+                                        color = Color(0xFF94A3B8),
                                         modifier = Modifier
                                             .clickable { onEvent(EditorEvent.OpenNewsStudio) }
                                             .padding(start = 10.dp),
@@ -625,15 +664,26 @@ fun EditorMultiTrackTimeline(
                                         key(item.id) {
                                             val startDp = ((item.startTimeMs.coerceAtLeast(0L) / 1_000f) * effectiveDpPerSecond).dp
                                             val durDp = ((item.durationMs.coerceAtLeast(600L) / 1_000f) * effectiveDpPerSecond).dp
+                                            val isNewsSelected = loaded.selectedNewsOverlayId == item.id
                                             Box(
                                                 modifier = Modifier
                                                     .offset(x = startDp)
                                                     .width(durDp.coerceAtLeast(32.dp))
                                                     .fillMaxHeight()
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .background(Color(0xFF4C141E))
-                                                    .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                                                    .clickable { onEvent(EditorEvent.OpenNewsStudio) }
+                                                    .background(if (isNewsSelected) Color(0xFF7F1D1D) else Color(0xFF4C141E))
+                                                    .border(
+                                                        width = if (isNewsSelected) 2.dp else 1.dp,
+                                                        color = if (isNewsSelected) Color(0xFFFCA5A5) else Color(0xFFEF4444).copy(alpha = 0.75f),
+                                                        shape = RoundedCornerShape(4.dp),
+                                                    )
+                                                    .clickable {
+                                                        if (isNewsSelected) {
+                                                            onEvent(EditorEvent.OpenNewsStudio)
+                                                        } else {
+                                                            onEvent(EditorEvent.SelectNewsOverlay(item.id))
+                                                        }
+                                                    }
                                                     .padding(horizontal = 4.dp),
                                                 contentAlignment = Alignment.CenterStart,
                                             ) {
@@ -801,6 +851,75 @@ private fun TimelineLaneHeader(
     }
 }
 
+/**
+ * Edge handle side for direct timeline clip trimming (P1-F).
+ */
+enum class TimelineTrimEdge {
+    LEFT,
+    RIGHT,
+}
+
+/**
+ * Pure, unit-testable edge-trim math matching [VideoTrackEngine.trimClip] and
+ * [OverlayTrackEngine.updateTiming] / [TextTrackEngine.updateTiming] bounds.
+ */
+object TimelineEdgeTrimMath {
+    fun computeVideoTrim(
+        clip: Clip,
+        edge: TimelineTrimEdge,
+        deltaTimelineMs: Long,
+    ): Pair<Long, Long> {
+        val sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip)
+        val currentStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)
+        val currentEndMs = TimelineSanitizer.effectiveTrimEndMs(clip)
+        val speed = clip.playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val deltaSourceMs = (deltaTimelineMs * speed).roundToLong()
+        val minDur = TimelineSanitizer.MIN_CLIP_DURATION_MS
+        return when (edge) {
+            TimelineTrimEdge.LEFT -> {
+                val maxStart = (currentEndMs - minDur).coerceAtLeast(0L)
+                val nextStart = (currentStartMs + deltaSourceMs).coerceIn(0L, maxStart)
+                nextStart to currentEndMs
+            }
+            TimelineTrimEdge.RIGHT -> {
+                val minEnd = (currentStartMs + minDur).coerceAtMost(sourceDurationMs)
+                val nextEnd = (currentEndMs + deltaSourceMs).coerceIn(minEnd, sourceDurationMs)
+                currentStartMs to nextEnd
+            }
+        }
+    }
+
+    fun computeTimedTrim(
+        startTimeMs: Long,
+        durationMs: Long,
+        maxEndMs: Long?,
+        edge: TimelineTrimEdge,
+        deltaTimelineMs: Long,
+    ): Pair<Long, Long> {
+        val safeStart = startTimeMs.coerceAtLeast(0L)
+        val minDur = TimelineSanitizer.MIN_CLIP_DURATION_MS
+        val safeDur = durationMs.coerceAtLeast(minDur)
+        val endMs = safeStart + safeDur
+        return when (edge) {
+            TimelineTrimEdge.LEFT -> {
+                val maxStart = (endMs - minDur).coerceAtLeast(0L)
+                val nextStart = (safeStart + deltaTimelineMs).coerceIn(0L, maxStart)
+                val nextDur = (endMs - nextStart).coerceAtLeast(minDur)
+                nextStart to nextDur
+            }
+            TimelineTrimEdge.RIGHT -> {
+                val maxDur = if (maxEndMs != null) {
+                    (maxEndMs - safeStart).coerceAtLeast(minDur)
+                } else {
+                    Long.MAX_VALUE
+                }
+                val nextDur = (safeDur + deltaTimelineMs).coerceIn(minDur, maxDur)
+                safeStart to nextDur
+            }
+        }
+    }
+}
+
 @Composable
 private fun TimelineTrackRow(
     laneColor: Color,
@@ -819,6 +938,8 @@ private fun TimelineTrackRow(
     onMoveTimedClip: ((clipId: String, newStartMs: Long, durationMs: Long) -> Unit)?,
     onReorderVideoClip: ((clipId: String, delta: Int) -> Unit)?,
     onResizeStillClip: ((clipId: String, newDurationMs: Long) -> Unit)? = null,
+    onTrimVideoClip: ((clipId: String, newTrimStartMs: Long, newTrimEndMs: Long) -> Unit)? = null,
+    allowTimedTrim: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -844,7 +965,7 @@ private fun TimelineTrackRow(
                     Text(
                         text = emptyHint,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF475569),
+                        color = Color(0xFF94A3B8),
                         modifier = Modifier.padding(start = 10.dp),
                     )
                 } else {
@@ -853,7 +974,15 @@ private fun TimelineTrackRow(
                         val baseStartMs = clip.startTimeMs.coerceAtLeast(0L)
                         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
                         val isSelected = clip.id == selectedClipId
-                        val minClipWidthDp = if (isSelected && clip.isStillImage && onResizeStillClip != null) 44.dp else 24.dp
+                        val canTrimVideo = !clip.isStillImage && !isFreeTimedLane && onTrimVideoClip != null
+                        val canTrimTimed = isFreeTimedLane && allowTimedTrim && onMoveTimedClip != null
+                        val showLeftTrimHandle = isSelected && (canTrimVideo || canTrimTimed)
+                        val showRightTrimHandle = isSelected && (canTrimVideo || canTrimTimed || (clip.isStillImage && onResizeStillClip != null))
+                        val minClipWidthDp = when {
+                            showLeftTrimHandle && showRightTrimHandle -> 64.dp
+                            showRightTrimHandle -> 44.dp
+                            else -> 24.dp
+                        }
                         val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
                         val label = clip.textContent.takeIf { it.isNotBlank() }
                             ?: clip.displayName.takeIf { it.isNotBlank() }
@@ -863,7 +992,10 @@ private fun TimelineTrackRow(
                         var dragDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
                         var isResizingStill by remember(clip.id) { mutableStateOf(false) }
                         var resizeDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
+                        var activeTrimEdge by remember(clip.id) { mutableStateOf<TimelineTrimEdge?>(null) }
+                        var trimDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
 
+                        val latestClip by rememberUpdatedState(clip)
                         val latestBaseStartMs by rememberUpdatedState(baseStartMs)
                         val latestDurMs by rememberUpdatedState(durMs)
                         val latestPxPerMs by rememberUpdatedState(pxPerMs)
@@ -871,7 +1003,10 @@ private fun TimelineTrackRow(
                         val latestMoveTimed by rememberUpdatedState(onMoveTimedClip)
                         val latestReorderVideo by rememberUpdatedState(onReorderVideoClip)
                         val latestResizeStill by rememberUpdatedState(onResizeStillClip)
-                        val latestIsResizingStill by rememberUpdatedState(isResizingStill)
+                        val latestTrimVideo by rememberUpdatedState(onTrimVideoClip)
+                        val isTrimmingEdge = activeTrimEdge != null
+                        val latestIsResizingStill by rememberUpdatedState(isResizingStill || isTrimmingEdge)
+
                         val previewStillDurMs = if (isResizingStill) {
                             (durMs + (resizeDeltaPx / pxPerMs).toLong()).coerceIn(
                                 TimelineSanitizer.MIN_CLIP_DURATION_MS,
@@ -880,10 +1015,39 @@ private fun TimelineTrackRow(
                         } else {
                             durMs
                         }
-                        val effectiveWidthDp = if (isResizingStill) {
-                            ((previewStillDurMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
+                        val trimDeltaTimelineMs = if (isTrimmingEdge) (trimDeltaPx / pxPerMs).toLong() else 0L
+                        val previewTrimDurMs = when {
+                            !isTrimmingEdge -> durMs
+                            canTrimVideo -> {
+                                val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
+                                    clip = clip,
+                                    edge = activeTrimEdge ?: TimelineTrimEdge.RIGHT,
+                                    deltaTimelineMs = trimDeltaTimelineMs,
+                                )
+                                val speed = clip.playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                ((ne - ns) / speed).roundToLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+                            }
+                            canTrimTimed -> {
+                                val (_, nd) = TimelineEdgeTrimMath.computeTimedTrim(
+                                    startTimeMs = baseStartMs,
+                                    durationMs = durMs,
+                                    maxEndMs = maxTimedEndMs,
+                                    edge = activeTrimEdge ?: TimelineTrimEdge.RIGHT,
+                                    deltaTimelineMs = trimDeltaTimelineMs,
+                                )
+                                nd
+                            }
+                            else -> durMs
+                        }
+                        val previewTrimLeftShiftMs = if (activeTrimEdge == TimelineTrimEdge.LEFT) {
+                            (durMs - previewTrimDurMs).coerceAtLeast(-baseStartMs)
                         } else {
-                            widthDp
+                            0L
+                        }
+                        val effectiveWidthDp = when {
+                            isResizingStill -> ((previewStillDurMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
+                            isTrimmingEdge -> ((previewTrimDurMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
+                            else -> widthDp
                         }
                         val maxAllowedStartMs = if (isFreeTimedLane && maxTimedEndMs != null) {
                             (maxTimedEndMs - durMs).coerceAtLeast(0L)
@@ -904,13 +1068,15 @@ private fun TimelineTrackRow(
                                 val deltaDp = with(density) { dragDeltaPx.toDp() }
                                 (baseDp + deltaDp).coerceAtLeast(0.dp)
                             }
+                        } else if (activeTrimEdge == TimelineTrimEdge.LEFT) {
+                            (((baseStartMs + previewTrimLeftShiftMs).coerceAtLeast(0L) / 1_000f) * dpPerSecond).dp
                         } else {
                             ((baseStartMs / 1_000f) * dpPerSecond).dp
                         }
 
                         Box(
                             modifier = Modifier
-                                .zIndex(if (isDragging || isResizingStill) 10f else if (isSelected) 2f else 0f)
+                                .zIndex(if (isDragging || isResizingStill || isTrimmingEdge) 10f else if (isSelected) 2f else 0f)
                                 .offset(x = visualOffsetDp)
                                 .width(effectiveWidthDp)
                                 .fillMaxHeight()
@@ -994,8 +1160,8 @@ private fun TimelineTrackRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(
-                                        start = 6.dp,
-                                        end = if (isSelected && clip.isStillImage && onResizeStillClip != null) 20.dp else 6.dp,
+                                        start = if (showLeftTrimHandle) 22.dp else 6.dp,
+                                        end = if (showRightTrimHandle) 22.dp else 6.dp,
                                     ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1010,12 +1176,13 @@ private fun TimelineTrackRow(
                                 }
                                 Text(
                                     text = when {
+                                        isTrimmingEdge -> TimeFormat.standard(previewTrimDurMs)
                                         isResizingStill -> TimeFormat.standard(previewStillDurMs)
                                         isDragging && isFreeTimedLane -> TimeFormat.standard(previewStartMs)
                                         else -> label
                                     },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDragging || isResizingStill) Color(0xFFFEF08A) else Color.White,
+                                    style = if (isTrimmingEdge || isResizingStill || (isDragging && isFreeTimedLane)) MediaProTimecodeStyle else MaterialTheme.typography.labelSmall,
+                                    color = if (isDragging || isResizingStill || isTrimmingEdge) Color(0xFFFEF08A) else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
@@ -1026,6 +1193,126 @@ private fun TimelineTrackRow(
                                         contentDescription = "FX active",
                                         tint = Color(0xFFFACC15),
                                         modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
+                            if (showLeftTrimHandle) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .width(22.dp)
+                                        .fillMaxHeight()
+                                        .background(
+                                            Color(0xFFFACC15).copy(alpha = 0.90f),
+                                            RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
+                                        )
+                                        .pointerInput(clip.id, TimelineTrimEdge.LEFT) {
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    activeTrimEdge = TimelineTrimEdge.LEFT
+                                                    trimDeltaPx = 0f
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    trimDeltaPx += dragAmount
+                                                },
+                                                onDragEnd = {
+                                                    val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
+                                                    activeTrimEdge = null
+                                                    trimDeltaPx = 0f
+                                                    if (canTrimVideo) {
+                                                        val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
+                                                            clip = latestClip,
+                                                            edge = TimelineTrimEdge.LEFT,
+                                                            deltaTimelineMs = deltaMs,
+                                                        )
+                                                        latestTrimVideo?.invoke(latestClip.id, ns, ne)
+                                                    } else if (canTrimTimed) {
+                                                        val (ns, nd) = TimelineEdgeTrimMath.computeTimedTrim(
+                                                            startTimeMs = latestBaseStartMs,
+                                                            durationMs = latestDurMs,
+                                                            maxEndMs = latestMaxTimedEndMs,
+                                                            edge = TimelineTrimEdge.LEFT,
+                                                            deltaTimelineMs = deltaMs,
+                                                        )
+                                                        latestMoveTimed?.invoke(latestClip.id, ns, nd)
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    activeTrimEdge = null
+                                                    trimDeltaPx = 0f
+                                                },
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(14.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFF0A0E16)),
+                                    )
+                                }
+                            }
+                            if (showRightTrimHandle && !(clip.isStillImage && onResizeStillClip != null)) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .width(22.dp)
+                                        .fillMaxHeight()
+                                        .background(
+                                            Color(0xFFFACC15).copy(alpha = 0.90f),
+                                            RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp),
+                                        )
+                                        .pointerInput(clip.id, TimelineTrimEdge.RIGHT) {
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    activeTrimEdge = TimelineTrimEdge.RIGHT
+                                                    trimDeltaPx = 0f
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    trimDeltaPx += dragAmount
+                                                },
+                                                onDragEnd = {
+                                                    val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
+                                                    activeTrimEdge = null
+                                                    trimDeltaPx = 0f
+                                                    if (canTrimVideo) {
+                                                        val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
+                                                            clip = latestClip,
+                                                            edge = TimelineTrimEdge.RIGHT,
+                                                            deltaTimelineMs = deltaMs,
+                                                        )
+                                                        latestTrimVideo?.invoke(latestClip.id, ns, ne)
+                                                    } else if (canTrimTimed) {
+                                                        val (ns, nd) = TimelineEdgeTrimMath.computeTimedTrim(
+                                                            startTimeMs = latestBaseStartMs,
+                                                            durationMs = latestDurMs,
+                                                            maxEndMs = latestMaxTimedEndMs,
+                                                            edge = TimelineTrimEdge.RIGHT,
+                                                            deltaTimelineMs = deltaMs,
+                                                        )
+                                                        latestMoveTimed?.invoke(latestClip.id, ns, nd)
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    activeTrimEdge = null
+                                                    trimDeltaPx = 0f
+                                                },
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(14.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFF0A0E16)),
                                     )
                                 }
                             }

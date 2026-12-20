@@ -166,11 +166,21 @@ class EditorTimelineCoordinator(
 
     suspend fun duplicateSelected(): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
-        if (selected.trackType != TrackType.VIDEO) return EditorEditOutcome.NO_CHANGE
         val newId = idProvider()
-        return store.transition(preferredSelectedClipId = newId, undoable = true) { project ->
-            val updated = VideoTrackEngine.duplicateClip(project, selected.clip.id, newId)
-            updated.takeIf { it != project }
+        return when (selected.trackType) {
+            TrackType.VIDEO -> store.transition(preferredSelectedClipId = newId, undoable = true) { project ->
+                val updated = VideoTrackEngine.duplicateClip(project, selected.clip.id, newId)
+                updated.takeIf { it != project }
+            }
+            TrackType.OVERLAY -> store.transition(preferredSelectedClipId = newId, undoable = true) { project ->
+                val updated = OverlayTrackEngine.duplicateClip(project, selected.clip.id, newId)
+                updated.takeIf { it != project }
+            }
+            TrackType.TEXT -> store.transition(preferredSelectedClipId = newId, undoable = true) { project ->
+                val updated = TextTrackEngine.duplicateClip(project, selected.clip.id, newId)
+                updated.takeIf { it != project }
+            }
+            TrackType.AUDIO -> EditorEditOutcome.NO_CHANGE
         }
     }
 
@@ -280,10 +290,10 @@ class EditorTimelineCoordinator(
         }
     }
 
-    suspend fun applyClipEffects(effects: ClipVisualEffects): EditorEditOutcome {
+    suspend fun applyClipEffects(effects: ClipVisualEffects, keepDialogOpen: Boolean = false): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.VIDEO) return EditorEditOutcome.NO_CHANGE
-        return store.transition(undoable = true) { project ->
+        return store.transition(keepActiveDialog = keepDialogOpen, undoable = true) { project ->
             val updated = ClipTransformEngine.setVisualEffects(project, selected.clip.id, effects)
             updated.takeIf { it != project }
         }
@@ -358,12 +368,13 @@ class EditorTimelineCoordinator(
         centerY: Float,
         widthFraction: Float,
         style: OverlayVisualStyle?,
+        rotationDegrees: Int? = null,
     ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.OVERLAY) return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             var updated = OverlayTrackEngine.updateTransform(
-                project, selected.clip.id, centerX, centerY, widthFraction,
+                project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees,
             )
             if (style != null) {
                 updated = OverlayTrackEngine.updateStyle(updated, selected.clip.id, style)
@@ -465,15 +476,55 @@ class EditorTimelineCoordinator(
         }
     }
 
-    suspend fun applyTextPosition(centerX: Float, centerY: Float, widthFraction: Float): EditorEditOutcome {
+    suspend fun applyTextPosition(
+        centerX: Float,
+        centerY: Float,
+        widthFraction: Float,
+        rotationDegrees: Int? = null,
+    ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.TEXT) return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             val updated = TextTrackEngine.updateTransform(
-                project, selected.clip.id, centerX, centerY, widthFraction,
+                project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees,
             )
             updated.takeIf { it != project }
         }
+    }
+
+    suspend fun resetSelectedTransform(): EditorEditOutcome {
+        val loaded = store.loadedOrNull ?: return EditorEditOutcome.NO_CHANGE
+        val selected = loaded.selectedLocation()
+        if (selected != null) {
+            return when (selected.trackType) {
+                TrackType.OVERLAY -> store.transition(undoable = true) { project ->
+                    val updated = OverlayTrackEngine.updateTransform(
+                        project, selected.clip.id, 0.5f, 0.5f, 0.35f, 0,
+                    )
+                    updated.takeIf { it != project }
+                }
+                TrackType.TEXT -> store.transition(undoable = true) { project ->
+                    val updated = TextTrackEngine.updateTransform(
+                        project, selected.clip.id, 0.5f, 0.82f, 0.8f, 0,
+                    )
+                    updated.takeIf { it != project }
+                }
+                else -> EditorEditOutcome.NO_CHANGE
+            }
+        }
+        val newsId = loaded.selectedNewsOverlayId ?: return EditorEditOutcome.NO_CHANGE
+        val newsItem = loaded.project.newsOverlays.firstOrNull { it.id == newsId }
+            ?: return EditorEditOutcome.NO_CHANGE
+        return updateNewsOverlay(
+            newsItem.copy(
+                motion = newsItem.motion.copy(
+                    anchorX = 0.5f,
+                    anchorY = 0.5f,
+                    scale = 1.0f,
+                    rotationDegrees = 0f,
+                ),
+            ),
+        )
     }
 
     suspend fun applyTextTiming(startTimeMs: Long, durationMs: Long): EditorEditOutcome {

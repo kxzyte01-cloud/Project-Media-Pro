@@ -141,11 +141,71 @@ class EditorViewModel(
             is EditorEvent.SelectClip -> {
                 store.updateLoaded { loaded ->
                     val exists = loaded.project.findClipLocation(event.clipId) != null
-                    if (exists) loaded.copy(selectedClipId = event.clipId, error = null) else loaded
+                    if (exists) {
+                        loaded.copy(
+                            selectedClipId = event.clipId,
+                            selectedNewsOverlayId = null,
+                            isCaptionsSelected = false,
+                            error = null,
+                        )
+                    } else {
+                        loaded
+                    }
+                }
+            }
+            is EditorEvent.SelectNewsOverlay -> {
+                store.updateLoaded { loaded ->
+                    val exists = loaded.project.newsOverlays.any { it.id == event.overlayId }
+                    if (exists) {
+                        loaded.copy(
+                            selectedClipId = null,
+                            selectedNewsOverlayId = event.overlayId,
+                            isCaptionsSelected = false,
+                            error = null,
+                        )
+                    } else {
+                        loaded
+                    }
+                }
+            }
+            EditorEvent.SelectCaptions -> {
+                store.updateLoaded { loaded ->
+                    if (loaded.captionDocument != null) {
+                        loaded.copy(
+                            selectedClipId = null,
+                            selectedNewsOverlayId = null,
+                            isCaptionsSelected = true,
+                            error = null,
+                        )
+                    } else {
+                        loaded
+                    }
                 }
             }
             EditorEvent.ClearSelection -> {
-                store.updateLoaded { it.copy(selectedClipId = null) }
+                store.updateLoaded {
+                    it.copy(
+                        selectedClipId = null,
+                        selectedNewsOverlayId = null,
+                        isCaptionsSelected = false,
+                    )
+                }
+            }
+            EditorEvent.ResetSelectedTransform -> launchSerial {
+                val loaded = store.loadedOrNull ?: return@launchSerial
+                if (loaded.isCaptionsSelected) {
+                    val curStyle = loaded.captionDocument?.style ?: return@launchSerial
+                    captionsAndBeatsCoordinator.updateCaptionStyle(
+                        curStyle.copy(
+                            xFraction = CaptionStyle.DEFAULT_X_FRACTION,
+                            yFraction = CaptionStyle.DEFAULT_Y_FRACTION,
+                            fontSizeScale = 1.0f,
+                            rotationDegrees = 0f,
+                        ),
+                    )
+                } else {
+                    timelineCoordinator.resetSelectedTransform()
+                }
             }
 
             // ---- Media import / replace ----
@@ -302,7 +362,7 @@ class EditorViewModel(
 
             // ---- Visual effects / keyframes / canvas / chroma ----
             is EditorEvent.ApplyClipEffects -> launchSerial {
-                timelineCoordinator.applyClipEffects(event.effects)
+                timelineCoordinator.applyClipEffects(event.effects, keepDialogOpen = event.keepDialogOpen)
             }
             is EditorEvent.ApplyClipEffectsToAll -> launchSerial {
                 timelineCoordinator.applyClipEffectsToAll(event.effects)
@@ -330,6 +390,7 @@ class EditorViewModel(
                     centerY = event.centerY,
                     widthFraction = event.widthFraction,
                     style = event.style,
+                    rotationDegrees = event.rotationDegrees,
                 )
             }
             is EditorEvent.ApplyOverlayTiming -> launchSerial {
@@ -367,7 +428,12 @@ class EditorViewModel(
                 }
             }
             is EditorEvent.ApplyTextPosition -> launchSerial {
-                timelineCoordinator.applyTextPosition(event.centerX, event.centerY, event.widthFraction)
+                timelineCoordinator.applyTextPosition(
+                    centerX = event.centerX,
+                    centerY = event.centerY,
+                    widthFraction = event.widthFraction,
+                    rotationDegrees = event.rotationDegrees,
+                )
             }
             is EditorEvent.ApplyTextTiming -> launchSerial {
                 timelineCoordinator.applyTextTiming(event.startTimeMs, event.durationMs)
@@ -481,12 +547,18 @@ class EditorViewModel(
                 captionsAndBeatsCoordinator.importSrtCaptions(event.srtText)
             }
             EditorEvent.ClearCaptions -> launchSerial {
+                store.updateLoaded { it.copy(isCaptionsSelected = false) }
                 captionsAndBeatsCoordinator.clearCaptions()
             }
             is EditorEvent.AddNewsOverlay -> launchSerial { timelineCoordinator.addNewsOverlay(event.item) }
             is EditorEvent.AddNewsOverlayBatch -> launchSerial { timelineCoordinator.addNewsOverlays(event.items) }
             is EditorEvent.UpdateNewsOverlay -> launchSerial { timelineCoordinator.updateNewsOverlay(event.item) }
-            is EditorEvent.RemoveNewsOverlay -> launchSerial { timelineCoordinator.removeNewsOverlay(event.overlayId) }
+            is EditorEvent.RemoveNewsOverlay -> launchSerial {
+                store.updateLoaded {
+                    if (it.selectedNewsOverlayId == event.overlayId) it.copy(selectedNewsOverlayId = null) else it
+                }
+                timelineCoordinator.removeNewsOverlay(event.overlayId)
+            }
             is EditorEvent.ApplyNewsBrandPresetToAll -> launchSerial { timelineCoordinator.applyNewsBrandPresetToAll(event.preset) }
             EditorEvent.ReportCaptionError -> {
                 store.updateLoaded { it.copy(error = EditorError.CAPTIONS_FAILED) }

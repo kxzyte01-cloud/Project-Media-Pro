@@ -474,65 +474,108 @@ fun EditorScreen(
                 is EditorUiState.Loaded -> {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val totalHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            if (uiState.missingMediaCount > 0) {
-                                MissingMediaBanner(
-                                    missingCount = uiState.missingMediaCount,
-                                    onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
-                                )
-                            }
-
-                            // 1. Preview Stage + Transport Bar
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight((1f - timelineFraction).coerceIn(0.32f, 0.72f)),
-                            ) {
-                                EditorPreviewStage(
-                                    loaded = uiState,
-                                    engine = engine,
-                                    playheadFlow = playheadFlow,
-                                    isPlayingFlow = isPlayingFlow,
-                                    masterMutedFlow = masterMutedFlow,
-                                    diagnosticFlow = diagnosticFlow,
-                                    onEvent = dispatchEvent,
-                                )
-                            }
-
-                            // 2. Draggable Preview / Timeline Resize Handle (48dp touch height, slim visual pill)
-                            TimelineResizeHandle(
-                                onDragDeltaPx = { dy ->
-                                    val deltaFraction = -dy / totalHeightPx
-                                    timelineFraction = (timelineFraction + deltaFraction).coerceIn(0.28f, 0.66f)
-                                },
-                                onStepFraction = { delta ->
-                                    timelineFraction = (timelineFraction + delta).coerceIn(0.28f, 0.66f)
-                                },
+                        val isLandscape = maxWidth > maxHeight
+                        val isDockedPanelOpen = uiState.activeDialog != null &&
+                            EditorDialogPresentation.isDocked(
+                                dialog = uiState.activeDialog,
+                                hasCaptions = uiState.captionDocument != null,
                             )
-
-                            // 3. Accessible Multi-Track Timeline (Video, Audio, Overlay, Text, Captions)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(timelineFraction.coerceIn(0.28f, 0.66f)),
-                            ) {
-                                EditorMultiTrackTimeline(
+                        if (isDockedPanelOpen && isLandscape) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Box(modifier = Modifier.weight(0.55f).fillMaxSize()) {
+                                    EditorPreviewStage(
+                                        loaded = uiState,
+                                        engine = engine,
+                                        playheadFlow = playheadFlow,
+                                        isPlayingFlow = isPlayingFlow,
+                                        masterMutedFlow = masterMutedFlow,
+                                        diagnosticFlow = diagnosticFlow,
+                                        onEvent = dispatchEvent,
+                                    )
+                                }
+                                EditorDockedPanelHost(
                                     loaded = uiState,
                                     playheadFlow = playheadFlow,
+                                    mediaStorage = mediaStorage,
                                     onEvent = dispatchEvent,
+                                    onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.weight(0.45f).fillMaxSize(),
                                 )
                             }
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (uiState.missingMediaCount > 0) {
+                                    MissingMediaBanner(
+                                        missingCount = uiState.missingMediaCount,
+                                        onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
+                                    )
+                                }
 
-                            // 4. Contextual Bottom Action Bar (reads playheadFlow.value on click — zero 60Hz recomposition)
-                            EditorBottomToolbar(
-                                loaded = uiState,
-                                playheadProvider = { playheadFlow.value },
-                                onEvent = dispatchEvent,
-                                onPickVideo = { pickVideoLauncher.launch(arrayOf("video/*", "image/*")) },
-                                onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
-                                onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
-                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
-                            )
+                                // 1. Preview Stage + Transport Bar (stays live >= 55% while docked panel is open)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(
+                                            if (isDockedPanelOpen) 0.55f else (1f - timelineFraction).coerceIn(0.32f, 0.72f),
+                                        ),
+                                ) {
+                                    EditorPreviewStage(
+                                        loaded = uiState,
+                                        engine = engine,
+                                        playheadFlow = playheadFlow,
+                                        isPlayingFlow = isPlayingFlow,
+                                        masterMutedFlow = masterMutedFlow,
+                                        diagnosticFlow = diagnosticFlow,
+                                        onEvent = dispatchEvent,
+                                    )
+                                }
+
+                                if (isDockedPanelOpen) {
+                                    EditorDockedPanelHost(
+                                        loaded = uiState,
+                                        playheadFlow = playheadFlow,
+                                        mediaStorage = mediaStorage,
+                                        onEvent = dispatchEvent,
+                                        onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
+                                        modifier = Modifier.fillMaxWidth().weight(0.45f),
+                                    )
+                                } else {
+                                    // 2. Draggable Preview / Timeline Resize Handle (48dp touch height, slim visual pill)
+                                    TimelineResizeHandle(
+                                        onDragDeltaPx = { dy ->
+                                            val deltaFraction = -dy / totalHeightPx
+                                            timelineFraction = (timelineFraction + deltaFraction).coerceIn(0.28f, 0.66f)
+                                        },
+                                        onStepFraction = { delta ->
+                                            timelineFraction = (timelineFraction + delta).coerceIn(0.28f, 0.66f)
+                                        },
+                                    )
+
+                                    // 3. Accessible Multi-Track Timeline (Video, Audio, Overlay, Text, Captions)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(timelineFraction.coerceIn(0.28f, 0.66f)),
+                                    ) {
+                                        EditorMultiTrackTimeline(
+                                            loaded = uiState,
+                                            playheadFlow = playheadFlow,
+                                            onEvent = dispatchEvent,
+                                        )
+                                    }
+
+                                    // 4. Contextual Bottom Action Bar (reads playheadFlow.value on click — zero 60Hz recomposition)
+                                    EditorBottomToolbar(
+                                        loaded = uiState,
+                                        playheadProvider = { playheadFlow.value },
+                                        onEvent = dispatchEvent,
+                                        onPickVideo = { pickVideoLauncher.launch(arrayOf("video/*", "image/*")) },
+                                        onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                                        onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
+                                        onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
+                                    )
+                                }
+                            }
                         }
                     }
 

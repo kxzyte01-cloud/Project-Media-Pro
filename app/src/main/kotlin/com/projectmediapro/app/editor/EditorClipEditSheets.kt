@@ -192,7 +192,7 @@ private fun StillImageDurationSheet(
             val snapped = ((next.toLong() + 50L) / 100L) * 100L
             updateDuration(snapped)
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(presets, key = { it }) { presetMs ->
                 FilterChip(
                     selected = durationMs == presetMs,
@@ -305,7 +305,7 @@ internal fun SpeedSheet(
                 Switch(checked = preservePitch, onCheckedChange = { preservePitch = it })
             }
             Text("Speed Ramp Preset", style = MaterialTheme.typography.labelMedium)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = SpeedRampPreset.entries, key = { it.name }) { preset ->
                     FilterChip(
                         selected = ramp == preset,
@@ -474,9 +474,12 @@ internal fun OverlayPositionSheet(
     onDismiss: () -> Unit,
 ) {
     val initStyle = clip.overlayStyle ?: OverlayVisualStyle()
-    var cx by remember(clip.id) { mutableFloatStateOf(clip.overlayCenterX) }
-    var cy by remember(clip.id) { mutableFloatStateOf(clip.overlayCenterY) }
-    var wf by remember(clip.id) { mutableFloatStateOf(clip.overlayWidthFraction) }
+    var cx by remember(clip.id, clip.overlayCenterX) { mutableFloatStateOf(clip.overlayCenterX) }
+    var cy by remember(clip.id, clip.overlayCenterY) { mutableFloatStateOf(clip.overlayCenterY) }
+    var wf by remember(clip.id, clip.overlayWidthFraction) { mutableFloatStateOf(clip.overlayWidthFraction) }
+    var rotDeg by remember(clip.id, clip.rotationDegrees) {
+        mutableFloatStateOf(RotationSliderMath.normalizeOverlayTextDegrees(clip.rotationDegrees.toFloat()).toFloat())
+    }
     var opacity by remember(clip.id) { mutableFloatStateOf(initStyle.opacity) }
     var cornerRadius by remember(clip.id) { mutableFloatStateOf(initStyle.cornerRadiusFraction) }
     var borderWidth by remember(clip.id) { mutableFloatStateOf(initStyle.borderWidthFraction) }
@@ -494,11 +497,21 @@ internal fun OverlayPositionSheet(
         LabeledSlider("Horizontal X", "${(cx * 100).roundToInt()}%", cx, 0.05f..0.95f) { cx = it }
         LabeledSlider("Vertical Y", "${(cy * 100).roundToInt()}%", cy, 0.05f..0.95f) { cy = it }
         LabeledSlider("Width", "${(wf * 100).roundToInt()}%", wf, 0.15f..1.0f) { wf = it }
+        PrecisionSliderRow(
+            label = "Rotation",
+            value = rotDeg,
+            defaultValue = 0f,
+            range = 0f..359f,
+            valueText = "${RotationSliderMath.normalizeOverlayTextDegrees(rotDeg)}°",
+            displayMultiplier = 1f,
+            valueUnitSuffix = "°",
+            onValueChange = { rotDeg = it },
+        )
         LabeledSlider("Opacity", "${(opacity * 100).roundToInt()}%", opacity, 0.05f..1.0f) { opacity = it }
         LabeledSlider("Corner Radius", "${(cornerRadius * 100).roundToInt()}%", cornerRadius, 0f..0.5f) { cornerRadius = it }
         LabeledSlider("Border Width", "${(borderWidth * 100).roundToInt()}%", borderWidth, 0f..0.1f) { borderWidth = it }
         Text("Blend Mode", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = OverlayBlendMode.entries, key = { it.name }) { mode ->
                 FilterChip(
                     selected = blendMode == mode,
@@ -515,7 +528,15 @@ internal fun OverlayPositionSheet(
                     borderWidthFraction = borderWidth,
                     blendMode = blendMode,
                 ).takeUnless { it.isIdentity }
-                onEvent(EditorEvent.ApplyOverlayPosition(cx, cy, wf, updatedStyle))
+                onEvent(
+                    EditorEvent.ApplyOverlayPosition(
+                        centerX = cx,
+                        centerY = cy,
+                        widthFraction = wf,
+                        overlayStyle = updatedStyle,
+                        rotationDegrees = RotationSliderMath.normalizeOverlayTextDegrees(rotDeg),
+                    ),
+                )
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -611,7 +632,7 @@ internal fun TextEditSheet(
                 "Black" to 0xFF000000L,
             )
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = textPalette, key = { it.first }) { (label, argb) ->
                 FilterChip(
                     selected = textColorArgb == argb,
@@ -635,7 +656,7 @@ internal fun TextEditSheet(
                 Text("Import .ttf / .otf")
             }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = TextFontFamily.entries, key = { "builtin_${it.name}" }) { fam ->
                 val famLabel = when (fam) {
                     TextFontFamily.SANS -> "Sans"
@@ -702,9 +723,12 @@ internal fun TextPositionSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var cx by remember(clip.id) { mutableFloatStateOf(clip.overlayCenterX) }
-    var cy by remember(clip.id) { mutableFloatStateOf(clip.overlayCenterY) }
-    var wf by remember(clip.id) { mutableFloatStateOf(clip.overlayWidthFraction) }
+    var cx by remember(clip.id, clip.overlayCenterX) { mutableFloatStateOf(clip.overlayCenterX) }
+    var cy by remember(clip.id, clip.overlayCenterY) { mutableFloatStateOf(clip.overlayCenterY) }
+    var wf by remember(clip.id, clip.overlayWidthFraction) { mutableFloatStateOf(clip.overlayWidthFraction) }
+    var rotDeg by remember(clip.id, clip.rotationDegrees) {
+        mutableFloatStateOf(RotationSliderMath.normalizeOverlayTextDegrees(clip.rotationDegrees.toFloat()).toFloat())
+    }
 
     Column(
         modifier = Modifier
@@ -718,8 +742,27 @@ internal fun TextPositionSheet(
         LabeledSlider("Horizontal X", "${(cx * 100).roundToInt()}%", cx, 0.05f..0.95f) { cx = it }
         LabeledSlider("Vertical Y", "${(cy * 100).roundToInt()}%", cy, 0.05f..0.95f) { cy = it }
         LabeledSlider("Width", "${(wf * 100).roundToInt()}%", wf, 0.2f..1.0f) { wf = it }
+        PrecisionSliderRow(
+            label = "Rotation",
+            value = rotDeg,
+            defaultValue = 0f,
+            range = 0f..359f,
+            valueText = "${RotationSliderMath.normalizeOverlayTextDegrees(rotDeg)}°",
+            displayMultiplier = 1f,
+            valueUnitSuffix = "°",
+            onValueChange = { rotDeg = it },
+        )
         Button(
-            onClick = { onEvent(EditorEvent.ApplyTextPosition(cx, cy, wf)) },
+            onClick = {
+                onEvent(
+                    EditorEvent.ApplyTextPosition(
+                        centerX = cx,
+                        centerY = cy,
+                        widthFraction = wf,
+                        rotationDegrees = RotationSliderMath.normalizeOverlayTextDegrees(rotDeg),
+                    ),
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Apply Position")
@@ -879,7 +922,7 @@ internal fun KeyframesSheet(
 
         if (normalizedExisting.isNotEmpty()) {
             val indexedKeyframes = remember(normalizedExisting) { normalizedExisting.withIndex().toList() }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = indexedKeyframes, key = { (idx, kf) -> "${idx}_${kf.timeOffsetMs}" }) { (idx, kf) ->
                     FilterChip(
                         selected = safeSelectedIndex == idx,
@@ -907,7 +950,7 @@ internal fun KeyframesSheet(
         LabeledSlider("Opacity", "${(opacity * 100).roundToInt()}%", opacity, 0f..1f) { opacity = it }
 
         Text("Easing Curve", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = KeyframeEasing.entries, key = { it.name }) { mode ->
                 val label = when (mode) {
                     KeyframeEasing.LINEAR -> "Linear"
@@ -1079,7 +1122,7 @@ internal fun KeyframesSheet(
                     "Slow-Mo" to floatArrayOf(0.70f, 0.0f, 0.30f, 1.0f),
                 )
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = bezierPresets, key = { it.first }) { (label, pts) ->
                     FilterChip(
                         selected = kotlin.math.abs(bezierX1 - pts[0]) < 0.02f &&
@@ -1218,13 +1261,13 @@ internal fun CaptionsSheet(
             FilterChip(
                 selected = selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH,
                 onClick = { selectedModeName = LyricsPipelineMode.CAPTIONS_SPEECH.name },
-                label = { Text("Captions (Speech)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = { Text("Speech Captions", maxLines = 2) },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             )
             FilterChip(
                 selected = selectedMode != LyricsPipelineMode.CAPTIONS_SPEECH,
                 onClick = { selectedModeName = LyricsPipelineMode.LYRICS_AUTO.name },
-                label = { Text("Lyrics (Music)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = { Text("Music Lyrics", maxLines = 2) },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             )
         }
@@ -1363,7 +1406,7 @@ internal fun CaptionsSheet(
         }
 
         // Visual Template Cards
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items = CaptionTemplateId.entries, key = { it.name }) { templateId ->
                 CaptionStylePreviewCard(
                     templateId = templateId,
@@ -1420,7 +1463,7 @@ internal fun CaptionsSheet(
             }
         }
         if (loaded.customMotionPacks.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(items = loaded.customMotionPacks, key = { it.packJsonPath }) { pack ->
                     FilterChip(
                         selected = activeStyle.customMotionPackPath == pack.packJsonPath,
@@ -1484,6 +1527,28 @@ internal fun CaptionsSheet(
                 onEvent(EditorEvent.UpdateCaptionStyle(activeStyle.copy(xFraction = localXFraction)))
             },
         )
+        var localRotationDeg by remember(activeStyle.rotationDegrees) {
+            mutableFloatStateOf(RotationSliderMath.normalizeCaptionDegrees(activeStyle.rotationDegrees))
+        }
+        PrecisionSliderRow(
+            label = "Rotation",
+            value = localRotationDeg,
+            defaultValue = 0f,
+            range = -180f..180f,
+            valueText = "${localRotationDeg.roundToInt()}°",
+            displayMultiplier = 1f,
+            valueUnitSuffix = "°",
+            onValueChange = { localRotationDeg = it },
+            onValueChangeFinished = {
+                onEvent(
+                    EditorEvent.UpdateCaptionStyle(
+                        activeStyle.copy(
+                            rotationDegrees = RotationSliderMath.normalizeCaptionDegrees(localRotationDeg),
+                        ),
+                    ),
+                )
+            },
+        )
         val defaultPresetForReset = if (activeStyle.customMotionPackPath != null) {
             CaptionStyle(fontSizeScale = 1.0f, xFraction = 0.5f, yFraction = 0.50f)
         } else {
@@ -1491,19 +1556,22 @@ internal fun CaptionsSheet(
         }
         val hasCustomTransform = kotlin.math.abs(localFontScale - defaultPresetForReset.fontSizeScale) > 0.01f ||
             kotlin.math.abs(localXFraction - 0.5f) > 0.01f ||
-            kotlin.math.abs(localYFraction - defaultPresetForReset.yFraction) > 0.01f
+            kotlin.math.abs(localYFraction - defaultPresetForReset.yFraction) > 0.01f ||
+            kotlin.math.abs(localRotationDeg) > 0.5f
         if (hasCustomTransform) {
             OutlinedButton(
                 onClick = {
                     localFontScale = defaultPresetForReset.fontSizeScale
                     localXFraction = 0.5f
                     localYFraction = defaultPresetForReset.yFraction
+                    localRotationDeg = 0f
                     onEvent(
                         EditorEvent.UpdateCaptionStyle(
                             activeStyle.copy(
                                 fontSizeScale = defaultPresetForReset.fontSizeScale,
                                 xFraction = 0.5f,
                                 yFraction = defaultPresetForReset.yFraction,
+                                rotationDegrees = 0f,
                             ),
                         ),
                     )
@@ -1539,7 +1607,7 @@ internal fun CaptionsSheet(
                     Text("Import .ttf / .otf")
                 }
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "font_default") {
                     FilterChip(
                         selected = activeStyle.customFontPath == null,
@@ -1913,7 +1981,7 @@ private fun MotionPackCustomizationSection(
                 }
             }
 
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "pack_color_default") {
                     FilterChip(
                         selected = selectedRoleColor == null,
@@ -1963,7 +2031,7 @@ private fun MotionPackCustomizationSection(
             }
 
             Text("3-Phase Motion (In / Loop / Out)", style = MaterialTheme.typography.labelMedium)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "phase_pack_default") {
                     FilterChip(
                         selected = activeStyle.motionPackPhasePresetId == null,
@@ -2009,7 +2077,7 @@ private fun EditCaptionLineWordsDialog(
         title = { Text("Edit Caption Word") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(items = line.words, key = { it.id }) { word ->
                         FilterChip(
                             selected = selectedWord?.id == word.id,

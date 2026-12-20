@@ -1,6 +1,5 @@
 package com.projectmediapro.feature.news
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +40,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.NewsOverlayLayout
+import com.projectmediapro.app.editor.EditorThumbnailCard
+import com.projectmediapro.app.editor.EditorThumbnailCatalog
+import com.projectmediapro.app.editor.horizontalEdgeFade
 import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsCalloutMode
 import com.projectmediapro.core.model.NewsClockMode
@@ -279,10 +283,12 @@ fun NewsStudioSheet(
             onTogglePortrait = { previewPortrait = !previewPortrait },
         )
 
-        // 3. Pinned 3-Tab Switcher
-        Row(
+        // 3. Pinned 3-Tab Switcher (TabRow prevents 'Templat…' / 'Edit & St…' chip ellipsis on 360dp)
+        TabRow(
+            selectedTabIndex = activeTab.ordinal,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.primary,
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (tab in NewsStudioTab.entries) {
                 val label = if (tab == NewsStudioTab.LAYERS && overlays.isNotEmpty()) {
@@ -290,11 +296,16 @@ fun NewsStudioSheet(
                 } else {
                     tab.label
                 }
-                FilterChip(
+                Tab(
                     selected = activeTab == tab,
                     onClick = { activeTab = tab },
-                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.weight(1f),
+                    text = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 2,
+                        )
+                    },
                 )
             }
         }
@@ -314,49 +325,29 @@ fun NewsStudioSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         items(items = NewsPackagePreset.entries, key = { it.name }) { pkg ->
-                            val brand = remember(pkg) { pkg.resolveBrandPreset() }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(brand.secondaryColorArgb.toInt()),
-                                border = BorderStroke(1.dp, Color(brand.primaryColorArgb.toInt()).copy(alpha = 0.85f)),
-                                modifier = Modifier
-                                    .width(164.dp)
-                                    .clickable {
-                                        val nowMs = playheadFlow.value.coerceAtLeast(0L)
-                                        val batch = pkg.buildOverlays(
-                                            startTimeMs = nowMs,
-                                            durationMs = durationMs.coerceIn(
-                                                NewsOverlayItem.MIN_DURATION_MS,
-                                                NewsOverlayItem.MAX_DURATION_MS,
-                                            ),
-                                            idProvider = { UUID.randomUUID().toString() },
-                                        )
-                                        onAddOverlayBatch(batch)
-                                        activeTab = NewsStudioTab.LAYERS
-                                    },
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    Text(
-                                        text = pkg.title,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color(brand.textColorArgb.toInt()),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                            EditorThumbnailCard(
+                                spec = EditorThumbnailCatalog.forNewsPackage(pkg),
+                                selected = false,
+                                onClick = {
+                                    val nowMs = playheadFlow.value.coerceAtLeast(0L)
+                                    val batch = pkg.buildOverlays(
+                                        startTimeMs = nowMs,
+                                        durationMs = durationMs.coerceIn(
+                                            NewsOverlayItem.MIN_DURATION_MS,
+                                            NewsOverlayItem.MAX_DURATION_MS,
+                                        ),
+                                        idProvider = { UUID.randomUUID().toString() },
                                     )
-                                    Text(
-                                        text = pkg.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(brand.textColorArgb.toInt()).copy(alpha = 0.78f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                                    onAddOverlayBatch(batch)
+                                    activeTab = NewsStudioTab.LAYERS
+                                },
+                                modifier = Modifier.width(124.dp),
+                            )
                         }
                     }
 
@@ -365,7 +356,7 @@ fun NewsStudioSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(items = NewsCategoryFilter.entries, key = { it.name }) { cat ->
                             FilterChip(
                                 selected = category == cat,
@@ -956,11 +947,12 @@ private fun NewsTemplateCard(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
+                    .padding(top = 2.dp)
                     .width(4.dp)
                     .height(14.dp)
                     .clip(RoundedCornerShape(2.dp))
@@ -970,16 +962,14 @@ private fun NewsTemplateCard(
                 text = formatNewsTemplateName(templateId),
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = 2,
             )
         }
         Text(
             text = templateSubtitle(templateId),
             style = MaterialTheme.typography.labelSmall,
             color = Color(0xFF94A3B8),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = 2,
         )
     }
 }

@@ -52,7 +52,10 @@ sealed interface EditorEvent {
 
     // ---- Selection ----
     data class SelectClip(val clipId: String) : EditorEvent
+    data class SelectNewsOverlay(val overlayId: String) : EditorEvent
+    data object SelectCaptions : EditorEvent
     data object ClearSelection : EditorEvent
+    data object ResetSelectedTransform : EditorEvent
 
 
     // ---- Media import / replace ----
@@ -145,7 +148,7 @@ sealed interface EditorEvent {
 
 
     // ---- Visual effects / keyframes / canvas ----
-    data class ApplyClipEffects(val effects: ClipVisualEffects) : EditorEvent
+    data class ApplyClipEffects(val effects: ClipVisualEffects, val keepDialogOpen: Boolean = false) : EditorEvent
     data class ApplyClipEffectsToAll(val effects: ClipVisualEffects) : EditorEvent
     data class ApplyKeyframes(val keyframes: List<OverlayKeyframe>) : EditorEvent
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
@@ -160,12 +163,18 @@ sealed interface EditorEvent {
         val centerY: Float,
         val widthFraction: Float,
         val style: OverlayVisualStyle? = null,
+        val rotationDegrees: Int? = null,
     ) : EditorEvent
     data class ApplyOverlayTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ApplyText(val text: String, val style: TextOverlayStyle, val clipId: String? = null) : EditorEvent
     data class ApplyMorphShape(val config: MorphShapeConfig, val clipId: String? = null) : EditorEvent
     data class ApplyBrushStroke(val config: BrushStrokeConfig, val clipId: String? = null) : EditorEvent
-    data class ApplyTextPosition(val centerX: Float, val centerY: Float, val widthFraction: Float) : EditorEvent
+    data class ApplyTextPosition(
+        val centerX: Float,
+        val centerY: Float,
+        val widthFraction: Float,
+        val rotationDegrees: Int? = null,
+    ) : EditorEvent
     data class ApplyTextTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ResizeTimedClip(val clipId: String, val startTimeMs: Long, val durationMs: Long) : EditorEvent
 

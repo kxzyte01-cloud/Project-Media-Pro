@@ -1,0 +1,21 @@
+Project Media Pro — RUN 2: Editor UI/UX Polish (P1/P2) Patch Manifest
+Branch: Project-Media-Pro---Application-Code
+Total files: 17
+
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/CanvasDirectManipulation.kt (22176 bytes, sha256:b4b845d03231)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/CanvasDirectManipulationOverlay.kt (35941 bytes, sha256:4aae67160599)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipAnimationSheet.kt (15197 bytes, sha256:1b7c2169fd32)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEditSheets.kt (98067 bytes, sha256:fe7151e13ed2)
+[NEW] app/src/main/kotlin/com/projectmediapro/app/editor/EditorClipEffectsPanel.kt (57711 bytes, sha256:fa544f5cfbc2)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorDialogHost.kt (43239 bytes, sha256:8fa76379d3aa)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorEvent.kt (12878 bytes, sha256:82b42ed6d83d)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorMultiTrackTimeline.kt (74136 bytes, sha256:08041f76b596)
+[NEW] app/src/main/kotlin/com/projectmediapro/app/editor/EditorPolishComponents.kt (19208 bytes, sha256:1741cfde1593)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorScreen.kt (43580 bytes, sha256:1d2d16bec197)
+[NEW] app/src/main/kotlin/com/projectmediapro/app/editor/EditorThumbnailCards.kt (14860 bytes, sha256:a9848cf8401a)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorTimelineCoordinator.kt (40473 bytes, sha256:459c6b4cbd10)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorToolbarAndOverlays.kt (52299 bytes, sha256:e0cb1e67fd30)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/app/editor/EditorViewModel.kt (45776 bytes, sha256:0d01e4272283)
+[MODIFIED] app/src/main/kotlin/com/projectmediapro/feature/news/NewsStudioSheet.kt (54052 bytes, sha256:ecc0cbb4bdac)
+[MODIFIED] app/src/test/kotlin/com/projectmediapro/app/editor/CanvasDirectManipulationTest.kt (16875 bytes, sha256:0f3a24666f41)
+[NEW] app/src/test/kotlin/com/projectmediapro/app/editor/EditorUiPolishTest.kt (9605 bytes, sha256:ee7f40ed0d2b)
