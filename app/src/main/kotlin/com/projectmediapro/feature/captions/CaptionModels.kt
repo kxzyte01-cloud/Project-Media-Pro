@@ -102,13 +102,25 @@ data class CaptionStyle(
     val backgroundAlpha: Float = 0.0f,
     val xFraction: Float = 0.5f,
     val yFraction: Float = 0.78f,
+    val rotationDegrees: Float = 0f,
     val uppercase: Boolean = false,
     val customFontPath: String? = null,
     val customMotionPackPath: String? = null,
     val pacingPresetId: String? = null,
     val motionPackColors: MotionPackColorOverrides? = null,
     val motionPackPhasePresetId: String? = null
-)
+) {
+    companion object {
+        const val DEFAULT_X_FRACTION: Float = 0.5f
+        const val DEFAULT_Y_FRACTION: Float = 0.78f
+        const val MIN_X_FRACTION: Float = 0.05f
+        const val MAX_X_FRACTION: Float = 0.95f
+        const val MIN_Y_FRACTION: Float = 0.05f
+        const val MAX_Y_FRACTION: Float = 0.95f
+        const val MIN_FONT_SIZE_SCALE: Float = 0.5f
+        const val MAX_FONT_SIZE_SCALE: Float = 2.2f
+    }
+}
 
 @Serializable
 data class CaptionDocument(

@@ -1664,12 +1664,15 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         style: CaptionStyle,
         widthPx: Int,
         heightPx: Int,
-        drawBlock: () -> Boolean,
+        crossinline drawBlock: () -> Boolean,
     ): Boolean {
         val xform = resolveUserTransform(style, widthPx, heightPx)
         if (xform.isIdentity) return drawBlock()
         val saveCount = canvas.save()
         canvas.translate(xform.translateX, xform.translateY)
+        if (abs(xform.rotationDegrees) >= 0.05f) {
+            canvas.rotate(xform.rotationDegrees, xform.pivotX, xform.pivotY)
+        }
         if (abs(xform.scale - 1f) >= 0.001f) {
             canvas.scale(xform.scale, xform.scale, xform.pivotX, xform.pivotY)
         }
@@ -1686,9 +1689,13 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         val scale: Float,
         val pivotX: Float,
         val pivotY: Float,
+        val rotationDegrees: Float = 0f,
     ) {
         val isIdentity: Boolean
-            get() = abs(translateX) < 0.5f && abs(translateY) < 0.5f && abs(scale - 1f) < 0.001f
+            get() = abs(translateX) < 0.5f &&
+                abs(translateY) < 0.5f &&
+                abs(scale - 1f) < 0.001f &&
+                abs(rotationDegrees) < 0.05f
     }
 
     companion object {
@@ -1737,14 +1744,18 @@ class CaptionCanvasRenderer : CaptionFrameSource {
             heightPx: Int,
         ): CaptionTransformMatrix {
             val safeX = (if (style.xFraction.isFinite()) style.xFraction else 0.5f).coerceIn(0.05f, 0.95f)
+            val safeRot = if (style.rotationDegrees.isFinite()) ((style.rotationDegrees % 360f) + 360f) % 360f else 0f
+            val normalizedRot = if (safeRot > 180f) safeRot - 360f else safeRot
             val tx = (safeX - 0.5f) * widthPx
             if (!usesCanvasScaleAndYTransform(style)) {
+                val safeYNative = (if (style.yFraction.isFinite()) style.yFraction else 0.78f).coerceIn(0.05f, 0.95f)
                 return CaptionTransformMatrix(
                     translateX = tx,
                     translateY = 0f,
                     scale = 1f,
                     pivotX = widthPx * 0.5f,
-                    pivotY = heightPx * 0.5f,
+                    pivotY = heightPx * safeYNative,
+                    rotationDegrees = normalizedRot,
                 )
             }
             val defaultStyle = if (!style.customMotionPackPath.isNullOrBlank()) {
@@ -1763,6 +1774,7 @@ class CaptionCanvasRenderer : CaptionFrameSource {
                 scale = relScale,
                 pivotX = widthPx * 0.5f,
                 pivotY = heightPx * baseY,
+                rotationDegrees = normalizedRot,
             )
         }
 
