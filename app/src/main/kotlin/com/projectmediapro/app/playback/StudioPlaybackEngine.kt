@@ -14,6 +14,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -137,6 +138,8 @@ class StudioPlaybackEngine(
     val masterMuted: kotlinx.coroutines.flow.StateFlow<Boolean> = _masterMuted
     private val _diagnostic = kotlinx.coroutines.flow.MutableStateFlow<PlaybackDiagnostic?>(null)
     val diagnostic: kotlinx.coroutines.flow.StateFlow<PlaybackDiagnostic?> = _diagnostic
+    private val _videoAspectRatio = kotlinx.coroutines.flow.MutableStateFlow<Float?>(null)
+    val videoAspectRatio: kotlinx.coroutines.flow.StateFlow<Float?> = _videoAspectRatio
     private val _auditionClipId = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val auditionClipId: kotlinx.coroutines.flow.StateFlow<String?> = _auditionClipId
 
@@ -197,6 +200,16 @@ class StudioPlaybackEngine(
         videoPlayer.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 reportError("Video", error, fatal = false)
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
+                        videoSize.height.toFloat()
+                    if (ratio.isFinite() && ratio > 0f) {
+                        _videoAspectRatio.value = ratio.coerceIn(0.4f, 2.5f)
+                    }
+                }
             }
 
 
@@ -809,6 +822,7 @@ class StudioPlaybackEngine(
         }
         if (items.isEmpty()) {
             videoPlayer.clearMediaItems()
+            _videoAspectRatio.value = null
         } else {
             val clamped = initialTimelineMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
             pendingSeekTargetMs = clamped

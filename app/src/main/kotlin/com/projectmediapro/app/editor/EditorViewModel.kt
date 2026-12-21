@@ -215,6 +215,7 @@ class EditorViewModel(
 
             // ---- Media import / replace ----
             is EditorEvent.VideoPicked -> launchSerial { mediaCoordinator.importVideo(event.sourceUri) }
+            is EditorEvent.VideosPicked -> launchSerial { mediaCoordinator.importVideos(event.sourceUris) }
             is EditorEvent.AudioPicked -> launchSerial {
                 mediaCoordinator.importAudio(event.sourceUri, startTimeMs = playback.currentPositionMs())
             }

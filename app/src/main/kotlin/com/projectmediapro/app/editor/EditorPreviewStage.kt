@@ -150,9 +150,11 @@ fun EditorPreviewStage(
     val masterMuted by masterMutedFlow.collectAsStateWithLifecycle()
     val diagnostic by diagnosticFlow.collectAsStateWithLifecycle()
 
-    val videoSize = engine?.videoPlayer?.videoSize
-    val originalRatio = if (videoSize != null && videoSize.width > 0 && videoSize.height > 0) {
-        (videoSize.width.toFloat() / videoSize.height.toFloat()).coerceIn(0.4f, 2.5f)
+    val observedVideoRatio by engine.videoAspectRatio.collectAsStateWithLifecycle()
+    val videoSize = engine.videoPlayer.videoSize
+    val originalRatio = observedVideoRatio ?: if (videoSize.width > 0 && videoSize.height > 0) {
+        val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+        if (ratio.isFinite() && ratio > 0f) ratio.coerceIn(0.4f, 2.5f) else 16f / 9f
     } else {
         16f / 9f
     }

@@ -10,6 +10,7 @@ import android.view.WindowManager
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -179,9 +180,11 @@ fun EditorScreen(
 
     // SAF media pickers
     val pickVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri: Uri? ->
-        onEvent(EditorEvent.VideoPicked(uri?.toString()))
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_MULTI_VIDEO_IMPORT),
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            onEvent(EditorEvent.VideosPicked(uris.map { it.toString() }))
+        }
     }
     val pickAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -596,7 +599,11 @@ fun EditorScreen(
                                         loaded = uiState,
                                         playheadProvider = { playheadFlow.value },
                                         onEvent = dispatchEvent,
-                                        onPickVideo = { pickVideoLauncher.launch(arrayOf("video/*", "image/*")) },
+                                        onPickVideo = {
+                                            pickVideoLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                            )
+                                        },
                                         onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
                                         onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
                                         onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },

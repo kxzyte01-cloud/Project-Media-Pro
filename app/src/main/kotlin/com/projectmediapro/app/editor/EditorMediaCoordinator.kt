@@ -68,6 +68,82 @@ class EditorMediaCoordinator(
     private var cachedSilenceClipId: String? = null
     private var cachedVadSpeechRangesMs: List<LongRange>? = null
 
+    suspend fun importVideos(sourceUris: List<String>) {
+        val validUris = sourceUris.filter { it.isNotBlank() }.take(MAX_MULTI_VIDEO_IMPORT)
+        if (validUris.isEmpty()) return
+        if (validUris.size == 1) {
+            importVideo(validUris.first())
+            return
+        }
+        val projectId = claimImportSlot(TrackType.VIDEO) ?: return
+        val total = validUris.size
+        var lastError: EditorError? = null
+        try {
+            for ((index, sourceUri) in validUris.withIndex()) {
+                var importedPath: String? = null
+                var committed = false
+                try {
+                    val imported = videoImporter.importVideo(
+                        projectId,
+                        sourceUri,
+                        onProgress = { pct ->
+                            val overall = ((index * 100) + pct.coerceIn(0, 100)) / total
+                            updateImportProgress(overall)
+                        },
+                    )
+                    importedPath = imported.relativePath
+                    val newClipId = idProvider()
+                    val newTrackId = idProvider()
+                    val clip = Clip(
+                        id = newClipId,
+                        mediaUri = imported.relativePath,
+                        startTimeMs = 0L,
+                        durationMs = imported.durationMs,
+                        trimStartMs = 0L,
+                        trimEndMs = imported.durationMs,
+                        sourceDurationMs = imported.durationMs,
+                        volume = if (imported.isStillImage) 0f else 1.0f,
+                        isVideo = !imported.isStillImage,
+                        isStillImage = imported.isStillImage,
+                        displayName = imported.displayName,
+                    )
+                    val outcome = store.transition(
+                        preferredSelectedClipId = newClipId,
+                        resetHistoryOnSave = true,
+                        allowBusy = true,
+                    ) { project ->
+                        VideoTrackEngine.appendClip(project, clip, newTrackId)
+                    }
+                    committed = outcome == EditorEditOutcome.APPLIED
+                    updateImportProgress(((index + 1) * 100) / total)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: VideoImportException) {
+                    lastError = mapImportError(failure.reason, TrackType.VIDEO)
+                    if (failure.reason == VideoImportException.Reason.NO_SPACE) break
+                } catch (ignored: Exception) {
+                    lastError = EditorError.IMPORT_FAILED
+                } finally {
+                    if (!committed) {
+                        importedPath?.let { path ->
+                            withContext(NonCancellable + ioDispatcher) {
+                                runCatching { mediaStorage.deleteClipFile(path) }
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            store.updateLoaded { current ->
+                current.copy(
+                    importingTrack = null,
+                    importProgressPercent = null,
+                    error = lastError ?: current.error,
+                )
+            }
+        }
+    }
+
     suspend fun importVideo(sourceUri: String?) {
         if (sourceUri.isNullOrBlank()) return
         val projectId = claimImportSlot(TrackType.VIDEO) ?: return
@@ -807,3 +883,5 @@ class EditorMediaCoordinator(
         const val MAX_SNAPSHOT_LONG_EDGE: Int = 4096
     }
 }
+
+internal const val MAX_MULTI_VIDEO_IMPORT = 30

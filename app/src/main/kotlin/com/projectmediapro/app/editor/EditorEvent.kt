@@ -60,6 +60,7 @@ sealed interface EditorEvent {
 
     // ---- Media import / replace ----
     data class VideoPicked(val sourceUri: String?) : EditorEvent
+    data class VideosPicked(val sourceUris: List<String>) : EditorEvent
     data class AudioPicked(val sourceUri: String?) : EditorEvent
     data class OverlayPicked(val sourceUri: String?) : EditorEvent
     data class ReplaceClipPicked(val sourceUri: String?) : EditorEvent

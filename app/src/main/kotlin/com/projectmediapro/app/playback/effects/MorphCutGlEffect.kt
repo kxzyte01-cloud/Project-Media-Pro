@@ -2,18 +2,19 @@ package com.projectmediapro.app.playback.effects
 
 import android.content.Context
 import android.opengl.GLES20
-import androidx.media3.common.GlObjectsProvider
+import androidx.media3.common.C
 import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.MotionCurves
-import java.util.concurrent.Executor
 import kotlin.math.roundToInt
 
 /** Timeline interval metadata for a main-track video clip used to derive Morph Cut windows. */
@@ -241,8 +242,8 @@ object MorphCutMath {
 /**
  * Seamless optical-flow Morph Cut [GlEffect] shared 1:1 between live preview and Media3 export.
  *
- * Uses a pooled 2-texture GLES 2.0 pipeline (`outgoingFrame` + `outFrame`, capped at
- * `maxWorkingDimension` for 4 GB RAM devices):
+ * Extends [BaseGlShaderProgram] (capacity 1) with a single persistent `outgoingFrame` capture
+ * texture capped at `maxWorkingDimension` for 4 GB RAM devices:
  * - Captures Clip A's outgoing boundary frame right before a `MORPH_CUT` junction.
  * - Warps `outgoingFrame` continuously into Clip B's live frames using a 2-stage coarse-to-fine
  *   compass search + damped Lucas-Kanade sub-pixel refinement + 4-tap local exposure/luma match +
@@ -277,15 +278,7 @@ class MorphCutGlEffect(
         private val exportWindows: List<MorphCutWindow>,
         private val liveStateProvider: () -> MorphCutLiveState,
         private val maxWorkingDimension: Int,
-    ) : GlShaderProgram {
-
-        private var inputListener: GlShaderProgram.InputListener =
-            object : GlShaderProgram.InputListener {}
-        private var outputListener: GlShaderProgram.OutputListener =
-            object : GlShaderProgram.OutputListener {}
-        private var errorListener: GlShaderProgram.ErrorListener =
-            GlShaderProgram.ErrorListener {}
-        private var errorListenerExecutor: Executor = Executor { it.run() }
+    ) : BaseGlShaderProgram(useHdr, /* texturePoolCapacity= */ 1) {
 
         private val copyProgram: GlProgram
         private val morphProgram: GlProgram
@@ -332,80 +325,46 @@ class MorphCutGlEffect(
         }
 
         private var outgoingFrame: GlTextureInfo? = null
-        private var outFrame: GlTextureInfo? = null
         private var allocatedWidth: Int = 0
         private var allocatedHeight: Int = 0
 
         private var capturedJunctionKey: String = ""
         private var lockedJunctionKey: String = ""
-        private var isOutputInFlight: Boolean = false
-        private var isEndOfStreamPending: Boolean = false
-        private var isReleased: Boolean = false
 
         private val texelSizeBuf = FloatArray(2)
+        private val savedFboBuf = IntArray(1)
+        private val savedViewportBuf = IntArray(4)
 
-        override fun setInputListener(inputListener: GlShaderProgram.InputListener) {
-            this.inputListener = inputListener
-            if (!isReleased && !isOutputInFlight) {
-                inputListener.onReadyToAcceptInputFrame()
-            }
-        }
-
-        override fun setOutputListener(outputListener: GlShaderProgram.OutputListener) {
-            this.outputListener = outputListener
-        }
-
-        override fun setErrorListener(
-            executor: Executor,
-            errorListener: GlShaderProgram.ErrorListener,
-        ) {
-            this.errorListenerExecutor = executor
-            this.errorListener = errorListener
-        }
-
-        override fun queueInputFrame(
-            glObjectsProvider: GlObjectsProvider,
-            inputTexture: GlTextureInfo,
-            presentationTimeUs: Long,
-        ) {
-            if (isReleased) {
-                inputListener.onInputFrameProcessed(inputTexture)
-                return
-            }
-            if (isOutputInFlight) {
-                inputListener.onInputFrameProcessed(inputTexture)
-                dispatchError(
-                    IllegalStateException(
-                        "MorphCutGlEffect received input frame while output frame is still in flight",
-                    ),
-                )
-                return
-            }
-            if (inputTexture.width <= 0 ||
-                inputTexture.height <= 0 ||
-                inputTexture.width > MorphCutMath.MAX_INPUT_DIMENSION ||
-                inputTexture.height > MorphCutMath.MAX_INPUT_DIMENSION
+        @Throws(VideoFrameProcessingException::class)
+        override fun configure(inputWidth: Int, inputHeight: Int): Size {
+            if (inputWidth <= 0 ||
+                inputHeight <= 0 ||
+                inputWidth > MorphCutMath.MAX_INPUT_DIMENSION ||
+                inputHeight > MorphCutMath.MAX_INPUT_DIMENSION
             ) {
-                inputListener.onInputFrameProcessed(inputTexture)
-                dispatchError(
+                throw VideoFrameProcessingException(
                     IllegalArgumentException(
-                        "Unsupported morph cut frame dimensions: ${inputTexture.width}x${inputTexture.height}",
+                        "Unsupported morph cut frame dimensions: ${inputWidth}x${inputHeight}",
                     ),
                 )
-                return
             }
-
-            var inputReturned = false
-            try {
+            return try {
                 val (workW, workH) = MorphCutMath.computeWorkingDimensions(
-                    inputTexture.width,
-                    inputTexture.height,
+                    inputWidth,
+                    inputHeight,
                     maxWorkingDimension,
                 )
-                ensureInternalTextures(glObjectsProvider, workW, workH)
-                val out = outFrame ?: throw IllegalStateException("MorphCut output texture unallocated")
-                val outgoing = outgoingFrame ?: throw IllegalStateException("MorphCut outgoing texture unallocated")
+                ensureOutgoingTexture(workW, workH)
+                Size(workW, workH)
+            } catch (e: Exception) {
+                throw VideoFrameProcessingException.from(e)
+            }
+        }
 
+        @Throws(VideoFrameProcessingException::class)
+        override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+            try {
+                val outgoing = outgoingFrame
                 val state = if (exportWindows.isNotEmpty()) {
                     MorphCutMath.evaluateExportAt(presentationTimeUs, exportWindows)
                 } else {
@@ -416,135 +375,130 @@ class MorphCutGlEffect(
                     MorphCutPhase.CAPTURE_OUTGOING -> {
                         // Once Clip A's EOS locks this junction key, ignore late CAPTURE_OUTGOING frames
                         // from Clip B (16 ms Main-Looper preview tick race) so Clip A's frame is never clobbered.
-                        if (lockedJunctionKey.isEmpty() || lockedJunctionKey != state.junctionKey) {
-                            copyTexture(inputTexture.texId, outgoing)
+                        if (outgoing != null &&
+                            (lockedJunctionKey.isEmpty() || lockedJunctionKey != state.junctionKey)
+                        ) {
+                            GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFboBuf, 0)
+                            GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, savedViewportBuf, 0)
+                            try {
+                                copyTextureToFbo(inputTexId, outgoing)
+                            } finally {
+                                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFboBuf[0])
+                                GLES20.glViewport(
+                                    savedViewportBuf[0],
+                                    savedViewportBuf[1],
+                                    savedViewportBuf[2],
+                                    savedViewportBuf[3],
+                                )
+                            }
+                            GlUtil.checkGlError()
                             capturedJunctionKey = state.junctionKey
                         }
-                        copyTexture(inputTexture.texId, out)
+                        drawCopyToCurrentFbo(inputTexId)
                     }
                     MorphCutPhase.MORPH -> {
-                        if (capturedJunctionKey.isNotEmpty() && capturedJunctionKey == state.junctionKey) {
-                            renderMorph(
+                        if (outgoing != null &&
+                            capturedJunctionKey.isNotEmpty() &&
+                            capturedJunctionKey == state.junctionKey
+                        ) {
+                            drawMorphToCurrentFbo(
                                 prev = outgoing,
-                                currTexId = inputTexture.texId,
-                                out = out,
+                                currTexId = inputTexId,
+                                width = allocatedWidth,
+                                height = allocatedHeight,
                                 alpha = state.alpha,
                                 exposureMatch = state.exposureMatch,
                             )
                         } else {
-                            copyTexture(inputTexture.texId, out)
+                            drawCopyToCurrentFbo(inputTexId)
                         }
                     }
                     MorphCutPhase.PASS_THROUGH -> {
-                        copyTexture(inputTexture.texId, out)
+                        drawCopyToCurrentFbo(inputTexId)
                     }
                 }
-
-                inputReturned = true
-                inputListener.onInputFrameProcessed(inputTexture)
-                isOutputInFlight = true
-                outputListener.onOutputFrameAvailable(out, presentationTimeUs)
             } catch (e: Exception) {
-                if (!inputReturned) {
-                    runCatching { inputListener.onInputFrameProcessed(inputTexture) }
-                }
-                isOutputInFlight = false
-                dispatchError(e)
+                throw VideoFrameProcessingException.from(e)
             }
-        }
-
-        override fun releaseOutputFrame(outputTexture: GlTextureInfo) {
-            if (isReleased || !isOutputInFlight) return
-            isOutputInFlight = false
-            if (isEndOfStreamPending) {
-                isEndOfStreamPending = false
-                if (capturedJunctionKey.isNotEmpty()) {
-                    lockedJunctionKey = capturedJunctionKey
-                }
-                outputListener.onCurrentOutputStreamEnded()
-            }
-            inputListener.onReadyToAcceptInputFrame()
         }
 
         override fun signalEndOfCurrentInputStream() {
-            if (isReleased) return
-            if (isOutputInFlight) {
-                isEndOfStreamPending = true
-            } else {
-                if (capturedJunctionKey.isNotEmpty()) {
-                    lockedJunctionKey = capturedJunctionKey
-                }
-                outputListener.onCurrentOutputStreamEnded()
+            if (capturedJunctionKey.isNotEmpty()) {
+                lockedJunctionKey = capturedJunctionKey
             }
+            super.signalEndOfCurrentInputStream()
         }
 
         override fun flush() {
-            if (isReleased) return
             capturedJunctionKey = ""
             lockedJunctionKey = ""
-            isOutputInFlight = false
-            isEndOfStreamPending = false
-            inputListener.onFlush()
-            inputListener.onReadyToAcceptInputFrame()
+            super.flush()
         }
 
         @Throws(VideoFrameProcessingException::class)
         override fun release() {
-            if (isReleased) return
-            isReleased = true
             var firstError: Exception? = null
+            try {
+                super.release()
+            } catch (e: Exception) {
+                firstError = e
+            }
             try {
                 copyProgram.delete()
             } catch (e: Exception) {
-                firstError = e
+                if (firstError == null) firstError = e
             }
             try {
                 morphProgram.delete()
             } catch (e: Exception) {
                 if (firstError == null) firstError = e
             }
-            releaseInternalTextures()
+            releaseOutgoingTexture()
             if (firstError != null) {
                 throw VideoFrameProcessingException.from(firstError)
             }
         }
 
-        private fun ensureInternalTextures(
-            glObjectsProvider: GlObjectsProvider,
-            width: Int,
-            height: Int,
-        ) {
-            if (outgoingFrame != null && outFrame != null &&
-                allocatedWidth == width && allocatedHeight == height
-            ) {
+        private fun ensureOutgoingTexture(width: Int, height: Int) {
+            if (outgoingFrame != null && allocatedWidth == width && allocatedHeight == height) {
                 return
             }
             val prevOutgoing = outgoingFrame
             val hadCaptured = prevOutgoing != null && capturedJunctionKey.isNotEmpty()
-            val newOutgoing = allocateTexture(glObjectsProvider, width, height)
-            val newOut = allocateTexture(glObjectsProvider, width, height)
+            val newOutgoing = allocateTexture(width, height)
             if (hadCaptured && prevOutgoing != null) {
                 // Resample captured outgoing frame into the new resolution so mixed-res clips still morph in preview.
-                copyTexture(prevOutgoing.texId, newOutgoing)
+                GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFboBuf, 0)
+                GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, savedViewportBuf, 0)
+                try {
+                    copyTextureToFbo(prevOutgoing.texId, newOutgoing)
+                } catch (e: Exception) {
+                    deleteTextureInfo(newOutgoing)
+                    throw e
+                } finally {
+                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFboBuf[0])
+                    GLES20.glViewport(
+                        savedViewportBuf[0],
+                        savedViewportBuf[1],
+                        savedViewportBuf[2],
+                        savedViewportBuf[3],
+                    )
+                }
             } else {
                 capturedJunctionKey = ""
                 lockedJunctionKey = ""
             }
-            releaseInternalTextures()
+            deleteTextureInfo(prevOutgoing)
             outgoingFrame = newOutgoing
-            outFrame = newOut
             allocatedWidth = width
             allocatedHeight = height
         }
 
-        private fun allocateTexture(
-            glObjectsProvider: GlObjectsProvider,
-            width: Int,
-            height: Int,
-        ): GlTextureInfo {
+        private fun allocateTexture(width: Int, height: Int): GlTextureInfo {
             val texId = GlUtil.createTexture(width, height, useHdr)
             return try {
-                glObjectsProvider.createBuffersForTexture(texId, width, height)
+                val fboId = GlUtil.createFboForTexture(texId)
+                GlTextureInfo(texId, fboId, C.INDEX_UNSET, width, height)
             } catch (e: Exception) {
                 if (texId > 0) {
                     GLES20.glDeleteTextures(1, intArrayOf(texId), 0)
@@ -553,11 +507,9 @@ class MorphCutGlEffect(
             }
         }
 
-        private fun releaseInternalTextures() {
+        private fun releaseOutgoingTexture() {
             deleteTextureInfo(outgoingFrame)
-            deleteTextureInfo(outFrame)
             outgoingFrame = null
-            outFrame = null
             allocatedWidth = 0
             allocatedHeight = 0
         }
@@ -575,9 +527,13 @@ class MorphCutGlEffect(
             }
         }
 
-        private fun copyTexture(srcTexId: Int, dst: GlTextureInfo) {
+        private fun copyTextureToFbo(srcTexId: Int, dst: GlTextureInfo) {
             GlUtil.focusFramebufferUsingCurrentContext(dst.fboId, dst.width, dst.height)
             GlUtil.clearFocusedBuffers()
+            drawCopyToCurrentFbo(srcTexId)
+        }
+
+        private fun drawCopyToCurrentFbo(srcTexId: Int) {
             copyProgram.use()
             copyProgram.setSamplerTexIdUniform("uTexSampler", srcTexId, 0)
             copyProgram.bindAttributesAndUniforms()
@@ -585,17 +541,16 @@ class MorphCutGlEffect(
             GlUtil.checkGlError()
         }
 
-        private fun renderMorph(
+        private fun drawMorphToCurrentFbo(
             prev: GlTextureInfo,
             currTexId: Int,
-            out: GlTextureInfo,
+            width: Int,
+            height: Int,
             alpha: Float,
             exposureMatch: Boolean,
         ) {
-            GlUtil.focusFramebufferUsingCurrentContext(out.fboId, out.width, out.height)
-            GlUtil.clearFocusedBuffers()
-            texelSizeBuf[0] = 1f / out.width.coerceAtLeast(1).toFloat()
-            texelSizeBuf[1] = 1f / out.height.coerceAtLeast(1).toFloat()
+            texelSizeBuf[0] = 1f / width.coerceAtLeast(1).toFloat()
+            texelSizeBuf[1] = 1f / height.coerceAtLeast(1).toFloat()
             morphProgram.use()
             morphProgram.setSamplerTexIdUniform("uPrevTex", prev.texId, 0)
             morphProgram.setSamplerTexIdUniform("uCurrTex", currTexId, 1)
@@ -606,23 +561,18 @@ class MorphCutGlEffect(
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
         }
-
-        private fun dispatchError(error: Exception) {
-            val wrapped = VideoFrameProcessingException.from(error)
-            errorListenerExecutor.execute { errorListener.onError(wrapped) }
-        }
     }
 
     companion object {
         val COPY_FRAGMENT_UNIFORMS: Set<String> = setOf("uTexSampler")
 
         const val COPY_FRAGMENT_SHADER: String =
-            "precision mediump float;\n" +
-                "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
-                "varying highp vec2 vTexCoord;\n" +
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+                "precision highp float;\n" +
                 "#else\n" +
-                "varying vec2 vTexCoord;\n" +
+                "precision mediump float;\n" +
                 "#endif\n" +
+                "varying vec2 vTexCoord;\n" +
                 "uniform sampler2D uTexSampler;\n" +
                 "void main() {\n" +
                 "  gl_FragColor = texture2D(uTexSampler, vTexCoord);\n" +
@@ -646,13 +596,12 @@ class MorphCutGlEffect(
          *   large scene cuts degrade smoothly without liquid/melting artifacts.
          */
         const val FRAGMENT_SHADER: String =
-            "precision mediump float;\n" +
-                "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
-                "#define HI_FLOAT highp\n" +
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+                "precision highp float;\n" +
                 "#else\n" +
-                "#define HI_FLOAT mediump\n" +
+                "precision mediump float;\n" +
                 "#endif\n" +
-                "varying HI_FLOAT vec2 vTexCoord;\n" +
+                "varying vec2 vTexCoord;\n" +
                 "uniform sampler2D uPrevTex;\n" +
                 "uniform sampler2D uCurrTex;\n" +
                 "uniform float uAlpha;\n" +
@@ -674,9 +623,9 @@ class MorphCutGlEffect(
                 "  return vec2(-0.7071, -0.7071);\n" +
                 "}\n" +
                 "\n" +
-                "float matchCost(HI_FLOAT vec2 uv, HI_FLOAT vec2 v, float a, HI_FLOAT vec2 halfTexel, HI_FLOAT vec2 maxUv, HI_FLOAT vec2 invTexel) {\n" +
-                "  HI_FLOAT vec2 uvP = clamp(uv - v * a, halfTexel, maxUv);\n" +
-                "  HI_FLOAT vec2 uvC = clamp(uv + v * (1.0 - a), halfTexel, maxUv);\n" +
+                "float matchCost(vec2 uv, vec2 v, float a, vec2 halfTexel, vec2 maxUv, vec2 invTexel) {\n" +
+                "  vec2 uvP = clamp(uv - v * a, halfTexel, maxUv);\n" +
+                "  vec2 uvC = clamp(uv + v * (1.0 - a), halfTexel, maxUv);\n" +
                 "  float lp = luma(texture2D(uPrevTex, uvP).rgb);\n" +
                 "  float lc = luma(texture2D(uCurrTex, uvC).rgb);\n" +
                 "  return abs(lp - lc) + 0.0012 * length(v * invTexel);\n" +
@@ -684,54 +633,54 @@ class MorphCutGlEffect(
                 "\n" +
                 "void main() {\n" +
                 "  float a = clamp(uAlpha, 0.0, 1.0);\n" +
-                "  HI_FLOAT vec2 one = vec2(1.0);\n" +
-                "  HI_FLOAT vec2 minTexel = vec2(0.0001);\n" +
-                "  HI_FLOAT vec2 safeTexel = max(uTexelSize, minTexel);\n" +
-                "  HI_FLOAT vec2 halfTexel = safeTexel * 0.5;\n" +
-                "  HI_FLOAT vec2 maxUv = one - halfTexel;\n" +
-                "  HI_FLOAT vec2 invTexel = one / safeTexel;\n" +
-                "  HI_FLOAT vec2 uv = clamp(vTexCoord, halfTexel, maxUv);\n" +
+                "  vec2 one = vec2(1.0);\n" +
+                "  vec2 minTexel = vec2(0.0001);\n" +
+                "  vec2 safeTexel = max(uTexelSize, minTexel);\n" +
+                "  vec2 halfTexel = safeTexel * 0.5;\n" +
+                "  vec2 maxUv = one - halfTexel;\n" +
+                "  vec2 invTexel = one / safeTexel;\n" +
+                "  vec2 uv = clamp(vTexCoord, halfTexel, maxUv);\n" +
                 "  vec4 basePrev = texture2D(uPrevTex, uv);\n" +
                 "  vec4 baseCurr = texture2D(uCurrTex, uv);\n" +
-                "  HI_FLOAT vec2 bestFlow = vec2(0.0);\n" +
+                "  vec2 bestFlow = vec2(0.0);\n" +
                 "  float bestCost = abs(luma(basePrev.rgb) - luma(baseCurr.rgb));\n" +
-                "  HI_FLOAT vec2 coarseStride = safeTexel * 12.0;\n" +
+                "  vec2 coarseStride = safeTexel * 12.0;\n" +
                 "  for (int i = 0; i < 8; i++) {\n" +
-                "    HI_FLOAT vec2 cand = searchDir(i) * coarseStride;\n" +
+                "    vec2 cand = searchDir(i) * coarseStride;\n" +
                 "    float c = matchCost(uv, cand, a, halfTexel, maxUv, invTexel);\n" +
                 "    if (c < bestCost) {\n" +
                 "      bestCost = c;\n" +
                 "      bestFlow = cand;\n" +
                 "    }\n" +
                 "  }\n" +
-                "  HI_FLOAT vec2 coarseFlow = bestFlow;\n" +
-                "  HI_FLOAT vec2 fineStride = safeTexel * 3.5;\n" +
+                "  vec2 coarseFlow = bestFlow;\n" +
+                "  vec2 fineStride = safeTexel * 3.5;\n" +
                 "  for (int j = 0; j < 4; j++) {\n" +
-                "    HI_FLOAT vec2 cand = coarseFlow + searchDir(j) * fineStride;\n" +
+                "    vec2 cand = coarseFlow + searchDir(j) * fineStride;\n" +
                 "    float c = matchCost(uv, cand, a, halfTexel, maxUv, invTexel);\n" +
                 "    if (c < bestCost) {\n" +
                 "      bestCost = c;\n" +
                 "      bestFlow = cand;\n" +
                 "    }\n" +
                 "  }\n" +
-                "  HI_FLOAT vec2 uvP0 = clamp(uv - bestFlow * a, halfTexel, maxUv);\n" +
-                "  HI_FLOAT vec2 uvC0 = clamp(uv + bestFlow * (1.0 - a), halfTexel, maxUv);\n" +
-                "  HI_FLOAT vec2 dx = vec2(safeTexel.x, 0.0);\n" +
-                "  HI_FLOAT vec2 dy = vec2(0.0, safeTexel.y);\n" +
+                "  vec2 uvP0 = clamp(uv - bestFlow * a, halfTexel, maxUv);\n" +
+                "  vec2 uvC0 = clamp(uv + bestFlow * (1.0 - a), halfTexel, maxUv);\n" +
+                "  vec2 dx = vec2(safeTexel.x, 0.0);\n" +
+                "  vec2 dy = vec2(0.0, safeTexel.y);\n" +
                 "  float gx = luma(texture2D(uCurrTex, clamp(uvC0 + dx, halfTexel, maxUv)).rgb)\n" +
                 "           - luma(texture2D(uCurrTex, clamp(uvC0 - dx, halfTexel, maxUv)).rgb);\n" +
                 "  float gy = luma(texture2D(uCurrTex, clamp(uvC0 + dy, halfTexel, maxUv)).rgb)\n" +
                 "           - luma(texture2D(uCurrTex, clamp(uvC0 - dy, halfTexel, maxUv)).rgb);\n" +
                 "  float it = luma(texture2D(uCurrTex, uvC0).rgb) - luma(texture2D(uPrevTex, uvP0).rgb);\n" +
                 "  float denom = gx * gx + gy * gy + 0.02;\n" +
-                "  HI_FLOAT vec2 lkDelta = clamp((-it / denom) * vec2(gx, gy), vec2(-1.5), vec2(1.5)) * safeTexel;\n" +
-                "  HI_FLOAT vec2 flow = bestFlow + lkDelta;\n" +
+                "  vec2 lkDelta = clamp((-it / denom) * vec2(gx, gy), vec2(-1.5), vec2(1.5)) * safeTexel;\n" +
+                "  vec2 flow = bestFlow + lkDelta;\n" +
                 "  vec4 cPrev = texture2D(uPrevTex, clamp(uv - flow * a, halfTexel, maxUv));\n" +
                 "  vec4 cCurr = texture2D(uCurrTex, clamp(uv + flow * (1.0 - a), halfTexel, maxUv));\n" +
                 "  float err = length(cPrev.rgb - cCurr.rgb);\n" +
                 "  float conf = 1.0 - smoothstep(0.10, 0.42, err);\n" +
                 "  if (uExposureMatch > 0.5) {\n" +
-                "    HI_FLOAT vec2 expStep = safeTexel * 24.0;\n" +
+                "    vec2 expStep = safeTexel * 24.0;\n" +
                 "    float lpAvg = 0.25 * (\n" +
                 "      luma(texture2D(uPrevTex, clamp(uv + vec2(expStep.x, 0.0), halfTexel, maxUv)).rgb) +\n" +
                 "      luma(texture2D(uPrevTex, clamp(uv - vec2(expStep.x, 0.0), halfTexel, maxUv)).rgb) +\n" +
