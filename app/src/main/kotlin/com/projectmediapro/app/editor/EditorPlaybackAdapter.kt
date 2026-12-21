@@ -322,15 +322,15 @@ object EditorPlaybackMapper {
     }
 
     fun toAudioDspConfig(clip: Clip, clipDurationMs: Long): AudioDspConfig {
-        val enhance: AudioEnhanceConfig? = clip.audioEnhance
-        val eq = when (enhance?.eqPreset ?: AudioEqPreset.NONE) {
+        val safeEnhance: AudioEnhanceConfig? = clip.audioEnhance?.sanitized()
+        val eq = when (safeEnhance?.eqPreset ?: AudioEqPreset.NONE) {
             AudioEqPreset.NONE -> DspEqPreset.NONE
             AudioEqPreset.VOCAL_CLARITY -> DspEqPreset.VOCAL_CLARITY
             AudioEqPreset.BASS_BOOST -> DspEqPreset.BASS_BOOST
             AudioEqPreset.STUDIO_WARMTH -> DspEqPreset.WARM
             AudioEqPreset.LOFI_RADIO -> DspEqPreset.PODCAST
         }
-        val sweep = toDspSweep(enhance?.muffledSweep)
+        val sweep = toDspSweep(safeEnhance?.muffledSweep)
         return AudioDspConfig(
             volume = TimelineSanitizer.sanitizeVolume(clip.volume),
             muted = clip.muted,
@@ -339,15 +339,19 @@ object EditorPlaybackMapper {
             fadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, clipDurationMs),
             clipDurationMs = clipDurationMs.coerceAtLeast(0L),
             eqPreset = eq,
-            noiseGateEnabled = enhance?.noiseGateEnabled == true,
+            noiseGateEnabled = safeEnhance?.noiseGateEnabled == true,
             sweep = sweep,
-            autoDuckEnabled = enhance?.autoDuckMusicEnabled == true,
-            voiceDenoiseStrength = enhance?.sanitized()?.voiceDenoiseStrength ?: 0f,
-            pitchSemitones = enhance?.sanitized()?.pitchSemitones ?: 0f,
-            formantPreserve = enhance?.formantPreserve ?: true,
+            autoDuckEnabled = safeEnhance?.autoDuckMusicEnabled == true,
+            voiceDenoiseStrength = safeEnhance?.voiceDenoiseStrength ?: 0f,
+            pitchSemitones = safeEnhance?.pitchSemitones ?: 0f,
+            formantPreserve = safeEnhance?.formantPreserve ?: true,
             preservePitch = clip.preservePitch,
             playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
             speedRamp = clip.speedRamp,
+            eqBandsDb = safeEnhance?.eqBandsDb ?: emptyList(),
+            compressorStrength = safeEnhance?.compressorStrength ?: 0f,
+            loudnessNormalizeEnabled = safeEnhance?.loudnessNormalizeEnabled == true,
+            stereoWidth = safeEnhance?.stereoWidth ?: 1f,
         )
     }
 

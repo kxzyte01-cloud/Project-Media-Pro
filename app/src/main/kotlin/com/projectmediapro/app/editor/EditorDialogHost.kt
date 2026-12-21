@@ -134,7 +134,11 @@ fun EditorDialogHost(
     if (EditorDialogPresentation.isDocked(dialog, hasCaptions = loaded.captionDocument != null)) {
         return
     }
-    val maxModalHeightDp = (LocalConfiguration.current.screenHeightDp * 0.48f).dp.coerceAtLeast(280.dp)
+    val modalHeightFraction = when (dialog) {
+        is EditorDialog.Volume, EditorDialog.Voiceover -> 0.78f
+        else -> 0.48f
+    }
+    val maxModalHeightDp = (LocalConfiguration.current.screenHeightDp * modalHeightFraction).dp.coerceAtLeast(280.dp)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = dismiss,
@@ -262,6 +266,7 @@ private fun EditorDialogContent(
                 playheadFlow = playheadFlow,
                 mediaStorage = mediaStorage,
                 newVoiceoverRecorder = newVoiceoverRecorder,
+                captionDocument = loaded.captionDocument,
                 onEvent = onEvent,
                 onDismiss = dismiss,
             )

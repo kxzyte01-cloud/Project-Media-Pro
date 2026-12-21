@@ -54,13 +54,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.projectmediapro.app.data.media.DubSegment
+import com.projectmediapro.app.data.media.OfflineVoiceDubEngine
+import com.projectmediapro.app.data.media.OfflineVoiceDubMath
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.data.media.VoiceDubPreset
 import com.projectmediapro.app.data.media.VoiceoverRecorder
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeLargeStyle
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioEqPreset
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
+import com.projectmediapro.feature.captions.CaptionDocument
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SilenceDetectionConfig
@@ -74,12 +79,16 @@ import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineRangeSlicer
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.timelineDurationMs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -117,10 +126,32 @@ internal fun VolumeSheet(
         mutableLongStateOf(initSweep.endMs.coerceIn(initSweep.startMs.coerceIn(0L, clipDurMs), clipDurMs))
     }
     var sweepCutoffHz by remember(clip.id) { mutableFloatStateOf(initSweep.cutoffHz) }
+    var eqBandsDb by remember(clip.id) {
+        val initBands = initEnhance.safeEqBandsDb
+        mutableStateOf(
+            if (initBands.size == AudioEnhanceConfig.GRAPHIC_EQ_BAND_COUNT) {
+                initBands
+            } else {
+                List(AudioEnhanceConfig.GRAPHIC_EQ_BAND_COUNT) { 0f }
+            },
+        )
+    }
+    var compressorStrength by remember(clip.id) { mutableFloatStateOf(initEnhance.safeCompressorStrength) }
+    var loudnessNormalize by remember(clip.id) { mutableStateOf(initEnhance.loudnessNormalizeEnabled) }
+    var stereoWidth by remember(clip.id) { mutableFloatStateOf(initEnhance.safeStereoWidth) }
+    var showProDsp by remember(clip.id) {
+        mutableStateOf(
+            initEnhance.hasActiveGraphicEq ||
+                initEnhance.safeCompressorStrength > 0.001f ||
+                initEnhance.loudnessNormalizeEnabled ||
+                kotlin.math.abs(initEnhance.safeStereoWidth - 1f) > 0.01f,
+        )
+    }
 
     fun buildEnhance(): AudioEnhanceConfig {
         val clampedStart = sweepStartMs.coerceIn(0L, clipDurMs)
         val clampedEnd = sweepEndMs.coerceIn(clampedStart, clipDurMs)
+        val activeEq = if (eqBandsDb.any { kotlin.math.abs(it) > 0.05f }) eqBandsDb else emptyList()
         return AudioEnhanceConfig(
             eqPreset = eqPreset,
             noiseGateEnabled = noiseGate,
@@ -128,6 +159,10 @@ internal fun VolumeSheet(
             voiceDenoiseStrength = voiceDenoise,
             pitchSemitones = pitchSemitones,
             formantPreserve = formantPreserve,
+            eqBandsDb = activeEq,
+            compressorStrength = compressorStrength,
+            loudnessNormalizeEnabled = loudnessNormalize,
+            stereoWidth = stereoWidth,
             muffledSweep = MuffledSweepConfig(
                 mode = sweepMode,
                 startMs = clampedStart,
@@ -322,6 +357,83 @@ internal fun VolumeSheet(
                     sweepEndMs = it.toLong().coerceIn(sweepStartMs, clipDurMs)
                 },
             )
+        }
+
+        HorizontalDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Pro Mastering DSP", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "10-Band EQ, Compressor, Loudness Normalizer & Stereo Width",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = { showProDsp = !showProDsp }) {
+                Text(if (showProDsp) "Hide" else "Show")
+            }
+        }
+        if (showProDsp) {
+            LabeledSlider(
+                label = "Dynamic Compressor",
+                valueText = "${(compressorStrength * 100f).roundToInt()}%",
+                value = compressorStrength,
+                range = 0f..1f,
+                onValueChange = { compressorStrength = it },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Loudness Normalizer (-14 LUFS)", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Auto-levels quiet and loud dialogue without pumping silence",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = loudnessNormalize, onCheckedChange = { loudnessNormalize = it })
+            }
+            LabeledSlider(
+                label = "Stereo Width",
+                valueText = "${(stereoWidth * 100f).roundToInt()}%",
+                value = stereoWidth,
+                range = 0f..AudioEnhanceConfig.MAX_STEREO_WIDTH,
+                onValueChange = { stereoWidth = (it * 20f).roundToInt() / 20f },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("10-Band Graphic EQ", style = MaterialTheme.typography.labelMedium)
+                TextButton(
+                    onClick = { eqBandsDb = List(AudioEnhanceConfig.GRAPHIC_EQ_BAND_COUNT) { 0f } },
+                ) {
+                    Text("Flat Reset")
+                }
+            }
+            AudioEnhanceConfig.GRAPHIC_EQ_LABELS.forEachIndexed { idx, freqLabel ->
+                val bandDb = eqBandsDb.getOrElse(idx) { 0f }
+                LabeledSlider(
+                    label = "$freqLabel Hz",
+                    valueText = String.format(Locale.US, "%+.1f dB", bandDb),
+                    value = bandDb,
+                    range = -AudioEnhanceConfig.MAX_EQ_BAND_DB..AudioEnhanceConfig.MAX_EQ_BAND_DB,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 2f).roundToInt() / 2f
+                        eqBandsDb = eqBandsDb.toMutableList().also { list ->
+                            if (idx < list.size) list[idx] = snapped
+                        }
+                    },
+                )
+            }
         }
 
         Row(
@@ -550,6 +662,7 @@ internal fun VoiceoverSheet(
     playheadFlow: StateFlow<Long>,
     mediaStorage: ProjectMediaStorage,
     newVoiceoverRecorder: ((String) -> VoiceoverRecorder)?,
+    captionDocument: CaptionDocument? = null,
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -563,6 +676,63 @@ internal fun VoiceoverSheet(
     var permissionDenied by remember { mutableStateOf(false) }
     var recorderError by remember { mutableStateOf<String?>(null) }
     var activeRecorder by remember { mutableStateOf<VoiceoverRecorder?>(null) }
+    var dubMode by remember { mutableStateOf(false) }
+    var dubRate by remember { mutableFloatStateOf(VoiceDubPreset.NATURAL.speechRate) }
+    var dubPitch by remember { mutableFloatStateOf(VoiceDubPreset.NATURAL.pitch) }
+    var customScript by remember { mutableStateOf("") }
+    var isSynthesizingDub by remember { mutableStateOf(false) }
+    var dubJob by remember { mutableStateOf<Job?>(null) }
+    var dubProgressText by remember { mutableStateOf<String?>(null) }
+    var dubError by remember { mutableStateOf<String?>(null) }
+    val captionLines = remember(captionDocument) {
+        val offsetUs = captionDocument?.globalOffsetUs ?: 0L
+        captionDocument?.lines
+            ?.filter { it.text.isNotBlank() && (it.endTimeUs + offsetUs) > 0L }
+            .orEmpty()
+    }
+
+    fun runOfflineDub(segments: List<DubSegment>, insertStartMs: Long) {
+        if (isSynthesizingDub || isRecording || isTransitioning) return
+        isSynthesizingDub = true
+        dubError = null
+        dubProgressText = "Initializing offline voice..."
+        dubJob = scope.launch {
+            try {
+                val engine = OfflineVoiceDubEngine(context.applicationContext, mediaStorage)
+                val result = engine.synthesizeDub(
+                    projectId = projectId,
+                    segments = segments,
+                    speechRate = dubRate,
+                    pitch = dubPitch,
+                    onProgress = { done, total ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (isSynthesizingDub) {
+                                dubProgressText = "Synthesizing $done / $total..."
+                            }
+                        }
+                    },
+                )
+                result.onSuccess { dub ->
+                    onEvent(
+                        EditorEvent.InsertVoiceover(
+                            relativePath = dub.relativePath,
+                            durationMs = dub.durationMs,
+                            startTimeMs = insertStartMs,
+                        ),
+                    )
+                    onDismiss()
+                }.onFailure { err ->
+                    dubError = err.message ?: "Offline voice synthesis failed."
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                isSynthesizingDub = false
+                dubJob = null
+                dubProgressText = null
+            }
+        }
+    }
 
     fun startRecording() {
         if (isRecording || isTransitioning || activeRecorder != null) return
@@ -662,72 +832,210 @@ internal fun VoiceoverSheet(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        SheetHeaderRow(title = "Voiceover Recorder", onDismiss = {
+        SheetHeaderRow(title = "Voiceover & Offline Dub", onDismiss = {
             if (isTransitioning) return@SheetHeaderRow
+            if (isSynthesizingDub) {
+                dubJob?.cancel()
+                onDismiss()
+                return@SheetHeaderRow
+            }
             if (isRecording) stopAndInsert(dismissAfterStop = true) else onDismiss()
         })
 
-        Text(
-            text = if (isRecording) {
-                "Recording at ${TimeFormat.precise(recordStartTimelineMs)}"
-            } else {
-                "Starts on positioned Voiceover lane at ${TimeFormat.precise(playheadMs)}"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Text(
-            text = TimeFormat.precise(elapsedMs),
-            style = MediaProTimecodeLargeStyle,
-            color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        )
-
-        if (permissionDenied) {
-            Text(
-                text = "Microphone permission is required to record voiceover.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            FilterChip(
+                selected = !dubMode,
+                enabled = !isRecording && !isTransitioning && !isSynthesizingDub,
+                onClick = { dubMode = false },
+                label = { Text("Record Mic") },
             )
-        } else if (recorderError != null) {
-            Text(
-                text = recorderError.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+            FilterChip(
+                selected = dubMode,
+                enabled = !isRecording && !isTransitioning && !isSynthesizingDub,
+                onClick = { dubMode = true },
+                label = { Text("Offline Dub") },
             )
         }
 
-        Button(
-            enabled = !isTransitioning,
-            onClick = {
-                if (isRecording) {
-                    stopAndInsert()
+        if (!dubMode) {
+            Text(
+                text = if (isRecording) {
+                    "Recording at ${TimeFormat.precise(recordStartTimelineMs)}"
                 } else {
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO,
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasMic) {
-                        startRecording()
+                    "Starts on positioned Voiceover lane at ${TimeFormat.precise(playheadMs)}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Text(
+                text = TimeFormat.precise(elapsedMs),
+                style = MediaProTimecodeLargeStyle,
+                color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
+
+            if (permissionDenied) {
+                Text(
+                    text = "Microphone permission is required to record voiceover.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (recorderError != null) {
+                Text(
+                    text = recorderError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Button(
+                enabled = !isTransitioning,
+                onClick = {
+                    if (isRecording) {
+                        stopAndInsert()
                     } else {
-                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            startRecording()
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                },
+                colors = if (isRecording) {
+                    ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (isRecording) "Stop & Insert Voiceover" else "Start Recording")
+            }
+        } else {
+            Text(
+                text = "100% offline Android on-device voice synthesis (zero internet)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(items = VoiceDubPreset.entries, key = { it.name }) { preset ->
+                    val matchesPreset = abs(dubRate - preset.speechRate) < 0.01f &&
+                        abs(dubPitch - preset.pitch) < 0.01f
+                    FilterChip(
+                        selected = matchesPreset,
+                        enabled = !isSynthesizingDub,
+                        onClick = {
+                            dubRate = preset.speechRate
+                            dubPitch = preset.pitch
+                        },
+                        label = { Text(preset.label) },
+                    )
+                }
+            }
+            LabeledSlider(
+                label = "Speech Rate",
+                valueText = String.format(Locale.US, "%.2fx", dubRate),
+                value = dubRate,
+                range = 0.6f..1.6f,
+                onValueChange = { if (!isSynthesizingDub) dubRate = (it * 20f).roundToInt() / 20f },
+            )
+            LabeledSlider(
+                label = "Voice Pitch",
+                valueText = String.format(Locale.US, "%.2fx", dubPitch),
+                value = dubPitch,
+                range = 0.7f..1.4f,
+                onValueChange = { if (!isSynthesizingDub) dubPitch = (it * 20f).roundToInt() / 20f },
+            )
+            if (captionLines.isNotEmpty()) {
+                Button(
+                    enabled = !isSynthesizingDub,
+                    onClick = {
+                        val offsetUs = captionDocument?.globalOffsetUs ?: 0L
+                        val segments = captionLines.map { line ->
+                            val startMs = ((line.startTimeUs + offsetUs) / 1_000L).coerceAtLeast(0L)
+                            val endMs = ((line.endTimeUs + offsetUs) / 1_000L).coerceAtLeast(startMs + 200L)
+                            DubSegment(startMs = startMs, endMs = endMs, text = line.text)
+                        }
+                        runOfflineDub(segments = segments, insertStartMs = 0L)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val cappedCount = captionLines.size.coerceAtMost(OfflineVoiceDubMath.MAX_SEGMENT_COUNT)
+                    val buttonLabel = if (captionLines.size > OfflineVoiceDubMath.MAX_SEGMENT_COUNT) {
+                        "Dub First $cappedCount of ${captionLines.size} Captions"
+                    } else {
+                        "Dub All Captions (${captionLines.size} lines)"
+                    }
+                    Text(buttonLabel)
+                }
+            }
+            OutlinedTextField(
+                value = customScript,
+                onValueChange = { customScript = it },
+                enabled = !isSynthesizingDub,
+                label = { Text("Custom Narration Script") },
+                placeholder = { Text("Type text to voice at ${TimeFormat.standard(playheadMs)}...") },
+                minLines = 3,
+                maxLines = 5,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (isSynthesizingDub) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = dubProgressText ?: "Synthesizing offline voice...",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    TextButton(onClick = { dubJob?.cancel() }) {
+                        Text("Cancel")
                     }
                 }
-            },
-            colors = if (isRecording) {
-                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            } else {
-                ButtonDefaults.buttonColors()
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(
-                imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(if (isRecording) "Stop & Insert Voiceover" else "Start Recording")
+            } else if (dubError != null) {
+                Text(
+                    text = dubError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            OutlinedButton(
+                enabled = !isSynthesizingDub && customScript.isNotBlank(),
+                onClick = {
+                    val text = customScript.trim()
+                    if (text.isNotEmpty()) {
+                        runOfflineDub(
+                            segments = listOf(DubSegment(startMs = 0L, endMs = 0L, text = text)),
+                            insertStartMs = playheadMs,
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Generate Voiceover at ${TimeFormat.standard(playheadMs)}")
+            }
         }
     }
 }

@@ -151,7 +151,12 @@ fun EditorPreviewStage(
     val diagnostic by diagnosticFlow.collectAsStateWithLifecycle()
 
     val observedVideoRatio by engine.videoAspectRatio.collectAsStateWithLifecycle()
-    val videoSize = engine.videoPlayer.videoSize
+    // Swap-aware master player: the engine replaces its video player whenever the required
+    // effects set changes (Media3 1.4.1 cannot change effects on an already-prepared player).
+    // Collecting the flow recomposes the stage so the preview TextureView rebinds to the fresh
+    // player and the first frame renders again instead of a dead black surface.
+    val activeVideoPlayer by engine.videoPlayerFlow.collectAsStateWithLifecycle()
+    val videoSize = activeVideoPlayer.videoSize
     val originalRatio = observedVideoRatio ?: if (videoSize.width > 0 && videoSize.height > 0) {
         val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
         if (ratio.isFinite() && ratio > 0f) ratio.coerceIn(0.4f, 2.5f) else 16f / 9f
@@ -202,7 +207,7 @@ fun EditorPreviewStage(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     MainVideoTextureSurface(
-                        player = engine.videoPlayer,
+                        player = activeVideoPlayer,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -831,9 +836,12 @@ private fun MainVideoTextureSurface(
 
     DisposableEffect(player) {
         onDispose {
+            // On a player swap the AndroidView update block rebinds the shared TextureView to the
+            // NEW player; only tear this binding down if THIS player is still the bound one (the
+            // engine may already have released it, hence runCatching).
             val tv = textureRef[0]
-            if (tv != null) {
-                boundPlayerRef[0]?.clearVideoTextureView(tv)
+            if (tv != null && boundPlayerRef[0] === player) {
+                runCatching { player.clearVideoTextureView(tv) }
                 boundPlayerRef[0] = null
             }
         }
@@ -857,7 +865,7 @@ private fun MainVideoTextureSurface(
             tv.isOpaque = false
             textureRef[0] = tv
             if (boundPlayerRef[0] !== player) {
-                boundPlayerRef[0]?.clearVideoTextureView(tv)
+                boundPlayerRef[0]?.let { prev -> runCatching { prev.clearVideoTextureView(tv) } }
                 player.setVideoTextureView(tv)
                 boundPlayerRef[0] = player
             }

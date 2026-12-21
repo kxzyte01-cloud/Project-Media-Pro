@@ -2,15 +2,19 @@ package com.projectmediapro.app.playback.dsp
 
 
 import com.projectmediapro.app.playback.PlaybackSanitize
+import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 
@@ -63,8 +67,9 @@ data class DspMuffledSweep(
 
 /**
  * Canonical 1:1 preview/export DSP snapshot. ALL clip gain staging (volume, mute, boost,
- * fades, ducking) happens inside the chain so preview and export are bit-comparable; player
- * volume is reserved for monitoring-only concerns (master mute, focus duck).
+ * fades, ducking, graphic EQ, compression, loudness normalization, stereo width) happens inside
+ * the chain so preview and export are bit-comparable; player volume is reserved for
+ * monitoring-only concerns (master mute, focus duck).
  */
 data class AudioDspConfig(
     val volume: Float = 1f,
@@ -84,6 +89,10 @@ data class AudioDspConfig(
     val preservePitch: Boolean = true,
     val playbackSpeed: Float = 1f,
     val speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
+    val eqBandsDb: List<Float> = emptyList(),
+    val compressorStrength: Float = 0f,
+    val loudnessNormalizeEnabled: Boolean = false,
+    val stereoWidth: Float = 1f,
 ) {
     val safeVoiceDenoiseStrength: Float
         get() = if (voiceDenoiseStrength.isFinite()) voiceDenoiseStrength.coerceIn(0f, 1f) else 0f
@@ -91,6 +100,25 @@ data class AudioDspConfig(
         get() = if (pitchSemitones.isFinite()) pitchSemitones.coerceIn(-24f, 24f) else 0f
     val safePlaybackSpeed: Float
         get() = if (playbackSpeed.isFinite() && playbackSpeed > 0.05f) playbackSpeed.coerceIn(0.1f, 8f) else 1f
+    val safeEqBandsDb: List<Float>
+        get() = if (eqBandsDb.isEmpty()) {
+            emptyList()
+        } else {
+            List(AudioEnhanceConfig.GRAPHIC_EQ_BAND_COUNT) { idx ->
+                val raw = eqBandsDb.getOrElse(idx) { 0f }
+                if (raw.isFinite()) {
+                    raw.coerceIn(-AudioEnhanceConfig.MAX_EQ_BAND_DB, AudioEnhanceConfig.MAX_EQ_BAND_DB)
+                } else {
+                    0f
+                }
+            }
+        }
+    val hasActiveGraphicEq: Boolean
+        get() = safeEqBandsDb.any { abs(it) > 0.05f }
+    val safeCompressorStrength: Float
+        get() = if (compressorStrength.isFinite()) compressorStrength.coerceIn(0f, 1f) else 0f
+    val safeStereoWidth: Float
+        get() = if (stereoWidth.isFinite()) stereoWidth.coerceIn(0f, AudioEnhanceConfig.MAX_STEREO_WIDTH) else 1f
     val needsPitchShifter: Boolean
         get() = abs(safePitchSemitones) > 0.05f ||
             (!preservePitch && (abs(safePlaybackSpeed - 1f) > 0.01f || speedRamp != SpeedRampPreset.NONE))
@@ -122,6 +150,10 @@ data class AudioDspConfig(
             PlaybackSanitize.boost(boost) <= 1.001f &&
             fadeInMs <= 0L && fadeOutMs <= 0L &&
             eqPreset == DspEqPreset.NONE &&
+            !hasActiveGraphicEq &&
+            safeCompressorStrength <= 0.001f &&
+            !loudnessNormalizeEnabled &&
+            abs(safeStereoWidth - 1f) <= 0.01f &&
             !noiseGateEnabled &&
             activeSweep == null &&
             !autoDuckEnabled &&
@@ -131,8 +163,16 @@ data class AudioDspConfig(
 
 
     fun structuralKey(): List<Any?> = listOf(
-        eqPreset, noiseGateEnabled, activeSweep?.mode, activeSweep?.cutoffHz,
-        activeSweep?.customStartMs, activeSweep?.customEndMs,
+        eqPreset,
+        if (hasActiveGraphicEq) safeEqBandsDb else emptyList(),
+        safeCompressorStrength > 0.001f,
+        loudnessNormalizeEnabled,
+        abs(safeStereoWidth - 1f) > 0.01f,
+        noiseGateEnabled,
+        activeSweep?.mode,
+        activeSweep?.cutoffHz,
+        activeSweep?.customStartMs,
+        activeSweep?.customEndMs,
         safeVoiceDenoiseStrength > 0.001f,
         needsPitchShifter,
     )
@@ -155,9 +195,11 @@ object SoftKneeLimiter {
 
 
 /**
- * Shared real-time DSP chain: RBJ EQ cascade → noise gate → windowed 24 dB/oct muffled sweep
- * (dry/wet crossfade, state-continuous retune) → volume × boost → soft-knee limiter →
- * sample-accurate fades × smoothly-tracked duck gain. Pure JVM, allocation-free per frame.
+ * Shared real-time DSP chain: RBJ preset + 10-band graphic EQ cascade → dynamic range
+ * compressor → EBU/RMS loudness normalizer → M/S stereo widener → noise gate → windowed
+ * 24 dB/oct muffled sweep (dry/wet crossfade, state-continuous retune) → volume × boost →
+ * soft-knee limiter → sample-accurate fades × smoothly-tracked duck gain.
+ * Pure JVM, allocation-free per frame.
  */
 class AudioDspChain(
     private val sampleRate: Int,
@@ -165,7 +207,13 @@ class AudioDspChain(
     initialConfig: AudioDspConfig,
 ) {
     private var config = initialConfig
-    private val eqStages: List<Biquad> = buildEqStages(sampleRate, channelCount, initialConfig.eqPreset)
+    private var cachedSweep: DspMuffledSweep? = initialConfig.activeSweep
+    private val eqStages: List<Biquad> = buildEqStages(
+        sampleRate = sampleRate,
+        channels = channelCount,
+        preset = initialConfig.eqPreset,
+        graphicEqBandsDb = initialConfig.safeEqBandsDb,
+    )
     private val sweepStages: List<Biquad> = List(Biquad.BUTTERWORTH_Q4.size) { stage ->
         Biquad(
             Biquad.lowPass(sampleRate, DspMuffledSweep.OPEN_CUTOFF_HZ, Biquad.BUTTERWORTH_Q4[stage]),
@@ -192,6 +240,9 @@ class AudioDspChain(
     private var gateGain: Float = 1f
     private var gateHoldSamples: Int = 0
     private var duckGain: Float = if (initialConfig.autoDuckEnabled) 1f else initialConfig.duckTargetGain.coerceIn(0f, 1f)
+    private var compEnv: Float = 0f
+    private var normRmsSq: Float = 0f
+    private var normGain: Float = 1f
 
 
     private val gateAttackCoeff = coeff(0.005f)
@@ -201,6 +252,10 @@ class AudioDspChain(
     private val gateThreshold = 0.005623f // -45 dBFS
     private val duckAttackCoeff = coeff(0.080f)
     private val duckReleaseCoeff = coeff(0.300f)
+    private val compAttackCoeff = coeff(0.010f)
+    private val compReleaseCoeff = coeff(0.120f)
+    private val normRmsCoeff = coeff(0.400f)
+    private val normGainCoeff = coeff(0.250f)
 
 
     private fun coeff(tauSeconds: Float): Float {
@@ -218,6 +273,7 @@ class AudioDspChain(
     /** Cheap per-buffer gain refresh; never rebuilds filters. */
     fun updateGains(candidate: AudioDspConfig) {
         config = candidate
+        cachedSweep = candidate.activeSweep
     }
 
 
@@ -231,6 +287,9 @@ class AudioDspChain(
         }
         gateEnv = 0f; gateGain = 1f; gateHoldSamples = 0
         duckGain = if (config.autoDuckEnabled) 1f else config.duckTargetGain.coerceIn(0f, 1f)
+        compEnv = 0f
+        normRmsSq = 0f
+        normGain = 1f
         tunedSweepCutoff = DspMuffledSweep.OPEN_CUTOFF_HZ
         framesSinceTune = 64
         denoiser?.reset()
@@ -250,7 +309,7 @@ class AudioDspChain(
     /**
      * Batch-processes [frameCount] interleaved 16-bit PCM frames with single JNI crossings for
      * offline voice denoising and formant-preserving pitch shifting before sample-accurate EQ,
-     * gate, sweep, fades, and soft-knee limiting.
+     * dynamics, stereo widening, gate, sweep, fades, and soft-knee limiting.
      */
     fun processBuffer(
         input: ByteBuffer,
@@ -297,67 +356,94 @@ class AudioDspChain(
 
 
     fun processFrame(input: ByteBuffer, output: ByteBuffer, timeMs: Long) {
-        val volume = if (config.muted) 0f else PlaybackSanitize.volume(config.volume)
-        val boost = PlaybackSanitize.boost(config.boost)
-        val fade = fadeGainAt(timeMs)
-        val sweep = config.activeSweep
-        val wet = if (sweep != null) sweepEnvelopeAt(sweep, timeMs) else 0f
-        if (sweep != null) maybeRetuneSweep(sweep, wet)
-        val duckTarget = config.duckTargetGain.coerceIn(0f, 1f)
-        val duckCoeff = if (duckTarget < duckGain) duckAttackCoeff else duckReleaseCoeff
-        var framePeak = 0f
         val dry = frameScratch
         for (ch in 0 until channelCount) {
-            var x = input.short.toFloat() / 32768f
-            for (stage in eqStages) x = stage.process(x, ch)
-            dry[ch] = x
-            val a = abs(x)
-            if (a > framePeak) framePeak = a
+            dry[ch] = input.short.toFloat() / 32768f
         }
-        gateEnv = if (framePeak > gateEnv) {
-            gateAttackCoeff * gateEnv + (1f - gateAttackCoeff) * framePeak
-        } else {
-            gateReleaseCoeff * gateEnv + (1f - gateReleaseCoeff) * framePeak
-        }
-        if (gateEnv > gateThreshold) gateHoldSamples = gateHoldCount
-        else if (gateHoldSamples > 0) gateHoldSamples--
-        val gateTarget = if (!config.noiseGateEnabled || gateHoldSamples > 0) 1f else 0f
-        gateGain = gateGainCoeff * gateGain + (1f - gateGainCoeff) * gateTarget
-        duckGain = duckCoeff * duckGain + (1f - duckCoeff) * duckTarget
-        val postGain = volume * boost * fade * gateGain * duckGain
-        for (ch in 0 until channelCount) {
-            var x = dry[ch]
-            if (sweep != null) {
-                var wetSample = x
-                for (stage in sweepStages) wetSample = stage.process(wetSample, ch)
-                x = x * (1f - wet) + wetSample * wet
-            }
-            val y = SoftKneeLimiter.process(x * postGain)
-            val pcm = (y * 32767f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            output.putShort(pcm.toShort())
-        }
-        framesSinceTune++
+        processDryFrame(output, timeMs)
     }
 
 
     private fun processFrameFromFloat(src: FloatArray, offset: Int, output: ByteBuffer, timeMs: Long) {
+        val dry = frameScratch
+        for (ch in 0 until channelCount) {
+            dry[ch] = src[offset + ch]
+        }
+        processDryFrame(output, timeMs)
+    }
+
+
+    private fun processDryFrame(output: ByteBuffer, timeMs: Long) {
         val volume = if (config.muted) 0f else PlaybackSanitize.volume(config.volume)
         val boost = PlaybackSanitize.boost(config.boost)
         val fade = fadeGainAt(timeMs)
-        val sweep = config.activeSweep
+        val sweep = cachedSweep
         val wet = if (sweep != null) sweepEnvelopeAt(sweep, timeMs) else 0f
         if (sweep != null) maybeRetuneSweep(sweep, wet)
         val duckTarget = config.duckTargetGain.coerceIn(0f, 1f)
         val duckCoeff = if (duckTarget < duckGain) duckAttackCoeff else duckReleaseCoeff
+        val compStrength = config.safeCompressorStrength
+        val width = config.safeStereoWidth
+
         var framePeak = 0f
+        var frameSumSq = 0f
         val dry = frameScratch
         for (ch in 0 until channelCount) {
-            var x = src[offset + ch]
+            val raw = dry[ch]
+            var x = if (raw.isFinite()) raw else 0f
             for (stage in eqStages) x = stage.process(x, ch)
             dry[ch] = x
             val a = abs(x)
             if (a > framePeak) framePeak = a
+            frameSumSq += x * x
         }
+
+        // Dynamic range compressor (10 ms attack / 120 ms release + gentle auto makeup).
+        val compGain = if (compStrength > 0.001f) {
+            val envCoeff = if (framePeak > compEnv) compAttackCoeff else compReleaseCoeff
+            compEnv = envCoeff * compEnv + (1f - envCoeff) * framePeak
+            val thresholdDb = -12f - 16f * compStrength
+            val ratio = 1f + 5f * compStrength
+            val envDb = 20f * log10(max(compEnv, 1e-6f))
+            val reductionDb = if (envDb > thresholdDb) {
+                (envDb - thresholdDb) * (1f - 1f / ratio)
+            } else {
+                0f
+            }
+            val makeupDb = (-thresholdDb - 12f) * 0.25f * compStrength
+            10f.pow((makeupDb - reductionDb) / 20f)
+        } else {
+            1f
+        }
+
+        // Adaptive EBU/RMS loudness normalizer targeting -14 LUFS-equivalent RMS (0.20f),
+        // silence-floor gated on instantaneous frame RMS (-45 dBFS) so silence never ramps gain up.
+        val activeNormGain = if (config.loudnessNormalizeEnabled) {
+            val meanSq = frameSumSq / channelCount.coerceAtLeast(1)
+            val instRms = sqrt(max(meanSq, 0f))
+            if (instRms > NORM_SILENCE_FLOOR) {
+                normRmsSq = if (normRmsSq <= 1e-8f) {
+                    meanSq
+                } else {
+                    normRmsCoeff * normRmsSq + (1f - normRmsCoeff) * meanSq
+                }
+                val rms = sqrt(max(normRmsSq, 1e-8f))
+                val target = (NORM_TARGET_RMS / rms).coerceIn(NORM_MIN_GAIN, NORM_MAX_GAIN)
+                normGain = normGainCoeff * normGain + (1f - normGainCoeff) * target
+            }
+            normGain
+        } else {
+            1f
+        }
+
+        // Mid/Side stereo widener (graceful no-op on mono clips).
+        if (channelCount >= 2 && abs(width - 1f) > 0.01f) {
+            val mid = 0.5f * (dry[0] + dry[1])
+            val side = 0.5f * (dry[0] - dry[1]) * width
+            dry[0] = mid + side
+            dry[1] = mid - side
+        }
+
         gateEnv = if (framePeak > gateEnv) {
             gateAttackCoeff * gateEnv + (1f - gateAttackCoeff) * framePeak
         } else {
@@ -368,7 +454,8 @@ class AudioDspChain(
         val gateTarget = if (!config.noiseGateEnabled || gateHoldSamples > 0) 1f else 0f
         gateGain = gateGainCoeff * gateGain + (1f - gateGainCoeff) * gateTarget
         duckGain = duckCoeff * duckGain + (1f - duckCoeff) * duckTarget
-        val postGain = volume * boost * fade * gateGain * duckGain
+
+        val postGain = volume * boost * compGain * activeNormGain * fade * gateGain * duckGain
         for (ch in 0 until channelCount) {
             var x = dry[ch]
             if (sweep != null) {
@@ -453,8 +540,22 @@ class AudioDspChain(
 
 
     companion object {
-        fun buildEqStages(sampleRate: Int, channels: Int, preset: DspEqPreset): List<Biquad> {
-            val stages = ArrayList<Biquad>(2)
+        private const val GRAPHIC_EQ_Q: Float = 1.414f
+        private const val NORM_TARGET_RMS: Float = 0.20f // ~ -14 dBFS / -14 LUFS equivalent
+        private const val NORM_SILENCE_FLOOR: Float = 0.005623f // -45 dBFS
+        private const val NORM_MIN_GAIN: Float = 0.25f // -12 dB
+        private const val NORM_MAX_GAIN: Float = 4.0f // +12 dB
+
+        fun buildEqStages(sampleRate: Int, channels: Int, preset: DspEqPreset): List<Biquad> =
+            buildEqStages(sampleRate, channels, preset, emptyList())
+
+        fun buildEqStages(
+            sampleRate: Int,
+            channels: Int,
+            preset: DspEqPreset,
+            graphicEqBandsDb: List<Float>,
+        ): List<Biquad> {
+            val stages = ArrayList<Biquad>(2 + AudioEnhanceConfig.GRAPHIC_EQ_BAND_COUNT)
             when (preset) {
                 DspEqPreset.NONE -> Unit
                 DspEqPreset.VOCAL_CLARITY -> {
@@ -474,6 +575,15 @@ class AudioDspChain(
                 DspEqPreset.PODCAST -> {
                     stages.add(Biquad(Biquad.highPass(sampleRate, 100f, 0.707f), channels))
                     stages.add(Biquad(Biquad.peaking(sampleRate, 2_500f, 3f, 1.0f), channels))
+                }
+            }
+            val nyquistSafeHz = sampleRate.coerceAtLeast(8_000) * 0.45f
+            val freqs = AudioEnhanceConfig.GRAPHIC_EQ_FREQUENCIES_HZ
+            for (i in 0 until min(graphicEqBandsDb.size, freqs.size)) {
+                val db = graphicEqBandsDb[i]
+                val freqHz = freqs[i]
+                if (db.isFinite() && abs(db) > 0.05f && freqHz < nyquistSafeHz) {
+                    stages.add(Biquad(Biquad.peaking(sampleRate, freqHz, db, GRAPHIC_EQ_Q), channels))
                 }
             }
             return stages

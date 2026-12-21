@@ -19,6 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.effect.GlEffect
 import com.projectmediapro.app.playback.dsp.AudioDspConfig
 import com.projectmediapro.app.playback.effects.BeatFxSnapshot
 import com.projectmediapro.app.playback.effects.ColorGradeParams
@@ -78,20 +79,104 @@ class StudioPlaybackEngine(
     private val maskEffect = ShapeMaskGlEffect()
 
 
-    val videoPlayer: ExoPlayer = ExoPlayer.Builder(
-        appContext, buildLiveAudioRenderersFactory(appContext, videoProcessor),
-    ).setLoadControl(
-        DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                memoryBudget.videoBufferMinMs,
-                memoryBudget.videoBufferMaxMs,
-                500,
-                1_000,
-            )
-            .build(),
-    ).build().apply {
-        playWhenReady = false
-        setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)
+    /**
+     * Master video player. Media3 1.4.1 does NOT support changing the video effects list of an
+     * already-prepared player: mounting the GL grade effect on a live player (exactly what adding
+     * a transition does) re-registers the sink's input stream with a new effect chain and fails
+     * with ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED. Whenever the required effects set changes,
+     * [swapVideoPlayer] therefore RELEASES this player and builds a fresh one with
+     * setVideoEffects() applied BEFORE setMediaItems()/prepare() — the proven pattern
+     * PipPreviewPool already uses. The preview TextureView rebinds by collecting
+     * [videoPlayerFlow].
+     */
+    private var activeVideoListener: Player.Listener? = null
+    private val _videoPlayer = kotlinx.coroutines.flow.MutableStateFlow(buildVideoPlayer())
+    val videoPlayer: ExoPlayer get() = _videoPlayer.value
+    val videoPlayerFlow: kotlinx.coroutines.flow.StateFlow<ExoPlayer> get() = _videoPlayer
+
+    private fun buildVideoPlayer(): ExoPlayer {
+        val built = ExoPlayer.Builder(
+            appContext, buildLiveAudioRenderersFactory(appContext, videoProcessor),
+        ).setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    memoryBudget.videoBufferMinMs,
+                    memoryBudget.videoBufferMaxMs,
+                    500,
+                    1_000,
+                )
+                .build(),
+        ).build()
+        built.playWhenReady = false
+        built.setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)
+        val listener = videoPlayerListener(owner = built)
+        activeVideoListener = listener
+        built.addListener(listener)
+        return built
+    }
+
+    private fun videoPlayerListener(owner: ExoPlayer): Player.Listener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            if (released || owner !== _videoPlayer.value) return
+            reportError("Video", error, fatal = false)
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (released || owner !== _videoPlayer.value) return
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
+                    videoSize.height.toFloat()
+                if (ratio.isFinite() && ratio > 0f) {
+                    _videoAspectRatio.value = ratio.coerceIn(0.4f, 2.5f)
+                }
+            }
+        }
+
+
+        override fun onIsPlayingChanged(playing: Boolean) {
+            if (released || owner !== _videoPlayer.value) return
+            val master = masterPlayer()
+            if (master !== owner) return
+            val bufferingWithIntent = transportPlaying &&
+                master.playWhenReady &&
+                master.playbackState == Player.STATE_BUFFERING
+            val totalTimelineMs = timeline.totalDurationMs.coerceAtLeast(0L)
+            val audioTailActive = transportPlaying &&
+                master.playWhenReady &&
+                master.playbackState == Player.STATE_ENDED &&
+                clock.totalTimelineMs < totalTimelineMs &&
+                lanes.values.any { it.isEnabled && it.hasClips && it.player.playbackState != Player.STATE_ENDED }
+            _isPlaying.value = playing || bufferingWithIntent || audioTailActive
+            scheduleTick()
+        }
+
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (released || owner !== _videoPlayer.value) return
+            if (playbackState == Player.STATE_READY && pendingSeekTargetMs != null) {
+                val master = masterPlayer()
+                if (master === owner) {
+                    val mapped = clock.playerToTimeline(
+                        owner.currentMediaItemIndex,
+                        owner.currentPosition.coerceAtLeast(0L),
+                    )
+                    if (abs(mapped - (pendingSeekTargetMs ?: mapped)) <= SEEK_SETTLE_TOLERANCE_MS) {
+                        pendingSeekTargetMs = null
+                    }
+                }
+            }
+            scheduleTick()
+        }
+
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (released || owner !== _videoPlayer.value) return
+            scheduleTick()
+        }
     }
 
 
@@ -197,65 +282,7 @@ class StudioPlaybackEngine(
 
 
     init {
-        videoPlayer.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                reportError("Video", error, fatal = false)
-            }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
-                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
-                        videoSize.height.toFloat()
-                    if (ratio.isFinite() && ratio > 0f) {
-                        _videoAspectRatio.value = ratio.coerceIn(0.4f, 2.5f)
-                    }
-                }
-            }
-
-
-            override fun onIsPlayingChanged(playing: Boolean) {
-                val master = masterPlayer()
-                if (master !== videoPlayer) return
-                val bufferingWithIntent = transportPlaying &&
-                    master.playWhenReady &&
-                    master.playbackState == Player.STATE_BUFFERING
-                val totalTimelineMs = timeline.totalDurationMs.coerceAtLeast(0L)
-                val audioTailActive = transportPlaying &&
-                    master.playWhenReady &&
-                    master.playbackState == Player.STATE_ENDED &&
-                    clock.totalTimelineMs < totalTimelineMs &&
-                    lanes.values.any { it.isEnabled && it.hasClips && it.player.playbackState != Player.STATE_ENDED }
-                _isPlaying.value = playing || bufferingWithIntent || audioTailActive
-                scheduleTick()
-            }
-
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && pendingSeekTargetMs != null) {
-                    val master = masterPlayer()
-                    if (master === videoPlayer) {
-                        val mapped = clock.playerToTimeline(
-                            videoPlayer.currentMediaItemIndex,
-                            videoPlayer.currentPosition.coerceAtLeast(0L),
-                        )
-                        if (abs(mapped - (pendingSeekTargetMs ?: mapped)) <= SEEK_SETTLE_TOLERANCE_MS) {
-                            pendingSeekTargetMs = null
-                        }
-                    }
-                }
-                scheduleTick()
-            }
-
-
-            override fun onPositionDiscontinuity(
-                oldPosition: Player.PositionInfo,
-                newPosition: Player.PositionInfo,
-                reason: Int,
-            ) {
-                scheduleTick()
-            }
-
-        })
+        // videoPlayer's listener is installed by buildVideoPlayer() — see videoPlayerListener().
         // auditionPlayer is allocated lazily on first audition() and released under memory pressure.
         unregisterCacheTrimmer = registerCacheTrimmer?.invoke { trimMemory() }
         focus.setCallback { change ->
@@ -676,6 +703,8 @@ class StudioPlaybackEngine(
         pipPool.release()
         auditionPlayer?.release()
         auditionPlayer = null
+        activeVideoListener?.let { listener -> runCatching { videoPlayer.removeListener(listener) } }
+        activeVideoListener = null
         videoPlayer.release()
     }
 
@@ -895,32 +924,80 @@ class StudioPlaybackEngine(
             maskEffect.update(ShapeMaskParams.DISABLED)
             lastAppliedMask = null
         }
-        val effects = buildList {
-            if (wantMorphCut) add(morphCutEffect)
-            if (wantGrade) add(gradeEffect)
-            if (wantLut) add(cubeLutEffect)
-            if (wantRain) add(rainEffect)
-            if (wantGlow) add(glowEffect)
-            if (wantCornerPin) add(cornerPinEffect)
-            if (wantMask) add(maskEffect)
-        }
+        val effects = desiredVideoEffects()
         if (effects.isNotEmpty() || hasEverMountedEffects) {
+            val canApplyInPlace = !hasEverMountedEffects &&
+                videoPlayer.playbackState == Player.STATE_IDLE &&
+                videoPlayer.mediaItemCount == 0
             hasEverMountedEffects = true
-            if (videoPlayer.playbackState != Player.STATE_IDLE) {
-                videoPlayer.stop()
-            }
-            videoPlayer.setVideoEffects(effects)
-            if (!deferPrepare && videoPlayer.mediaItemCount > 0) {
-                seekVideoBeforePrepare(_playheadMs.value)
-                videoPlayer.prepare()
-                if (transportPlaying) {
-                    videoPlayer.playWhenReady = true
-                    _isPlaying.value = videoPlayer.playWhenReady
-                    scheduleTick()
-                }
+            if (canApplyInPlace) {
+                if (effects.isNotEmpty()) videoPlayer.setVideoEffects(effects)
+            } else {
+                // Media3 1.4.1 cannot apply a CHANGED effects list to an already-prepared player —
+                // rebuild the player so effects land on a fresh pipeline BEFORE setMediaItems/prepare.
+                swapVideoPlayer(effects, deferPrepare, resetRetries = true)
             }
         }
         return true
+    }
+
+    /**
+     * Replaces the master video player so [effects] land on a FRESH effects pipeline: the old
+     * player is released (freeing its CompositingVideoSink + GL frame processor), and the new
+     * player receives setVideoEffects() BEFORE setMediaItems()/prepare() — the only safe
+     * ordering on Media3 1.4.1 (identical to PipPreviewPool). Playhead, playWhenReady, and
+     * master mute/focus volume are preserved; [resetRetries] is false during error recovery so
+     * a persistent playback/GL failure cannot loop infinitely.
+     */
+    private fun swapVideoPlayer(
+        effects: List<GlEffect>,
+        deferPrepare: Boolean,
+        resetRetries: Boolean = true,
+    ) {
+        if (released) return
+        val previous = _videoPlayer.value
+        val resumeAt = _playheadMs.value
+        val resumePlaying = transportPlaying || previous.playWhenReady
+        activeVideoListener?.let { listener -> runCatching { previous.removeListener(listener) } }
+        activeVideoListener = null
+        previous.release()
+        val fresh = buildVideoPlayer()
+        fresh.volume = if (_masterMuted.value) 0f else focusDuckGain
+        if (effects.isNotEmpty()) fresh.setVideoEffects(effects)
+        if (resumePlaying && clock.playableCount > 0) fresh.playWhenReady = true
+        _videoPlayer.value = fresh
+        if (resetRetries) {
+            retryCounts.remove("Video")
+            lastVideoRetryAtMs = 0L
+        }
+        lastSegmentIndex = -1
+        lastVideoDspConfig = null
+        lastVideoSpeed = Float.NaN
+        lastAppliedMorphCut = null
+        lastAppliedGrade = null
+        lastAppliedLut = null
+        lastAppliedRain = null
+        lastAppliedGlow = null
+        lastAppliedCornerPin = null
+        lastAppliedMask = null
+        if (!deferPrepare && clock.playableCount > 0) {
+            rebuildVideoItems(resumeAt)
+            if (resumePlaying) {
+                _isPlaying.value = true
+                scheduleTick()
+            }
+        }
+    }
+
+    /** The effects list matching the currently mounted flags (rebuild order = mount order). */
+    private fun desiredVideoEffects(): List<GlEffect> = buildList {
+        if (mountedMorphCut) add(morphCutEffect)
+        if (mountedGrade) add(gradeEffect)
+        if (mountedLut) add(cubeLutEffect)
+        if (mountedRain) add(rainEffect)
+        if (mountedGlow) add(glowEffect)
+        if (mountedCornerPin) add(cornerPinEffect)
+        if (mountedMask) add(maskEffect)
     }
 
 
@@ -1179,13 +1256,10 @@ class StudioPlaybackEngine(
             )
             when {
                 label == "Video" -> {
-                    val resumePlaying = transportPlaying || videoPlayer.playWhenReady
-                    val resumeAt = _playheadMs.value
-                    videoPlayer.stop()
-                    seekVideoBeforePrepare(resumeAt)
-                    videoPlayer.prepare()
-                    videoPlayer.playWhenReady = resumePlaying
-                    if (resumePlaying) _isPlaying.value = true
+                    // A plain stop/seek/prepare on the SAME player keeps the failed effects
+                    // pipeline alive and the error simply re-fires. Rebuild the player from
+                    // scratch so the desired effects are applied BEFORE prepare().
+                    swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = false)
                 }
                 label.startsWith("Lane ") -> {
                     val kind = AudioLaneKind.entries.firstOrNull { label == "Lane $it" }
