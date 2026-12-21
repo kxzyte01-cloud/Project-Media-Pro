@@ -769,7 +769,11 @@ class StudioPlaybackEngine(
             bufferingRecoveryCount = 0
             pipPool.pauseAll()
         }
-        val master = masterPlayer() ?: return
+        var master = masterPlayer() ?: return
+        if (playing && master === videoPlayer && master.playerError != null) {
+            swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = true)
+            master = masterPlayer() ?: return
+        }
         master.playWhenReady = playing
         if (playing && master.playbackState == Player.STATE_IDLE) {
             if (master === videoPlayer) seekVideoBeforePrepare(_playheadMs.value)

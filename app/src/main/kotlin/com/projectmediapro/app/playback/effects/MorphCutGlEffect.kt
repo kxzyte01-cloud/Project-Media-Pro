@@ -281,48 +281,48 @@ class MorphCutGlEffect(
     ) : BaseGlShaderProgram(useHdr, /* texturePoolCapacity= */ 1) {
 
         private val copyProgram: GlProgram
-        private val morphProgram: GlProgram
+        private val morphProgram: GlProgram?
+        private val fallbackMorphProgram: GlProgram?
 
         init {
             var createdCopy: GlProgram? = null
+            var createdMorph: GlProgram? = null
+            var createdFallback: GlProgram? = null
             try {
-                createdCopy = GlProgram(
-                    LiveColorGradeGlEffect.VERTEX_SHADER,
-                    COPY_FRAGMENT_SHADER,
-                ).apply {
-                    setBufferAttribute(
-                        "aFramePosition",
-                        GlUtil.getNormalizedCoordinateBounds(),
-                        GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
-                    )
-                    setBufferAttribute(
-                        "aTexCoords",
-                        LiveColorGradeGlEffect.TEXTURE_COORDS,
-                        GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
-                    )
-                }
-                val createdMorph = GlProgram(
-                    LiveColorGradeGlEffect.VERTEX_SHADER,
-                    FRAGMENT_SHADER,
-                ).apply {
-                    setBufferAttribute(
-                        "aFramePosition",
-                        GlUtil.getNormalizedCoordinateBounds(),
-                        GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
-                    )
-                    setBufferAttribute(
-                        "aTexCoords",
-                        LiveColorGradeGlEffect.TEXTURE_COORDS,
-                        GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
-                    )
+                createdCopy = buildQuadProgram(COPY_FRAGMENT_SHADER)
+                // Full 42-fetch optical-flow shader can exceed instruction/register limits on budget
+                // mobile GPUs; fall back cleanly to a 2-fetch cross-fade shader instead of crashing playback.
+                createdMorph = runCatching { buildQuadProgram(FRAGMENT_SHADER) }.getOrNull()
+                if (createdMorph == null) {
+                    createdFallback = runCatching { buildQuadProgram(FALLBACK_MORPH_SHADER) }.getOrNull()
                 }
                 copyProgram = createdCopy
                 morphProgram = createdMorph
+                fallbackMorphProgram = createdFallback
             } catch (e: Exception) {
+                runCatching { createdFallback?.delete() }
+                runCatching { createdMorph?.delete() }
                 runCatching { createdCopy?.delete() }
                 throw VideoFrameProcessingException.from(e)
             }
         }
+
+        private fun buildQuadProgram(fragmentShader: String): GlProgram =
+            GlProgram(
+                LiveColorGradeGlEffect.VERTEX_SHADER,
+                fragmentShader,
+            ).apply {
+                setBufferAttribute(
+                    "aFramePosition",
+                    GlUtil.getNormalizedCoordinateBounds(),
+                    GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+                )
+                setBufferAttribute(
+                    "aTexCoords",
+                    LiveColorGradeGlEffect.TEXTURE_COORDS,
+                    GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+                )
+            }
 
         private var outgoingFrame: GlTextureInfo? = null
         private var allocatedWidth: Int = 0
@@ -333,6 +333,7 @@ class MorphCutGlEffect(
 
         private val texelSizeBuf = FloatArray(2)
         private val savedFboBuf = IntArray(1)
+        private val savedTexBuf = IntArray(1)
         private val savedViewportBuf = IntArray(4)
 
         @Throws(VideoFrameProcessingException::class)
@@ -449,7 +450,12 @@ class MorphCutGlEffect(
                 if (firstError == null) firstError = e
             }
             try {
-                morphProgram.delete()
+                morphProgram?.delete()
+            } catch (e: Exception) {
+                if (firstError == null) firstError = e
+            }
+            try {
+                fallbackMorphProgram?.delete()
             } catch (e: Exception) {
                 if (firstError == null) firstError = e
             }
@@ -465,7 +471,17 @@ class MorphCutGlEffect(
             }
             val prevOutgoing = outgoingFrame
             val hadCaptured = prevOutgoing != null && capturedJunctionKey.isNotEmpty()
-            val newOutgoing = allocateTexture(width, height)
+            val newOutgoing = allocateTextureSafely(width, height)
+            if (newOutgoing == null) {
+                // Low-VRAM / incomplete-FBO fallback: keep playback alive in pass-through mode.
+                capturedJunctionKey = ""
+                lockedJunctionKey = ""
+                deleteTextureInfo(prevOutgoing)
+                outgoingFrame = null
+                allocatedWidth = 0
+                allocatedHeight = 0
+                return
+            }
             if (hadCaptured && prevOutgoing != null) {
                 // Resample captured outgoing frame into the new resolution so mixed-res clips still morph in preview.
                 GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFboBuf, 0)
@@ -494,16 +510,40 @@ class MorphCutGlEffect(
             allocatedHeight = height
         }
 
-        private fun allocateTexture(width: Int, height: Int): GlTextureInfo {
-            val texId = GlUtil.createTexture(width, height, useHdr)
+        private fun allocateTextureSafely(width: Int, height: Int): GlTextureInfo? {
+            if (useHdr) {
+                allocateTextureAttempt(width, height, hdr = true)?.let { return it }
+            }
+            return allocateTextureAttempt(width, height, hdr = false)
+        }
+
+        private fun allocateTextureAttempt(width: Int, height: Int, hdr: Boolean): GlTextureInfo? {
+            GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFboBuf, 0)
+            GLES20.glGetIntegerv(GLES20.GL_TEXTURE_BINDING_2D, savedTexBuf, 0)
+            var texId = 0
+            var fboId = 0
             return try {
-                val fboId = GlUtil.createFboForTexture(texId)
-                GlTextureInfo(texId, fboId, C.INDEX_UNSET, width, height)
-            } catch (e: Exception) {
-                if (texId > 0) {
-                    GLES20.glDeleteTextures(1, intArrayOf(texId), 0)
+                texId = GlUtil.createTexture(width, height, hdr)
+                fboId = GlUtil.createFboForTexture(texId)
+                val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+                if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                    if (fboId > 0) GLES20.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
+                    if (texId > 0) GLES20.glDeleteTextures(1, intArrayOf(texId), 0)
+                    null
+                } else {
+                    GlTextureInfo(texId, fboId, C.INDEX_UNSET, width, height)
                 }
-                throw e
+            } catch (_: Exception) {
+                if (fboId > 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(fboId), 0) }
+                if (texId > 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(texId), 0) }
+                // Clear any sticky GL error so downstream Media3 draw calls do not fail on it.
+                while (GLES20.glGetError() != GLES20.GL_NO_ERROR) {
+                    // drain error queue
+                }
+                null
+            } finally {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFboBuf[0])
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, savedTexBuf[0])
             }
         }
 
@@ -549,17 +589,35 @@ class MorphCutGlEffect(
             alpha: Float,
             exposureMatch: Boolean,
         ) {
-            texelSizeBuf[0] = 1f / width.coerceAtLeast(1).toFloat()
-            texelSizeBuf[1] = 1f / height.coerceAtLeast(1).toFloat()
-            morphProgram.use()
-            morphProgram.setSamplerTexIdUniform("uPrevTex", prev.texId, 0)
-            morphProgram.setSamplerTexIdUniform("uCurrTex", currTexId, 1)
-            morphProgram.setFloatUniform("uAlpha", alpha.coerceIn(0f, 1f))
-            morphProgram.setFloatsUniform("uTexelSize", texelSizeBuf)
-            morphProgram.setFloatUniform("uExposureMatch", if (exposureMatch) 1f else 0f)
-            morphProgram.bindAttributesAndUniforms()
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GlUtil.checkGlError()
+            val fullProgram = morphProgram
+            if (fullProgram != null) {
+                texelSizeBuf[0] = 1f / width.coerceAtLeast(1).toFloat()
+                texelSizeBuf[1] = 1f / height.coerceAtLeast(1).toFloat()
+                fullProgram.use()
+                fullProgram.setSamplerTexIdUniform("uPrevTex", prev.texId, 0)
+                fullProgram.setSamplerTexIdUniform("uCurrTex", currTexId, 1)
+                fullProgram.setFloatUniform("uAlpha", alpha.coerceIn(0f, 1f))
+                fullProgram.setFloatsUniform("uTexelSize", texelSizeBuf)
+                fullProgram.setFloatUniform("uExposureMatch", if (exposureMatch) 1f else 0f)
+                fullProgram.bindAttributesAndUniforms()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GlUtil.checkGlError()
+                return
+            }
+            val simpleProgram = fallbackMorphProgram
+            if (simpleProgram != null) {
+                simpleProgram.use()
+                simpleProgram.setSamplerTexIdUniform("uPrevTex", prev.texId, 0)
+                simpleProgram.setSamplerTexIdUniform("uCurrTex", currTexId, 1)
+                simpleProgram.setFloatUniform("uAlpha", alpha.coerceIn(0f, 1f))
+                simpleProgram.bindAttributesAndUniforms()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GlUtil.checkGlError()
+                return
+            }
+            drawCopyToCurrentFbo(currTexId)
         }
     }
 
@@ -576,6 +634,23 @@ class MorphCutGlEffect(
                 "uniform sampler2D uTexSampler;\n" +
                 "void main() {\n" +
                 "  gl_FragColor = texture2D(uTexSampler, vTexCoord);\n" +
+                "}\n"
+
+        /** Minimal 2-fetch cross-fade fallback when a mobile GPU rejects the full optical-flow shader. */
+        const val FALLBACK_MORPH_SHADER: String =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+                "precision highp float;\n" +
+                "#else\n" +
+                "precision mediump float;\n" +
+                "#endif\n" +
+                "varying vec2 vTexCoord;\n" +
+                "uniform sampler2D uPrevTex;\n" +
+                "uniform sampler2D uCurrTex;\n" +
+                "uniform float uAlpha;\n" +
+                "void main() {\n" +
+                "  vec4 prevC = texture2D(uPrevTex, vTexCoord);\n" +
+                "  vec4 currC = texture2D(uCurrTex, vTexCoord);\n" +
+                "  gl_FragColor = mix(prevC, currC, clamp(uAlpha, 0.0, 1.0));\n" +
                 "}\n"
 
         val FRAGMENT_UNIFORMS: Set<String> = setOf(

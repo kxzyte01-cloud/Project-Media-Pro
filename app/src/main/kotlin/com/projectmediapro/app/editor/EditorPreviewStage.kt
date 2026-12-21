@@ -272,7 +272,7 @@ fun EditorPreviewStage(
                             Text(
                                 text = diagMsg,
                                 style = MaterialTheme.typography.labelSmall,
-                                maxLines = 2,
+                                maxLines = 4,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
@@ -831,46 +831,38 @@ private fun MainVideoTextureSurface(
     player: ExoPlayer,
     modifier: Modifier = Modifier,
 ) {
-    val textureRef = remember { arrayOfNulls<TextureView>(1) }
-    val boundPlayerRef = remember { arrayOfNulls<ExoPlayer>(1) }
+    // Key on `player` so every swapVideoPlayer() creates a brand-new TextureView + SurfaceTexture.
+    // Reusing the same TextureView across an ExoPlayer release/create with Media3 GL VideoEffects
+    // collides with the dying player's async EGLSurface teardown (EGL_BAD_NATIVE_WINDOW -> black screen).
+    key(player) {
+        val textureRef = remember { arrayOfNulls<TextureView>(1) }
 
-    DisposableEffect(player) {
-        onDispose {
-            // On a player swap the AndroidView update block rebinds the shared TextureView to the
-            // NEW player; only tear this binding down if THIS player is still the bound one (the
-            // engine may already have released it, hence runCatching).
-            val tv = textureRef[0]
-            if (tv != null && boundPlayerRef[0] === player) {
-                runCatching { player.clearVideoTextureView(tv) }
-                boundPlayerRef[0] = null
+        DisposableEffect(player) {
+            onDispose {
+                textureRef[0]?.let { tv -> runCatching { player.clearVideoTextureView(tv) } }
+                textureRef[0] = null
             }
         }
-    }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                isOpaque = false
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                textureRef[0] = this
-                player.setVideoTextureView(this)
-                boundPlayerRef[0] = player
-            }
-        },
-        update = { tv ->
-            tv.isOpaque = false
-            textureRef[0] = tv
-            if (boundPlayerRef[0] !== player) {
-                boundPlayerRef[0]?.let { prev -> runCatching { prev.clearVideoTextureView(tv) } }
-                player.setVideoTextureView(tv)
-                boundPlayerRef[0] = player
-            }
-        },
-    )
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = false
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    textureRef[0] = this
+                    player.setVideoTextureView(this)
+                }
+            },
+            update = { tv ->
+                tv.isOpaque = false
+                textureRef[0] = tv
+            },
+        )
+    }
 }
 
 /**
