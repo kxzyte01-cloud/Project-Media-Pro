@@ -406,6 +406,7 @@ class Media3VideoExporter(
                     paramsProvider = { ptsUs ->
                         resolveIntervalParam(lutIntervals, ptsUs / 1_000L, CubeLutParams.DISABLED)
                     },
+                    loadSynchronously = true,
                 ),
             )
         }

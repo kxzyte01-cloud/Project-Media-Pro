@@ -54,15 +54,12 @@ class AndroidFreezeFrameExtractor : FreezeFrameExtractor {
             AtomicFileStore.atomicMove(partFile, outputFile)
         } catch (cancelled: CancellationException) {
             partFile.delete()
-            outputFile.delete()
             throw cancelled
         } catch (error: IOException) {
             partFile.delete()
-            outputFile.delete()
             throw error
         } catch (error: RuntimeException) {
             partFile.delete()
-            outputFile.delete()
             throw IOException("Failed to extract freeze frame", error)
         } finally {
             frame?.let { if (!it.isRecycled) it.recycle() }

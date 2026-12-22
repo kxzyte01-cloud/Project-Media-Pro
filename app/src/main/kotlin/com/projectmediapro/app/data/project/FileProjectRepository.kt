@@ -30,6 +30,7 @@ class FileProjectRepository(
 ) : ProjectRepository {
 
     private val mutex = Mutex()
+    private val deletedProjectIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     override suspend fun listProjects(): List<Project> = runOnIo {
         mutex.withLock {
@@ -110,6 +111,7 @@ class FileProjectRepository(
         if (!isSupportedSchema(project.schemaVersion)) throw IOException("Unsupported project schema version: ${project.schemaVersion}")
         runOnIo {
             mutex.withLock {
+                if (project.id in deletedProjectIds) return@withLock
                 AtomicFileStore.ensureDirectory(directory, "projects")
                 val updated = project.copy(
                     title = normalizeTitle(project.title),
@@ -210,34 +212,37 @@ class FileProjectRepository(
     override suspend fun deleteProject(id: String) {
         if (!isValidId(id)) throw IOException("Invalid project id: $id")
         runOnIo {
-            mutex.withLock {
-                AtomicFileStore.ensureDirectory(directory, "projects")
-                val target = projectFile(id)
-                if (target.exists() && !target.delete()) throw IOException("Could not delete project file: ${target.name}")
-            }
-            var mediaFailure: Exception? = null
-            try {
-                mediaStorage?.deleteProjectMediaOrThrow(id)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                mediaFailure = failure
-            }
-            var callbackFailure: Exception? = null
-            try {
-                onProjectDeleted?.invoke(id)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                callbackFailure = failure
-            }
-            if (mediaFailure != null) {
-                val combined = IOException("Project removed, but media cleanup failed for $id", mediaFailure)
-                if (callbackFailure != null) combined.addSuppressed(callbackFailure)
-                throw combined
-            }
-            if (callbackFailure != null) {
-                throw IOException("Project removed, but caption cleanup failed for $id", callbackFailure)
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    deletedProjectIds.add(id)
+                    AtomicFileStore.ensureDirectory(directory, "projects")
+                    val target = projectFile(id)
+                    if (target.exists() && !target.delete()) throw IOException("Could not delete project file: ${target.name}")
+                }
+                var mediaFailure: Exception? = null
+                try {
+                    mediaStorage?.deleteProjectMediaOrThrow(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    mediaFailure = failure
+                }
+                var callbackFailure: Exception? = null
+                try {
+                    onProjectDeleted?.invoke(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    callbackFailure = failure
+                }
+                if (mediaFailure != null) {
+                    val combined = IOException("Project removed, but media cleanup failed for $id", mediaFailure)
+                    if (callbackFailure != null) combined.addSuppressed(callbackFailure)
+                    throw combined
+                }
+                if (callbackFailure != null) {
+                    throw IOException("Project removed, but caption cleanup failed for $id", callbackFailure)
+                }
             }
         }
     }

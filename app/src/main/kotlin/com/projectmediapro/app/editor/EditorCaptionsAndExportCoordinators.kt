@@ -843,10 +843,10 @@ class EditorExportCoordinator(
             if (activeExportRunId.get() != runId) return
             val saved = withContext(ioDispatcher) {
                 if (destinationUri != null) {
-                    exportSaver.saveToUri(outputFile, destinationUri)
+                    exportSaver.saveToUriCancellable(outputFile, destinationUri)
                     null
                 } else {
-                    exportSaver.saveToGallery(outputFile, freshLoaded.project.title)
+                    exportSaver.saveToGalleryCancellable(outputFile, freshLoaded.project.title)
                 }
             }
             currentCoroutineContext().ensureActive()
@@ -1090,7 +1090,7 @@ class EditorExportCoordinator(
                     val safeTitle = freshLoaded.project.title.trim().take(20).ifBlank { "Project" }
                     val safeLabel = range.label.trim().take(12).ifBlank { "Clip" }
                     val saved = withContext(ioDispatcher) {
-                        exportSaver.saveToGallery(outputFile, "${safeTitle}_${safeLabel}_${index + 1}")
+                        exportSaver.saveToGalleryCancellable(outputFile, "${safeTitle}_${safeLabel}_${index + 1}")
                     }
                     exportedCount += 1
                     lastShareUri = saved.contentUri ?: lastShareUri

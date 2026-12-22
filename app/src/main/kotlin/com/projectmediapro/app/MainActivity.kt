@@ -65,8 +65,5 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        (application as MediaProApplication).container.onTrimMemory(level)
-    }
+    // Memory trim callbacks are dispatched once by MediaProApplication.onTrimMemory.
 }

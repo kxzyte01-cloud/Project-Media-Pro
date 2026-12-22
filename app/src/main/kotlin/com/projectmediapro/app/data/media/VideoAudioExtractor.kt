@@ -19,6 +19,9 @@ data class ExtractedAudioResult(
 )
 
 interface VideoAudioExtractor {
+    /** Returns the lossless container extension ("webm" for Opus/Vorbis, "m4a" otherwise). */
+    fun preferredOutputExtension(videoFile: File): String = "m4a"
+
     @Throws(IOException::class)
     suspend fun extractAudio(
         videoFile: File,
@@ -29,6 +32,24 @@ interface VideoAudioExtractor {
 }
 
 class AndroidVideoAudioExtractor : VideoAudioExtractor {
+
+    override fun preferredOutputExtension(videoFile: File): String {
+        if (!videoFile.isFile) return "m4a"
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(videoFile.absolutePath)
+            for (index in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty().lowercase()
+                if (mime == "audio/opus" || mime == "audio/vorbis") return "webm"
+                if (mime.startsWith("audio/")) return "m4a"
+            }
+            "m4a"
+        } catch (_: Exception) {
+            "m4a"
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
 
     override suspend fun extractAudio(
         videoFile: File,
@@ -45,6 +66,7 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
         )
 
         val extractor = MediaExtractor()
+        val preExistingOutput = outputFile.exists()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var completed = false
@@ -77,8 +99,15 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             val bufferInfo = MediaCodec.BufferInfo()
 
             val audioMime = audioFormat.getString(MediaFormat.KEY_MIME).orEmpty().lowercase()
+            val targetIsM4a = outputFile.extension.equals("m4a", ignoreCase = true) ||
+                outputFile.extension.equals("mp4", ignoreCase = true)
             val muxerFormat = when (audioMime) {
-                "audio/opus", "audio/vorbis" -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+                "audio/opus", "audio/vorbis" -> {
+                    if (targetIsM4a) {
+                        throw IOException("Cannot losslessly mux $audioMime audio into an .m4a container")
+                    }
+                    MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+                }
                 "audio/mp4a-latm", "audio/3gpp", "audio/amr-wb" -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
                 else -> throw IOException("Unsupported audio codec for lossless extraction: $audioMime")
             }
@@ -145,7 +174,7 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             muxer = null
             AtomicFileStore.atomicMove(partFile, outputFile)
             completed = true
-            ExtractedAudioResult(durationMs = measuredDurationMs.coerceAtLeast(MIN_EXTRACTED_DURATION_MS))
+            ExtractedAudioResult(durationMs = measuredDurationMs.coerceAtLeast(1L))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: IOException) {
@@ -156,8 +185,12 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
             if (muxerStarted) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
-            if (!completed || !outputFile.exists() || outputFile.length() == 0L) {
+            if (!completed) {
                 runCatching { File(outputFile.parentFile, "${outputFile.name}.part").delete() }
+                if (!preExistingOutput) {
+                    runCatching { outputFile.delete() }
+                }
+            } else if (!outputFile.exists() || outputFile.length() == 0L) {
                 runCatching { outputFile.delete() }
             }
         }
@@ -166,7 +199,6 @@ class AndroidVideoAudioExtractor : VideoAudioExtractor {
     companion object {
         private const val MICROS_PER_MS = 1_000L
         private const val MIN_EXTRACTED_AUDIO_WRITE_BYTES = 8L * 1024L * 1024L
-        private const val MIN_EXTRACTED_DURATION_MS = 500L
         private const val MIN_BUFFER_SIZE_BYTES = 64 * 1024
         private const val DEFAULT_BUFFER_SIZE_BYTES = 256 * 1024
         private const val MAX_BUFFER_SIZE_BYTES = 2 * 1024 * 1024

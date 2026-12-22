@@ -55,7 +55,11 @@ data class TextOverlayStyle(
         } else {
             letterSpacingEm.coerceIn(MIN_LETTER_SPACING_EM, MAX_LETTER_SPACING_EM)
         },
-        customFontPath = customFontPath?.trim()?.takeIf { it.isNotEmpty() },
+        customFontPath = customFontPath?.trim()?.takeIf { path ->
+            path.isNotEmpty() &&
+                '\u0000' !in path &&
+                !path.split('/', '\\').any { it == ".." }
+        },
     )
 
     companion object {

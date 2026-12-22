@@ -111,7 +111,7 @@ object CubeLutParser {
                 }
                 line.startsWith("LUT_3D_SIZE", ignoreCase = true) -> {
                     if (size != -1) throw IllegalArgumentException("Duplicate LUT_3D_SIZE header.")
-                    val tokens = line.split(WHITESPACE_REGEX)
+                    val tokens = line.split(WHITESPACE_REGEX, limit = 3)
                     val parsedSize = tokens.getOrNull(1)?.toIntOrNull()
                         ?: throw IllegalArgumentException("Invalid LUT_3D_SIZE value.")
                     if (parsedSize !in MIN_LUT_DIM..MAX_INPUT_DIM) {
@@ -351,7 +351,7 @@ object CubeLutParser {
         src[(b * size * size + g * size + r) * 3 + ch]
 
     private fun parseTriplet(text: String, label: String): FloatArray {
-        val parts = text.split(WHITESPACE_REGEX)
+        val parts = text.split(WHITESPACE_REGEX, limit = 4)
         if (parts.size < 3) throw IllegalArgumentException("Malformed $label line.")
         val r = parts[0].toFloatOrNull()
         val g = parts[1].toFloatOrNull()

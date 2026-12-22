@@ -16,18 +16,22 @@ object SrtCaptionCodec {
 
     private const val MAX_SRT_LINE_CHARS = 42
     private const val FALLBACK_CUE_US = 1_000_000L
+    private const val MAX_INPUT_CHARS = 1_048_576
+    private const val MAX_LINES = 10_000
+    private const val MAX_CUES = 5_000
 
     fun decode(
         projectId: String,
         srtText: String,
         style: CaptionStyle = CaptionStyle()
     ): CaptionDocument {
-        val normalized = srtText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-        val rows = normalized.split('\n')
+        val bounded = if (srtText.length > MAX_INPUT_CHARS) srtText.substring(0, MAX_INPUT_CHARS) else srtText
+        val normalized = bounded.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        val rows = normalized.split('\n', limit = MAX_LINES + 1).take(MAX_LINES)
         val lines = ArrayList<CaptionLine>()
         val rawWords = ArrayList<CaptionWord>()
         var i = 0
-        while (i < rows.size) {
+        while (i < rows.size && lines.size < MAX_CUES) {
             val match = timingRegex.find(rows[i])
             if (match == null) {
                 i++

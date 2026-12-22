@@ -29,6 +29,7 @@ object OrphanedTempFileCleaner {
         "captions",
         "fonts",
         "luts",
+        "motion_lyric_packs",
         "templates",
         "whisper_models",
         "onnx_models",
@@ -84,11 +85,19 @@ object OrphanedTempFileCleaner {
             }
         }
 
-        // 3. QA probe temp WAVs in cacheDir root
+        // 3. QA probe temp WAVs and orphaned offline_dub_* temp directories in cacheDir root
         if (cacheDir.isDirectory && !isSymlink(cacheDir)) {
             cacheDir.listFiles()?.forEach { child ->
                 if (isQaProbeFile(child.name)) {
                     tryDelete(child)
+                } else if (child.isDirectory && !isSymlink(child) && child.name.startsWith("offline_dub_")) {
+                    val modified = runCatching { child.lastModified() }.getOrDefault(Long.MAX_VALUE)
+                    if (modified in 1L..cutoffMs) {
+                        child.listFiles()?.forEach { nested -> tryDelete(nested) }
+                        if (child.listFiles().isNullOrEmpty()) {
+                            runCatching { child.delete() }
+                        }
+                    }
                 }
             }
         }

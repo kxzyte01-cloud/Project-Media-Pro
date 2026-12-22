@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -669,12 +670,20 @@ private fun PreviewDynamicLayers(
                         isItalic -> Typeface.ITALIC
                         else -> Typeface.NORMAL
                     }
-                    val fontFamily = remember(style?.fontFamily, style?.customFontPath, typefaceStyle) {
+                    val localContext = LocalContext.current
+                    val fontFamily = remember(localContext, style?.fontFamily, style?.customFontPath, typefaceStyle) {
                         val customPath = style?.customFontPath
                         val customTf = if (!customPath.isNullOrBlank()) {
                             runCatching {
-                                val f = java.io.File(customPath)
-                                if (f.isFile) Typeface.create(Typeface.createFromFile(f), typefaceStyle) else null
+                                val fontsRoot = java.io.File(localContext.filesDir, "fonts").canonicalFile.path.let { root ->
+                                    if (root.endsWith(java.io.File.separator)) root else "$root${java.io.File.separator}"
+                                }
+                                val f = java.io.File(customPath).canonicalFile
+                                if (f.path.startsWith(fontsRoot) && f.isFile) {
+                                    Typeface.create(Typeface.createFromFile(f), typefaceStyle)
+                                } else {
+                                    null
+                                }
                             }.getOrNull()
                         } else {
                             null

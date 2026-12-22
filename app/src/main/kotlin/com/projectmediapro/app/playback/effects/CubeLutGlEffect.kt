@@ -13,6 +13,10 @@ import androidx.media3.effect.GlShaderProgram
 import com.projectmediapro.app.data.media.CubeLutStorage
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Single-pass GLES 2.0 3D `.cube` LUT GPU effect (1:1 live preview & export parity).
@@ -24,6 +28,7 @@ import java.nio.ByteOrder
 class CubeLutGlEffect(
     context: Context,
     private val paramsProvider: ((Long) -> CubeLutParams)? = null,
+    private val loadSynchronously: Boolean = false,
 ) : GlEffect {
 
     private val appContext = context.applicationContext
@@ -63,6 +68,21 @@ class CubeLutGlEffect(
         private var uploadedLutId: String = ""
         private var uploadedLutSize: Int = 0
         private var reusableUploadBuf: ByteBuffer? = null
+        private val cacheLock = Any()
+        private val decodedCache = object : LinkedHashMap<String, CubeLutData>(4, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CubeLutData>?): Boolean =
+                size > 4
+        }
+        private val missingLuts = ConcurrentHashMap.newKeySet<String>()
+        private val inFlightLuts = ConcurrentHashMap.newKeySet<String>()
+        private val released = AtomicBoolean(false)
+        private val loaderExecutor = if (loadSynchronously) {
+            null
+        } else {
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "CubeLutLoader").apply { isDaemon = true }
+            }
+        }
 
         init {
             GLES20.glGenTextures(1, lutTexIds, 0)
@@ -76,7 +96,26 @@ class CubeLutGlEffect(
             try {
                 val p = paramsProvider?.invoke(presentationTimeUs)?.sanitized() ?: params
                 if (p.isActive && p.lutId != uploadedLutId) {
-                    uploadLutTexture(p.lutId)
+                    val cached = synchronized(cacheLock) { decodedCache[p.lutId] }
+                    if (cached != null) {
+                        uploadDecodedLut(p.lutId, cached)
+                    } else if (p.lutId in missingLuts) {
+                        uploadedLutId = p.lutId
+                        uploadedLutSize = 0
+                    } else if (loadSynchronously) {
+                        val loaded = CubeLutStorage.loadLut(appContext, p.lutId)
+                        if (loaded != null && loaded.size >= CubeLutParser.MIN_LUT_DIM) {
+                            synchronized(cacheLock) { decodedCache[p.lutId] = loaded }
+                            missingLuts.remove(p.lutId)
+                            uploadDecodedLut(p.lutId, loaded)
+                        } else {
+                            missingLuts.add(p.lutId)
+                            uploadedLutId = p.lutId
+                            uploadedLutSize = 0
+                        }
+                    } else {
+                        scheduleLutLoad(p.lutId)
+                    }
                 }
                 val activeLut = p.isActive && uploadedLutId == p.lutId && uploadedLutSize >= CubeLutParser.MIN_LUT_DIM
                 glProgram.use()
@@ -119,9 +158,31 @@ class CubeLutGlEffect(
             uploadedLutSize = 0
         }
 
-        private fun uploadLutTexture(lutId: String) {
-            val data = CubeLutStorage.loadLut(appContext, lutId)
-            if (data == null || data.size < CubeLutParser.MIN_LUT_DIM) {
+        private fun scheduleLutLoad(lutId: String) {
+            val executor = loaderExecutor ?: return
+            if (released.get() || !inFlightLuts.add(lutId)) return
+            try {
+                executor.execute {
+                    try {
+                        if (released.get()) return@execute
+                        val data = CubeLutStorage.loadLut(appContext, lutId)
+                        if (data != null && data.size >= CubeLutParser.MIN_LUT_DIM) {
+                            synchronized(cacheLock) { decodedCache[lutId] = data }
+                            missingLuts.remove(lutId)
+                        } else {
+                            missingLuts.add(lutId)
+                        }
+                    } finally {
+                        inFlightLuts.remove(lutId)
+                    }
+                }
+            } catch (_: RejectedExecutionException) {
+                inFlightLuts.remove(lutId)
+            }
+        }
+
+        private fun uploadDecodedLut(lutId: String, data: CubeLutData) {
+            if (data.size < CubeLutParser.MIN_LUT_DIM) {
                 uploadedLutId = lutId
                 uploadedLutSize = 0
                 return
@@ -157,6 +218,10 @@ class CubeLutGlEffect(
         }
 
         override fun release() {
+            released.set(true)
+            loaderExecutor?.shutdownNow()
+            synchronized(cacheLock) { decodedCache.clear() }
+            missingLuts.clear()
             if (lutTexIds[0] != 0) {
                 GLES20.glDeleteTextures(1, lutTexIds, 0)
                 lutTexIds[0] = 0

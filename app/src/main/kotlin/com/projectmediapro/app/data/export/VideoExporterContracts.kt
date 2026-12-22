@@ -12,6 +12,8 @@ import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.feature.captions.CaptionDocument
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -54,6 +56,10 @@ data class SavedExport(
 interface ExportSaver {
     fun saveToGallery(sourceFile: File, projectTitle: String): SavedExport
     fun saveToUri(sourceFile: File, destinationUri: String)
+    suspend fun saveToGalleryCancellable(sourceFile: File, projectTitle: String): SavedExport =
+        saveToGallery(sourceFile, projectTitle)
+    suspend fun saveToUriCancellable(sourceFile: File, destinationUri: String) =
+        saveToUri(sourceFile, destinationUri)
 }
 
 /** Builds a clean, filesystem-safe MP4 export filename with a deterministic timestamp. */
@@ -80,18 +86,50 @@ class AndroidExportSaver(
 
     private val appContext = context.applicationContext
 
-    override fun saveToGallery(sourceFile: File, projectTitle: String): SavedExport {
+    override fun saveToGallery(sourceFile: File, projectTitle: String): SavedExport =
+        saveToGalleryInternal(sourceFile, projectTitle) {
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("Export save cancelled")
+            }
+        }
+
+    override suspend fun saveToGalleryCancellable(sourceFile: File, projectTitle: String): SavedExport {
+        val ctx = coroutineContext
+        return saveToGalleryInternal(sourceFile, projectTitle) { ctx.ensureActive() }
+    }
+
+    private fun saveToGalleryInternal(
+        sourceFile: File,
+        projectTitle: String,
+        checkActive: () -> Unit,
+    ): SavedExport {
         if (!sourceFile.exists() || sourceFile.length() <= 0L) {
             throw IOException("Export source file is missing or empty")
         }
         val displayName = buildExportFileName(projectTitle, clockMs())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return saveViaScopedMediaStore(sourceFile, displayName)
+            return saveViaScopedMediaStore(sourceFile, displayName, checkActive)
         }
-        return saveViaLegacyMoviesDir(sourceFile, displayName)
+        return saveViaLegacyMoviesDir(sourceFile, displayName, checkActive)
     }
 
-    override fun saveToUri(sourceFile: File, destinationUri: String) {
+    override fun saveToUri(sourceFile: File, destinationUri: String) =
+        saveToUriInternal(sourceFile, destinationUri) {
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("Export save cancelled")
+            }
+        }
+
+    override suspend fun saveToUriCancellable(sourceFile: File, destinationUri: String) {
+        val ctx = coroutineContext
+        saveToUriInternal(sourceFile, destinationUri) { ctx.ensureActive() }
+    }
+
+    private fun saveToUriInternal(
+        sourceFile: File,
+        destinationUri: String,
+        checkActive: () -> Unit,
+    ) {
         if (!sourceFile.exists() || sourceFile.length() <= 0L) {
             throw IOException("Export source file is missing or empty")
         }
@@ -103,13 +141,17 @@ class AndroidExportSaver(
             ?: throw IOException("Could not open SAF destination URI")
         out.use { outputStream ->
             FileInputStream(sourceFile).use { inputStream ->
-                copyCancellable(inputStream, outputStream)
+                copyCancellable(inputStream, outputStream, checkActive)
             }
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun saveViaScopedMediaStore(sourceFile: File, displayName: String): SavedExport {
+    private fun saveViaScopedMediaStore(
+        sourceFile: File,
+        displayName: String,
+        checkActive: () -> Unit,
+    ): SavedExport {
         val resolver = appContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
@@ -125,7 +167,7 @@ class AndroidExportSaver(
                 ?: throw IOException("Failed to open MediaStore output stream")
             out.use { outputStream ->
                 FileInputStream(sourceFile).use { inputStream ->
-                    copyCancellable(inputStream, outputStream)
+                    copyCancellable(inputStream, outputStream, checkActive)
                 }
             }
             val publish = ContentValues().apply {
@@ -144,12 +186,14 @@ class AndroidExportSaver(
         }
     }
 
-    private fun copyCancellable(inputStream: FileInputStream, outputStream: java.io.OutputStream) {
+    private fun copyCancellable(
+        inputStream: FileInputStream,
+        outputStream: java.io.OutputStream,
+        checkActive: () -> Unit,
+    ) {
         val buffer = ByteArray(64 * 1024)
         while (true) {
-            if (Thread.currentThread().isInterrupted) {
-                throw CancellationException("Export save cancelled")
-            }
+            checkActive()
             val read = inputStream.read(buffer)
             if (read < 0) break
             outputStream.write(buffer, 0, read)
@@ -157,14 +201,18 @@ class AndroidExportSaver(
         outputStream.flush()
     }
 
-    private fun saveViaLegacyMoviesDir(sourceFile: File, displayName: String): SavedExport {
+    private fun saveViaLegacyMoviesDir(
+        sourceFile: File,
+        displayName: String,
+        checkActive: () -> Unit,
+    ): SavedExport {
         val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: appContext.filesDir
         val targetDir = File(baseDir, "ProjectMediaPro").apply { mkdirs() }
         val targetFile = File(targetDir, displayName)
         try {
             FileInputStream(sourceFile).use { input ->
                 FileOutputStream(targetFile).use { output ->
-                    copyCancellable(input, output)
+                    copyCancellable(input, output, checkActive)
                 }
             }
             // Never return a raw file:// URI on API 26–28 (prevents FileUriExposedException on share).

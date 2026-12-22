@@ -243,20 +243,34 @@ object OfflineVoiceDubMath {
             put('d'.code.toByte()); put('a'.code.toByte()); put('t'.code.toByte()); put('a'.code.toByte())
             putInt(dataBytes)
         }.array()
-        file.parentFile?.mkdirs()
-        DataOutputStream(BufferedOutputStream(FileOutputStream(file))).use { out ->
-            out.write(header)
-            val chunk = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN)
-            var idx = 0
-            while (idx < samples.size) {
-                chunk.clear()
-                val batch = minOf(2048, samples.size - idx)
-                for (i in 0 until batch) {
-                    chunk.putShort(samples[idx + i])
+        val parent = file.parentFile
+        if (parent != null) {
+            com.projectmediapro.app.data.AtomicFileStore.ensureDirectory(parent, "offline dub")
+        }
+        val partFile = File(parent, "${file.name}.part")
+        try {
+            FileOutputStream(partFile).use { fos ->
+                DataOutputStream(BufferedOutputStream(fos)).use { out ->
+                    out.write(header)
+                    val chunk = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN)
+                    var idx = 0
+                    while (idx < samples.size) {
+                        chunk.clear()
+                        val batch = minOf(2048, samples.size - idx)
+                        for (i in 0 until batch) {
+                            chunk.putShort(samples[idx + i])
+                        }
+                        out.write(chunk.array(), 0, batch * 2)
+                        idx += batch
+                    }
+                    out.flush()
                 }
-                out.write(chunk.array(), 0, batch * 2)
-                idx += batch
+                fos.fd.sync()
             }
+            com.projectmediapro.app.data.AtomicFileStore.atomicMove(partFile, file)
+        } catch (t: Throwable) {
+            runCatching { partFile.delete() }
+            throw t
         }
     }
 }

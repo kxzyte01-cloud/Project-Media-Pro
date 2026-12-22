@@ -445,7 +445,8 @@ class EditorMediaCoordinator(
         }
         val newAudioId = idProvider()
         val newTrackId = idProvider()
-        val relPath = mediaStorage.clipRelativePath(loaded.project.id, newAudioId, "m4a")
+        val audioExt = withContext(ioDispatcher) { videoAudioExtractor.preferredOutputExtension(videoFile) }
+        val relPath = mediaStorage.clipRelativePath(loaded.project.id, newAudioId, audioExt)
         val outFile = mediaStorage.resolve(relPath) ?: run {
             store.updateLoaded { it.copy(error = EditorError.EXTRACT_AUDIO_FAILED) }
             return
@@ -843,8 +844,23 @@ class EditorMediaCoordinator(
         while (bounds.outWidth / sampleSize > maxDimPx || bounds.outHeight / sampleSize > maxDimPx) {
             sampleSize *= 2
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val raw = BitmapFactory.decodeFile(path, opts) ?: return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val raw = try {
+            BitmapFactory.decodeFile(path, opts)
+        } catch (_: OutOfMemoryError) {
+            val fallbackOpts = BitmapFactory.Options().apply {
+                inSampleSize = (sampleSize * 2).coerceAtLeast(2)
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            try {
+                BitmapFactory.decodeFile(path, fallbackOpts)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        } ?: return null
         return applyExifOrientation(path, raw)
     }
 
