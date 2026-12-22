@@ -1384,10 +1384,79 @@ def scan_kotlin_file(
                 f"[WARN] {rel}: Catches Exception/Throwable in coroutine context without rethrowing CancellationException"
             )
 
-    has_sdk_guard = "Build.VERSION.SDK_INT" in clean
+    def _enclosing_scope_slice(src: str, pos: int) -> str:
+        # Walk backward to the nearest enclosing function declaration (or up to 60 lines)
+        # and forward to the matching closing brace of that function/block.
+        line_start = src.rfind("\n", 0, pos)
+        prefix = src[:pos]
+        fun_matches = list(re.finditer(r"\bfun\s+[A-Za-z0-9_<>.]+\s*\(", prefix))
+        if fun_matches:
+            scope_start = fun_matches[-1].start()
+            # Walk up only through contiguous annotation / modifier / blank lines above the fun
+            # so we pick up @RequiresApi without bleeding into a preceding function body.
+            line_begin = src.rfind("\n", 0, scope_start) + 1
+            scope_start = line_begin
+            for _ in range(5):
+                if scope_start == 0:
+                    break
+                prev_end = scope_start - 1
+                prev_begin = src.rfind("\n", 0, prev_end) + 1
+                prev_line = src[prev_begin:prev_end].strip()
+                if prev_line == "" or prev_line.startswith("@"):
+                    scope_start = prev_begin
+                else:
+                    break
+        else:
+            # Fallback to 30 lines before match.
+            scope_start = line_start if line_start >= 0 else 0
+            for _ in range(30):
+                prev_nl = src.rfind("\n", 0, max(0, scope_start - 1))
+                if prev_nl < 0:
+                    scope_start = 0
+                    break
+                scope_start = prev_nl + 1
+        brace_open = -1
+        if fun_matches:
+            # Skip past the function parameter list (...) so default-arg lambdas don't fool brace matching.
+            p_depth = 1
+            scan_i = fun_matches[-1].end()
+            while scan_i < len(src) and p_depth > 0:
+                if src[scan_i] == "(":
+                    p_depth += 1
+                elif src[scan_i] == ")":
+                    p_depth -= 1
+                scan_i += 1
+            brace_open = src.find("{", scan_i)
+        if brace_open >= 0 and brace_open <= pos:
+            depth = 0
+            scope_end = len(src)
+            for idx_ch in range(brace_open, len(src)):
+                ch = src[idx_ch]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        scope_end = idx_ch + 1
+                        break
+            return src[scope_start:scope_end]
+        return src[scope_start:min(len(src), pos + 400)]
+
+    has_file_sdk_guard = "Build.VERSION.SDK_INT" in clean or "@RequiresApi" in clean
     for pattern, req_api, msg in NEW_API_PATTERNS:
-        if req_api > min_sdk and re.search(pattern, clean) and not has_sdk_guard:
-            issues.append(f"[ERROR] {rel}: {msg} without Build.VERSION.SDK_INT guard (minSdk={min_sdk})")
+        if req_api <= min_sdk:
+            continue
+        for m in re.finditer(pattern, clean):
+            local_slice = _enclosing_scope_slice(clean, m.start())
+            if "Build.VERSION.SDK_INT" in local_slice or "@RequiresApi" in local_slice:
+                continue
+            lno = clean[: m.start()].count("\n") + 1
+            if not has_file_sdk_guard:
+                issues.append(f"[ERROR] {rel}:{lno} {msg} without Build.VERSION.SDK_INT guard (minSdk={min_sdk})")
+            else:
+                issues.append(
+                    f"[WARN] {rel}:{lno} {msg} lacks a local Build.VERSION.SDK_INT/@RequiresApi guard (guard only found elsewhere in file; minSdk={min_sdk})"
+                )
 
     if string_keys:
         for m in re.finditer(r"\bR\.string\.([A-Za-z0-9_]+)\b", clean):
@@ -1405,13 +1474,26 @@ def scan_kotlin_file(
         if re.search(r"\bTrackType\b", clean) and "TrackType" not in sym_index["enums"]:
             issues.append(f"[ERROR] {rel}: Stale model reference 'TrackType' (use canonical Track.kind / TrackKind)")
 
-        if "ZipInputStream" in clean and "nextEntry" in clean:
-            has_zip_slip_guard = any(k in clean for k in ("canonicalPath", "canonicalFile", "isSafeEntryName")) or '".."' in text
+        for zm in re.finditer(r"\bZipInputStream\s*\(", clean):
+            z_scope = _enclosing_scope_slice(clean, zm.start())
+            if "nextEntry" not in z_scope:
+                continue
+            zlno = clean[: zm.start()].count("\n") + 1
+            has_zip_slip_guard = any(
+                k in z_scope for k in ("canonicalPath", "canonicalFile", "isSafeEntryName", ".normalize()")
+            )
             if not has_zip_slip_guard:
-                issues.append(f"[ERROR] {rel}: ZipInputStream extraction missing path-traversal / ZIP-slip validation")
-            has_zip_cap = any(k in clean for k in ("MAX_", "maxBytes", "totalBytes", "copyBounded", "copyToBounded"))
+                issues.append(
+                    f"[ERROR] {rel}:{zlno} ZipInputStream extraction missing path-traversal / ZIP-slip validation"
+                )
+            has_zip_cap = any(
+                k in z_scope
+                for k in ("MAX_", "maxBytes", "totalBytes", "copyBounded", "copyToBounded", "entryCount", "maxEntries")
+            )
             if not has_zip_cap:
-                issues.append(f"[ERROR] {rel}: ZipInputStream extraction missing decompressed byte/entry limit safeguards")
+                issues.append(
+                    f"[ERROR] {rel}:{zlno} ZipInputStream extraction missing decompressed byte/entry limit safeguards"
+                )
 
         if path.name in ("OnnxModelManager.kt", "WhisperModelDownloader.kt"):
             if not any(k in text for k in ("SHA-256", "sha256", "MessageDigest")):

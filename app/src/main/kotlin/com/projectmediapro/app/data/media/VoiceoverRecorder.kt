@@ -143,12 +143,12 @@ class VoiceoverRecorder(
                 Result.success(Unit)
             } catch (cancelled: CancellationException) {
                 runCatching { rec.release() }
-                target.delete()
+                partFile.delete()
                 _state.value = State.Idle
                 throw cancelled
             } catch (failure: Exception) {
                 runCatching { rec.release() }
-                target.delete()
+                partFile.delete()
                 _state.value = State.Error(failure.message ?: "Recorder failed to start")
                 Result.failure(failure)
             }
@@ -223,7 +223,10 @@ class VoiceoverRecorder(
             }
             // Commit the finished take: atomic rename within the same media directory.
             val committedTarget = storage.resolve(relative)
-                ?: return@withLock Result.failure(IllegalStateException("Invalid storage path"))
+            if (committedTarget == null) {
+                file.delete()
+                return@withLock Result.failure(IllegalStateException("Invalid storage path"))
+            }
             if (!file.renameTo(committedTarget) &&
                 !(file.exists() && committedTarget.isFile && file.length() == committedTarget.length())
             ) {

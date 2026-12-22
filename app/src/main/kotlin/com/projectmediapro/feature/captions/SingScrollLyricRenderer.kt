@@ -88,7 +88,9 @@ internal class SingScrollLyricRenderer {
 
         val minDim = min(widthPx, heightPx).toFloat()
         val fontScale = (if (style.fontSizeScale.isFinite()) style.fontSizeScale else 1f).coerceIn(0.4f, 2.5f)
-        val textSize = (minDim * spec.sizeFraction * fontScale).coerceIn(20f, minDim * 0.14f)
+        val maxTextSize = (minDim * 0.14f).coerceAtLeast(1f)
+        val minTextSize = min(20f, maxTextSize)
+        val textSize = (minDim * spec.sizeFraction * fontScale).coerceIn(minTextSize, maxTextSize)
         val upper = style.uppercase || spec.forceUppercase
 
         val wrapped = ensureWrapped(lines, widthPx, heightPx, textSize, upper, face, spec.letterSpacingEm)

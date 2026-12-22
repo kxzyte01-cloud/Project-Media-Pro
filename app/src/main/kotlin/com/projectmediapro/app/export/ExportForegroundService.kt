@@ -21,6 +21,7 @@ interface ExportForegroundController {
     fun start()
     fun updateProgress(percent: Int)
     fun stop()
+    fun setOnTimeoutListener(listener: (() -> Unit)?) = Unit
 }
 
 object NoOpExportForegroundController : ExportForegroundController {
@@ -43,6 +44,24 @@ class AndroidExportForegroundController(
     private var sessionId = 0L
     private var lastDispatchedPercent = -1
     private var lastDispatchedAtMs = 0L
+    @Volatile
+    private var onTimeoutListener: (() -> Unit)? = null
+
+    override fun setOnTimeoutListener(listener: (() -> Unit)?) {
+        onTimeoutListener = listener
+    }
+
+    internal fun handleServiceTimeout() {
+        val wasActive = synchronized(lock) {
+            val prev = active
+            active = false
+            lastDispatchedPercent = -1
+            prev
+        }
+        if (wasActive) {
+            onTimeoutListener?.invoke()
+        }
+    }
 
     override fun start() {
         val currentSession: Long
@@ -53,6 +72,7 @@ class AndroidExportForegroundController(
             lastDispatchedPercent = 0
             lastDispatchedAtMs = clockMs()
         }
+        ExportForegroundService.setTimeoutCallback { handleServiceTimeout() }
         val intent = Intent(appContext, ExportForegroundService::class.java).apply {
             action = ExportForegroundService.ACTION_START
             putExtra(ExportForegroundService.EXTRA_PROGRESS, 0)
@@ -85,6 +105,7 @@ class AndroidExportForegroundController(
     }
 
     override fun stop() {
+        ExportForegroundService.setTimeoutCallback(null)
         val sessionOrNull: Long? = synchronized(lock) {
             if (!active) return@synchronized null
             active = false
@@ -183,6 +204,7 @@ class ExportForegroundService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         activeSessionId = -1L
         stopForegroundSafely()
+        notifyTimeout()
         stopSelf(startId)
     }
 
@@ -263,6 +285,19 @@ class ExportForegroundService : Service() {
         @Volatile
         var isActive: Boolean = false
             private set
+
+        @Volatile
+        private var timeoutCallback: (() -> Unit)? = null
+
+        internal fun setTimeoutCallback(callback: (() -> Unit)?) {
+            timeoutCallback = callback
+        }
+
+        internal fun notifyTimeout() {
+            val callback = timeoutCallback
+            timeoutCallback = null
+            callback?.invoke()
+        }
 
         const val ACTION_START = "com.projectmediapro.app.export.ACTION_START"
         const val ACTION_PROGRESS = "com.projectmediapro.app.export.ACTION_PROGRESS"

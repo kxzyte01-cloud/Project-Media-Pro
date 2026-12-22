@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -86,10 +87,21 @@ interface SherpaBackend {
  */
 object SherpaNativeLock {
     private val rwLock = ReentrantReadWriteLock()
+    private val pendingMutations = AtomicInteger(0)
+
+    /** Lock-free signal polled between native VAD/ASR/separation chunks so model deletion never stalls. */
+    fun isAbortRequested(): Boolean = pendingMutations.get() > 0
 
     fun <T> withInferenceLock(block: () -> T): T = rwLock.read(block)
 
-    fun <T> withModelMutationLock(block: () -> T): T = rwLock.write(block)
+    fun <T> withModelMutationLock(block: () -> T): T {
+        pendingMutations.incrementAndGet()
+        return try {
+            rwLock.write(block)
+        } finally {
+            pendingMutations.decrementAndGet()
+        }
+    }
 }
 
 class ReflectiveSherpaBackend(
@@ -136,6 +148,9 @@ class ReflectiveSherpaBackend(
         var handle = 0L
         return try {
             handle = SherpaNativeLock.withInferenceLock {
+                if (SherpaNativeLock.isAbortRequested()) {
+                    throw CancellationException("Native inference aborted for model update")
+                }
                 SherpaSourceSeparationNativeBridge.createSpleeter(
                     vocalsModelFile = vocalsFile,
                     accompanimentModelFile = accompanimentFile,
@@ -150,9 +165,17 @@ class ReflectiveSherpaBackend(
                     enableShiftPass = enableStudioPass,
                 ),
                 onProgress = onProgress,
-                checkCancelled = { ctx.ensureActive() },
+                checkCancelled = {
+                    ctx.ensureActive()
+                    if (SherpaNativeLock.isAbortRequested()) {
+                        throw CancellationException("Native inference aborted for model update")
+                    }
+                },
             ) { chunkLeft, chunkRight, sr ->
                 SherpaNativeLock.withInferenceLock {
+                    if (SherpaNativeLock.isAbortRequested()) {
+                        throw CancellationException("Native inference aborted for model update")
+                    }
                     SherpaSourceSeparationNativeBridge.processStereoVocals(handle, chunkLeft, chunkRight, sr)
                 }
             }
@@ -188,6 +211,9 @@ class ReflectiveSherpaBackend(
         var handle = 0L
         return try {
             handle = SherpaNativeLock.withInferenceLock {
+                if (SherpaNativeLock.isAbortRequested()) {
+                    throw CancellationException("Native inference aborted for model update")
+                }
                 SherpaSourceSeparationNativeBridge.createUvr(
                     uvrModelFile = uvrModelFile,
                     numThreads = intraOpThreads.coerceIn(1, 4),
@@ -201,9 +227,17 @@ class ReflectiveSherpaBackend(
                     enableShiftPass = enableStudioPass,
                 ),
                 onProgress = onProgress,
-                checkCancelled = { ctx.ensureActive() },
+                checkCancelled = {
+                    ctx.ensureActive()
+                    if (SherpaNativeLock.isAbortRequested()) {
+                        throw CancellationException("Native inference aborted for model update")
+                    }
+                },
             ) { chunkLeft, chunkRight, sr ->
                 SherpaNativeLock.withInferenceLock {
+                    if (SherpaNativeLock.isAbortRequested()) {
+                        throw CancellationException("Native inference aborted for model update")
+                    }
                     SherpaSourceSeparationNativeBridge.processStereoVocals(handle, chunkLeft, chunkRight, sr)
                 }
             }
@@ -245,6 +279,9 @@ class ReflectiveSherpaBackend(
         ctx.ensureActive()
 
         return SherpaNativeLock.withInferenceLock {
+            if (SherpaNativeLock.isAbortRequested()) {
+                throw CancellationException("Native VAD aborted for model update")
+            }
             var vadInstance: Any? = null
             try {
             val sileroCls = loadClass("com.k2fsa.sherpa.onnx.SileroVadModelConfig") ?: return@withInferenceLock null
@@ -279,6 +316,9 @@ class ReflectiveSherpaBackend(
             var offset = 0
             while (offset < mono16k.size) {
                 ctx.ensureActive()
+                if (SherpaNativeLock.isAbortRequested()) {
+                    throw CancellationException("Native VAD aborted for model update")
+                }
                 val end = min(mono16k.size, offset + VAD_WINDOW_SIZE)
                 val chunk = mono16k.copyOfRange(offset, end)
                 acceptMethod.invoke(vad, chunk)
@@ -350,6 +390,9 @@ class ReflectiveSherpaBackend(
         if (windows.isEmpty()) return emptyList()
 
         return SherpaNativeLock.withInferenceLock {
+            if (SherpaNativeLock.isAbortRequested()) {
+                throw CancellationException("Native ASR aborted for model update")
+            }
             var recognizer: Any? = null
             try {
             val modelCfgCls = loadClass("com.k2fsa.sherpa.onnx.OfflineModelConfig") ?: return@withInferenceLock null
@@ -397,6 +440,9 @@ class ReflectiveSherpaBackend(
 
             for ((chunkIdx, window) in windows.withIndex()) {
                 ctx.ensureActive()
+                if (SherpaNativeLock.isAbortRequested()) {
+                    throw CancellationException("Native ASR aborted for model update")
+                }
                 val slice = mono16k.copyOfRange(window.startSample, window.endSample)
                 val chunkOffsetSec = window.startSample / SAMPLE_RATE_HZ.toDouble()
                 val chunkDurationSec = slice.size / SAMPLE_RATE_HZ.toDouble()
@@ -410,6 +456,9 @@ class ReflectiveSherpaBackend(
                         .invoke(createdStream, slice, SAMPLE_RATE_HZ)
 
                     ctx.ensureActive()
+                    if (SherpaNativeLock.isAbortRequested()) {
+                        throw CancellationException("Native ASR aborted for model update")
+                    }
                     recCls.getMethod("decode", streamCls).invoke(createdRecognizer, createdStream)
                     val result = recCls.getMethod("getResult", streamCls).invoke(createdRecognizer, createdStream) ?: continue
 

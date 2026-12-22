@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -139,9 +140,14 @@ fun EditorDialogHost(
         else -> 0.48f
     }
     val maxModalHeightDp = (LocalConfiguration.current.screenHeightDp * modalHeightFraction).dp.coerceAtLeast(280.dp)
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var dismissLocked by remember { mutableStateOf(false) }
+    LaunchedEffect(dialog) { dismissLocked = false }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> !(dismissLocked && target == SheetValue.Hidden) },
+    )
     ModalBottomSheet(
-        onDismissRequest = dismiss,
+        onDismissRequest = { if (!dismissLocked) dismiss() },
         sheetState = sheetState,
         scrimColor = Color.Black.copy(alpha = 0.48f),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -163,6 +169,7 @@ fun EditorDialogHost(
                 onImportSrt = onImportSrt,
                 newVoiceoverRecorder = newVoiceoverRecorder,
                 dismiss = dismiss,
+                onDismissLockedChange = { dismissLocked = it },
             )
         }
     }
@@ -227,6 +234,7 @@ private fun EditorDialogContent(
     onImportSrt: () -> Unit,
     newVoiceoverRecorder: ((String) -> VoiceoverRecorder)?,
     dismiss: () -> Unit,
+    onDismissLockedChange: (Boolean) -> Unit = {},
 ) {
     val projectDurationMs = remember(loaded.project) {
         TimelineSanitizer.latestClipEndMs(loaded.project.tracks)
@@ -269,6 +277,7 @@ private fun EditorDialogContent(
                 captionDocument = loaded.captionDocument,
                 onEvent = onEvent,
                 onDismiss = dismiss,
+                onDismissLockedChange = onDismissLockedChange,
             )
             EditorDialog.ExportQuality -> ExportQualitySheet(
                 loaded = loaded,

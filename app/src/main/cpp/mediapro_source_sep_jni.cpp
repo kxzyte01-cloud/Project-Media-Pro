@@ -15,6 +15,8 @@ constexpr const char *kLogTag = "MediaProSourceSep";
 // Cap a single native chunk at ~60s @ 48 kHz (2,880,000 samples per channel) to bound
 // native heap allocations and prevent integer overflow on untrusted/malformed callers.
 constexpr int32_t kMaxChunkSamples = 48000 * 60;
+// Allow up to 2x output upsampling (e.g. 24 kHz -> 48 kHz) while preventing multi-GB NewFloatArray allocations.
+constexpr int32_t kMaxOutputSamplesPerChannel = kMaxChunkSamples * 2;
 
 // Exact ABI-matched structs from k2-fsa/sherpa-onnx v2.0.2 sherpa-onnx/c-api/c-api.h
 // (lines 4847-4962). Keep synchronized with SHERPA_VERSION in scripts/fetch_native_deps.sh.
@@ -82,6 +84,7 @@ std::mutex g_apiMutex;
 SourceSepCApi g_api;
 struct HandleEntry {
     const SherpaOnnxOfflineSourceSeparation *ptr;
+    std::mutex processMutex;
     explicit HandleEntry(const SherpaOnnxOfflineSourceSeparation *p) : ptr(p) {}
     ~HandleEntry() {
         if (ptr != nullptr && g_api.destroy != nullptr) {
@@ -205,11 +208,25 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "Failed to create Spleeter separator");
         return 0L;
     }
-    {
+    try {
+        auto entry = std::make_shared<HandleEntry>(ss);
+        ss = nullptr; // Ownership transferred to HandleEntry; destructor releases on emplace failure.
         std::lock_guard<std::mutex> lock(g_handlesMutex);
-        g_activeHandles.emplace(reinterpret_cast<uintptr_t>(ss), std::make_shared<HandleEntry>(ss));
+        g_activeHandles.emplace(reinterpret_cast<uintptr_t>(entry->ptr), entry);
+        return reinterpret_cast<jlong>(entry->ptr);
+    } catch (const std::exception &e) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception registering Spleeter handle: %s", e.what());
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Unknown C++ exception registering Spleeter handle");
     }
-    return reinterpret_cast<jlong>(ss);
+    if (ss != nullptr && g_api.destroy != nullptr) {
+        try {
+            g_api.destroy(ss);
+        } catch (...) {
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception cleaning up Spleeter handle");
+        }
+    }
+    return 0L;
 }
 
 JNIEXPORT jlong JNICALL
@@ -247,11 +264,25 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "Failed to create UVR MDX-Net separator");
         return 0L;
     }
-    {
+    try {
+        auto entry = std::make_shared<HandleEntry>(ss);
+        ss = nullptr; // Ownership transferred to HandleEntry; destructor releases on emplace failure.
         std::lock_guard<std::mutex> lock(g_handlesMutex);
-        g_activeHandles.emplace(reinterpret_cast<uintptr_t>(ss), std::make_shared<HandleEntry>(ss));
+        g_activeHandles.emplace(reinterpret_cast<uintptr_t>(entry->ptr), entry);
+        return reinterpret_cast<jlong>(entry->ptr);
+    } catch (const std::exception &e) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception registering UVR handle: %s", e.what());
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Unknown C++ exception registering UVR handle");
     }
-    return reinterpret_cast<jlong>(ss);
+    if (ss != nullptr && g_api.destroy != nullptr) {
+        try {
+            g_api.destroy(ss);
+        } catch (...) {
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception cleaning up UVR handle");
+        }
+    }
+    return 0L;
 }
 
 JNIEXPORT jfloatArray JNICALL
@@ -298,6 +329,8 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
     const auto *ss = handleRef->ptr;
     const SherpaOnnxSourceSeparationOutput *out = nullptr;
     try {
+        // Serialize concurrent process calls on the same native separator handle.
+        std::lock_guard<std::mutex> processLock(handleRef->processMutex);
         out = g_api.process(ss, channels, 2, static_cast<int32_t>(leftLen), static_cast<int32_t>(sampleRate));
     } catch (const std::exception &e) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "C++ exception during vocal separation: %s", e.what());
@@ -317,11 +350,15 @@ Java_com_projectmediapro_feature_captions_SherpaSourceSeparationNativeBridge_nat
         // sherpa-onnx contract: stems[0] is vocals for both Spleeter 2-stems and UVR MDX-Net.
         const SherpaOnnxSourceSeparationStem &vocals = out->stems[0];
         if (vocals.samples != nullptr && vocals.num_channels >= 1 &&
-            vocals.n > 0 && vocals.n <= (std::numeric_limits<int32_t>::max() / 2) &&
+            vocals.n > 0 && vocals.n <= kMaxOutputSamplesPerChannel &&
             vocals.samples[0] != nullptr) {
             const jsize outN = static_cast<jsize>(vocals.n);
             const jsize totalLen = outN * 2;
             packedResult = env->NewFloatArray(totalLen);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                packedResult = nullptr;
+            }
             if (packedResult != nullptr) {
                 env->SetFloatArrayRegion(packedResult, 0, outN, vocals.samples[0]);
                 if (env->ExceptionCheck()) {

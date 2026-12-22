@@ -156,12 +156,17 @@ class Media3VideoExporter(
                     }
                     runCatching { if (outputFile.exists()) outputFile.delete() }
                     throw cancelled
-                } catch (fallbackErr: Exception) {
+                } catch (fallbackErr: Throwable) {
                     runCatching { if (outputFile.exists()) outputFile.delete() }
                     throw fallbackErr
                 } finally {
                     fallbackCompositor?.releaseHostResources()
                 }
+            } catch (primaryUnexpected: Throwable) {
+                if (primaryUnexpected !is CancellationException) {
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                }
+                throw primaryUnexpected
             }
         } finally {
             runCatching { if (silentGapFile.exists()) silentGapFile.delete() }
@@ -479,16 +484,21 @@ class Media3VideoExporter(
             } else {
                 null
             }
-            val compositor = ExportOverlayCompositor(
-                project = project,
-                mediaStorage = mediaStorage,
-                widthPx = spec.width,
-                heightPx = spec.height,
-                captionDocument = captionDocument,
-                captionFrameSource = exportCaptionSource,
-                onHostRelease = { exportRendererRef?.release() },
-                maxCompositorLongEdge = memoryBudget.compositorMaxLongEdge,
-            )
+            val compositor = try {
+                ExportOverlayCompositor(
+                    project = project,
+                    mediaStorage = mediaStorage,
+                    widthPx = spec.width,
+                    heightPx = spec.height,
+                    captionDocument = captionDocument,
+                    captionFrameSource = exportCaptionSource,
+                    onHostRelease = { exportRendererRef?.release() },
+                    maxCompositorLongEdge = memoryBudget.compositorMaxLongEdge,
+                )
+            } catch (t: Throwable) {
+                runCatching { exportRendererRef?.release() }
+                throw t
+            }
             activeCompositor = compositor
             compositionVideoEffects.add(OverlayEffect(ImmutableList.of<TextureOverlay>(compositor)))
         }

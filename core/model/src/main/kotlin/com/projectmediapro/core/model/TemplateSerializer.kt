@@ -2,9 +2,9 @@ package com.projectmediapro.core.model
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 object TemplateSerializer {
     private val json = Json {
@@ -23,7 +23,7 @@ object TemplateSerializer {
 
     fun deserialize(rawJson: String): Template {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
-        val peekedVersion = root?.get("schemaVersion")?.jsonPrimitive?.intOrNull
+        val peekedVersion = (root?.get("schemaVersion") as? JsonPrimitive)?.intOrNull
         if (peekedVersion != null && peekedVersion != Template.CURRENT_SCHEMA_VERSION) {
             throw SerializationException("Unsupported template schema version: $peekedVersion")
         }

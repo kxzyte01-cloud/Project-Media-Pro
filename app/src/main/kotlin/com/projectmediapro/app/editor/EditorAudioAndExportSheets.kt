@@ -4,6 +4,7 @@ import java.util.Locale
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -665,6 +666,7 @@ internal fun VoiceoverSheet(
     captionDocument: CaptionDocument? = null,
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
+    onDismissLockedChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -813,8 +815,19 @@ internal fun VoiceoverSheet(
         }
     }
 
+    LaunchedEffect(isRecording, isTransitioning) {
+        onDismissLockedChange(isRecording || isTransitioning)
+    }
+
+    BackHandler(enabled = isRecording || isTransitioning) {
+        if (isRecording && !isTransitioning) {
+            stopAndInsert(dismissAfterStop = true)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            onDismissLockedChange(false)
             val rec = activeRecorder
             activeRecorder = null
             if (rec != null) {

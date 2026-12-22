@@ -74,7 +74,7 @@ class BrushStrokeCanvasRenderer {
         heightPx: Float,
         opacity: Float = 1f,
     ) {
-        if (widthPx <= 1f || heightPx <= 1f || opacity <= 0.005f) return
+        if (!(widthPx > 1f) || !(heightPx > 1f) || !(opacity > 0.005f)) return
         val clean = stroke.sanitized()
         if (clean.points.isEmpty()) return
         val modeled = NativeInkStrokeModeler.modelStroke(clean.points, clean.smoothing)
@@ -100,7 +100,7 @@ class BrushStrokeCanvasRenderer {
         durationMs: Long,
         opacity: Float = 1f,
     ) {
-        if (widthPx <= 1f || heightPx <= 1f || opacity <= 0.005f) return
+        if (!(widthPx > 1f) || !(heightPx > 1f) || !(opacity > 0.005f)) return
         val clean = config.sanitized()
         if (clean.isEmpty) return
 
@@ -159,7 +159,9 @@ class BrushStrokeCanvasRenderer {
         layerOpacity: Float,
     ) {
         if (modeled.isEmpty()) return
-        val baseRadius = (stroke.sizeFraction * minDim * 0.5f).coerceIn(1.5f, minDim * 0.08f)
+        val maxRadius = (minDim * 0.08f).coerceAtLeast(0.5f)
+        val minRadius = min(1.5f, maxRadius)
+        val baseRadius = (stroke.sizeFraction * minDim * 0.5f).coerceIn(minRadius, maxRadius)
         val baseColor = stroke.colorArgb.toInt()
         val combinedAlpha = (stroke.opacity * layerOpacity).coerceIn(0f, 1f)
 

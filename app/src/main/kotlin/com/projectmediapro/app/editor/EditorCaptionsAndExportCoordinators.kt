@@ -812,6 +812,7 @@ class EditorExportCoordinator(
         val runId = activeExportRunId.incrementAndGet()
         val outputFile = File(tempDirectory, "export_${idProvider()}.mp4")
         try {
+            foregroundController.setOnTimeoutListener { handleForegroundTimeout(runId) }
             foregroundController.start()
             withContext(ioDispatcher) {
                 outputFile.parentFile?.mkdirs()
@@ -889,6 +890,7 @@ class EditorExportCoordinator(
             }
         } finally {
             if (activeExportRunId.get() == runId) {
+                foregroundController.setOnTimeoutListener(null)
                 foregroundController.stop()
             }
             runCatching { if (outputFile.exists()) outputFile.delete() }
@@ -1014,6 +1016,7 @@ class EditorExportCoordinator(
         var lastError: EditorError? = null
 
         try {
+            foregroundController.setOnTimeoutListener { handleForegroundTimeout(runId) }
             foregroundController.start()
             for ((index, range) in ranges.withIndex()) {
                 currentCoroutineContext().ensureActive()
@@ -1144,13 +1147,25 @@ class EditorExportCoordinator(
             }
         } finally {
             if (activeExportRunId.get() == runId) {
+                foregroundController.setOnTimeoutListener(null)
                 foregroundController.stop()
             }
         }
     }
 
+    private fun handleForegroundTimeout(runId: Long) {
+        if (!activeExportRunId.compareAndSet(runId, runId + 1L)) return
+        foregroundController.setOnTimeoutListener(null)
+        val active = exportJob
+        if (active != null) cancellingExportJob = active
+        active?.cancel()
+        exportJob = null
+        store.updateLoaded { it.copy(export = ExportUiState.Idle, error = EditorError.EXPORT_FAILED) }
+    }
+
     fun cancelExport() {
         activeExportRunId.incrementAndGet()
+        foregroundController.setOnTimeoutListener(null)
         foregroundController.stop()
         val active = exportJob
         if (active != null) cancellingExportJob = active
