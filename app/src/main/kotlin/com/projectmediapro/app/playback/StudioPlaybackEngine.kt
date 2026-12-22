@@ -39,8 +39,6 @@ import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
-import com.projectmediapro.core.model.ClipAnimationEvaluator
-import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import java.io.File
@@ -81,20 +79,25 @@ class StudioPlaybackEngine(
 
     /**
      * Master video player. Media3 1.4.1 does NOT support changing the video effects list of an
-     * already-prepared player: mounting the GL grade effect on a live player (exactly what adding
-     * a transition does) re-registers the sink's input stream with a new effect chain and fails
-     * with ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED. Whenever the required effects set changes,
-     * [swapVideoPlayer] therefore RELEASES this player and builds a fresh one with
-     * setVideoEffects() applied BEFORE setMediaItems()/prepare() — the proven pattern
-     * PipPreviewPool already uses. The preview TextureView rebinds by collecting
-     * [videoPlayerFlow].
+     * already-prepared player: mounting a GL effect on a live player re-registers the sink's
+     * input stream with a new effect chain and fails with ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED.
+     * Whenever the required effects set changes, [swapVideoPlayer] builds and configures a fresh
+     * player with setVideoEffects() applied BEFORE setMediaItems()/prepare() (only releasing the
+     * previous player after the new one succeeds). Transitions/clip animations preview in Compose
+     * (EditorPreviewStage.MainVideoTransformLayer). If a GL effect or stack fails frame processing,
+     * [reportError] records it in [failedSingleEffects]/[failedEffectSignatures], exposes the
+     * bypassed names via [bypassedPreviewEffects], and surfaces up to 4 nested causes (220 chars).
      */
     private var activeVideoListener: Player.Listener? = null
-    private val _videoPlayer = kotlinx.coroutines.flow.MutableStateFlow(buildVideoPlayer())
+    private val _videoPlayer: kotlinx.coroutines.flow.MutableStateFlow<ExoPlayer> = run {
+        val (initialPlayer, initialListener) = buildVideoPlayer()
+        activeVideoListener = initialListener
+        kotlinx.coroutines.flow.MutableStateFlow(initialPlayer)
+    }
     val videoPlayer: ExoPlayer get() = _videoPlayer.value
     val videoPlayerFlow: kotlinx.coroutines.flow.StateFlow<ExoPlayer> get() = _videoPlayer
 
-    private fun buildVideoPlayer(): ExoPlayer {
+    private fun buildVideoPlayer(): Pair<ExoPlayer, Player.Listener> {
         val built = ExoPlayer.Builder(
             appContext, buildLiveAudioRenderersFactory(appContext, videoProcessor),
         ).setLoadControl(
@@ -110,9 +113,8 @@ class StudioPlaybackEngine(
         built.playWhenReady = false
         built.setAudioAttributes(mediaAttributes(), /* handleAudioFocus= */ false)
         val listener = videoPlayerListener(owner = built)
-        activeVideoListener = listener
         built.addListener(listener)
-        return built
+        return built to listener
     }
 
     private fun videoPlayerListener(owner: ExoPlayer): Player.Listener = object : Player.Listener {
@@ -227,6 +229,8 @@ class StudioPlaybackEngine(
     val videoAspectRatio: kotlinx.coroutines.flow.StateFlow<Float?> = _videoAspectRatio
     private val _auditionClipId = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val auditionClipId: kotlinx.coroutines.flow.StateFlow<String?> = _auditionClipId
+    private val _bypassedPreviewEffects = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+    val bypassedPreviewEffects: kotlinx.coroutines.flow.StateFlow<List<String>> = _bypassedPreviewEffects
 
 
     private var timeline = PlaybackTimeline()
@@ -244,6 +248,14 @@ class StudioPlaybackEngine(
     private var mountedMask = false
     private var morphCutSpans: List<MorphCutClipSpan> = emptyList()
     private var hasEverMountedEffects = false
+
+    /**
+     * Remembers individual effects and multi-effect stacks that failed with
+     * ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED during this session so toggling unrelated effects
+     * never forgets prior failures or re-triggers the same crash loop.
+     */
+    private val failedSingleEffects = HashSet<String>()
+    private val failedEffectSignatures = HashSet<List<String>>()
     private var lastSegmentIndex = -1
     private var lastVideoDspConfig: AudioDspConfig? = null
     private var lastAppliedMorphCut: MorphCutLiveState? = null
@@ -426,12 +438,8 @@ class StudioPlaybackEngine(
         lastAppliedBeatFx = null
         val activeEntryAtPreserve = clock.activeAt(preserveMs)
         val activeAtPreserve = activeEntryAtPreserve?.segment
-        val resolvedGradeAtPreserve = if (activeEntryAtPreserve != null && activeAtPreserve != null) {
-            val posInClip = (preserveMs - activeEntryAtPreserve.timelineStartMs).coerceIn(0L, activeEntryAtPreserve.timelineDurationMs)
-            resolveGradeWithTransition(activeAtPreserve, posInClip, activeEntryAtPreserve.timelineDurationMs)
-        } else {
-            null
-        }
+        // Transitions/animations preview via the Compose stage; the GL grade carries color only.
+        val resolvedGradeAtPreserve = activeAtPreserve?.grade
         val visualParamsChanged = activeAtPreserve != null && (
             resolvedGradeAtPreserve != lastAppliedGrade ||
                 activeAtPreserve.lut != lastAppliedLut ||
@@ -703,8 +711,12 @@ class StudioPlaybackEngine(
         pipPool.release()
         auditionPlayer?.release()
         auditionPlayer = null
+        failedSingleEffects.clear()
+        failedEffectSignatures.clear()
+        _bypassedPreviewEffects.value = emptyList()
         activeVideoListener?.let { listener -> runCatching { videoPlayer.removeListener(listener) } }
         activeVideoListener = null
+        runCatching { videoPlayer.clearVideoSurface() }
         videoPlayer.release()
     }
 
@@ -771,7 +783,9 @@ class StudioPlaybackEngine(
         }
         var master = masterPlayer() ?: return
         if (playing && master === videoPlayer && master.playerError != null) {
-            swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = true)
+            if (!swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = true)) {
+                return
+            }
             master = masterPlayer() ?: return
         }
         master.playWhenReady = playing
@@ -873,9 +887,15 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun rebuildVideoEffects(force: Boolean, deferPrepare: Boolean = false): Boolean {
+    private fun rebuildVideoEffects(
+        force: Boolean,
+        deferPrepare: Boolean = false,
+        resetRetries: Boolean = true,
+    ): Boolean {
         val anyMorphCut = MorphCutMath.buildExportWindows(morphCutSpans).isNotEmpty()
-        val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity || it.hasTransitions }
+        // Transitions and clip animations preview in Compose (MainVideoTransformLayer /
+        // MainStillImageLayer) rather than mounting LiveColorGradeGlEffect just for a transform or scrim.
+        val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
         val anyLut = timeline.videoSegments.any { it.lut.isActive }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         val anyGlow = timeline.videoSegments.any { it.glow.isActive }
@@ -883,13 +903,33 @@ class StudioPlaybackEngine(
         // Parity with Media3VideoExporter's `hasAnyMask` gate (still-image clips included): a mask
         // applied to any video or still clip must mount ShapeMaskGlEffect in preview exactly as in export.
         val anyMask = timeline.videoSegments.any { it.mask.enabled }
-        val wantMorphCut = anyMorphCut
-        val wantGrade = anyGrade
-        val wantLut = anyLut
-        val wantRain = anyRain
-        val wantGlow = anyGlow
-        val wantCornerPin = anyCornerPin
-        val wantMask = anyMask
+        val requestedNames = buildList {
+            if (anyMorphCut) add("MorphCut")
+            if (anyGrade) add("Grade")
+            if (anyLut) add("Lut")
+            if (anyRain) add("Rain")
+            if (anyGlow) add("Glow")
+            if (anyCornerPin) add("CornerPin")
+            if (anyMask) add("Mask")
+        }
+        val candidateNames = requestedNames.filter { it !in failedSingleEffects }
+        // shortcut: bypass the full stack when a previously failed multi-effect signature is a
+        // subset of candidateNames; upgrade to per-effect bisection if multi-effect stacks grow.
+        val effectiveNames = if (candidateNames.isNotEmpty() &&
+            failedEffectSignatures.any { sig -> candidateNames.containsAll(sig) }
+        ) {
+            emptyList()
+        } else {
+            candidateNames
+        }
+        val bypassed = requestedNames.filter { it !in effectiveNames }
+        val wantMorphCut = "MorphCut" in effectiveNames
+        val wantGrade = "Grade" in effectiveNames
+        val wantLut = "Lut" in effectiveNames
+        val wantRain = "Rain" in effectiveNames
+        val wantGlow = "Glow" in effectiveNames
+        val wantCornerPin = "CornerPin" in effectiveNames
+        val wantMask = "Mask" in effectiveNames
         if (!force &&
             wantMorphCut == mountedMorphCut &&
             wantGrade == mountedGrade &&
@@ -899,7 +939,43 @@ class StudioPlaybackEngine(
             wantCornerPin == mountedCornerPin &&
             wantMask == mountedMask
         ) {
+            if (_bypassedPreviewEffects.value != bypassed) {
+                _bypassedPreviewEffects.value = bypassed
+            }
             return false
+        }
+        val effects = buildList {
+            if (wantMorphCut) add(morphCutEffect)
+            if (wantGrade) add(gradeEffect)
+            if (wantLut) add(cubeLutEffect)
+            if (wantRain) add(rainEffect)
+            if (wantGlow) add(glowEffect)
+            if (wantCornerPin) add(cornerPinEffect)
+            if (wantMask) add(maskEffect)
+        }
+        if (effects.isNotEmpty() || hasEverMountedEffects) {
+            val canApplyInPlace = !hasEverMountedEffects &&
+                videoPlayer.playbackState == Player.STATE_IDLE &&
+                videoPlayer.mediaItemCount == 0
+            val applied = if (canApplyInPlace) {
+                if (effects.isEmpty() || runCatchingEffectSetup { videoPlayer.setVideoEffects(effects) }) {
+                    true
+                } else {
+                    // Replace a potentially half-configured idle player with a clean passthrough
+                    // instance so subsequent submitTimeline()/prepare() never runs on dirty state.
+                    swapVideoPlayer(emptyList(), deferPrepare = true, resetRetries = false)
+                    false
+                }
+            } else {
+                // Media3 1.4.1 cannot apply a CHANGED effects list to an already-prepared player —
+                // rebuild the player so effects land on a fresh pipeline BEFORE setMediaItems/prepare.
+                swapVideoPlayer(effects, deferPrepare, resetRetries = resetRetries)
+            }
+            if (!applied) return false
+            hasEverMountedEffects = true
+        }
+        if (_bypassedPreviewEffects.value != bypassed) {
+            _bypassedPreviewEffects.value = bypassed
         }
         mountedMorphCut = wantMorphCut
         if (!wantMorphCut) {
@@ -907,12 +983,22 @@ class StudioPlaybackEngine(
             lastAppliedMorphCut = null
         }
         mountedGrade = wantGrade
+        if (!wantGrade) {
+            gradeEffect.update(ColorGradeParams())
+            gradeEffect.updateBeat(BeatFxSnapshot())
+            lastAppliedGrade = null
+            lastAppliedBeatFx = null
+        }
         mountedLut = wantLut
         if (!wantLut) {
             cubeLutEffect.update(CubeLutParams.DISABLED)
             lastAppliedLut = null
         }
         mountedRain = wantRain
+        if (!wantRain) {
+            rainEffect.update(RainGlassParams(enabled = false))
+            lastAppliedRain = null
+        }
         mountedGlow = wantGlow
         if (!wantGlow) {
             glowEffect.update(GlowParams.DISABLED)
@@ -927,20 +1013,6 @@ class StudioPlaybackEngine(
         if (!wantMask) {
             maskEffect.update(ShapeMaskParams.DISABLED)
             lastAppliedMask = null
-        }
-        val effects = desiredVideoEffects()
-        if (effects.isNotEmpty() || hasEverMountedEffects) {
-            val canApplyInPlace = !hasEverMountedEffects &&
-                videoPlayer.playbackState == Player.STATE_IDLE &&
-                videoPlayer.mediaItemCount == 0
-            hasEverMountedEffects = true
-            if (canApplyInPlace) {
-                if (effects.isNotEmpty()) videoPlayer.setVideoEffects(effects)
-            } else {
-                // Media3 1.4.1 cannot apply a CHANGED effects list to an already-prepared player —
-                // rebuild the player so effects land on a fresh pipeline BEFORE setMediaItems/prepare.
-                swapVideoPlayer(effects, deferPrepare, resetRetries = true)
-            }
         }
         return true
     }
@@ -957,19 +1029,34 @@ class StudioPlaybackEngine(
         effects: List<GlEffect>,
         deferPrepare: Boolean,
         resetRetries: Boolean = true,
-    ) {
-        if (released) return
+    ): Boolean {
+        if (released) return false
         val previous = _videoPlayer.value
+        val previousListener = activeVideoListener
         val resumeAt = _playheadMs.value
         val resumePlaying = transportPlaying || previous.playWhenReady
-        activeVideoListener?.let { listener -> runCatching { previous.removeListener(listener) } }
-        activeVideoListener = null
-        previous.release()
-        val fresh = buildVideoPlayer()
-        fresh.volume = if (_masterMuted.value) 0f else focusDuckGain
-        if (effects.isNotEmpty()) fresh.setVideoEffects(effects)
-        if (resumePlaying && clock.playableCount > 0) fresh.playWhenReady = true
+        var candidate: Pair<ExoPlayer, Player.Listener>? = null
+        val configured = runCatchingEffectSetup {
+            val pair = buildVideoPlayer()
+            candidate = pair
+            pair.first.volume = if (_masterMuted.value) 0f else focusDuckGain
+            if (effects.isNotEmpty()) pair.first.setVideoEffects(effects)
+            if (resumePlaying && clock.playableCount > 0) pair.first.playWhenReady = true
+        }
+        val freshPair = candidate
+        if (!configured || freshPair == null) {
+            runCatching { freshPair?.first?.release() }
+            resumeAfterTransientLoss = false
+            setTransport(false)
+            focus.abandon()
+            return false
+        }
+        val (fresh, freshListener) = freshPair
+        previousListener?.let { listener -> runCatching { previous.removeListener(listener) } }
+        activeVideoListener = freshListener
         _videoPlayer.value = fresh
+        runCatching { previous.clearVideoSurface() }
+        previous.release()
         if (resetRetries) {
             retryCounts.remove("Video")
             lastVideoRetryAtMs = 0L
@@ -979,6 +1066,7 @@ class StudioPlaybackEngine(
         lastVideoSpeed = Float.NaN
         lastAppliedMorphCut = null
         lastAppliedGrade = null
+        lastAppliedBeatFx = null
         lastAppliedLut = null
         lastAppliedRain = null
         lastAppliedGlow = null
@@ -991,7 +1079,29 @@ class StudioPlaybackEngine(
                 scheduleTick()
             }
         }
+        return true
     }
+
+    /**
+     * Runs synchronous player/effect setup, turning recoverable failures (including a missing
+     * Media3 effect class) into a fatal diagnostic while letting CancellationException and fatal
+     * JVM errors such as OutOfMemoryError propagate.
+     */
+    private inline fun runCatchingEffectSetup(setup: () -> Unit): Boolean =
+        try {
+            setup()
+            true
+        } catch (failure: Throwable) {
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            if (failure !is Exception && failure !is LinkageError) throw failure
+            val msg = failure.message?.trim()?.takeIf { it.isNotEmpty() } ?: failure.javaClass.simpleName
+            _diagnostic.value = PlaybackDiagnostic(
+                id = ++diagnosticCounter,
+                message = "Video player effect setup failed ($msg)",
+                fatal = true,
+            )
+            false
+        }
 
     /** The effects list matching the currently mounted flags (rebuild order = mount order). */
     private fun desiredVideoEffects(): List<GlEffect> = buildList {
@@ -1002,6 +1112,16 @@ class StudioPlaybackEngine(
         if (mountedGlow) add(glowEffect)
         if (mountedCornerPin) add(cornerPinEffect)
         if (mountedMask) add(maskEffect)
+    }
+
+    private fun mountedEffectNames(): List<String> = buildList {
+        if (mountedMorphCut) add("MorphCut")
+        if (mountedGrade) add("Grade")
+        if (mountedLut) add("Lut")
+        if (mountedRain) add("Rain")
+        if (mountedGlow) add("Glow")
+        if (mountedCornerPin) add("CornerPin")
+        if (mountedMask) add("Mask")
     }
 
 
@@ -1153,7 +1273,8 @@ class StudioPlaybackEngine(
             lastVideoSpeed = targetSpeed
             lastSpeedChangeAtMs = now
         }
-        val effectiveGrade = resolveGradeWithTransition(segment, posInClip, entry.timelineDurationMs)
+        // Transitions/animations preview in Compose; the GL grade carries base color grading only.
+        val effectiveGrade = segment.grade
         if (effectiveGrade != lastAppliedGrade) {
             gradeEffect.update(effectiveGrade)
             lastAppliedGrade = effectiveGrade
@@ -1193,29 +1314,23 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun resolveGradeWithTransition(
-        segment: PlaybackVideoSegment,
-        posInClipMs: Long,
-        clipDurationMs: Long,
-    ): ColorGradeParams {
-        val effects = segment.visualEffects
-        val anim = segment.animation
-        val hasTrans = effects != null && effects.hasGradeTransitions
-        val hasAnim = anim != null && !anim.isIdentity
-        if (!hasTrans && !hasAnim) return segment.grade
-        val trans = if (effects != null && effects.hasGradeTransitions) {
-            effects.transitionTransformAt(posInClipMs, clipDurationMs)
-        } else {
-            ClipTransitionTransform.IDENTITY
+    private fun formatPlaybackErrorDetail(error: PlaybackException): String {
+        val parts = ArrayList<String>(4)
+        val seen = ArrayList<Throwable>(4)
+        var current: Throwable? = error.cause
+        while (current != null && seen.size < 4 && seen.none { it === current }) {
+            seen.add(current)
+            val cls = current.javaClass.simpleName.ifBlank { current.javaClass.name }
+            val msg = current.message?.trim()?.takeIf { it.isNotEmpty() }
+            parts.add(if (msg != null) "$cls: $msg" else cls)
+            current = current.cause
         }
-        val animTrans = if (anim != null && !anim.isIdentity) {
-            ClipAnimationEvaluator.toVideoTransitionTransform(
-                ClipAnimationEvaluator.evaluate(anim, posInClipMs, clipDurationMs),
-            )
+        val tail = if (parts.isNotEmpty()) {
+            parts.joinToString(" -> ")
         } else {
-            ClipTransitionTransform.IDENTITY
+            error.message?.trim()?.takeIf { it.isNotEmpty() } ?: "unknown"
         }
-        return segment.grade.withTransition(trans.combine(animTrans))
+        return "${error.errorCodeName}: $tail".take(220)
     }
 
 
@@ -1249,7 +1364,28 @@ class StudioPlaybackEngine(
         val retries = retryCounts[label] ?: 0
         val now = nowMs()
         val videoCooldownReady = label != "Video" || lastVideoRetryAtMs == 0L || (now - lastVideoRetryAtMs) >= VIDEO_RETRY_COOLDOWN_MS
-        val detail = "${error.errorCodeName}: ${error.cause?.javaClass?.simpleName ?: error.message ?: "unknown"}"
+        val detail = formatPlaybackErrorDetail(error)
+        if (label == "Video" && error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) {
+            val failedEffects = mountedEffectNames()
+            if (failedEffects.isNotEmpty()) {
+                if (failedEffects.size == 1) {
+                    failedSingleEffects.add(failedEffects[0])
+                } else {
+                    failedEffectSignatures.add(failedEffects)
+                }
+                val resumeAt = _playheadMs.value
+                val recovered = rebuildVideoEffects(force = true, deferPrepare = false, resetRetries = false)
+                if (!recovered) return true
+                for (lane in lanes.values) lane.seekToTimeline(resumeAt)
+                _diagnostic.value = PlaybackDiagnostic(
+                    id = ++diagnosticCounter,
+                    message = "Preview GPU FX (${failedEffects.joinToString("+")}) bypassed — playback continues; export still applies them ($detail)",
+                    fatal = false,
+                )
+                scheduleTick()
+                return false
+            }
+        }
         if (!fatal && retries < 1 && videoCooldownReady) {
             retryCounts[label] = retries + 1
             if (label == "Video") lastVideoRetryAtMs = now
@@ -1263,7 +1399,11 @@ class StudioPlaybackEngine(
                     // A plain stop/seek/prepare on the SAME player keeps the failed effects
                     // pipeline alive and the error simply re-fires. Rebuild the player from
                     // scratch so the desired effects are applied BEFORE prepare().
-                    swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = false)
+                    if (swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = false)) {
+                        for (lane in lanes.values) lane.seekToTimeline(_playheadMs.value)
+                    } else {
+                        return true
+                    }
                 }
                 label.startsWith("Lane ") -> {
                     val kind = AudioLaneKind.entries.firstOrNull { label == "Lane $it" }

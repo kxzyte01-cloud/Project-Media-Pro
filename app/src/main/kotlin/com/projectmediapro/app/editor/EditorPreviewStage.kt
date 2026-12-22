@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -97,6 +98,7 @@ import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.ClipAnimationEvaluator
 import com.projectmediapro.core.model.KeyframeInterpolator
+import com.projectmediapro.core.model.MainTrackTimeline
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.TextAlignment
@@ -151,6 +153,7 @@ fun EditorPreviewStage(
     val diagnostic by diagnosticFlow.collectAsStateWithLifecycle()
 
     val observedVideoRatio by engine.videoAspectRatio.collectAsStateWithLifecycle()
+    val bypassedPreviewEffects by engine.bypassedPreviewEffects.collectAsStateWithLifecycle()
     // Swap-aware master player: the engine replaces its video player whenever the required
     // effects set changes (Media3 1.4.1 cannot change effects on an already-prepared player).
     // Collecting the flow recomposes the stage so the preview TextureView rebinds to the fresh
@@ -204,6 +207,7 @@ fun EditorPreviewStage(
                 MainVideoTransformLayer(
                     project = project,
                     playheadFlow = playheadFlow,
+                    bypassedPreviewEffects = bypassedPreviewEffects,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     MainVideoTextureSurface(
@@ -775,52 +779,109 @@ private fun PreviewDynamicLayers(
 private fun MainVideoTransformLayer(
     project: Project,
     playheadFlow: StateFlow<Long>,
+    bypassedPreviewEffects: List<String> = emptyList(),
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
-    val videoWindows = remember(project) {
-        var cursor = 0L
-        project.videoClips().mapNotNull { clip ->
-            val dur = TimelineSanitizer.effectiveDurationMs(clip)
-            val start = cursor
-            val end = start + dur
-            cursor = end
-            if (dur > 0L) PreviewClipWindow(clip, start, end, dur) else null
-        }
+    val videoWindows = remember(project) { MainTrackTimeline.windows(project.videoClips()) }
+    val activeWindow = remember(videoWindows, playheadMs) {
+        MainTrackTimeline.activeAt(videoWindows, playheadMs)
     }
-    val activeClip = remember(videoWindows, playheadMs) {
-        videoWindows.firstOrNull { playheadMs >= it.startMs && playheadMs < it.endMs }?.clip
-            ?: videoWindows.lastOrNull()?.clip
+    val activeClip = activeWindow?.clip
+    // Transitions and clip animations preview in Compose using the same ClipTransitionTransform /
+    // ClipAnimationEvaluator math as export, avoiding a GL effect mount or ExoPlayer rebuild for
+    // every transition edit. Still clips are rendered above by MainStillImageLayer.
+    val stageTrans = if (activeWindow != null && activeClip?.isStillImage != true) {
+        val durMs = activeWindow.durationMs.coerceAtLeast(1L)
+        val posInClipMs = (playheadMs - activeWindow.startMs).coerceIn(0L, durMs)
+        evaluateSafeStageTransition(activeClip, posInClipMs, durMs)
+    } else {
+        SafeStageTransition.IDENTITY
     }
-    val safeCrop = activeClip?.crop?.sanitized()?.takeUnless { it.isIdentity }
+
+    val geometryClip = activeClip
+    val safeCrop = geometryClip?.crop?.sanitized()?.takeUnless { it.isIdentity }
     val cropScaleX = if (safeCrop != null) (1f / (safeCrop.right - safeCrop.left).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
     val cropScaleY = if (safeCrop != null) (1f / (safeCrop.bottom - safeCrop.top).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
     val cropCenterX = if (safeCrop != null) (safeCrop.left + safeCrop.right) * 0.5f else 0.5f
     val cropCenterY = if (safeCrop != null) (safeCrop.top + safeCrop.bottom) * 0.5f else 0.5f
-    val flipX = if (activeClip?.flipHorizontal == true) -1f else 1f
-    val flipY = if (activeClip?.flipVertical == true) -1f else 1f
-    val rotDeg = (activeClip?.rotationDegrees ?: 0).toFloat()
+    val flipX = if (geometryClip?.flipHorizontal == true) -1f else 1f
+    val flipY = if (geometryClip?.flipVertical == true) -1f else 1f
+    val rotDeg = (geometryClip?.rotationDegrees ?: 0).toFloat()
 
-    // Outer layer applies rotation/flip; inner layer applies normalized crop first (matches Media3VideoExporter).
-    Box(
-        modifier = modifier.graphicsLayer {
-            rotationZ = rotDeg
-            scaleX = flipX
-            scaleY = flipY
-        },
-    ) {
+    Box(modifier.clipToBounds()) {
+        // Transition motion wraps the clip transform (matching MainStillImageLayer order).
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = cropScaleX
-                    scaleY = cropScaleY
-                    translationX = (0.5f - cropCenterX) * size.width * cropScaleX
-                    translationY = (0.5f - cropCenterY) * size.height * cropScaleY
+                    rotationZ = stageTrans.rotationDegrees
+                    scaleX = stageTrans.scale
+                    scaleY = stageTrans.scale
+                    translationX = stageTrans.translationXFraction * size.width
+                    translationY = -stageTrans.translationYFraction * size.height
                 },
         ) {
-            content()
+            // Outer layer applies rotation/flip; inner layer applies normalized crop first (matches Media3VideoExporter).
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationZ = rotDeg
+                        scaleX = flipX
+                        scaleY = flipY
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = cropScaleX
+                            scaleY = cropScaleY
+                            translationX = (0.5f - cropCenterX) * size.width * cropScaleX
+                            translationY = (0.5f - cropCenterY) * size.height * cropScaleY
+                        },
+                ) {
+                    content()
+                }
+            }
+        }
+        if (stageTrans.lumaBurn > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFFA640).copy(alpha = (stageTrans.lumaBurn * 0.45f).coerceIn(0f, 0.55f))),
+            )
+        }
+        if (stageTrans.scrimAlpha > 0.001f) {
+            val scrimColor = if (stageTrans.scrimIsWhite) Color.White else Color.Black
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimColor.copy(alpha = stageTrans.scrimAlpha)),
+            )
+        }
+        val activeFx = activeClip?.visualEffects
+        val hasShaderOnlyTransition = activeClip?.isStillImage != true && activeFx != null && (
+            (activeFx.transitionIn !in VIDEO_LIVE_PREVIEWED_TRANSITIONS && activeFx.fadeInMs > 0L) ||
+                (activeFx.transitionOut !in VIDEO_LIVE_PREVIEWED_TRANSITIONS && activeFx.fadeOutMs > 0L)
+            )
+        if (hasShaderOnlyTransition || bypassedPreviewEffects.isNotEmpty()) {
+            Surface(
+                color = Color(0xCC0F172A),
+                contentColor = Color(0xFFBAE6FD),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+            ) {
+                Text(
+                    text = "GL FX on export",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
         }
     }
 }
@@ -940,35 +1001,20 @@ private fun MainStillImageLayer(
     modifier: Modifier = Modifier,
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
-    val videoClipsSnapshot = remember(project) { project.videoClips() }
-    val activeClip = remember(videoClipsSnapshot, playheadMs) {
-        videoClipsSnapshot.firstOrNull { clip ->
-            val start = clip.startTimeMs.coerceAtLeast(0L)
-            val end = start + TimelineSanitizer.effectiveDurationMs(clip)
-            end > start && playheadMs >= start && playheadMs < end
-        } ?: videoClipsSnapshot.lastOrNull()?.takeIf { last ->
-            val end = last.startTimeMs.coerceAtLeast(0L) + TimelineSanitizer.effectiveDurationMs(last)
-            end > 0L && playheadMs == end
-        }
+    val videoWindows = remember(project) { MainTrackTimeline.windows(project.videoClips()) }
+    val activeWindow = remember(videoWindows, playheadMs) {
+        MainTrackTimeline.activeAt(videoWindows, playheadMs)
     }
-    if (activeClip?.isStillImage != true) return
+    if (activeWindow?.clip?.isStillImage != true) return
+    val activeClip = activeWindow.clip
     val imagePath = clipFilePaths[activeClip.id] ?: engine.stillImagePathFor(activeClip.id)
     val activeCrop = remember(activeClip.crop) {
         activeClip.crop?.sanitized()?.takeUnless { it.isIdentity }
     }
-    val clipStartMs = activeClip.startTimeMs.coerceAtLeast(0L)
-    val clipDurMs = TimelineSanitizer.effectiveDurationMs(activeClip).coerceAtLeast(1L)
+    val clipStartMs = activeWindow.startMs
+    val clipDurMs = activeWindow.durationMs.coerceAtLeast(1L)
     val posInClipMs = (playheadMs - clipStartMs).coerceIn(0L, clipDurMs)
-    val activeFx = activeClip.visualEffects
-    val baseTransitionTransform = if (activeFx?.hasGradeTransitions == true) {
-        activeFx.transitionTransformAt(posInClipMs, clipDurMs)
-    } else {
-        ClipTransitionTransform.IDENTITY
-    }
-    val stillAnimTransform = ClipAnimationEvaluator.evaluate(activeClip.animation, posInClipMs, clipDurMs)
-    val transitionTransform = baseTransitionTransform.combine(
-        ClipAnimationEvaluator.toVideoTransitionTransform(stillAnimTransform),
-    )
+    val stageTrans = evaluateSafeStageTransition(activeClip, posInClipMs, clipDurMs)
     val gradeParams = remember(activeClip.visualEffects) {
         EditorPlaybackMapper.toColorGradeParams(activeClip.visualEffects)
     }
@@ -978,8 +1024,8 @@ private fun MainStillImageLayer(
     val hasGlOnlyFx = remember(gradeParams, activeClip.visualEffects) {
         val fx = activeClip.visualEffects
         val hasGpuTransition = fx != null && (
-            (fx.transitionIn !in setOf(ClipTransition.NONE, ClipTransition.FADE_BLACK, ClipTransition.FADE_WHITE) && fx.fadeInMs > 0L) ||
-                (fx.transitionOut !in setOf(ClipTransition.NONE, ClipTransition.FADE_BLACK, ClipTransition.FADE_WHITE) && fx.fadeOutMs > 0L)
+            (fx.transitionIn !in COMPOSE_PREVIEWED_TRANSITIONS && fx.fadeInMs > 0L) ||
+                (fx.transitionOut !in COMPOSE_PREVIEWED_TRANSITIONS && fx.fadeOutMs > 0L)
             )
         (gradeParams.look != StudioLook.NONE && gradeParams.lookIntensity > 0.001f) ||
             gradeParams.highlights != 0f ||
@@ -1073,11 +1119,11 @@ private fun MainStillImageLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        rotationZ = transitionTransform.rotationDegrees
-                        scaleX = transitionTransform.scale
-                        scaleY = transitionTransform.scale
-                        translationX = transitionTransform.translationXFraction * stageWidthPx
-                        translationY = -transitionTransform.translationYFraction * stageHeightPx
+                        rotationZ = stageTrans.rotationDegrees
+                        scaleX = stageTrans.scale
+                        scaleY = stageTrans.scale
+                        translationX = stageTrans.translationXFraction * stageWidthPx
+                        translationY = -stageTrans.translationYFraction * stageHeightPx
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -1103,19 +1149,19 @@ private fun MainStillImageLayer(
                 }
             }
         }
-        if (transitionTransform.lumaBurn > 0.001f) {
+        if (stageTrans.lumaBurn > 0.001f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFFFFA640).copy(alpha = (transitionTransform.lumaBurn * 0.45f).coerceIn(0f, 0.55f))),
+                    .background(Color(0xFFFFA640).copy(alpha = (stageTrans.lumaBurn * 0.45f).coerceIn(0f, 0.55f))),
             )
         }
-        if (transitionTransform.scrimAlpha > 0.001f) {
-            val scrimColor = if (transitionTransform.scrimIsWhite) Color.White else Color.Black
+        if (stageTrans.scrimAlpha > 0.001f) {
+            val scrimColor = if (stageTrans.scrimIsWhite) Color.White else Color.Black
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(scrimColor.copy(alpha = transitionTransform.scrimAlpha.coerceIn(0f, 1f))),
+                    .background(scrimColor.copy(alpha = stageTrans.scrimAlpha)),
             )
         }
         if (hasGlOnlyFx) {
@@ -1312,6 +1358,74 @@ private fun applyExifOrientation(path: String, bitmap: Bitmap): Bitmap {
         transformed
     }.getOrDefault(bitmap)
 }
+
+// Transitions whose primary motion/scrim/flash preview in Compose (export adds directional/radial
+// blur and edge mirroring where applicable).
+private val COMPOSE_PREVIEWED_TRANSITIONS: Set<ClipTransition> = setOf(
+    ClipTransition.NONE,
+    ClipTransition.FADE_BLACK,
+    ClipTransition.FADE_WHITE,
+    ClipTransition.ZOOM_IN,
+    ClipTransition.ZOOM_OUT,
+    ClipTransition.WHIP_LEFT,
+    ClipTransition.WHIP_RIGHT,
+    ClipTransition.SLIDE_UP,
+    ClipTransition.SLIDE_DOWN,
+    ClipTransition.SPIN_CW,
+    ClipTransition.SPIN_CCW,
+    ClipTransition.FLASH_ZOOM,
+    ClipTransition.LUMA_BURN,
+)
+
+// Video clips also preview MORPH_CUT live via MorphCutGlEffect unless bypassed in bypassedPreviewEffects.
+private val VIDEO_LIVE_PREVIEWED_TRANSITIONS: Set<ClipTransition> =
+    COMPOSE_PREVIEWED_TRANSITIONS + ClipTransition.MORPH_CUT
+
+private data class SafeStageTransition(
+    val scale: Float = 1f,
+    val rotationDegrees: Float = 0f,
+    val translationXFraction: Float = 0f,
+    val translationYFraction: Float = 0f,
+    val scrimAlpha: Float = 0f,
+    val scrimIsWhite: Boolean = false,
+    val lumaBurn: Float = 0f,
+) {
+    companion object {
+        val IDENTITY = SafeStageTransition()
+    }
+}
+
+private fun evaluateSafeStageTransition(
+    clip: Clip?,
+    posInClipMs: Long,
+    durMs: Long,
+): SafeStageTransition {
+    if (clip == null) return SafeStageTransition.IDENTITY
+    val fx = clip.visualEffects
+    val base = if (fx?.hasGradeTransitions == true) {
+        fx.transitionTransformAt(posInClipMs, durMs)
+    } else {
+        ClipTransitionTransform.IDENTITY
+    }
+    val animTrans = clip.animation?.takeIf { !it.isIdentity }?.let {
+        ClipAnimationEvaluator.toVideoTransitionTransform(
+            ClipAnimationEvaluator.evaluate(it, posInClipMs, durMs),
+        )
+    } ?: ClipTransitionTransform.IDENTITY
+    val combined = base.combine(animTrans)
+    return SafeStageTransition(
+        scale = safeFinite(combined.scale, 1f).coerceIn(0.05f, 10f),
+        rotationDegrees = safeFinite(combined.rotationDegrees, 0f),
+        translationXFraction = safeFinite(combined.translationXFraction, 0f).coerceIn(-4f, 4f),
+        translationYFraction = safeFinite(combined.translationYFraction, 0f).coerceIn(-4f, 4f),
+        scrimAlpha = safeFinite(combined.scrimAlpha, 0f).coerceIn(0f, 1f),
+        scrimIsWhite = combined.scrimIsWhite,
+        lumaBurn = safeFinite(combined.lumaBurn, 0f).coerceIn(0f, 1f),
+    )
+}
+
+private fun safeFinite(value: Float, fallback: Float = 0f): Float =
+    if (value.isFinite()) value else fallback
 
 private data class PreviewClipWindow(
     val clip: Clip,
