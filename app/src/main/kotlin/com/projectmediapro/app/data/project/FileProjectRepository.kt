@@ -101,6 +101,7 @@ class FileProjectRepository(
                 updatedAt = now,
                 schemaVersion = Project.CURRENT_SCHEMA_VERSION,
             )
+            deletedProjectIds.remove(projectId)
             writeProjectAtomically(project)
             project
         }
@@ -195,6 +196,7 @@ class FileProjectRepository(
                 mutex.withLock {
                     AtomicFileStore.ensureDirectory(directory, "projects")
                     if (projectFile(newId).exists()) throw IOException("Generated duplicate project ID already exists: $newId")
+                    deletedProjectIds.remove(newId)
                     writeProjectAtomically(cloned)
                 }
                 onProjectDuplicated?.invoke(id, newId)
@@ -214,10 +216,10 @@ class FileProjectRepository(
         runOnIo {
             withContext(NonCancellable) {
                 mutex.withLock {
-                    deletedProjectIds.add(id)
                     AtomicFileStore.ensureDirectory(directory, "projects")
                     val target = projectFile(id)
                     if (target.exists() && !target.delete()) throw IOException("Could not delete project file: ${target.name}")
+                    deletedProjectIds.add(id)
                 }
                 var mediaFailure: Exception? = null
                 try {

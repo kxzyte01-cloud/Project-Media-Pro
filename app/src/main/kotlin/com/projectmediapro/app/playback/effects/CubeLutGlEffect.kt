@@ -73,7 +73,7 @@ class CubeLutGlEffect(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CubeLutData>?): Boolean =
                 size > 4
         }
-        private val missingLuts = ConcurrentHashMap.newKeySet<String>()
+        private val missingLutRetryAfterNs = ConcurrentHashMap<String, Long>()
         private val inFlightLuts = ConcurrentHashMap.newKeySet<String>()
         private val released = AtomicBoolean(false)
         private val loaderExecutor = if (loadSynchronously) {
@@ -97,19 +97,22 @@ class CubeLutGlEffect(
                 val p = paramsProvider?.invoke(presentationTimeUs)?.sanitized() ?: params
                 if (p.isActive && p.lutId != uploadedLutId) {
                     val cached = synchronized(cacheLock) { decodedCache[p.lutId] }
+                    val retryAfterNs = missingLutRetryAfterNs[p.lutId]
+                    val inCooldown = retryAfterNs != null && System.nanoTime() < retryAfterNs
                     if (cached != null) {
                         uploadDecodedLut(p.lutId, cached)
-                    } else if (p.lutId in missingLuts) {
-                        uploadedLutId = p.lutId
+                    } else if (inCooldown) {
                         uploadedLutSize = 0
                     } else if (loadSynchronously) {
                         val loaded = CubeLutStorage.loadLut(appContext, p.lutId)
                         if (loaded != null && loaded.size >= CubeLutParser.MIN_LUT_DIM) {
-                            synchronized(cacheLock) { decodedCache[p.lutId] = loaded }
-                            missingLuts.remove(p.lutId)
+                            synchronized(cacheLock) {
+                                if (!released.get()) decodedCache[p.lutId] = loaded
+                            }
+                            missingLutRetryAfterNs.remove(p.lutId)
                             uploadDecodedLut(p.lutId, loaded)
                         } else {
-                            missingLuts.add(p.lutId)
+                            missingLutRetryAfterNs[p.lutId] = System.nanoTime() + MISSING_LUT_RETRY_COOLDOWN_NS
                             uploadedLutId = p.lutId
                             uploadedLutSize = 0
                         }
@@ -167,10 +170,12 @@ class CubeLutGlEffect(
                         if (released.get()) return@execute
                         val data = CubeLutStorage.loadLut(appContext, lutId)
                         if (data != null && data.size >= CubeLutParser.MIN_LUT_DIM) {
-                            synchronized(cacheLock) { decodedCache[lutId] = data }
-                            missingLuts.remove(lutId)
-                        } else {
-                            missingLuts.add(lutId)
+                            synchronized(cacheLock) {
+                                if (!released.get()) decodedCache[lutId] = data
+                            }
+                            missingLutRetryAfterNs.remove(lutId)
+                        } else if (!released.get()) {
+                            missingLutRetryAfterNs[lutId] = System.nanoTime() + MISSING_LUT_RETRY_COOLDOWN_NS
                         }
                     } finally {
                         inFlightLuts.remove(lutId)
@@ -221,7 +226,7 @@ class CubeLutGlEffect(
             released.set(true)
             loaderExecutor?.shutdownNow()
             synchronized(cacheLock) { decodedCache.clear() }
-            missingLuts.clear()
+            missingLutRetryAfterNs.clear()
             if (lutTexIds[0] != 0) {
                 GLES20.glDeleteTextures(1, lutTexIds, 0)
                 lutTexIds[0] = 0
@@ -233,6 +238,8 @@ class CubeLutGlEffect(
     }
 
     companion object {
+        private const val MISSING_LUT_RETRY_COOLDOWN_NS = 2_000_000_000L
+
         const val FRAGMENT_SHADER: String =
             "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
                 "precision highp float;\n" +

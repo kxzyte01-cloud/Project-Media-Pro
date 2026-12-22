@@ -264,8 +264,8 @@ object OfflineVoiceDubMath {
                         idx += batch
                     }
                     out.flush()
+                    fos.fd.sync()
                 }
-                fos.fd.sync()
             }
             com.projectmediapro.app.data.AtomicFileStore.atomicMove(partFile, file)
         } catch (t: Throwable) {

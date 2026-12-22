@@ -472,7 +472,7 @@ class Media3VideoExporter(
         if (hasOverlays) {
             var exportRendererRef: CaptionCanvasRenderer? = null
             val exportCaptionSource = if (captionDocument != null) {
-                val exportRenderer = CaptionCanvasRenderer().apply {
+                val exportRenderer = CaptionCanvasRenderer(File(appContext.filesDir, "fonts")).apply {
                     updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
                     updateDanceSettings(project.lyricDanceSettings)
                     updateBeatMarkers(project.beatMarkers)

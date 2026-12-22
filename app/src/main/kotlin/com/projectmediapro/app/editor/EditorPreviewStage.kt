@@ -134,7 +134,8 @@ fun EditorPreviewStage(
     onEvent: (EditorEvent) -> Unit,
 ) {
     val project = loaded.project
-    val captionRenderer = remember { CaptionCanvasRenderer() }
+    val stageContext = LocalContext.current
+    val captionRenderer = remember(stageContext) { CaptionCanvasRenderer(java.io.File(stageContext.filesDir, "fonts")) }
     DisposableEffect(captionRenderer) {
         onDispose {
             captionRenderer.release()

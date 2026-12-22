@@ -112,7 +112,9 @@ private class LineLayout(
  * Time handling: captions appear at `start + document.globalOffsetUs`. Nothing reads a wall
  * clock, so a frozen [positionMs] (paused playback) redraws the identical frame.
  */
-class CaptionCanvasRenderer : CaptionFrameSource {
+class CaptionCanvasRenderer(
+    private val allowedFontsRoot: File? = null,
+) : CaptionFrameSource {
 
     @Volatile private var document: CaptionDocument? = null
     @Volatile private var danceSettings: LyricDanceSettings = LyricDanceSettings()
@@ -587,12 +589,18 @@ class CaptionCanvasRenderer : CaptionFrameSource {
         }
         if (path == cachedCustomFontPath) return cachedFileTypeface
         cachedCustomFontPath = path
-        val file = File(path)
-        cachedFileTypeface = if (file.isFile) {
-            runCatching { Typeface.createFromFile(file) }.getOrNull()
-        } else {
-            null
+        if ('\u0000' in path || path.split('/', '\\').any { it == ".." }) {
+            cachedFileTypeface = null
+            return null
         }
+        cachedFileTypeface = runCatching {
+            val file = File(path).canonicalFile
+            val root = allowedFontsRoot?.canonicalFile?.path?.let { rootPath ->
+                if (rootPath.endsWith(File.separator)) rootPath else "$rootPath${File.separator}"
+            }
+            val allowed = root == null || file.path.startsWith(root)
+            if (allowed && file.isFile) Typeface.createFromFile(file) else null
+        }.getOrNull()
         return cachedFileTypeface
     }
 
