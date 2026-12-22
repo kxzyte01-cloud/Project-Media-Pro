@@ -142,7 +142,6 @@ class AppContainer(appContext: Context) {
 
     val pcmSpoolDirectory: File = File(context.cacheDir, "pcm_spool")
     val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory)
-    val modelsDirectory: File = File(context.filesDir, "whisper_models")
     val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
     val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory)
     val aiIntraOpThreads: Int by lazy { DeviceMemoryBudget.resolve(context).aiIntraOpThreads }
@@ -165,7 +164,7 @@ class AppContainer(appContext: Context) {
             File(context.filesDir, "luts"),
             motionPacksDirectory,
         ),
-        modelDirs = listOf(modelsDirectory, onnxModelsDirectory),
+        modelDirs = listOf(onnxModelsDirectory),
         exportCacheDir = exportTempDirectory,
     )
 

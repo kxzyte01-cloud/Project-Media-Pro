@@ -18,6 +18,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class OnnxModelManagerTest {
 
@@ -338,6 +342,104 @@ class OnnxModelManagerTest {
             assertEquals("known-good", existingModel.readText())
             val stagingLeftovers = root.listFiles()?.filter { it.name.contains(".staging.") }.orEmpty()
             assertTrue("Staging dir must be cleaned up", stagingLeftovers.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteModelAwait_signalsSherpaNativeLockAbortAndWaitsForActiveInference() {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_lock_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val manager = OnnxModelManager(modelsDirectory = root)
+            val vadDir = manager.variantDir(OnnxModelVariant.SILERO_VAD).apply { mkdirs() }
+            File(vadDir, "silero_vad.onnx").writeText("vad")
+
+            val enteredInference = CountDownLatch(1)
+            val inferenceExited = AtomicBoolean(false)
+            val sawAbortInInference = AtomicBoolean(false)
+            val deleteSawInferenceStillRunning = AtomicBoolean(false)
+
+            val inferenceThread = Thread {
+                SherpaNativeLock.withInferenceLock {
+                    enteredInference.countDown()
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                    while (!SherpaNativeLock.isAbortRequested() && System.nanoTime() < deadline) {
+                        Thread.sleep(5)
+                    }
+                    sawAbortInInference.set(SherpaNativeLock.isAbortRequested())
+                    Thread.sleep(25)
+                    inferenceExited.set(true)
+                }
+            }
+            inferenceThread.start()
+            assertTrue("Inference thread must acquire read lock", enteredInference.await(3, TimeUnit.SECONDS))
+
+            runBlocking {
+                manager.deleteModelAwait(OnnxModelVariant.SILERO_VAD)
+                if (!inferenceExited.get()) {
+                    deleteSawInferenceStillRunning.set(true)
+                }
+            }
+            inferenceThread.join(3_000L)
+
+            assertTrue("Inference must observe SherpaNativeLock.isAbortRequested()", sawAbortInInference.get())
+            assertTrue("Inference thread must have exited before delete completed", inferenceExited.get())
+            assertFalse("deleteModelAwait must not finish while inference holds read lock", deleteSawInferenceStillRunning.get())
+            assertFalse("pendingMutations must return to 0 after delete", SherpaNativeLock.isAbortRequested())
+            assertNull(manager.resolveModelPaths().sileroVadFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadModel_rejectsExcessiveHttpsRedirects() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_redir_cap_${System.nanoTime()}").apply { mkdirs() }
+        val hops = AtomicInteger(0)
+        try {
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr ->
+                    val nextHop = hops.incrementAndGet()
+                    FakeRedirectConnection(
+                        URL(urlStr),
+                        "https://github.com/k2-fsa/sherpa-onnx/releases/download/hop-$nextHop/silero_vad.onnx",
+                    )
+                },
+            )
+            manager.downloadModel(OnnxModelVariant.SILERO_VAD)
+            val state = manager.state.value
+            assertTrue("Expected Error state on redirect loop, got $state", state is OnnxModelState.Error)
+            assertEquals("Redirect loop must stop after MAX_REDIRECTS + 1 hops", 6, hops.get())
+            assertNull(manager.resolveModelPaths().sileroVadFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadModel_rejectsTarSlipPathTraversalEntry() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_tarslip_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val archive = buildTarBz2(
+                mapOf(
+                    "../escaped_tarslip.txt" to "malicious".toByteArray(),
+                    "sherpa-onnx-omnilingual/tokens.txt" to "a 1\n".toByteArray(),
+                    "sherpa-onnx-omnilingual/model.int8.onnx" to "onnx".toByteArray(),
+                ),
+            )
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+                expectedSha256Provider = { sha256Hex(archive) },
+            )
+            manager.downloadModel(OnnxModelVariant.OMNILINGUAL_300M)
+            val state = manager.state.value
+            assertTrue("Expected Error state on tar-slip entry, got $state", state is OnnxModelState.Error)
+            assertEquals("Model download blocked by security check.", (state as OnnxModelState.Error).detail)
+            assertFalse("Tar-slip file must never be written outside staging dir", File(root, "escaped_tarslip.txt").exists())
+            assertFalse(manager.isInstalled(OnnxModelVariant.OMNILINGUAL_300M))
         } finally {
             root.deleteRecursively()
         }

@@ -96,10 +96,16 @@ class ClipAnimationTest {
             outDurationMs = 500L,
         )
         val safe = config.sanitized(maxClipDurationMs = 1L)
+        assertTrue(
+            "Combined in + out must not exceed maxClipDurationMs",
+            safe.inDurationMs + safe.outDurationMs <= 1L,
+        )
         assertEquals(1L, safe.inDurationMs)
-        assertEquals(1L, safe.outDurationMs)
-        val tf = ClipAnimationEvaluator.evaluate(config, positionInClipMs = 0L, clipDurationMs = 1L)
-        assertTrue(tf.scale.isFinite())
+        assertEquals(0L, safe.outDurationMs)
+        val tfStart = ClipAnimationEvaluator.evaluate(config, positionInClipMs = 0L, clipDurationMs = 1L)
+        val tfEnd = ClipAnimationEvaluator.evaluate(config, positionInClipMs = 1L, clipDurationMs = 1L)
+        assertTrue(tfStart.scale.isFinite() && tfStart.opacity.isFinite())
+        assertTrue(tfEnd.scale.isFinite() && tfEnd.opacity.isFinite())
     }
 
     @Test

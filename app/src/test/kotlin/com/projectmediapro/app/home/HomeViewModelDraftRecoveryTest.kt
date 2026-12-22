@@ -2,6 +2,7 @@ package com.projectmediapro.app.home
 
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.project.FileProjectRepository
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -13,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -96,5 +98,71 @@ class HomeViewModelDraftRecoveryTest {
 
         assertTrue(viewModel.uiState.value.projects.isEmpty())
         assertNull(repository.getProject(committed.id))
+    }
+
+    @Test
+    fun startupRecovery_recoversPersistedProjectsAndIsolatesCorruptOrTempFiles() = runTest(testDispatcher) {
+        val now = AtomicLong(5_000L)
+        val projectsDir = folder.newFolder("projects-recover")
+        val mediaStorage = ProjectMediaStorage(folder.newFolder("media-recover"))
+        val writerRepo = FileProjectRepository(
+            directory = projectsDir,
+            ioDispatcher = testDispatcher,
+            clock = { now.addAndGet(1_000L) },
+            mediaStorage = mediaStorage,
+        )
+
+        val older = writerRepo.createProject("Older Draft")
+        val newer = writerRepo.createProject("Newer Draft")
+        // Simulate an interrupted write leaving a truncated project file and a leftover temp file
+        File(projectsDir, "corrupt_draft${FileProjectRepository.FILE_SUFFIX}").writeText("{truncated json")
+        File(projectsDir, "${FileProjectRepository.FILE_SUFFIX}.partial.tmp").writeText("{partial")
+
+        val recoveredRepo = FileProjectRepository(
+            directory = projectsDir,
+            ioDispatcher = testDispatcher,
+            clock = { now.addAndGet(1_000L) },
+            mediaStorage = mediaStorage,
+        )
+        val viewModel = HomeViewModel(
+            projectRepository = recoveredRepo,
+            ioDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isLoading)
+        assertNull(state.errorMessage)
+        assertEquals(listOf(newer.id, older.id), state.projects.map { it.id })
+        assertEquals(0, state.unsupportedSchemaCount)
+    }
+
+    @Test
+    fun startupRecovery_tracksUnsupportedFutureSchemaProjectsSeparately() = runTest(testDispatcher) {
+        val now = AtomicLong(1_000L)
+        val projectsDir = folder.newFolder("projects-schema")
+        val mediaStorage = ProjectMediaStorage(folder.newFolder("media-schema"))
+        val repository = FileProjectRepository(
+            directory = projectsDir,
+            ioDispatcher = testDispatcher,
+            clock = { now.incrementAndGet() },
+            mediaStorage = mediaStorage,
+        )
+
+        val valid = repository.createProject("Supported V1")
+        File(projectsDir, "future_project${FileProjectRepository.FILE_SUFFIX}").writeText(
+            """{"id":"future_project","title":"Future","schemaVersion":99,"tracks":[]}""",
+        )
+
+        val viewModel = HomeViewModel(
+            projectRepository = repository,
+            ioDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isLoading)
+        assertEquals(listOf(valid.id), state.projects.map { it.id })
+        assertEquals(1, state.unsupportedSchemaCount)
     }
 }

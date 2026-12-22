@@ -127,7 +127,7 @@ data class ClipAnimationConfig(
                     if (total <= maxClipDurationMs) {
                         inMs to outMs
                     } else if (maxClipDurationMs < 2L) {
-                        1L to 1L
+                        maxClipDurationMs to 0L
                     } else {
                         val scaledIn = ((inMs.toDouble() / total.toDouble()) * maxClipDurationMs)
                             .toLong()
