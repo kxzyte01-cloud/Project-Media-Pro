@@ -204,6 +204,12 @@ fun EditorPreviewStage(
             ) {
                 val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                 val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                var liveOverride by remember { mutableStateOf<CanvasLiveOverride?>(null) }
+                var activeSnap by remember { mutableStateOf<SnapGuideResult?>(null) }
+                LaunchedEffect(project.id) {
+                    liveOverride = null
+                    activeSnap = null
+                }
 
                 // 1. Main Video Surface with leaf-isolated crop/rotate/flip transform (slot avoids 60 Hz TextureView recompose)
                 MainVideoTransformLayer(
@@ -238,6 +244,7 @@ fun EditorPreviewStage(
                     stageMaxWidth = maxWidth,
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
+                    liveOverride = liveOverride,
                 )
 
                 // 2b. Live Broadcast News Overlays (draw-only leaf composable; 1:1 with export)
@@ -259,6 +266,21 @@ fun EditorPreviewStage(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+
+                // 3b. Direct On-Canvas Manipulation Overlay (tap select, drag/pinch/rotate, handles & snap guides)
+                CanvasDirectManipulationOverlay(
+                    loaded = loaded,
+                    engine = engine,
+                    playheadFlow = playheadFlow,
+                    stageWidthPx = stageWidthPx,
+                    stageHeightPx = stageHeightPx,
+                    liveOverride = liveOverride,
+                    activeSnap = activeSnap,
+                    onLiveOverrideChange = { liveOverride = it },
+                    onActiveSnapChange = { activeSnap = it },
+                    onEvent = onEvent,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
                 // 4. Playback Diagnostic Pill
                 val diagMsg = diagnostic?.message
@@ -398,6 +420,7 @@ private fun PreviewDynamicLayers(
     stageMaxWidth: Dp,
     stageWidthPx: Float,
     stageHeightPx: Float,
+    liveOverride: CanvasLiveOverride? = null,
 ) {
     val project = loaded.project
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
@@ -443,13 +466,21 @@ private fun PreviewDynamicLayers(
                     base = baseResolved,
                     anim = ClipAnimationEvaluator.evaluate(overlay.animation, localOffsetMs, durMs),
                 )
+                val activeOverlayOverride = liveOverride?.takeIf {
+                    it.target == CanvasTransformTarget.OverlayClip(overlay.id)
+                }
+                val effCenterX = activeOverlayOverride?.centerX ?: resolved.centerX
+                val effCenterY = activeOverlayOverride?.centerY ?: resolved.centerY
+                val effWidthFrac = (activeOverlayOverride?.sizeValue ?: overlay.overlayWidthFraction)
+                    .coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                val effRotation = activeOverlayOverride?.rotationDegrees ?: resolved.rotationDegrees
                 val style = overlay.overlayStyle?.sanitized()
                 val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
                 if (combinedOpacity > 0.005f) {
-                    val widthFrac = overlay.overlayWidthFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                    val widthFrac = effWidthFrac
                     val boxW = stageMaxWidth * widthFrac
-                    val offsetXPx = ((resolved.centerX - 0.5f) * stageWidthPx).roundToInt()
-                    val offsetYPx = ((resolved.centerY - 0.5f) * stageHeightPx).roundToInt()
+                    val offsetXPx = ((effCenterX - 0.5f) * stageWidthPx).roundToInt()
+                    val offsetYPx = ((effCenterY - 0.5f) * stageHeightPx).roundToInt()
                     val isSelected = overlay.id == loaded.selectedClipId
                     val cornerPercent = ((style?.cornerRadiusFraction ?: 0f) * 50f).roundToInt().coerceIn(0, 50)
                     val overlayShape = RoundedCornerShape(percent = cornerPercent)
@@ -464,7 +495,7 @@ private fun PreviewDynamicLayers(
                             .graphicsLayer {
                                 scaleX = resolved.scale
                                 scaleY = resolved.scale
-                                rotationZ = resolved.rotationDegrees
+                                rotationZ = effRotation
                                 alpha = combinedOpacity
                             }
                             .then(
@@ -648,11 +679,15 @@ private fun PreviewDynamicLayers(
                     anim = ClipAnimationEvaluator.evaluate(textClip.animation, localOffsetMs, durMs),
                 )
                 if (resolved.opacity > 0.005f) {
+                    val activeTextOverride = liveOverride?.takeIf {
+                        it.target == CanvasTransformTarget.TextClip(textClip.id)
+                    }
                     val density = LocalDensity.current
-                    val widthFrac = textClip.overlayWidthFraction.coerceIn(0.25f, 0.95f)
+                    val widthFrac = (activeTextOverride?.sizeValue ?: textClip.overlayWidthFraction).coerceIn(0.25f, 0.95f)
                     val boxW = stageMaxWidth * widthFrac
-                    val clampedX = resolved.centerX.coerceIn(-0.5f, 1.5f)
-                    val clampedY = resolved.centerY.coerceIn(-0.5f, 1.5f)
+                    val clampedX = (activeTextOverride?.centerX ?: resolved.centerX).coerceIn(-0.5f, 1.5f)
+                    val clampedY = (activeTextOverride?.centerY ?: resolved.centerY).coerceIn(-0.5f, 1.5f)
+                    val effTextRotation = activeTextOverride?.rotationDegrees ?: resolved.rotationDegrees
                     val offsetXPx = ((clampedX - 0.5f) * stageWidthPx).roundToInt()
                     val offsetYPx = ((clampedY - 0.5f) * stageHeightPx).roundToInt()
                     val isSelected = textClip.id == loaded.selectedClipId
@@ -720,7 +755,7 @@ private fun PreviewDynamicLayers(
                             .graphicsLayer {
                                 scaleX = resolved.scale
                                 scaleY = resolved.scale
-                                rotationZ = resolved.rotationDegrees
+                                rotationZ = effTextRotation
                                 alpha = resolved.opacity
                             }
                             .then(

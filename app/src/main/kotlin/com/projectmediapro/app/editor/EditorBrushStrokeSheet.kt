@@ -103,7 +103,7 @@ internal fun BrushStrokeSheet(
     var previewElapsedMs by remember(existing?.id) { mutableLongStateOf(2_000L) }
 
     LaunchedEffect(replayNonce, drawMode, drawDurationFrac, activePoints.isEmpty()) {
-        if (drawMode == BrushDrawMode.DRAW_ON && strokes.isNotEmpty() && activePoints.isEmpty() && replayNonce > 0) {
+        if (drawMode != BrushDrawMode.STATIC && strokes.isNotEmpty() && activePoints.isEmpty() && replayNonce > 0) {
             isReplayingDrawOn = true
             val durationMs = 2_000L
             val startNanos = System.nanoTime()
@@ -123,7 +123,7 @@ internal fun BrushStrokeSheet(
     val committedConfig = remember(strokes, drawMode, drawDurationFrac, isReplayingDrawOn) {
         BrushStrokeConfig(
             strokes = strokes,
-            drawMode = if (isReplayingDrawOn) BrushDrawMode.DRAW_ON else BrushDrawMode.STATIC,
+            drawMode = if (isReplayingDrawOn) drawMode else BrushDrawMode.STATIC,
             drawDurationFraction = drawDurationFrac,
         )
     }
@@ -260,7 +260,7 @@ internal fun BrushStrokeSheet(
             ) {
                 Text("Undo Stroke")
             }
-            if (drawMode == BrushDrawMode.DRAW_ON) {
+            if (drawMode != BrushDrawMode.STATIC) {
                 OutlinedButton(
                     onClick = { replayNonce++ },
                     enabled = strokes.isNotEmpty() && activePoints.isEmpty(),

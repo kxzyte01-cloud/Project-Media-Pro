@@ -117,13 +117,42 @@ object VideoTrackEngine {
             if (newStartMs < 0L || newEndMs <= newStartMs || newEndMs > sourceDurationMs || newEndMs - newStartMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) {
                 return@modifyClipTrack null
             }
+            val oldStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)
+            val oldTimelineDurMs = TimelineSanitizer.effectiveDurationMs(clip)
+            val oldSourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
             val timelineDurationMs = SpeedRampEvaluator.scaledDurationMs(newEndMs - newStartMs, clip.playbackSpeed, clip.speedRamp)
+            val updatedKeyframes = if (clip.keyframes.isEmpty()) {
+                emptyList()
+            } else {
+                val startDeltaSourceMs = newStartMs - oldStartMs
+                val startDeltaTimelineMs = if (startDeltaSourceMs >= 0L) {
+                    SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(startDeltaSourceMs, oldSourceSpanMs, clip.playbackSpeed, clip.speedRamp)
+                } else {
+                    -SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(-startDeltaSourceMs, newEndMs - newStartMs, clip.playbackSpeed, clip.speedRamp)
+                }
+                clip.keyframes.mapNotNull { kf ->
+                    val absMs = if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) {
+                        (kf.timeFraction * oldTimelineDurMs.toFloat()).toLong()
+                    } else {
+                        kf.timeOffsetMs
+                    }
+                    val shifted = absMs - startDeltaTimelineMs
+                    if (shifted in 0L..timelineDurationMs) {
+                        kf.copy(
+                            timeOffsetMs = shifted,
+                            timeFraction = if (timelineDurationMs > 0L) (shifted.toFloat() / timelineDurationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            }
             val updatedEffects = clip.visualEffects?.sanitized(timelineDurationMs)?.takeUnless { it.isIdentity }
             val updatedAnimation = clip.animation?.sanitized(timelineDurationMs)?.takeUnless { it.isIdentity }
             val safeFadeIn = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, timelineDurationMs)
             val safeFadeOut = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, timelineDurationMs)
             clips.toMutableList().apply {
-                set(clipIndex, clip.copy(durationMs = timelineDurationMs, trimStartMs = newStartMs, trimEndMs = newEndMs, sourceDurationMs = sourceDurationMs, audioFadeInMs = safeFadeIn, audioFadeOutMs = safeFadeOut, visualEffects = updatedEffects, animation = updatedAnimation))
+                set(clipIndex, clip.copy(durationMs = timelineDurationMs, trimStartMs = newStartMs, trimEndMs = newEndMs, sourceDurationMs = sourceDurationMs, audioFadeInMs = safeFadeIn, audioFadeOutMs = safeFadeOut, visualEffects = updatedEffects, animation = updatedAnimation, keyframes = updatedKeyframes))
             }
         }
 
@@ -141,9 +170,35 @@ object VideoTrackEngine {
             if (offsetMs < TimelineSanitizer.MIN_CLIP_DURATION_MS || secondSourceDurationMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) {
                 return@modifyClipTrack null
             }
-            val splitPointMs = currentStartMs + offsetMs
-            val firstDurationMs = SpeedRampEvaluator.scaledDurationMs(offsetMs, clip.playbackSpeed, clip.speedRamp)
-            val secondDurationMs = SpeedRampEvaluator.scaledDurationMs(secondSourceDurationMs, clip.playbackSpeed, clip.speedRamp)
+            val splitPointMs = TimelineSanitizer.saturatingAdd(currentStartMs, offsetMs)
+            val flattenRamp = clip.speedRamp != SpeedRampPreset.NONE
+            val splitTimelineOffsetMsPre = SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
+                sourceOffsetMs = offsetMs,
+                sourceSpanMs = currentDurationMs,
+                baseSpeed = clip.playbackSpeed,
+                preset = clip.speedRamp,
+            )
+            val totalTimelineDurMs = TimelineSanitizer.effectiveDurationMs(clip)
+            val firstDurationMs = if (flattenRamp) {
+                splitTimelineOffsetMsPre.coerceAtLeast(1L)
+            } else {
+                SpeedRampEvaluator.scaledDurationMs(offsetMs, clip.playbackSpeed, SpeedRampPreset.NONE)
+            }
+            val secondDurationMs = if (flattenRamp) {
+                (totalTimelineDurMs - splitTimelineOffsetMsPre).coerceAtLeast(1L)
+            } else {
+                SpeedRampEvaluator.scaledDurationMs(secondSourceDurationMs, clip.playbackSpeed, SpeedRampPreset.NONE)
+            }
+            val firstSpeed = if (flattenRamp) {
+                (offsetMs.toFloat() / firstDurationMs.toFloat()).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
+            } else {
+                clip.playbackSpeed
+            }
+            val secondSpeed = if (flattenRamp) {
+                (secondSourceDurationMs.toFloat() / secondDurationMs.toFloat()).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
+            } else {
+                clip.playbackSpeed
+            }
             val firstFx = clip.visualEffects?.copy(transitionOut = ClipTransition.NONE, fadeOutMs = 0L)?.sanitized(firstDurationMs)?.takeUnless { it.isIdentity }
             val secondFx = clip.visualEffects?.copy(transitionIn = ClipTransition.NONE, fadeInMs = 0L)?.sanitized(secondDurationMs)?.takeUnless { it.isIdentity }
             val firstAnim = clip.animation?.copy(outPreset = ClipOutAnimation.NONE)?.sanitized(firstDurationMs)?.takeUnless { it.isIdentity }
@@ -154,15 +209,9 @@ object VideoTrackEngine {
             // effectiveDurationMs), so fractions resolve against the clip's timeline duration and
             // the SOURCE-unit split offset is converted to the timeline domain before comparing —
             // mixing the source span with timeline halves diverged from every later evaluator.
-            val timelineDurMs = TimelineSanitizer.effectiveDurationMs(clip)
-            val splitTimelineOffsetMs = SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
-                sourceOffsetMs = offsetMs,
-                sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip),
-                baseSpeed = clip.playbackSpeed,
-                preset = clip.speedRamp,
-            )
+            val splitTimelineOffsetMs = splitTimelineOffsetMsPre
             fun kfAbsTimelineMs(kf: OverlayKeyframe): Long =
-                if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) (kf.timeFraction * timelineDurMs.toFloat()).toLong() else kf.timeOffsetMs
+                if (kf.timeOffsetMs == 0L && kf.timeFraction > 0f) (kf.timeFraction * totalTimelineDurMs.toFloat()).toLong() else kf.timeOffsetMs
             val firstKeyframes = clip.keyframes.mapNotNull { kf ->
                 val abs = kfAbsTimelineMs(kf)
                 if (abs < splitTimelineOffsetMs) {
@@ -191,6 +240,8 @@ object VideoTrackEngine {
                 trimStartMs = currentStartMs,
                 trimEndMs = splitPointMs,
                 sourceDurationMs = sourceDurationMs,
+                playbackSpeed = firstSpeed,
+                speedRamp = if (flattenRamp) SpeedRampPreset.NONE else clip.speedRamp,
                 audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeInMs, firstDurationMs),
                 audioFadeOutMs = 0L,
                 visualEffects = firstFx,
@@ -203,6 +254,8 @@ object VideoTrackEngine {
                 trimStartMs = splitPointMs,
                 trimEndMs = currentEndMs,
                 sourceDurationMs = sourceDurationMs,
+                playbackSpeed = secondSpeed,
+                speedRamp = if (flattenRamp) SpeedRampPreset.NONE else clip.speedRamp,
                 audioFadeInMs = 0L,
                 audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(clip.audioFadeOutMs, secondDurationMs),
                 visualEffects = secondFx,

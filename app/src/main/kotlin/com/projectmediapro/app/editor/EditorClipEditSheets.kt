@@ -233,14 +233,16 @@ private fun StillImageDurationSheet(
                     val parsedSec = filtered.toDoubleOrNull()
                     if (parsedSec != null && parsedSec.isFinite()) {
                         val parsedMs = (parsedSec * 1_000.0).roundToLong()
-                        if (parsedMs in minMs..maxMs) {
-                            durationMs = parsedMs
-                            if (parsedMs > sliderMaxMs) sliderMaxMs = parsedMs
-                        } else {
-                            // Out-of-range input is clamped and committed, never silently
-                            // discarded: leaving the text field showing a value the model
-                            // ignores desyncs text vs slider with zero feedback.
-                            updateDuration(parsedMs)
+                        when {
+                            parsedMs in minMs..maxMs -> {
+                                durationMs = parsedMs
+                                if (parsedMs > sliderMaxMs) sliderMaxMs = parsedMs
+                            }
+                            parsedMs > maxMs -> {
+                                updateDuration(maxMs)
+                            }
+                            // Allow partial below-min prefix like "0" or "0." while typing toward "0.5".
+                            else -> Unit
                         }
                     }
                 }
@@ -980,7 +982,7 @@ internal fun KeyframesSheet(
         val handleColor = MaterialTheme.colorScheme.tertiary
         val gridColor = MaterialTheme.colorScheme.outlineVariant
         val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-        var draggingHandle by remember(clip.id) { mutableIntStateOf(0) } // 0 = none, 1 = P1, 2 = P2
+        var draggingHandle by remember(clip.id, safeSelectedIndex, activeOffsetMs) { mutableIntStateOf(0) } // 0 = none, 1 = P1, 2 = P2
         val latestX1 by rememberUpdatedState(bezierX1)
         val latestY1 by rememberUpdatedState(bezierY1)
         val latestX2 by rememberUpdatedState(bezierX2)
@@ -996,7 +998,7 @@ internal fun KeyframesSheet(
                 .height(176.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(bgColor)
-                .pointerInput(clip.id, curvePadXPx, curvePadYPx, curveHitRadiusPx) {
+                .pointerInput(clip.id, safeSelectedIndex, activeOffsetMs, curvePadXPx, curvePadYPx, curveHitRadiusPx) {
                     val padX = curvePadXPx
                     val padY = curvePadYPx
                     val yMin = -1.5f
@@ -1876,9 +1878,12 @@ private fun CaptionStylePreviewCard(
 
 private enum class MotionPackColorRole(val label: String) {
     ACTIVE("Active"),
-    ACCENT("Accent"),
+    SPOKEN("Spoken"),
     UPCOMING("Upcoming"),
+    ACCENT("Accent"),
+    SECONDARY_ACCENT("2nd Accent"),
     OUTLINE("Outline"),
+    SHADOW("Shadow"),
 }
 
 private val MOTION_PACK_COLOR_SWATCHES: List<Pair<String, Long>> = listOf(
@@ -1908,18 +1913,24 @@ private fun MotionPackCustomizationSection(
 
     val selectedRoleColor: Long? = when (selectedRole) {
         MotionPackColorRole.ACTIVE -> overrides?.activeColorArgb
-        MotionPackColorRole.ACCENT -> overrides?.accentColorArgb
+        MotionPackColorRole.SPOKEN -> overrides?.spokenColorArgb
         MotionPackColorRole.UPCOMING -> overrides?.upcomingColorArgb
+        MotionPackColorRole.ACCENT -> overrides?.accentColorArgb
+        MotionPackColorRole.SECONDARY_ACCENT -> overrides?.secondaryAccentColorArgb
         MotionPackColorRole.OUTLINE -> overrides?.strokeColorArgb
+        MotionPackColorRole.SHADOW -> overrides?.shadowColorArgb
     }
 
     fun applyRoleColor(argb: Long?) {
         val base = overrides ?: MotionPackColorOverrides()
         val updated = when (selectedRole) {
             MotionPackColorRole.ACTIVE -> base.copy(activeColorArgb = argb)
-            MotionPackColorRole.ACCENT -> base.copy(accentColorArgb = argb)
+            MotionPackColorRole.SPOKEN -> base.copy(spokenColorArgb = argb)
             MotionPackColorRole.UPCOMING -> base.copy(upcomingColorArgb = argb)
+            MotionPackColorRole.ACCENT -> base.copy(accentColorArgb = argb)
+            MotionPackColorRole.SECONDARY_ACCENT -> base.copy(secondaryAccentColorArgb = argb)
             MotionPackColorRole.OUTLINE -> base.copy(strokeColorArgb = argb)
+            MotionPackColorRole.SHADOW -> base.copy(shadowColorArgb = argb)
         }
         onUpdateStyle(
             activeStyle.copy(
@@ -1955,16 +1966,19 @@ private fun MotionPackCustomizationSection(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                for (role in MotionPackColorRole.entries) {
+                items(items = MotionPackColorRole.entries, key = { it.name }) { role ->
                     val roleOverride = when (role) {
                         MotionPackColorRole.ACTIVE -> overrides?.activeColorArgb
                         MotionPackColorRole.ACCENT -> overrides?.accentColorArgb
                         MotionPackColorRole.UPCOMING -> overrides?.upcomingColorArgb
+                        MotionPackColorRole.SPOKEN -> overrides?.spokenColorArgb
+                        MotionPackColorRole.SECONDARY_ACCENT -> overrides?.secondaryAccentColorArgb
                         MotionPackColorRole.OUTLINE -> overrides?.strokeColorArgb
+                        MotionPackColorRole.SHADOW -> overrides?.shadowColorArgb
                     }
                     FilterChip(
                         selected = selectedRole == role,
@@ -1990,9 +2004,7 @@ private fun MotionPackCustomizationSection(
                                 )
                             }
                         },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
             }

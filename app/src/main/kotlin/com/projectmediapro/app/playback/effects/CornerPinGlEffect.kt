@@ -114,12 +114,15 @@ object CornerPinMath {
             return IDENTITY_3X3.copyOf()
         }
 
-        val destX = doubleArrayOf(dx0, dx1, dx2, dx3)
-        val destY = doubleArrayOf(dy0, dy1, dy2, dy3)
+        val cx = (dx0 + dx1 + dx2 + dx3) * 0.25
+        val cy = (dy0 + dy1 + dy2 + dy3) * 0.25
+        // Solve in centroid-shifted coordinates so a vanishing line through (0, 0) never makes m22 = 1 singular.
+        val destX = doubleArrayOf(dx0 - cx, dx1 - cx, dx2 - cx, dx3 - cx)
+        val destY = doubleArrayOf(dy0 - cy, dy1 - cy, dy2 - cy, dy3 - cy)
         val srcU = doubleArrayOf(0.0, 1.0, 0.0, 1.0)
         val srcV = doubleArrayOf(1.0, 1.0, 0.0, 0.0)
 
-        // 8x8 augmented matrix [A | b] for unknowns [m00, m01, m02, m10, m11, m12, m20, m21], with m22 = 1.
+        // 8x8 augmented matrix [A | b] for unknowns [m00, m01, m02, m10, m11, m12, m20, m21], with m22' = 1 at centroid.
         val mat = Array(8) { DoubleArray(9) }
         for (i in 0 until 4) {
             val x = destX[i]
@@ -145,19 +148,22 @@ object CornerPinMath {
         }
 
         val sol = solveLinear8x8(mat) ?: return IDENTITY_3X3.copyOf()
+        // Compose H = H_shifted * T(-cx, -cy) back to GL UV space; at centroid (cx, cy), w = 1.0 > 0.
+        val m00 = sol[0]
+        val m01 = sol[1]
+        val m02 = sol[2] - m00 * cx - m01 * cy
+        val m10 = sol[3]
+        val m11 = sol[4]
+        val m12 = sol[5] - m10 * cx - m11 * cy
+        val m20 = sol[6]
+        val m21 = sol[7]
+        val m22 = 1.0 - m20 * cx - m21 * cy
         val out = floatArrayOf(
-            sol[0].toFloat(), sol[1].toFloat(), sol[2].toFloat(),
-            sol[3].toFloat(), sol[4].toFloat(), sol[5].toFloat(),
-            sol[6].toFloat(), sol[7].toFloat(), 1f,
+            m00.toFloat(), m01.toFloat(), m02.toFloat(),
+            m10.toFloat(), m11.toFloat(), m12.toFloat(),
+            m20.toFloat(), m21.toFloat(), m22.toFloat(),
         )
         if (out.any { !it.isFinite() }) return IDENTITY_3X3.copyOf()
-        // Ensure positive homogeneous scale at the quad centroid so horizon clip (w <= 0) keeps the quad visible.
-        val cx = (dx0 + dx1 + dx2 + dx3) * 0.25
-        val cy = (dy0 + dy1 + dy2 + dy3) * 0.25
-        val wCenter = sol[6] * cx + sol[7] * cy + 1.0
-        if (wCenter < 0.0) {
-            for (k in out.indices) out[k] = -out[k]
-        }
         return out
     }
 

@@ -786,6 +786,22 @@ internal fun ChromaKeySheet(
     var edgeChoke by remember(clip.id) { mutableFloatStateOf(initial.edgeChoke) }
     var edgeFeather by remember(clip.id) { mutableFloatStateOf(initial.edgeFeather) }
 
+    fun emitLiveChroma() {
+        onEvent(
+            EditorEvent.ApplyChromaKey(
+                ChromaKeyConfig(
+                    enabled = enabled,
+                    keyColorHex = keyColorHex,
+                    similarity = similarity,
+                    smoothness = smoothness,
+                    spillSuppression = spill,
+                    edgeChoke = edgeChoke,
+                    edgeFeather = edgeFeather,
+                ),
+            ),
+        )
+    }
+
     val colorPresets = remember {
         listOf(
             Triple("Green", "#00FF00", 0xFF00FF00L),
@@ -812,7 +828,7 @@ internal fun ChromaKeySheet(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("Enable Chroma Key", style = MaterialTheme.typography.bodyLarge)
-            Switch(checked = enabled, onCheckedChange = { enabled = it })
+            Switch(checked = enabled, onCheckedChange = { enabled = it; emitLiveChroma() })
         }
 
         Text("Key Color", style = MaterialTheme.typography.labelMedium)
@@ -824,7 +840,7 @@ internal fun ChromaKeySheet(
                     modifier = Modifier
                         .widthIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { keyColorHex = hexStr }
+                        .clickable { keyColorHex = hexStr; emitLiveChroma() }
                         .padding(6.dp),
                 ) {
                     Box(
@@ -849,6 +865,7 @@ internal fun ChromaKeySheet(
             valueText = "${(similarity * 100f).roundToInt()}%",
             value = similarity,
             range = 0.02f..0.75f,
+            onValueChangeFinished = { emitLiveChroma() },
             onValueChange = { similarity = it },
         )
         LabeledSlider(
@@ -856,6 +873,7 @@ internal fun ChromaKeySheet(
             valueText = "${(smoothness * 100f).roundToInt()}%",
             value = smoothness,
             range = 0.01f..0.40f,
+            onValueChangeFinished = { emitLiveChroma() },
             onValueChange = { smoothness = it },
         )
         LabeledSlider(
@@ -863,6 +881,7 @@ internal fun ChromaKeySheet(
             valueText = "${(spill * 100f).roundToInt()}%",
             value = spill,
             range = 0f..1f,
+            onValueChangeFinished = { emitLiveChroma() },
             onValueChange = { spill = it },
         )
         LabeledSlider(
@@ -870,6 +889,7 @@ internal fun ChromaKeySheet(
             valueText = "${(edgeChoke * 100f).roundToInt()}%",
             value = edgeChoke,
             range = -1f..1f,
+            onValueChangeFinished = { emitLiveChroma() },
             onValueChange = { edgeChoke = it },
         )
         LabeledSlider(
@@ -877,6 +897,7 @@ internal fun ChromaKeySheet(
             valueText = "${(edgeFeather * 100f).roundToInt()}%",
             value = edgeFeather,
             range = 0f..1f,
+            onValueChangeFinished = { emitLiveChroma() },
             onValueChange = { edgeFeather = it },
         )
 

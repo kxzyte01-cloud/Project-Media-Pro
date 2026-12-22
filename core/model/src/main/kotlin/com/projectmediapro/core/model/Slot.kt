@@ -28,6 +28,7 @@ data class Slot(
     val visualEffects: ClipVisualEffects? = null,
     val playbackSpeed: Float = Clip.DEFAULT_PLAYBACK_SPEED,
     val speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
+    val preservePitch: Boolean = true,
     val volume: Float = 1.0f,
     val audioBoost: Float = Clip.DEFAULT_AUDIO_BOOST,
     val audioFadeInMs: Long = 0L,
@@ -45,4 +46,5 @@ data class Slot(
     val mask: ClipMaskStack? = null,
     val morphShape: MorphShapeConfig? = null,
     val brushStroke: BrushStrokeConfig? = null,
+    val keyframes: List<OverlayKeyframe> = emptyList(),
 )

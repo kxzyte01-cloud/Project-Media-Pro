@@ -163,7 +163,6 @@ data class MotionFxSpec(
     val grainAlpha: Float = 0f,
     val grainWarm: Boolean = true,
     /** Pre-baked procedural grunge crack/dust erosion (0 alpha = off). */
-    val grungeAlpha: Float = 0f,
     /** Optical drop shadow behind active/spoken text. */
     val dropShadowAlpha: Float = 0.52f,
     val dropShadowOffsetU: Float = 1.4f,

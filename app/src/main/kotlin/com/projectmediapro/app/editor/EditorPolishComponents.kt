@@ -423,7 +423,9 @@ internal fun PrecisionSliderRow(
                     } else {
                         null
                     },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (range.start < 0f) KeyboardType.Text else KeyboardType.Decimal,
+                    ),
                     supportingText = {
                         val minDisp = (range.start * displayMultiplier).toInt()
                         val maxDisp = (range.endInclusive * displayMultiplier).toInt()

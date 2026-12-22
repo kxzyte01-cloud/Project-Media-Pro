@@ -507,7 +507,7 @@ class LiveColorGradeGlEffect(
                 "  float highMask = smoothstep(0.42, 0.95, toneLuma);\n" +
                 "  float shadMask = 1.0 - smoothstep(0.05, 0.58, toneLuma);\n" +
                 "  c += vec3(uHighlights * 0.30 * highMask + uShadows * 0.30 * shadMask);\n" +
-                "  float luma = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+                "  float luma = dot(max(c, vec3(0.0)), vec3(0.299, 0.587, 0.114));\n" +
                 "  c = mix(vec3(luma), c, clamp(1.0 + uSaturation, 0.0, 2.0));\n" +
                 "  c.r += uWarmth * 0.08 + uTint * 0.04;\n" +
                 "  c.g -= uTint * 0.08;\n" +
@@ -602,7 +602,7 @@ class LiveColorGradeGlEffect(
                 "    float ssBand = smoothstep(0.86, 0.99, ssPulse) * clamp(uNatronFx.w, 0.0, 1.0);\n" +
                 "    c += vec3(0.18, 0.82, 0.98) * (ssBand * 0.22);\n" +
                 "  }\n" +
-                "  c += vec3(1.0, 0.85, 0.6) * (luma * uGlow * 0.25);\n" +
+                "  c += vec3(1.0, 0.85, 0.6) * (max(luma, 0.0) * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
                 "  if (uLumaBurn > 0.001) {\n" +
                 "    float burnLuma = dot(clamp(c, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\n" +

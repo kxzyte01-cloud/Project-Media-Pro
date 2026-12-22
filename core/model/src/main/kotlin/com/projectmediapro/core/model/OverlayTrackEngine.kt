@@ -14,7 +14,8 @@ object OverlayTrackEngine {
         val totalVideoMs = videoDurationMs(project)
         val initialDurationMs = if (totalVideoMs > 0L) minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, totalVideoMs, sourceDurationMs)
         else minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, sourceDurationMs)
-        val safeDur = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+        val minDur = minOf(TimelineSanitizer.MIN_CLIP_DURATION_MS, sourceDurationMs)
+        val safeDur = initialDurationMs.coerceIn(minDur, sourceDurationMs)
         val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = safeDur, trimStartMs = 0L, trimEndMs = safeDur, sourceDurationMs = sourceDurationMs, isVideo = true, muted = true, volumeBeforeMute = 1.0f, volume = 0f, displayName = displayName)
         return TrackMutations.appendClip(project, overlayClip, newTrackId, TrackType.OVERLAY)
     }

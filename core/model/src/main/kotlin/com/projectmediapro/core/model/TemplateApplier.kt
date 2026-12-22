@@ -4,7 +4,7 @@ data class ResolvedTemplateMedia(val relativePath: String, val durationMs: Long,
 
 object TemplateApplier {
     fun buildProjectFromTemplate(baseProject: Project, template: Template, resolvedMediaBySlotId: Map<String, ResolvedTemplateMedia>, idProvider: () -> String, variableValues: Map<String, String> = emptyMap()): Project {
-        var project = baseProject.copy(canvasAspect = template.canvasAspect, canvasBackground = template.canvasBackground, soundReactiveEnabled = template.soundReactiveEnabled)
+        var project = baseProject.copy(canvasAspect = template.canvasAspect, canvasBackground = template.canvasBackground, canvasBackgroundColorArgb = template.canvasBackgroundColorArgb, soundReactiveEnabled = template.soundReactiveEnabled, beatMarkers = template.beatMarkers)
         val orderedVideoSlots = buildList { template.introSlot()?.let(::add); addAll(template.mainVideoSlots()); template.outroSlot()?.let(::add) }
         project = appendSequentialSlots(project, orderedVideoSlots, resolvedMediaBySlotId, idProvider)
         project = appendPositionedAudioSlots(project, template.audioSlots(), resolvedMediaBySlotId, idProvider)
@@ -36,6 +36,7 @@ object TemplateApplier {
                     mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity },
                     displayName = slot.label.ifBlank { slotMorph.defaultDisplayName() },
                     morphShape = slotMorph,
+                    keyframes = slot.keyframes,
                 )
                 project = TrackMutations.appendClip(project, shapeClip, idProvider(), TrackType.OVERLAY)
                 continue
@@ -66,6 +67,7 @@ object TemplateApplier {
                     mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity },
                     displayName = slot.label.ifBlank { slotBrush.defaultDisplayName() },
                     brushStroke = slotBrush,
+                    keyframes = slot.keyframes,
                 )
                 project = TrackMutations.appendClip(project, brushClip, idProvider(), TrackType.OVERLAY)
                 continue
@@ -83,8 +85,11 @@ object TemplateApplier {
                 TemplateBuilder.DEFAULT_OVERLAY_DURATION_MS
             }
             val placement = clampTimedPlacement(slot.startTimeMs, desiredOverlayDurationMs, totalVideoMs) ?: continue
-            val pipTrimEnd = if (isPipVideo) minOf(media.durationMs, placement.second).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else 0L
-            val overlayDurationMs = if (isPipVideo) pipTrimEnd else placement.second
+            val safePipSpeed = if (isPipVideo) TimelineSanitizer.sanitizeSpeed(slot.playbackSpeed) else Clip.DEFAULT_PLAYBACK_SPEED
+            val pipSpeedRamp = if (isPipVideo) slot.speedRamp else SpeedRampPreset.NONE
+            val desiredPipSourceMs = (placement.second * safePipSpeed).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+            val pipTrimEnd = if (isPipVideo) minOf(media.durationMs, desiredPipSourceMs).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else 0L
+            val overlayDurationMs = if (isPipVideo) SpeedRampEvaluator.scaledDurationMs(pipTrimEnd, safePipSpeed, pipSpeedRamp).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else placement.second
             val clip = Clip(
                 id = idProvider(),
                 mediaUri = media.relativePath,
@@ -97,11 +102,23 @@ object TemplateApplier {
                 overlayCenterY = slot.overlayCenterY,
                 overlayWidthFraction = slot.overlayWidthFraction,
                 overlayStyle = slot.overlayStyle,
+                rotationDegrees = slot.rotationDegrees,
+                flipHorizontal = slot.flipHorizontal,
+                flipVertical = slot.flipVertical,
+                playbackSpeed = safePipSpeed,
+                speedRamp = pipSpeedRamp,
+                preservePitch = slot.preservePitch,
+                volume = TimelineSanitizer.sanitizeVolume(slot.volume),
+                audioBoost = TimelineSanitizer.sanitizeAudioBoost(slot.audioBoost),
+                audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeInMs, overlayDurationMs),
+                audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeOutMs, overlayDurationMs),
+                audioEnhance = slot.audioEnhance,
                 isVideo = isPipVideo,
                 muted = slot.muted,
                 chromaKey = slot.chromaKey,
                 animation = slot.animation?.sanitized(overlayDurationMs)?.takeUnless { it.isIdentity },
                 mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity },
+                keyframes = slot.keyframes,
             )
             project = TrackMutations.appendClip(project, clip, idProvider(), TrackType.OVERLAY)
         }
@@ -130,7 +147,9 @@ object TemplateApplier {
                 overlayWidthFraction = textTemplate.widthFraction,
                 textContent = resolvedText,
                 textStyle = textTemplate.textStyle,
+                rotationDegrees = textTemplate.rotationDegrees,
                 animation = textTemplate.animation?.sanitized(placement.second)?.takeUnless { it.isIdentity },
+                keyframes = textTemplate.keyframes,
             )
             project = TrackMutations.appendClip(project, textClip, idProvider(), TrackType.TEXT)
         }
@@ -208,13 +227,14 @@ object TemplateApplier {
                     isVideo = false,
                     animation = slot.animation?.sanitized(stillMs)?.takeUnless { it.isIdentity },
                     mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity },
+                    keyframes = slot.keyframes,
                 )
             } else {
                 val safeSpeed = TimelineSanitizer.sanitizeSpeed(slot.playbackSpeed)
                 val desiredSourceMs = if (slot.durationMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) (slot.durationMs * safeSpeed).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else sourceMs
                 val targetTrimEndMs = minOf(sourceMs, desiredSourceMs)
                 val effectiveDurationMs = SpeedRampEvaluator.scaledDurationMs(targetTrimEndMs, safeSpeed, slot.speedRamp).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
-                Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = 0L, durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = TimelineSanitizer.sanitizeVolume(slot.volume), muted = slot.muted, audioBoost = TimelineSanitizer.sanitizeAudioBoost(slot.audioBoost), audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeInMs, effectiveDurationMs), audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeOutMs, effectiveDurationMs), audioEnhance = slot.audioEnhance, visualEffects = slot.visualEffects?.sanitized(effectiveDurationMs)?.takeUnless { it.isIdentity }, rotationDegrees = slot.rotationDegrees, flipHorizontal = slot.flipHorizontal, flipVertical = slot.flipVertical, crop = slot.crop, animation = slot.animation?.sanitized(effectiveDurationMs)?.takeUnless { it.isIdentity }, mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity })
+                Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = 0L, durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, preservePitch = slot.preservePitch, volume = TimelineSanitizer.sanitizeVolume(slot.volume), muted = slot.muted, audioBoost = TimelineSanitizer.sanitizeAudioBoost(slot.audioBoost), audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeInMs, effectiveDurationMs), audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeOutMs, effectiveDurationMs), audioEnhance = slot.audioEnhance, visualEffects = slot.visualEffects?.sanitized(effectiveDurationMs)?.takeUnless { it.isIdentity }, rotationDegrees = slot.rotationDegrees, flipHorizontal = slot.flipHorizontal, flipVertical = slot.flipVertical, crop = slot.crop, animation = slot.animation?.sanitized(effectiveDurationMs)?.takeUnless { it.isIdentity }, mask = slot.mask?.sanitized()?.takeUnless { it.isIdentity }, keyframes = slot.keyframes)
             }
             updated = VideoTrackEngine.appendClip(updated, clip, idProvider())
         }
@@ -231,7 +251,7 @@ object TemplateApplier {
             val desiredSourceMs = if (slot.durationMs >= TimelineSanitizer.MIN_CLIP_DURATION_MS) (slot.durationMs * safeSpeed).toLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS) else sourceMs
             val targetTrimEndMs = minOf(sourceMs, desiredSourceMs)
             val effectiveDurationMs = SpeedRampEvaluator.scaledDurationMs(targetTrimEndMs, safeSpeed, slot.speedRamp).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
-            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = slot.startTimeMs.coerceAtLeast(0L), durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, volume = TimelineSanitizer.sanitizeVolume(slot.volume), muted = slot.muted, audioBoost = TimelineSanitizer.sanitizeAudioBoost(slot.audioBoost), audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeInMs, effectiveDurationMs), audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeOutMs, effectiveDurationMs), audioEnhance = slot.audioEnhance)
+            val clip = Clip(id = idProvider(), mediaUri = media.relativePath, startTimeMs = slot.startTimeMs.coerceAtLeast(0L), durationMs = effectiveDurationMs, trimStartMs = 0L, trimEndMs = targetTrimEndMs, sourceDurationMs = sourceMs, playbackSpeed = safeSpeed, speedRamp = slot.speedRamp, preservePitch = slot.preservePitch, volume = TimelineSanitizer.sanitizeVolume(slot.volume), muted = slot.muted, audioBoost = TimelineSanitizer.sanitizeAudioBoost(slot.audioBoost), audioFadeInMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeInMs, effectiveDurationMs), audioFadeOutMs = TimelineSanitizer.sanitizeAudioFadeMs(slot.audioFadeOutMs, effectiveDurationMs), audioEnhance = slot.audioEnhance)
             updated = AudioTrackEngine.addPositionedClip(updated, clip, idProvider(), slot.audioLane)
         }
         return updated

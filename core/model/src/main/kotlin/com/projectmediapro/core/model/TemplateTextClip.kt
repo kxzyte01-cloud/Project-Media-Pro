@@ -13,4 +13,6 @@ data class TemplateTextClip(
     val widthFraction: Float = Clip.DEFAULT_TEXT_WIDTH_FRACTION,
     val textStyle: TextOverlayStyle? = null,
     val animation: ClipAnimationConfig? = null,
+    val rotationDegrees: Int = 0,
+    val keyframes: List<OverlayKeyframe> = emptyList(),
 )

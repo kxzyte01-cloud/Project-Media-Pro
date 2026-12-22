@@ -72,7 +72,7 @@ object TimelineRangeSlicer {
         }
 
         val slicedBeats = project.beatMarkers.mapNotNull { marker ->
-            if (marker.timeMs in safeStartMs..safeEndMs) {
+            if (marker.timeMs >= safeStartMs && marker.timeMs < safeEndMs) {
                 marker.copy(timeMs = (marker.timeMs - safeStartMs).coerceAtLeast(0L))
             } else {
                 null

@@ -400,7 +400,7 @@ internal fun ClipEffectsSheet(
             }
         }
         if (filter != VideoFilterPreset.NONE) {
-            LabeledSlider("Look Strength", "${(lookIntensity * 100).roundToInt()}%", lookIntensity, 0f..1f) { lookIntensity = it }
+            LabeledSlider("Look Strength", "${(lookIntensity * 100).roundToInt()}%", lookIntensity, 0f..1f, onValueChangeFinished = { emitLiveEffects() }) { lookIntensity = it }
         }
 
         Row(
@@ -432,6 +432,7 @@ internal fun ClipEffectsSheet(
                     onClick = {
                         customLutId = ""
                         customLutName = ""
+                        emitLiveEffects()
                     },
                     label = { Text("None") },
                 )
@@ -444,6 +445,7 @@ internal fun ClipEffectsSheet(
                         customLutId = lut.id
                         customLutName = lut.title
                         if (customLutIntensity <= 0.01f) customLutIntensity = 1f
+                        emitLiveEffects()
                     },
                     label = { Text(lut.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     trailingIcon = if (lut.isBuiltIn) {
@@ -464,6 +466,7 @@ internal fun ClipEffectsSheet(
                                                 if (customLutId == lut.id) {
                                                     customLutId = ""
                                                     customLutName = ""
+                                                    emitLiveEffects()
                                                 }
                                                 lutStatusMessage = "Deleted LUT: ${lut.title}"
                                             } else {
@@ -500,6 +503,7 @@ internal fun ClipEffectsSheet(
                 valueText = "${(customLutIntensity * 100).roundToInt()}%",
                 value = customLutIntensity,
                 range = 0f..1f,
+                onValueChangeFinished = { emitLiveEffects() },
             ) { customLutIntensity = it }
         }
         lutStatusMessage?.let { msg ->
@@ -696,6 +700,7 @@ internal fun ClipEffectsSheet(
                         if (selectiveHueStrength < 0.05f) {
                             selectiveHueStrength = 0.5f
                         }
+                        emitLiveEffects()
                     },
                     label = { Text(label) },
                 )
@@ -706,6 +711,7 @@ internal fun ClipEffectsSheet(
             valueText = "${(selectiveHueStrength * 100).roundToInt()}%",
             value = selectiveHueStrength,
             range = 0f..1f,
+            onValueChangeFinished = { emitLiveEffects() },
         ) { selectiveHueStrength = it }
         if (selectiveHueStrength > 0.01f) {
             LabeledSlider(
@@ -713,11 +719,12 @@ internal fun ClipEffectsSheet(
                 valueText = "${selectiveHueTarget.roundToInt()}°",
                 value = selectiveHueTarget,
                 range = 0f..360f,
+                onValueChangeFinished = { emitLiveEffects() },
             ) { selectiveHueTarget = it }
         }
-        LabeledSlider("CRT Retro", "${(crtRetro * 100).roundToInt()}%", crtRetro, 0f..1f) { crtRetro = it }
-        LabeledSlider("Slit-Scan", "${(slitScan * 100).roundToInt()}%", slitScan, 0f..1f) { slitScan = it }
-        LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f) { blurIntensity = it }
+        LabeledSlider("CRT Retro", "${(crtRetro * 100).roundToInt()}%", crtRetro, 0f..1f, onValueChangeFinished = { emitLiveEffects() }) { crtRetro = it }
+        LabeledSlider("Slit-Scan", "${(slitScan * 100).roundToInt()}%", slitScan, 0f..1f, onValueChangeFinished = { emitLiveEffects() }) { slitScan = it }
+        LabeledSlider("Motion Blur", "${(blurIntensity * 100).roundToInt()}%", blurIntensity, 0f..1f, onValueChangeFinished = { emitLiveEffects() }) { blurIntensity = it }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     // Progressive Disclosure: Rare GPU Effects (Raindrop Glass, Glow/Bloom, 4-Point CornerPin)
@@ -759,7 +766,7 @@ internal fun ClipEffectsSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("Raindrop Glass", style = MaterialTheme.typography.titleSmall)
-            Switch(checked = rainEnabled, onCheckedChange = { rainEnabled = it })
+            Switch(checked = rainEnabled, onCheckedChange = { rainEnabled = it; emitLiveEffects() })
         }
 
         if (rainEnabled) {
@@ -767,7 +774,7 @@ internal fun ClipEffectsSheet(
                 items(items = RainGlassPreset.entries, key = { it.name }) { preset ->
                     FilterChip(
                         selected = rainPreset == preset,
-                        onClick = { applyRainPreset(preset) },
+                        onClick = { applyRainPreset(preset); emitLiveEffects() },
                         label = { Text(preset.name.replace('_', ' ')) },
                     )
                 }
@@ -776,22 +783,23 @@ internal fun ClipEffectsSheet(
                 for (blurOption in RainBlurType.entries) {
                     FilterChip(
                         selected = rainBlurType == blurOption,
-                        onClick = { rainBlurType = blurOption },
+                        onClick = { rainBlurType = blurOption; emitLiveEffects() },
                         label = { Text(if (blurOption == RainBlurType.GLASS) "Glass Blur" else "Gaussian Blur") },
                     )
                 }
             }
-            LabeledSlider("Density", "${(rainDensity * 100).roundToInt()}%", rainDensity, 0f..1f) { rainDensity = it }
-            LabeledSlider("Drop Size", "${(rainDropSize * 100).roundToInt()}%", rainDropSize, 0.5f..2.0f) { rainDropSize = it }
-            LabeledSlider("Fall Speed", "${(rainFallSpeed * 100).roundToInt()}%", rainFallSpeed, 0f..2.5f) { rainFallSpeed = it }
-            LabeledSlider("Refraction", "${(rainRefraction * 100).roundToInt()}%", rainRefraction, 0f..1.5f) { rainRefraction = it }
+            LabeledSlider("Density", "${(rainDensity * 100).roundToInt()}%", rainDensity, 0f..1f, onValueChangeFinished = { emitLiveEffects() }) { rainDensity = it }
+            LabeledSlider("Drop Size", "${(rainDropSize * 100).roundToInt()}%", rainDropSize, 0.5f..2.0f, onValueChangeFinished = { emitLiveEffects() }) { rainDropSize = it }
+            LabeledSlider("Fall Speed", "${(rainFallSpeed * 100).roundToInt()}%", rainFallSpeed, 0f..2.5f, onValueChangeFinished = { emitLiveEffects() }) { rainFallSpeed = it }
+            LabeledSlider("Refraction", "${(rainRefraction * 100).roundToInt()}%", rainRefraction, 0f..1.5f, onValueChangeFinished = { emitLiveEffects() }) { rainRefraction = it }
             LabeledSlider(
                 "Blur",
                 String.format(Locale.US, "%.2f", rainFogBlur),
                 rainFogBlur,
                 0f..2.0f,
+                onValueChangeFinished = { emitLiveEffects() },
             ) { rainFogBlur = it }
-            LabeledSlider("Gloss", "${(rainGloss * 100).roundToInt()}%", rainGloss, 0f..1.5f) { rainGloss = it }
+            LabeledSlider("Gloss", "${(rainGloss * 100).roundToInt()}%", rainGloss, 0f..1.5f, onValueChangeFinished = { emitLiveEffects() }) { rainGloss = it }
         }
 
         Row(
@@ -800,7 +808,7 @@ internal fun ClipEffectsSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("Glow (Bloom)", style = MaterialTheme.typography.titleSmall)
-            Switch(checked = glowEnabled, onCheckedChange = { glowEnabled = it })
+            Switch(checked = glowEnabled, onCheckedChange = { glowEnabled = it; emitLiveEffects() })
         }
 
         if (glowEnabled) {
@@ -818,7 +826,7 @@ internal fun ClipEffectsSheet(
                 items(items = glowPresets, key = { it.first }) { (label, argb) ->
                     FilterChip(
                         selected = glowColorArgb == argb,
-                        onClick = { glowColorArgb = argb },
+                        onClick = { glowColorArgb = argb; emitLiveEffects() },
                         label = { Text(label) },
                     )
                 }
@@ -828,18 +836,21 @@ internal fun ClipEffectsSheet(
                 String.format(Locale.US, "%.2f", glowThreshold),
                 glowThreshold,
                 0f..1.0f,
+                onValueChangeFinished = { emitLiveEffects() },
             ) { glowThreshold = it }
             LabeledSlider(
                 "Scattering",
                 String.format(Locale.US, "%.1f", glowScattering),
                 glowScattering,
                 0f..15.0f,
+                onValueChangeFinished = { emitLiveEffects() },
             ) { glowScattering = it }
             LabeledSlider(
                 "Intensity",
                 String.format(Locale.US, "%.1f", glowIntensity),
                 glowIntensity,
                 0f..100.0f,
+                onValueChangeFinished = { emitLiveEffects() },
             ) { glowIntensity = it }
         }
 
@@ -849,7 +860,7 @@ internal fun ClipEffectsSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("4-Point CornerPin (Perspective)", style = MaterialTheme.typography.titleSmall)
-            Switch(checked = cpEnabled, onCheckedChange = { cpEnabled = it })
+            Switch(checked = cpEnabled, onCheckedChange = { cpEnabled = it; emitLiveEffects() })
         }
 
         if (cpEnabled) {
@@ -881,6 +892,7 @@ internal fun ClipEffectsSheet(
                             cpBlX = preset.bottomLeftX; cpBlY = preset.bottomLeftY
                             cpBrX = preset.bottomRightX; cpBrY = preset.bottomRightY
                             cpFeather = preset.edgeFeather
+                            emitLiveEffects()
                         },
                         label = { Text(label) },
                     )
@@ -1009,6 +1021,7 @@ internal fun ClipEffectsSheet(
                 valueText = "${(cpFeather * 1000f).roundToInt()}",
                 value = cpFeather,
                 range = 0f..CornerPinConfig.MAX_FEATHER,
+                onValueChangeFinished = { emitLiveEffects() },
             ) { cpFeather = it }
         }
 
@@ -1063,6 +1076,7 @@ internal fun ClipEffectsSheet(
                 valueText = "${clampedInMs.roundToInt()} ms",
                 value = clampedInMs,
                 range = minMs.toFloat()..maxMs.toFloat(),
+                onValueChangeFinished = { emitLiveEffects() },
             ) { fadeInMs = it }
         }
 
@@ -1114,6 +1128,7 @@ internal fun ClipEffectsSheet(
                 valueText = "${clampedOutMs.roundToInt()} ms",
                 value = clampedOutMs,
                 range = minMs.toFloat()..maxMs.toFloat(),
+                onValueChangeFinished = { emitLiveEffects() },
             ) { fadeOutMs = it }
         }
 
