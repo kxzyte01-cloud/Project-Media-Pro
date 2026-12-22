@@ -1318,12 +1318,14 @@ class StudioPlaybackEngine(
         val parts = ArrayList<String>(4)
         val seen = ArrayList<Throwable>(4)
         var current: Throwable? = error.cause
-        while (current != null && seen.size < 4 && seen.none { it === current }) {
-            seen.add(current)
-            val cls = current.javaClass.simpleName.ifBlank { current.javaClass.name }
-            val msg = current.message?.trim()?.takeIf { it.isNotEmpty() }
+        while (seen.size < 4) {
+            val item = current ?: break
+            if (seen.any { it === item }) break
+            seen.add(item)
+            val cls = item.javaClass.simpleName.ifBlank { item.javaClass.name }
+            val msg = item.message?.trim()?.takeIf { it.isNotEmpty() }
             parts.add(if (msg != null) "$cls: $msg" else cls)
-            current = current.cause
+            current = item.cause
         }
         val tail = if (parts.isNotEmpty()) {
             parts.joinToString(" -> ")
