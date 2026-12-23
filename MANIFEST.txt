@@ -1,5 +1,0 @@
-Patch: pip-pool-overflow-hotfix.zip
-Target Branch: Project-Media-Pro---Application-Code
-Fixes CI compile error in StudioPlaybackEngine.kt:110 (Cannot find a parameter with this name: onPoolOverflow).
-Files:
-- app/src/main/kotlin/com/projectmediapro/app/playback/PipPreviewPool.kt
