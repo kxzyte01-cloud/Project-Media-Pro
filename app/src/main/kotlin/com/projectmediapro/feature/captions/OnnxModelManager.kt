@@ -596,7 +596,7 @@ class OnnxModelManager(
         }
     }
 
-    private suspend fun extractVerifiedTarBz2Stream(
+    internal suspend fun extractVerifiedTarBz2Stream(
         rawStream: InputStream,
         totalCompressedBytes: Long,
         maxExtractedBytes: Long,

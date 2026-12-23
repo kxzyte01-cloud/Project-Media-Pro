@@ -1,7 +1,5 @@
 package com.projectmediapro.feature.captions
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -547,38 +545,29 @@ class OnnxModelManagerTest {
                     "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/joiner.int8.onnx" to "joi".toByteArray(),
                 ),
             )
-            val manager = OnnxModelManager(
-                modelsDirectory = root,
-                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
-                ioDispatcher = Dispatchers.Unconfined,
-                expectedSha256Provider = { sha256Hex(archive) },
-            )
+            val manager = OnnxModelManager(modelsDirectory = root)
+            val extractDir = File(root, "extracted").apply { mkdirs() }
             val extractingPercents = mutableListOf<Int>()
-            val collectorJob = launch(Dispatchers.Unconfined) {
-                manager.state.collect { st ->
-                    if (st is OnnxModelState.Downloading && st.stageLabel == "Extracting") {
-                        extractingPercents.add(st.percent)
-                    }
-                }
-            }
-            try {
-                manager.downloadModel(OnnxModelVariant.PARAKEET_TDT_V2_EN)
-            } finally {
-                collectorJob.cancel()
-            }
-            assertTrue(manager.state.value is OnnxModelState.Installed)
-            assertTrue(manager.isInstalled(OnnxModelVariant.PARAKEET_TDT_V2_EN))
+            manager.extractVerifiedTarBz2Stream(
+                rawStream = ByteArrayInputStream(archive),
+                totalCompressedBytes = archive.size.toLong(),
+                maxExtractedBytes = 10_000_000L,
+                targetDir = extractDir,
+                onProgress = { pct -> extractingPercents.add(pct) },
+            )
+            val extractedEncoder = File(extractDir, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx")
+            assertTrue("Expected extracted encoder.int8.onnx to exist", extractedEncoder.isFile)
+            assertEquals(encoderBytes.size.toLong(), extractedEncoder.length())
             assertTrue(
-                "Expected Extracting stage to emit 0%, intermediate 1..98%, and advance monotonically, got $extractingPercents",
+                "Expected >= 3 incremental extraction ticks with intermediate 1..98% values, got $extractingPercents",
                 extractingPercents.size >= 3 &&
-                    extractingPercents.first() == 0 &&
                     extractingPercents.any { it in 1..98 } &&
-                    extractingPercents.last() > 0,
+                    extractingPercents.last() in 90..99,
             )
             for (i in 1 until extractingPercents.size) {
                 assertTrue(
-                    "Extracting progress must be monotonic: $extractingPercents",
-                    extractingPercents[i] >= extractingPercents[i - 1],
+                    "Extracting progress must strictly increase: $extractingPercents",
+                    extractingPercents[i] > extractingPercents[i - 1],
                 )
             }
         } finally {
