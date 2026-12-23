@@ -1,0 +1,134 @@
+# Automated Cloud PR Code Review (OpenCodeReview)
+#
+# Dormant by default: exits cleanly (green) until the repository owner sets:
+#   Secret:   OCR_LLM_AUTH_TOKEN     (API key / auth token for your LLM provider)
+#   Secret:   OCR_LLM_URL            (OpenAI-compatible or Anthropic API endpoint URL)
+#   Variable: OCR_LLM_MODEL          (model identifier, e.g. glm-5, claude-sonnet-4-5)
+#   Variable: OCR_LLM_USE_ANTHROPIC  ('true' for Anthropic protocol, 'false' for OpenAI-compatible; default 'false')
+#
+# Configure under: GitHub Settings -> Secrets and variables -> Actions.
+# Upload this file directly to `.github/workflows/ocr-review.yml` on GitHub
+# (the Auto-Unpack Patch ZIP workflow cannot modify workflow YAML files).
+
+name: OpenCodeReview PR Review
+
+on:
+  # Uses pull_request_target so contributor fork PRs can be reviewed without
+  # checking out or executing any untrusted PR code (the pinned action checks
+  # out only the trusted base branch and inspects PR diff blobs via git/API).
+  pull_request_target:
+    branches:
+      - Project-Media-Pro---Application-Code
+      - main
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: >-
+    ${{
+      (
+        github.event_name == 'pull_request_target'
+        || (
+          github.event_name == 'issue_comment'
+          && github.event.issue.pull_request
+          && github.event.comment.user.type != 'Bot'
+          && (
+            github.event.comment.author_association == 'OWNER'
+            || github.event.comment.author_association == 'MEMBER'
+            || github.event.comment.author_association == 'COLLABORATOR'
+          )
+          && (
+            startsWith(github.event.comment.body, '/open-code-review')
+            || startsWith(github.event.comment.body, '@open-code-review')
+          )
+        )
+      )
+      && format('ocr-review-{0}', github.event.pull_request.number || github.event.issue.number)
+      || format('ocr-noop-{0}', github.run_id)
+    }}
+  cancel-in-progress: true
+
+jobs:
+  code-review:
+    name: AI PR Code Review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    if: >-
+      (
+        github.event_name == 'pull_request_target'
+        && !github.event.pull_request.draft
+        && github.event.pull_request.user.type != 'Bot'
+      )
+      || (
+        github.event_name == 'issue_comment'
+        && github.event.issue.pull_request
+        && github.event.comment.user.type != 'Bot'
+        && (
+          github.event.comment.author_association == 'OWNER'
+          || github.event.comment.author_association == 'MEMBER'
+          || github.event.comment.author_association == 'COLLABORATOR'
+        )
+        && (
+          startsWith(github.event.comment.body, '/open-code-review')
+          || startsWith(github.event.comment.body, '@open-code-review')
+        )
+      )
+    steps:
+      - name: Check OpenCodeReview configuration (dormant guard)
+        id: ocr-config
+        shell: bash
+        env:
+          OCR_LLM_AUTH_TOKEN: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          OCR_LLM_URL: ${{ secrets.OCR_LLM_URL }}
+          OCR_LLM_MODEL: ${{ vars.OCR_LLM_MODEL }}
+        run: |
+          if [ -n "$OCR_LLM_AUTH_TOKEN" ] && [ -n "$OCR_LLM_URL" ] && [ -n "$OCR_LLM_MODEL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "OpenCodeReview is dormant (OCR_LLM_AUTH_TOKEN / OCR_LLM_URL / OCR_LLM_MODEL not configured). Skipping review."
+          fi
+
+      - name: Resolve PR refs for comment trigger
+        id: pr-context
+        if: steps.ocr-config.outputs.enabled == 'true' && github.event_name == 'issue_comment'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const prNumber = context.issue.number;
+            const { data: pullRequest } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+            if (pullRequest.state !== 'open' || pullRequest.draft) {
+              core.info(`Skipping comment-triggered review for PR #${prNumber} (state=${pullRequest.state}, draft=${pullRequest.draft}).`);
+              core.setOutput('skip', 'true');
+              return;
+            }
+            core.setOutput('skip', 'false');
+            core.setOutput('base_ref', pullRequest.base.ref);
+            core.setOutput('head_sha', pullRequest.head.sha);
+
+      - name: Run OpenCodeReview
+        if: steps.ocr-config.outputs.enabled == 'true' && steps.pr-context.outputs.skip != 'true'
+        uses: alibaba/open-code-review@a4057fb8d401866eeb54b7317802fcff27d78b5c # v1.15.1
+        with:
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC || 'false' }}
+          ocr_version: '1.15.1'
+          language: 'English'
+          upload_artifacts: 'false'
+          base_ref: ${{ steps.pr-context.outputs.base_ref }}
+          head_sha: ${{ steps.pr-context.outputs.head_sha }}
+          incremental: 'true'
+          incremental_overlap_mode: 'inclusive_iou'
+          incremental_overlap_threshold: '0.5'
