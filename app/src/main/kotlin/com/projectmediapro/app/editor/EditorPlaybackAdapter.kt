@@ -24,6 +24,7 @@ import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
+import com.projectmediapro.app.playback.effects.DepthBlurParams
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.app.playback.effects.StudioLook
 import com.projectmediapro.core.model.AudioDuckingEnvelope
@@ -111,6 +112,7 @@ object EditorPlaybackMapper {
                 rain = toRainGlassParams(clip.visualEffects?.rainGlass),
                 visualEffects = clip.visualEffects,
                 animation = clip.animation,
+                depthBlur = DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur),
                 autoCutout = AutoCutoutParams.fromConfig(clip.visualEffects?.autoCutout),
                 mask = ShapeMaskParams.fromStack(clip.mask),
                 glow = toGlowParams(clip.visualEffects?.glow),

@@ -3,6 +3,7 @@ package com.projectmediapro.feature.captions
 import com.projectmediapro.app.data.AtomicFileStore
 import com.projectmediapro.app.playback.dsp.NeuralVoiceDenoiserRegistry
 import com.projectmediapro.app.playback.effects.AutoCutoutRegistry
+import com.projectmediapro.app.playback.effects.DepthBlurRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -137,6 +138,19 @@ enum class OnnxModelVariant(
         requiredMarkerFile = "u2netp_opset11.onnx",
         expectedSha256 = "cd1bbe900281f5eca0994d5906f1908d30ecdd3be160ddfe3e69eb3be752454b",
     ),
+    DEPTH_ANYTHING_V2_SMALL(
+        id = "depth-anything-v2-small",
+        shortLabel = "Depth Anything V2 · 95 MB",
+        displayName = "Depth Anything V2 Small (Depth Blur & Parallax)",
+        roleLabel = "Offline monocular depth estimation (~95 MB, Apache-2.0 via ailia-models) for Cinematic Depth Blur & 2.5D Parallax",
+        approxSizeMb = 94.5,
+        downloadUrl = "https://storage.googleapis.com/ailia-models/depth_anything_v2/depth_anything_v2_depth_anything_v2_vits.onnx",
+        isTarBz2 = false,
+        expectedArchiveBytes = 99_092_268L,
+        maxAllowedBytes = 130_000_000L,
+        requiredMarkerFile = "depth_anything_v2_vits.onnx",
+        expectedSha256 = "46c4e8eeda3a27f34701831b6a2ec7753d7b38779b215acb5633424703deed8f",
+    ),
 }
 
 sealed interface OnnxModelState {
@@ -223,6 +237,7 @@ class OnnxModelManager(
         _installedVariants.value = installed
         NeuralVoiceDenoiserRegistry.setModelFile(resolveVoiceDenoiseModelFile())
         AutoCutoutRegistry.setModelFile(resolveAutoCutoutModelFile())
+        DepthBlurRegistry.setModelFile(resolveDepthBlurModelFile())
         _preferredVocalIsolator.value = readPreferredVocalIsolator()
         _studioVocalPassEnabled.value = readStudioVocalPassEnabled()
         val current = _selectedVariant.value
@@ -256,7 +271,8 @@ class OnnxModelManager(
             OnnxModelVariant.SPLEETER_2STEM_FP16 -> hasSpleeterFiles(marker.parentFile)
             OnnxModelVariant.UVR_MDXNET_9482,
             OnnxModelVariant.GTCRN_VOICE_DENOISE,
-            OnnxModelVariant.U2NETP_AUTO_CUTOUT -> marker.isFile && marker.length() > 0L
+            OnnxModelVariant.U2NETP_AUTO_CUTOUT,
+            OnnxModelVariant.DEPTH_ANYTHING_V2_SMALL -> marker.isFile && marker.length() > 0L
             else -> true
         }
     }
@@ -297,6 +313,12 @@ class OnnxModelManager(
             OnnxModelVariant.U2NETP_AUTO_CUTOUT.requiredMarkerFile,
         )?.takeIf { it.isFile && it.length() > 0L }
 
+    fun resolveDepthBlurModelFile(): File? =
+        findMarkerFile(
+            variantDir(OnnxModelVariant.DEPTH_ANYTHING_V2_SMALL),
+            OnnxModelVariant.DEPTH_ANYTHING_V2_SMALL.requiredMarkerFile,
+        )?.takeIf { it.isFile && it.length() > 0L }
+
     fun cancelActiveDownload() {
         activeDownloadJob?.cancel()
         val conn = activeConnection.getAndSet(null)
@@ -318,6 +340,9 @@ class OnnxModelManager(
                 }
                 if (variant == OnnxModelVariant.U2NETP_AUTO_CUTOUT) {
                     AutoCutoutRegistry.setModelFile(null)
+                }
+                if (variant == OnnxModelVariant.DEPTH_ANYTHING_V2_SMALL) {
+                    DepthBlurRegistry.setModelFile(null)
                 }
                 variantDir(variant).deleteRecursively()
                 cleanupOrphanedDirs(variant.id)

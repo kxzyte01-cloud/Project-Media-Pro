@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,11 +14,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -58,16 +61,21 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.CubeLutStorage
 import com.projectmediapro.app.playback.effects.CornerPinMath
+import com.projectmediapro.app.playback.effects.DepthBlurRegistry
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.CornerPinConfig
 import com.projectmediapro.core.model.CustomLutConfig
+import com.projectmediapro.core.model.DepthBlurConfig
 import com.projectmediapro.core.model.GlowConfig
 import com.projectmediapro.core.model.MotionBlurConfig
 import com.projectmediapro.core.model.RainBlurType
@@ -111,6 +119,8 @@ internal fun ClipEffectsSheet(
     val initRain = init.rainGlass ?: RainGlassConfig()
     val initGlow = init.glow ?: GlowConfig()
     val initCornerPin = (init.cornerPin ?: CornerPinConfig()).sanitized()
+    val initDepthBlur = (init.depthBlur ?: DepthBlurConfig()).sanitized()
+    val depthModelReady by DepthBlurRegistry.isModelAvailableFlow.collectAsStateWithLifecycle()
     val initBlur = init.motionBlur ?: MotionBlurConfig()
     val initLut = init.customLut ?: CustomLutConfig()
 
@@ -210,6 +220,14 @@ internal fun ClipEffectsSheet(
     var cpFeather by remember(clip.id) { mutableFloatStateOf(initCornerPin.edgeFeather) }
     var activeCornerIdx by remember(clip.id) { mutableIntStateOf(-1) }
 
+    var depthBlurEnabled by remember(clip.id) { mutableStateOf(initDepthBlur.enabled) }
+    var depthBlurStrength by remember(clip.id) { mutableFloatStateOf(initDepthBlur.blurStrength) }
+    var depthFocalDepth by remember(clip.id) { mutableFloatStateOf(initDepthBlur.focalDepth) }
+    var depthFocusRange by remember(clip.id) { mutableFloatStateOf(initDepthBlur.focusRange) }
+    var depthParallaxStrength by remember(clip.id) { mutableFloatStateOf(initDepthBlur.parallaxStrength) }
+    var depthParallaxSpeed by remember(clip.id) { mutableFloatStateOf(initDepthBlur.parallaxSpeed) }
+    var depthInvertFocus by remember(clip.id) { mutableStateOf(initDepthBlur.invertFocus) }
+
     var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
     var transitionIn by remember(clip.id) { mutableStateOf(init.transitionIn) }
     var fadeInMs by remember(clip.id) { mutableFloatStateOf(init.fadeInMs.toFloat()) }
@@ -295,12 +313,21 @@ internal fun ClipEffectsSheet(
             bottomRightY = cpBrY,
             edgeFeather = cpFeather,
         ).sanitized().takeUnless { it.isIdentity },
+        depthBlur = DepthBlurConfig(
+            enabled = depthBlurEnabled,
+            blurStrength = depthBlurStrength,
+            focalDepth = depthFocalDepth,
+            focusRange = depthFocusRange,
+            parallaxStrength = depthParallaxStrength,
+            parallaxSpeed = depthParallaxSpeed,
+            invertFocus = depthInvertFocus,
+        ).sanitized().takeUnless { it.isIdentity },
     )
 
 
     var activeTab by remember(clip.id) { mutableStateOf(ClipEffectsTab.FILTERS) }
     var showAdvancedEffects by remember(clip.id) {
-        mutableStateOf(rainEnabled || glowEnabled || cpEnabled)
+        mutableStateOf(depthBlurEnabled || rainEnabled || glowEnabled || cpEnabled)
     }
 
     fun emitLiveEffects() {
@@ -728,7 +755,7 @@ internal fun ClipEffectsSheet(
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     // Progressive Disclosure: Rare GPU Effects (Raindrop Glass, Glow/Bloom, 4-Point CornerPin)
-                    val activeAdvCount = (if (rainEnabled) 1 else 0) + (if (glowEnabled) 1 else 0) + (if (cpEnabled) 1 else 0)
+                    val activeAdvCount = (if (depthBlurEnabled) 1 else 0) + (if (rainEnabled) 1 else 0) + (if (glowEnabled) 1 else 0) + (if (cpEnabled) 1 else 0)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -748,7 +775,7 @@ internal fun ClipEffectsSheet(
                                 text = if (activeAdvCount > 0) {
                                     "Advanced GPU FX ($activeAdvCount active)"
                                 } else {
-                                    "Advanced GPU FX (Raindrop, Glow, CornerPin)"
+                                    "Advanced GPU FX (Depth Blur, Raindrop, Glow, CornerPin)"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
@@ -760,6 +787,160 @@ internal fun ClipEffectsSheet(
                         }
                     }
                     if (showAdvancedEffects) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(14.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = depthBlurEnabled,
+                        role = Role.Switch,
+                        onValueChange = { enabled ->
+                            depthBlurEnabled = enabled
+                            emitLiveEffects()
+                        },
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_depth_blur_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(
+                            if (depthModelReady) R.string.editor_depth_blur_ready
+                            else R.string.editor_depth_blur_missing,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (depthModelReady) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                Switch(
+                    checked = depthBlurEnabled,
+                    onCheckedChange = null,
+                )
+            }
+            if (depthBlurEnabled) {
+                val depthPresets = remember {
+                    listOf(
+                        "Portrait" to DepthBlurConfig.PORTRAIT,
+                        "Macro" to DepthBlurConfig.MACRO,
+                        "2.5D Ken Burns" to DepthBlurConfig.PARALLAX_2_5D,
+                        "Dreamy Parallax" to DepthBlurConfig.DREAMY_PARALLAX,
+                    )
+                }
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(items = depthPresets, key = { it.first }) { (label, preset) ->
+                        val isSelected = kotlin.math.abs(depthBlurStrength - preset.blurStrength) < 0.02f &&
+                            kotlin.math.abs(depthFocalDepth - preset.focalDepth) < 0.02f &&
+                            kotlin.math.abs(depthFocusRange - preset.focusRange) < 0.02f &&
+                            kotlin.math.abs(depthParallaxStrength - preset.parallaxStrength) < 0.02f &&
+                            depthInvertFocus == preset.invertFocus
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                depthBlurStrength = preset.blurStrength
+                                depthFocalDepth = preset.focalDepth
+                                depthFocusRange = preset.focusRange
+                                depthParallaxStrength = preset.parallaxStrength
+                                depthParallaxSpeed = preset.parallaxSpeed
+                                depthInvertFocus = preset.invertFocus
+                                emitLiveEffects()
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_depth_blur_strength),
+                    valueText = "${(depthBlurStrength * 100f).roundToInt()}%",
+                    value = depthBlurStrength,
+                    range = 0f..1f,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { depthBlurStrength = it }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_depth_blur_focal_plane),
+                    valueText = "${(depthFocalDepth * 100f).roundToInt()}%",
+                    value = depthFocalDepth,
+                    range = 0f..1f,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { depthFocalDepth = it }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_depth_blur_focus_band),
+                    valueText = "${(depthFocusRange * 100f).roundToInt()}%",
+                    value = depthFocusRange,
+                    range = DepthBlurConfig.MIN_FOCUS_RANGE..DepthBlurConfig.MAX_FOCUS_RANGE,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { depthFocusRange = it }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_depth_blur_parallax),
+                    valueText = "${(depthParallaxStrength * 100f).roundToInt()}%",
+                    value = depthParallaxStrength,
+                    range = 0f..1f,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { depthParallaxStrength = it }
+                if (depthParallaxStrength > 0.01f) {
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_depth_blur_parallax_speed),
+                        valueText = String.format(Locale.US, "%.2fx", depthParallaxSpeed),
+                        value = depthParallaxSpeed,
+                        range = DepthBlurConfig.MIN_PARALLAX_SPEED..DepthBlurConfig.MAX_PARALLAX_SPEED,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { depthParallaxSpeed = it }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = depthInvertFocus,
+                            role = Role.Switch,
+                            onValueChange = { inv ->
+                                depthInvertFocus = inv
+                                emitLiveEffects()
+                            },
+                        ),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_depth_blur_invert),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Switch(
+                        checked = depthInvertFocus,
+                        onCheckedChange = null,
+                    )
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1199,6 +1380,14 @@ internal fun ClipEffectsSheet(
                     cpBlX = 0f; cpBlY = 1f; cpBrX = 1f; cpBrY = 1f
                     cpFeather = 0f
                     activeCornerIdx = -1
+                    val defaultDepth = DepthBlurConfig()
+                    depthBlurEnabled = defaultDepth.enabled
+                    depthBlurStrength = defaultDepth.blurStrength
+                    depthFocalDepth = defaultDepth.focalDepth
+                    depthFocusRange = defaultDepth.focusRange
+                    depthParallaxStrength = defaultDepth.parallaxStrength
+                    depthParallaxSpeed = defaultDepth.parallaxSpeed
+                    depthInvertFocus = defaultDepth.invertFocus
                     emitLiveEffects()
                 },
             ) {

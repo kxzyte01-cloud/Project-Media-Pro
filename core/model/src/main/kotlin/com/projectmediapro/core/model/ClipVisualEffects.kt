@@ -383,6 +383,7 @@ data class ClipVisualEffects(
     val customLut: CustomLutConfig? = null,
     val cornerPin: CornerPinConfig? = null,
     val autoCutout: AutoCutoutConfig? = null,
+    val depthBlur: DepthBlurConfig? = null,
 ) {
     val hasFades: Boolean
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
@@ -415,6 +416,9 @@ data class ClipVisualEffects(
     val hasAutoCutout: Boolean
         get() = autoCutout != null && !autoCutout.sanitized().isIdentity
 
+    val hasDepthBlur: Boolean
+        get() = depthBlur != null && !depthBlur.sanitized().isIdentity
+
     val isIdentity: Boolean
         get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
@@ -440,7 +444,8 @@ data class ClipVisualEffects(
             !hasGlow &&
             !hasCustomLut &&
             !hasCornerPin &&
-            !hasAutoCutout
+            !hasAutoCutout &&
+            !hasDepthBlur
 
     fun sanitized(maxClipDurationMs: Long? = null): ClipVisualEffects {
         val maxFadeMs = if (maxClipDurationMs != null && maxClipDurationMs > 0L) {
@@ -464,6 +469,7 @@ data class ClipVisualEffects(
         val cleanLut = customLut?.sanitized()?.takeUnless { it.isIdentity }
         val cleanCornerPin = cornerPin?.sanitized()?.takeUnless { it.isIdentity }
         val cleanAutoCutout = autoCutout?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanDepthBlur = depthBlur?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
         val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
@@ -501,6 +507,7 @@ data class ClipVisualEffects(
             customLut = cleanLut,
             cornerPin = cleanCornerPin,
             autoCutout = cleanAutoCutout,
+            depthBlur = cleanDepthBlur,
         )
     }
 
@@ -842,6 +849,91 @@ data class AutoCutoutConfig(
         const val MAX_EDGE_CHOKE: Float = 0.35f
 
         val DISABLED = AutoCutoutConfig(enabled = false)
+
+        private fun cleanFinite(value: Float, fallback: Float): Float =
+            if (value.isNaN() || value.isInfinite()) fallback else value
+    }
+}
+
+/**
+ * Offline neural monocular Depth Blur (bokeh DoF) & 2.5D Parallax configuration powered by
+ * Depth Anything V2 Small ONNX + GLES 2.0, shared 1:1 between preview and export.
+ * All fields have schema-v1 safe defaults.
+ */
+@Serializable
+data class DepthBlurConfig(
+    val enabled: Boolean = false,
+    val blurStrength: Float = DEFAULT_BLUR_STRENGTH,
+    val focalDepth: Float = DEFAULT_FOCAL_DEPTH,
+    val focusRange: Float = DEFAULT_FOCUS_RANGE,
+    val parallaxStrength: Float = 0f,
+    val parallaxSpeed: Float = DEFAULT_PARALLAX_SPEED,
+    val invertFocus: Boolean = false,
+) {
+    val isIdentity: Boolean
+        get() = !enabled || (blurStrength <= 0.001f && parallaxStrength <= 0.001f)
+
+    fun sanitized(): DepthBlurConfig = DepthBlurConfig(
+        enabled = enabled,
+        blurStrength = cleanFinite(blurStrength, DEFAULT_BLUR_STRENGTH).coerceIn(0f, 1f),
+        focalDepth = cleanFinite(focalDepth, DEFAULT_FOCAL_DEPTH).coerceIn(0f, 1f),
+        focusRange = cleanFinite(focusRange, DEFAULT_FOCUS_RANGE).coerceIn(MIN_FOCUS_RANGE, MAX_FOCUS_RANGE),
+        parallaxStrength = cleanFinite(parallaxStrength, 0f).coerceIn(0f, 1f),
+        parallaxSpeed = cleanFinite(parallaxSpeed, DEFAULT_PARALLAX_SPEED).coerceIn(MIN_PARALLAX_SPEED, MAX_PARALLAX_SPEED),
+        invertFocus = invertFocus,
+    )
+
+    companion object {
+        const val DEFAULT_BLUR_STRENGTH: Float = 0.55f
+        const val DEFAULT_FOCAL_DEPTH: Float = 0.72f
+        const val DEFAULT_FOCUS_RANGE: Float = 0.18f
+        const val MIN_FOCUS_RANGE: Float = 0.05f
+        const val MAX_FOCUS_RANGE: Float = 0.60f
+        const val DEFAULT_PARALLAX_SPEED: Float = 0.65f
+        const val MIN_PARALLAX_SPEED: Float = 0.10f
+        const val MAX_PARALLAX_SPEED: Float = 2.00f
+
+        val DISABLED = DepthBlurConfig(enabled = false)
+
+        val PORTRAIT = DepthBlurConfig(
+            enabled = true,
+            blurStrength = 0.65f,
+            focalDepth = 0.75f,
+            focusRange = 0.18f,
+            parallaxStrength = 0f,
+            parallaxSpeed = DEFAULT_PARALLAX_SPEED,
+            invertFocus = false,
+        )
+
+        val MACRO = DepthBlurConfig(
+            enabled = true,
+            blurStrength = 0.85f,
+            focalDepth = 0.88f,
+            focusRange = 0.10f,
+            parallaxStrength = 0f,
+            parallaxSpeed = DEFAULT_PARALLAX_SPEED,
+            invertFocus = false,
+        )
+
+        val PARALLAX_2_5D = DepthBlurConfig(
+            enabled = true,
+            blurStrength = 0.35f,
+            focalDepth = 0.72f,
+            focusRange = 0.20f,
+            parallaxStrength = 0.55f,
+            parallaxSpeed = 0.60f,
+            invertFocus = false,
+        )
+
+        val DREAMY_PARALLAX = DepthBlurConfig(
+            enabled = true,
+            blurStrength = 0.70f,
+            focalDepth = 0.70f,
+            focusRange = 0.16f,
+            parallaxStrength = 0.75f,
+            parallaxSpeed = 0.45f,
+            invertFocus = false,
+        )
 
         private fun cleanFinite(value: Float, fallback: Float): Float =
             if (value.isNaN() || value.isInfinite()) fallback else value
