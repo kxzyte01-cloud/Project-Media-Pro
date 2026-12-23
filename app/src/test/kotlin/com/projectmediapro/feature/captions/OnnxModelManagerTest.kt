@@ -1,5 +1,7 @@
 package com.projectmediapro.feature.captions
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -508,5 +510,79 @@ class OnnxModelManagerTest {
         assertEquals("yue", ReflectiveSherpaBackend.mapSenseVoiceLanguage("yue"))
         assertEquals("", ReflectiveSherpaBackend.mapSenseVoiceLanguage("cjk"))
         assertEquals("", ReflectiveSherpaBackend.mapSenseVoiceLanguage("auto"))
+    }
+
+    @Test
+    fun countingInputStream_tracksReadAndSkipWithMonotonicThrottledPercent() {
+        val payload = ByteArray(1000) { (it % 251).toByte() }
+        val reported = mutableListOf<Int>()
+        OnnxModelManager.CountingInputStream(
+            delegate = ByteArrayInputStream(payload),
+            totalBytes = payload.size.toLong(),
+            onPercentChanged = { reported.add(it) },
+        ).use { stream ->
+            assertFalse("CountingInputStream must disable mark/reset to keep byte counts accurate", stream.markSupported())
+            assertTrue(stream.read() >= 0) // 1 byte -> 0%
+            assertEquals(199L, stream.skip(199L)) // 200 bytes -> 20%
+            val buf = ByteArray(400)
+            assertEquals(400, stream.read(buf, 0, 400)) // 600 bytes -> 60%
+            assertEquals(400, stream.read(buf)) // 1000 bytes -> 99% (clamped)
+            assertEquals(-1, stream.read()) // EOF must not advance count
+            assertEquals(1000L, stream.bytesRead)
+        }
+        assertEquals(listOf(0, 20, 60, 99), reported)
+    }
+
+    @Test
+    fun downloadModel_parakeetTarBz2ReportsIncrementalExtractingProgress() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_extract_prog_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            // Seeded incompressible payload (~32 KB) guarantees multiple 8 KB BufferedInputStream reads during bzip2 extraction.
+            val encoderBytes = ByteArray(32_768).also { java.util.Random(42L).nextBytes(it) }
+            val archive = buildTarBz2(
+                mapOf(
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/tokens.txt" to "\u2581hello 1\n".toByteArray(),
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx" to encoderBytes,
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/decoder.int8.onnx" to "dec".toByteArray(),
+                    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/joiner.int8.onnx" to "joi".toByteArray(),
+                ),
+            )
+            val manager = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), archive) },
+                ioDispatcher = Dispatchers.Unconfined,
+                expectedSha256Provider = { sha256Hex(archive) },
+            )
+            val extractingPercents = mutableListOf<Int>()
+            val collectorJob = launch(Dispatchers.Unconfined) {
+                manager.state.collect { st ->
+                    if (st is OnnxModelState.Downloading && st.stageLabel == "Extracting") {
+                        extractingPercents.add(st.percent)
+                    }
+                }
+            }
+            try {
+                manager.downloadModel(OnnxModelVariant.PARAKEET_TDT_V2_EN)
+            } finally {
+                collectorJob.cancel()
+            }
+            assertTrue(manager.state.value is OnnxModelState.Installed)
+            assertTrue(manager.isInstalled(OnnxModelVariant.PARAKEET_TDT_V2_EN))
+            assertTrue(
+                "Expected Extracting stage to emit 0%, intermediate 1..98%, and advance monotonically, got $extractingPercents",
+                extractingPercents.size >= 3 &&
+                    extractingPercents.first() == 0 &&
+                    extractingPercents.any { it in 1..98 } &&
+                    extractingPercents.last() > 0,
+            )
+            for (i in 1 until extractingPercents.size) {
+                assertTrue(
+                    "Extracting progress must be monotonic: $extractingPercents",
+                    extractingPercents[i] >= extractingPercents[i - 1],
+                )
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

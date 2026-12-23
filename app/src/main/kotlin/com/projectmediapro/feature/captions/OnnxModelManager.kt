@@ -25,6 +25,7 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -414,12 +415,17 @@ class OnnxModelManager(
                 }
 
                 if (variant.isTarBz2) {
-                    _state.value = OnnxModelState.Downloading(99, "Extracting")
+                    _state.value = OnnxModelState.Downloading(0, "Extracting")
+                    val archiveBytes = archiveFile.length().coerceAtLeast(1L)
                     archiveFile.inputStream().use { verifiedIn ->
                         extractVerifiedTarBz2Stream(
                             rawStream = verifiedIn,
+                            totalCompressedBytes = archiveBytes,
                             maxExtractedBytes = variant.maxAllowedBytes * 3L,
                             targetDir = stagingDir,
+                            onProgress = { pct ->
+                                _state.value = OnnxModelState.Downloading(pct, "Extracting")
+                            },
                         )
                     }
                     runCatching { archiveFile.delete() }
@@ -592,14 +598,21 @@ class OnnxModelManager(
 
     private suspend fun extractVerifiedTarBz2Stream(
         rawStream: InputStream,
+        totalCompressedBytes: Long,
         maxExtractedBytes: Long,
         targetDir: File,
+        onProgress: (Int) -> Unit = {},
     ) {
         val canonicalTarget = targetDir.canonicalFile
         val copyBuf = ByteArray(16_384)
         var totalExtracted = 0L
         var entryCount = 0
-        BufferedInputStream(rawStream).use { bufferedIn ->
+        val countingIn = CountingInputStream(
+            delegate = rawStream,
+            totalBytes = totalCompressedBytes,
+            onPercentChanged = onProgress,
+        )
+        BufferedInputStream(countingIn).use { bufferedIn ->
             BZip2CompressorInputStream(bufferedIn, true).use { bzIn ->
                 TarArchiveInputStream(bzIn).use { tarIn ->
                     while (true) {
@@ -765,6 +778,52 @@ class OnnxModelManager(
         File(dir, SHA256_MARKER).takeIf { it.isFile }?.readText()?.trim().orEmpty()
     } catch (_: Exception) {
         ""
+    }
+
+    internal class CountingInputStream(
+        delegate: InputStream,
+        totalBytes: Long,
+        private val onPercentChanged: (Int) -> Unit = {},
+    ) : FilterInputStream(delegate) {
+        private val safeTotalBytes: Long = totalBytes.coerceAtLeast(1L)
+        private var lastReportedPct: Int = -1
+        var bytesRead: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val b = `in`.read()
+            if (b >= 0) recordBytes(1L)
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = `in`.read(b, off, len)
+            if (n > 0) recordBytes(n.toLong())
+            return n
+        }
+
+        override fun skip(n: Long): Long {
+            val skipped = `in`.skip(n)
+            if (skipped > 0L) recordBytes(skipped)
+            return skipped
+        }
+
+        override fun markSupported(): Boolean = false
+
+        override fun mark(readlimit: Int) = Unit
+
+        override fun reset() {
+            throw java.io.IOException("mark/reset not supported")
+        }
+
+        private fun recordBytes(delta: Long) {
+            bytesRead += delta
+            val pct = ((bytesRead * 100L) / safeTotalBytes).coerceIn(0L, 99L).toInt()
+            if (pct != lastReportedPct) {
+                lastReportedPct = pct
+                onPercentChanged(pct)
+            }
+        }
     }
 
     private companion object {
