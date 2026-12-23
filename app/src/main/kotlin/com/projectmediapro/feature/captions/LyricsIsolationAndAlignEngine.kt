@@ -44,6 +44,7 @@ data class SherpaModelPaths(
     val sileroVadFile: File? = null,
     val omnilingualDir: File? = null,
     val parakeetEnDir: File? = null,
+    val senseVoiceDir: File? = null,
     val gtcrnDenoiseFile: File? = null,
 )
 
@@ -377,10 +378,10 @@ class LyricsIsolationAndAlignEngine(
             return emptyList<CaptionWord>() to "empty_lyrics"
         }
 
-        val effectivePastedLang = if (isLikelyEnglish(normalized.cleanedText, config.languageHint)) {
-            "en"
-        } else {
-            "auto"
+        val effectivePastedLang = when {
+            isLikelyEnglish(normalized.cleanedText, config.languageHint) -> "en"
+            isLikelyCjkOrKorean(normalized.cleanedText, config.languageHint) -> "cjk"
+            else -> "auto"
         }
         val candidates = selectAsrModelCandidates(modelPaths, effectivePastedLang)
         for ((asrDir, asrKind) in candidates) {
@@ -391,6 +392,7 @@ class LyricsIsolationAndAlignEngine(
                 modelDir = asrDir,
                 modelKind = asrKind,
                 voicedSegments = voicedSegments,
+                languageHint = effectivePastedLang,
                 onChunkProgress = { pct ->
                     val scaled = 60 + ((pct.coerceIn(0, 100) * 20) / 100)
                     onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Analyzing vocal chunks"))
@@ -448,6 +450,7 @@ class LyricsIsolationAndAlignEngine(
                 modelDir = asrDir,
                 modelKind = candidateKind,
                 voicedSegments = voicedSegments,
+                languageHint = config.languageHint,
                 onChunkProgress = { pct ->
                     val scaled = 60 + ((pct.coerceIn(0, 100) * 28) / 100)
                     onProgress?.invoke(LyricsEngineProgress(LyricsEngineStage.TRANSCRIBING, scaled, "Transcribing vocal chunks ($pct%)"))
@@ -498,14 +501,20 @@ class LyricsIsolationAndAlignEngine(
         paths: SherpaModelPaths,
         languageHint: String = "auto",
     ): List<Pair<File, SherpaAsrModelKind>> {
-        val ordered = if (isEnglishHint(languageHint)) {
-            listOf(
+        val ordered = when {
+            isEnglishHint(languageHint) -> listOf(
                 paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
+                paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
                 paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
             )
-        } else {
-            listOf(
+            isSenseVoiceLanguageHint(languageHint) -> listOf(
+                paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
                 paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
+                paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
+            )
+            else -> listOf(
+                paths.omnilingualDir to SherpaAsrModelKind.OMNILINGUAL_CTC,
+                paths.senseVoiceDir to SherpaAsrModelKind.SENSE_VOICE,
                 paths.parakeetEnDir to SherpaAsrModelKind.PARAKEET_TDT_EN,
             )
         }
@@ -517,6 +526,13 @@ class LyricsIsolationAndAlignEngine(
     private fun isEnglishHint(languageHint: String): Boolean {
         val hint = languageHint.trim().lowercase(Locale.ROOT)
         return hint == "en" || hint.startsWith("en-") || hint.startsWith("en_")
+    }
+
+    private fun isSenseVoiceLanguageHint(languageHint: String): Boolean {
+        val hint = languageHint.trim().lowercase(Locale.ROOT)
+        if (hint == "cjk") return true
+        val primary = hint.substringBefore('-').substringBefore('_')
+        return primary == "zh" || primary == "ja" || primary == "ko" || primary == "yue"
     }
 
     private fun isLikelyEnglish(cleanedText: String, languageHint: String): Boolean {
@@ -535,6 +551,26 @@ class LyricsIsolationAndAlignEngine(
             return true
         }
         return isEnglishHint(languageHint)
+    }
+
+    private fun isLikelyCjkOrKorean(cleanedText: String, languageHint: String): Boolean {
+        var letters = 0
+        var cjkOrHangul = 0
+        var i = 0
+        while (i < cleanedText.length) {
+            val cp = cleanedText.codePointAt(i)
+            if (Character.isLetter(cp)) {
+                letters++
+                if (Character.isIdeographic(cp) || cp in 0x3040..0x30FF || cp in 0xAC00..0xD7AF || cp in 0x1100..0x11FF) {
+                    cjkOrHangul++
+                }
+            }
+            i += Character.charCount(cp)
+        }
+        if (letters > 0) {
+            return cjkOrHangul * 2 >= letters
+        }
+        return isSenseVoiceLanguageHint(languageHint)
     }
 
     companion object {

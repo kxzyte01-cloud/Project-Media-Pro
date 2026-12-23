@@ -1240,7 +1240,7 @@ internal fun CaptionsSheet(
     var selectedModeName by rememberSaveable { mutableStateOf(LyricsPipelineMode.CAPTIONS_SPEECH.name) }
     val selectedMode = LyricsPipelineMode.entries.firstOrNull { it.name == selectedModeName }
         ?: LyricsPipelineMode.CAPTIONS_SPEECH
-    var selectedLanguageHint by rememberSaveable { mutableStateOf("en") }
+    var selectedLanguageHint by rememberSaveable { mutableStateOf("auto") }
     val committedOffsetMs = ((doc?.globalOffsetUs ?: 0L) / 1_000L).toFloat()
     var localOffsetMs by remember(doc?.globalOffsetUs) { mutableFloatStateOf(committedOffsetMs) }
     var localFontScale by remember(activeStyle.fontSizeScale) { mutableFloatStateOf(activeStyle.fontSizeScale) }
@@ -1284,19 +1284,23 @@ internal fun CaptionsSheet(
             )
         }
 
-        if (selectedMode != LyricsPipelineMode.CAPTIONS_SPEECH) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        val languageOptions = remember {
+            listOf(
+                "auto" to "Auto (1600+)",
+                "en" to "English",
+                "cjk" to "CJK / 5-Lang",
+            )
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items = languageOptions, key = { it.first }) { (code, label) ->
                 FilterChip(
-                    selected = selectedLanguageHint == "en",
-                    onClick = { selectedLanguageHint = "en" },
-                    label = { Text("English", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                )
-                FilterChip(
-                    selected = selectedLanguageHint == "auto",
-                    onClick = { selectedLanguageHint = "auto" },
-                    label = { Text("Auto (1600+)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    selected = selectedLanguageHint == code,
+                    onClick = { selectedLanguageHint = code },
+                    label = { Text(label, maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
         }
@@ -1332,7 +1336,7 @@ internal fun CaptionsSheet(
                         EditorEvent.GenerateCaptions(
                             providedScript = script,
                             mode = effectiveMode,
-                            languageHint = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) "auto" else selectedLanguageHint,
+                            languageHint = selectedLanguageHint,
                         ),
                     )
                 },
@@ -1368,9 +1372,9 @@ internal fun CaptionsSheet(
             ) {
                 Text(
                     text = if (selectedMode == LyricsPipelineMode.CAPTIONS_SPEECH) {
-                        "Captions Mode uses offline Sherpa-ONNX (Parakeet EN or Omnilingual 1,600+ in Settings). You can also paste a script above or tap Import LRC / SRT."
+                        "Captions Mode uses offline Sherpa-ONNX (SenseVoice 5-Lang 156 MB, Parakeet EN, or Omnilingual 1,600+ in Settings). You can also paste a script above or tap Import LRC / SRT."
                     } else {
-                        "Lyrics Mode uses offline sherpa-onnx models. For English songs, download Parakeet EN (highest accuracy) in Settings → Offline Lyrics AI Models, or paste lyrics above (Omnilingual 1600+ has no language lock and can drift on loud instrumentals)."
+                        "Lyrics Mode uses offline sherpa-onnx models. Download Parakeet EN (best English), SenseVoice 5-Lang (156 MB fast EN/ZH/JA/KO/YUE), or Omnilingual 1,600+ in Settings, or paste lyrics above."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),

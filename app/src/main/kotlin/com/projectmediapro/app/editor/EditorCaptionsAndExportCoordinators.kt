@@ -126,12 +126,17 @@ class EditorCaptionsAndBeatsCoordinator(
             var alignmentMethod = ""
             val generated = withContext(ioDispatcher) {
                 val activeLyricsEngine = lyricsEngine
-                val useLyricsPipeline = mode != LyricsPipelineMode.CAPTIONS_SPEECH && activeLyricsEngine != null
+                val modelPaths = onnxModelManager?.resolveModelPaths() ?: SherpaModelPaths()
+                val hasInstalledAsr = modelPaths.parakeetEnDir != null ||
+                    modelPaths.senseVoiceDir != null ||
+                    modelPaths.omnilingualDir != null
+                val useLyricsPipeline = activeLyricsEngine != null &&
+                    (mode != LyricsPipelineMode.CAPTIONS_SPEECH || (providedScript.isNullOrBlank() && hasInstalledAsr))
                 val rawDoc = if (useLyricsPipeline && activeLyricsEngine != null) {
-                    val effectiveMode = if (!providedScript.isNullOrBlank()) {
-                        LyricsPipelineMode.LYRICS_PASTED_SYNC
-                    } else {
-                        LyricsPipelineMode.LYRICS_AUTO
+                    val effectiveMode = when {
+                        mode == LyricsPipelineMode.CAPTIONS_SPEECH -> LyricsPipelineMode.CAPTIONS_SPEECH
+                        !providedScript.isNullOrBlank() -> LyricsPipelineMode.LYRICS_PASTED_SYNC
+                        else -> LyricsPipelineMode.LYRICS_AUTO
                     }
                     val result = activeLyricsEngine.processFile(
                         projectId = loaded.project.id,
@@ -144,7 +149,7 @@ class EditorCaptionsAndBeatsCoordinator(
                             pastedLyrics = providedScript,
                             languageHint = languageHint,
                         ),
-                        modelPaths = onnxModelManager?.resolveModelPaths() ?: SherpaModelPaths(),
+                        modelPaths = modelPaths,
                         onProgress = { prog ->
                             val stage = when (prog.stage) {
                                 LyricsEngineStage.EXTRACTING_AUDIO -> CaptionProgressStage.EXTRACTING_AUDIO

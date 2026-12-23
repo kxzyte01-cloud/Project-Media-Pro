@@ -448,4 +448,65 @@ class OnnxModelManagerTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun downloadModel_senseVoiceValidatesOnnxPresenceAndResolvesSenseVoiceDir() = runBlocking {
+        val root = File(System.getProperty("java.io.tmpdir"), "onnx_sv_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val incompleteArchive = buildTarBz2(
+                mapOf("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt" to "a 1\n".toByteArray()),
+            )
+            val incompleteMgr = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), incompleteArchive) },
+                expectedSha256Provider = { sha256Hex(incompleteArchive) },
+            )
+            incompleteMgr.downloadModel(OnnxModelVariant.SENSE_VOICE_SMALL_INT8)
+            assertTrue(incompleteMgr.state.value is OnnxModelState.Error)
+            assertFalse(incompleteMgr.isInstalled(OnnxModelVariant.SENSE_VOICE_SMALL_INT8))
+            assertNull(incompleteMgr.resolveModelPaths().senseVoiceDir)
+
+            val validArchive = buildTarBz2(
+                mapOf(
+                    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt" to "a 1\n".toByteArray(),
+                    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx" to "onnx-bytes".toByteArray(),
+                ),
+            )
+            val validMgr = OnnxModelManager(
+                modelsDirectory = root,
+                connectionFactory = { urlStr -> FakePayloadConnection(URL(urlStr), validArchive) },
+                expectedSha256Provider = { sha256Hex(validArchive) },
+            )
+            validMgr.downloadModel(OnnxModelVariant.SENSE_VOICE_SMALL_INT8)
+            assertTrue(validMgr.state.value is OnnxModelState.Installed)
+            assertTrue(validMgr.isInstalled(OnnxModelVariant.SENSE_VOICE_SMALL_INT8))
+            assertNotNull(validMgr.resolveModelPaths().senseVoiceDir)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mergeCtcTokensToWords_splitsSenseVoiceCjkCharactersAndAttachesClosingPunctuationOnly() {
+        val tokens = listOf("<|zh|>", "<|NEUTRAL|>", "<|Speech|>", "<|withitn|>", "你", "好", "，", "「", "世", "界", "」")
+        val timestamps = floatArrayOf(0.00f, 0.02f, 0.04f, 0.06f, 0.20f, 0.45f, 0.65f, 0.85f, 0.90f, 1.15f, 1.35f)
+
+        val words = ReflectiveSherpaBackend.mergeCtcTokensToWords(
+            tokens = tokens,
+            timestamps = timestamps,
+            audioDurationSec = 2.0,
+        )
+
+        assertEquals(listOf("你", "好，", "「", "世", "界」"), words.map { it.text })
+        assertEquals(0.20, words[0].startSec, 0.01)
+        assertEquals(0.45, words[1].startSec, 0.01)
+        assertEquals(0.90, words[3].startSec, 0.01)
+        assertEquals(1.15, words[4].startSec, 0.01)
+
+        assertEquals("en", ReflectiveSherpaBackend.mapSenseVoiceLanguage("en-US"))
+        assertEquals("ja", ReflectiveSherpaBackend.mapSenseVoiceLanguage("ja_JP"))
+        assertEquals("yue", ReflectiveSherpaBackend.mapSenseVoiceLanguage("yue"))
+        assertEquals("", ReflectiveSherpaBackend.mapSenseVoiceLanguage("cjk"))
+        assertEquals("", ReflectiveSherpaBackend.mapSenseVoiceLanguage("auto"))
+    }
 }

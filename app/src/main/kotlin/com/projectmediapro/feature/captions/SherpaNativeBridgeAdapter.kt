@@ -18,6 +18,7 @@ import kotlin.math.min
 enum class SherpaAsrModelKind {
     OMNILINGUAL_CTC,
     PARAKEET_TDT_EN,
+    SENSE_VOICE,
 }
 
 /**
@@ -66,6 +67,21 @@ interface SherpaBackend {
         voicedSegments: List<VoicedSampleSegment> = emptyList(),
         onChunkProgress: ((Int) -> Unit)? = null,
     ): List<TimedAcousticToken>?
+
+    suspend fun transcribeOffline(
+        mono16k: FloatArray,
+        modelDir: File,
+        modelKind: SherpaAsrModelKind,
+        voicedSegments: List<VoicedSampleSegment>,
+        languageHint: String,
+        onChunkProgress: ((Int) -> Unit)? = null,
+    ): List<TimedAcousticToken>? = transcribeOffline(
+        mono16k = mono16k,
+        modelDir = modelDir,
+        modelKind = modelKind,
+        voicedSegments = voicedSegments,
+        onChunkProgress = onChunkProgress,
+    )
 }
 
 /**
@@ -354,6 +370,22 @@ class ReflectiveSherpaBackend(
         modelKind: SherpaAsrModelKind,
         voicedSegments: List<VoicedSampleSegment>,
         onChunkProgress: ((Int) -> Unit)?,
+    ): List<TimedAcousticToken>? = transcribeOffline(
+        mono16k = mono16k,
+        modelDir = modelDir,
+        modelKind = modelKind,
+        voicedSegments = voicedSegments,
+        languageHint = "",
+        onChunkProgress = onChunkProgress,
+    )
+
+    override suspend fun transcribeOffline(
+        mono16k: FloatArray,
+        modelDir: File,
+        modelKind: SherpaAsrModelKind,
+        voicedSegments: List<VoicedSampleSegment>,
+        languageHint: String,
+        onChunkProgress: ((Int) -> Unit)?,
     ): List<TimedAcousticToken>? {
         val tokensFile = File(modelDir, "tokens.txt")
         if (!tokensFile.isFile || mono16k.isEmpty() || !nativeLoaded) return null
@@ -380,10 +412,10 @@ class ReflectiveSherpaBackend(
         val ctx = coroutineContext
         ctx.ensureActive()
 
-        val chunkCap = if (modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) {
-            MAX_PARAKEET_CHUNK_SAMPLES
-        } else {
-            MAX_ASR_CHUNK_SAMPLES
+        val chunkCap = when (modelKind) {
+            SherpaAsrModelKind.PARAKEET_TDT_EN -> MAX_PARAKEET_CHUNK_SAMPLES
+            SherpaAsrModelKind.SENSE_VOICE -> MAX_SENSEVOICE_CHUNK_SAMPLES
+            SherpaAsrModelKind.OMNILINGUAL_CTC -> MAX_ASR_CHUNK_SAMPLES
         }
         val windows = buildDecodeWindows(mono16k.size, voicedSegments, maxChunkSamples = chunkCap, samples = mono16k)
             .filterNot { isRangeNearSilent(mono16k, it.startSample, it.endSample) }
@@ -425,6 +457,15 @@ class ReflectiveSherpaBackend(
                     subCls.getMethod("setJoiner", String::class.java).invoke(sub, joinerFile.absolutePath)
                     modelCfgCls.getMethod("setTransducer", subCls).invoke(modelCfg, sub)
                     modelCfgCls.getMethod("setModelType", String::class.java).invoke(modelCfg, "nemo_transducer")
+                }
+                SherpaAsrModelKind.SENSE_VOICE -> {
+                    val modelFile = singleModelFile ?: return@withInferenceLock null
+                    val subCls = loadClass("com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig") ?: return@withInferenceLock null
+                    val sub = subCls.getDeclaredConstructor().newInstance()
+                    subCls.getMethod("setModel", String::class.java).invoke(sub, modelFile.absolutePath)
+                    subCls.getMethod("setLanguage", String::class.java).invoke(sub, mapSenseVoiceLanguage(languageHint))
+                    subCls.getMethod("setUseInverseTextNormalization", Boolean::class.javaPrimitiveType).invoke(sub, true)
+                    modelCfgCls.getMethod("setSenseVoice", subCls).invoke(modelCfg, sub)
                 }
             }
 
@@ -590,6 +631,8 @@ class ReflectiveSherpaBackend(
         const val MAX_ASR_CHUNK_SAMPLES = SAMPLE_RATE_HZ * 12
         // FastConformer-TDT handles 20s windows safely on 4 GB RAM with fewer mid-phrase cuts.
         const val MAX_PARAKEET_CHUNK_SAMPLES = SAMPLE_RATE_HZ * 20
+        // SenseVoice Small int8 (non-autoregressive SAN-M encoder) handles 20s windows safely on 4 GB RAM.
+        const val MAX_SENSEVOICE_CHUNK_SAMPLES = SAMPLE_RATE_HZ * 20
         private const val MAX_GAP_MERGE_SAMPLES = SAMPLE_RATE_HZ * 1
         private const val SPLIT_SEARCH_TAIL_SAMPLES = (SAMPLE_RATE_HZ * 25) / 10 // 2.5s trough search
         private const val TROUGH_FRAME_SAMPLES = (SAMPLE_RATE_HZ * 80) / 1000 // 80 ms energy frame
@@ -736,21 +779,58 @@ class ReflectiveSherpaBackend(
                     flushWord()
                     continue
                 }
-                if (hasLeadingBoundary && currentText.isNotEmpty()) {
+                val rawEnd = tSec + durSec
+                val clampedEnd = if (audioDurationSec > 0.0) min(audioDurationSec, rawEnd) else rawEnd
+                if (isStandaloneCjkPunctuation(cleanedPiece) && currentText.isEmpty() && words.isNotEmpty()) {
+                    val prev = words[words.lastIndex]
+                    words[words.lastIndex] = prev.copy(
+                        text = prev.text + cleanedPiece,
+                        endSec = max(prev.endSec, clampedEnd),
+                    )
+                    continue
+                }
+                val cjkToken = containsCjkOrKana(cleanedPiece)
+                if ((hasLeadingBoundary || cjkToken) && currentText.isNotEmpty()) {
                     flushWord()
                 }
                 if (currentText.isEmpty()) {
                     wordStartSec = tSec
                 }
                 currentText.append(cleanedPiece)
-                val rawEnd = tSec + durSec
-                wordEndSec = if (audioDurationSec > 0.0) min(audioDurationSec, rawEnd) else rawEnd
-                if (hasTrailingBoundary) {
+                wordEndSec = clampedEnd
+                if (hasTrailingBoundary || cjkToken) {
                     flushWord()
                 }
             }
             flushWord()
             return words
+        }
+
+        private fun containsCjkOrKana(text: String): Boolean {
+            var i = 0
+            while (i < text.length) {
+                val cp = text.codePointAt(i)
+                if (Character.isIdeographic(cp) || cp in 0x3040..0x30FF) {
+                    return true
+                }
+                i += Character.charCount(cp)
+            }
+            return false
+        }
+
+        internal fun mapSenseVoiceLanguage(languageHint: String): String {
+            val primary = languageHint.trim().lowercase(java.util.Locale.ROOT)
+                .substringBefore('-')
+                .substringBefore('_')
+            return when (primary) {
+                "en", "zh", "ja", "ko", "yue" -> primary
+                else -> ""
+            }
+        }
+
+        private fun isStandaloneCjkPunctuation(text: String): Boolean {
+            if (text.isEmpty()) return false
+            return text.all { ch -> ch in "，。！？、；：）》」』…" }
         }
 
         private fun fallbackSplitFullText(text: String, audioDurationSec: Double): List<TimedAcousticToken> {

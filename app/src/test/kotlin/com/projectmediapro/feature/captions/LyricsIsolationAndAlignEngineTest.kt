@@ -587,6 +587,125 @@ class LyricsIsolationAndAlignEngineTest {
         }
     }
 
+    @Test
+    fun engine_lyricsAuto_routesSenseVoicePriorityForCjkEnglishAndAuto() = runBlocking {
+        val fakeRoot = createTempDirCompat("sherpa_sensevoice_routing")
+        val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
+        val senseVoiceDir = File(fakeRoot, "sensevoice").apply { mkdirs() }
+        val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
+        try {
+            val attempted = mutableListOf<SherpaAsrModelKind>()
+            var failParakeet = false
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, mono16k.size))
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ): List<TimedAcousticToken>? {
+                    attempted.add(modelKind)
+                    if (failParakeet && modelKind == SherpaAsrModelKind.PARAKEET_TDT_EN) return null
+                    return listOf(TimedAcousticToken("hello", 0.2, 0.7))
+                }
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 2) { 0.2f }, FloatArray(44_100 * 2) { 0.2f }, 44_100)
+            val allPaths = SherpaModelPaths(
+                parakeetEnDir = parakeetDir,
+                senseVoiceDir = senseVoiceDir,
+                omnilingualDir = omniDir,
+            )
+
+            // 1. CJK / Japanese hint prefers SenseVoice directly
+            val cjkRes = engine.processStereoBuffer(
+                projectId = "p-cjk",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "ja-JP"),
+                modelPaths = allPaths,
+            )
+            assertEquals(listOf(SherpaAsrModelKind.SENSE_VOICE), attempted)
+            assertEquals("asr_sense_voice", cjkRes.alignmentMethod)
+
+            // 2. English hint falls back from Parakeet to SenseVoice before Omnilingual
+            attempted.clear()
+            failParakeet = true
+            val enFallback = engine.processStereoBuffer(
+                projectId = "p-en-sv",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.LYRICS_AUTO, languageHint = "en"),
+                modelPaths = allPaths,
+            )
+            assertEquals(listOf(SherpaAsrModelKind.PARAKEET_TDT_EN, SherpaAsrModelKind.SENSE_VOICE), attempted)
+            assertEquals("asr_sense_voice", enFallback.alignmentMethod)
+
+            // 3. Auto hint with only SenseVoice installed uses SenseVoice cleanly
+            attempted.clear()
+            failParakeet = false
+            val autoOnlySv = engine.processStereoBuffer(
+                projectId = "p-auto-sv",
+                stereo = stereo,
+                config = LyricsEngineConfig(mode = LyricsPipelineMode.CAPTIONS_SPEECH, languageHint = "auto"),
+                modelPaths = SherpaModelPaths(senseVoiceDir = senseVoiceDir),
+            )
+            assertEquals(listOf(SherpaAsrModelKind.SENSE_VOICE), attempted)
+            assertEquals("asr_sense_voice", autoOnlySv.alignmentMethod)
+        } finally {
+            fakeRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun engine_pastedJapaneseLyricsWithDefaultEnglishHint_routesToSenseVoice() = runBlocking {
+        val fakeRoot = createTempDirCompat("sherpa_pasted_jp")
+        val parakeetDir = File(fakeRoot, "parakeet").apply { mkdirs() }
+        val senseVoiceDir = File(fakeRoot, "sensevoice").apply { mkdirs() }
+        val omniDir = File(fakeRoot, "omni").apply { mkdirs() }
+        try {
+            var usedKind: SherpaAsrModelKind? = null
+            val backend = object : SherpaBackend {
+                override fun isNativeRuntimeAvailable() = true
+                override suspend fun separateVocals(stereo: StereoAudioBuffer, spleeterModelDir: File) = null
+                override suspend fun detectVoicedSegments(mono16k: FloatArray, sileroVadFile: File) =
+                    listOf(VoicedSampleSegment(0, mono16k.size))
+                override suspend fun transcribeOffline(
+                    mono16k: FloatArray,
+                    modelDir: File,
+                    modelKind: SherpaAsrModelKind,
+                    voicedSegments: List<VoicedSampleSegment>,
+                    onChunkProgress: ((Int) -> Unit)?,
+                ): List<TimedAcousticToken> {
+                    usedKind = modelKind
+                    return listOf(TimedAcousticToken("夜空", 0.2, 0.7), TimedAcousticToken("光る", 0.8, 1.3))
+                }
+            }
+            val engine = LyricsIsolationAndAlignEngine(sherpaBackend = backend)
+            val stereo = StereoAudioBuffer(FloatArray(44_100 * 2) { 0.2f }, FloatArray(44_100 * 2) { 0.2f }, 44_100)
+            val result = engine.processStereoBuffer(
+                projectId = "p-jp",
+                stereo = stereo,
+                config = LyricsEngineConfig(
+                    mode = LyricsPipelineMode.LYRICS_PASTED_SYNC,
+                    pastedLyrics = "夜空 に 光る 星",
+                    languageHint = "en",
+                ),
+                modelPaths = SherpaModelPaths(
+                    parakeetEnDir = parakeetDir,
+                    senseVoiceDir = senseVoiceDir,
+                    omnilingualDir = omniDir,
+                ),
+            )
+            assertEquals(SherpaAsrModelKind.SENSE_VOICE, usedKind)
+            assertEquals("pasted_ctc_anchor_sense_voice", result.alignmentMethod)
+        } finally {
+            fakeRoot.deleteRecursively()
+        }
+    }
+
     private fun createTempDirCompat(prefix: String): File =
         File(System.getProperty("java.io.tmpdir"), "${prefix}_${System.nanoTime()}").apply { mkdirs() }
 }

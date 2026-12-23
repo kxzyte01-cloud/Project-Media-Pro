@@ -60,6 +60,19 @@ enum class OnnxModelVariant(
         requiredMarkerFile = "tokens.txt",
         expectedSha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
     ),
+    SENSE_VOICE_SMALL_INT8(
+        id = "sense-voice-zh-en-ja-ko-yue-int8",
+        shortLabel = "SenseVoice 5-Lang · 156 MB",
+        displayName = "SenseVoice Small Int8 (Fast Multilingual)",
+        roleLabel = "Lightweight offline speech & lyrics for EN, ZH, JA, KO & Cantonese with punctuation (~230 MB on disk, Apache-2.0)",
+        approxSizeMb = 155.5,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+        isTarBz2 = true,
+        expectedArchiveBytes = 163_002_883L,
+        maxAllowedBytes = 250_000_000L,
+        requiredMarkerFile = "tokens.txt",
+        expectedSha256 = "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
+    ),
     SILERO_VAD(
         id = "silero-vad",
         shortLabel = "Silero VAD · 1 MB",
@@ -267,7 +280,8 @@ class OnnxModelManager(
         val marker = findMarkerFile(dir, variant.requiredMarkerFile) ?: return false
         return when (variant) {
             OnnxModelVariant.PARAKEET_TDT_V2_EN -> hasParakeetTransducerFiles(marker.parentFile)
-            OnnxModelVariant.OMNILINGUAL_300M -> hasNonEmptyOnnxModel(marker.parentFile)
+            OnnxModelVariant.OMNILINGUAL_300M,
+            OnnxModelVariant.SENSE_VOICE_SMALL_INT8 -> hasNonEmptyOnnxModel(marker.parentFile)
             OnnxModelVariant.SPLEETER_2STEM_FP16 -> hasSpleeterFiles(marker.parentFile)
             OnnxModelVariant.UVR_MDXNET_9482,
             OnnxModelVariant.GTCRN_VOICE_DENOISE,
@@ -288,6 +302,8 @@ class OnnxModelManager(
             ?.takeIf { hasNonEmptyOnnxModel(it) }
         val parakeetDir = findMarkerFile(variantDir(OnnxModelVariant.PARAKEET_TDT_V2_EN), OnnxModelVariant.PARAKEET_TDT_V2_EN.requiredMarkerFile)?.parentFile
             ?.takeIf { hasParakeetTransducerFiles(it) }
+        val senseVoiceDir = findMarkerFile(variantDir(OnnxModelVariant.SENSE_VOICE_SMALL_INT8), OnnxModelVariant.SENSE_VOICE_SMALL_INT8.requiredMarkerFile)?.parentFile
+            ?.takeIf { hasNonEmptyOnnxModel(it) }
         val gtcrnFile = resolveVoiceDenoiseModelFile()
         return SherpaModelPaths(
             spleeterDir = spleeterDir,
@@ -297,6 +313,7 @@ class OnnxModelManager(
             sileroVadFile = vadFile,
             omnilingualDir = omniDir,
             parakeetEnDir = parakeetDir,
+            senseVoiceDir = senseVoiceDir,
             gtcrnDenoiseFile = gtcrnFile,
         )
     }
@@ -415,7 +432,8 @@ class OnnxModelManager(
                 ) {
                     throw IllegalStateException("Downloaded archive missing Parakeet encoder, decoder, or joiner ONNX files.")
                 }
-                if (variant == OnnxModelVariant.OMNILINGUAL_300M &&
+                if ((variant == OnnxModelVariant.OMNILINGUAL_300M ||
+                        variant == OnnxModelVariant.SENSE_VOICE_SMALL_INT8) &&
                     !hasNonEmptyOnnxModel(markerFile.parentFile)
                 ) {
                     throw IllegalStateException("Downloaded archive missing expected ONNX model file.")
