@@ -1,6 +1,7 @@
 package com.projectmediapro.app.editor
 
 import java.util.Locale
+import com.projectmediapro.app.playback.dsp.NeuralVoiceDenoiserRegistry
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -231,6 +232,16 @@ internal fun VolumeSheet(
         }
 
         Text("Offline Voice Denoise", style = MaterialTheme.typography.labelMedium)
+        val neuralDenoiseReady by NeuralVoiceDenoiserRegistry.modelAvailable.collectAsStateWithLifecycle()
+        Text(
+            text = if (neuralDenoiseReady) {
+                "Engine: GTCRN Neural ONNX (0.5 MB) · 1:1 Preview & Export"
+            } else {
+                "Engine: C++17 Spectral · Install GTCRN (0.5 MB) in Settings for Neural AI"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (neuralDenoiseReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         val denoisePresets = remember {
             listOf(
                 "Off" to 0f,

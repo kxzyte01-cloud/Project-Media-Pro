@@ -1,6 +1,7 @@
 package com.projectmediapro.feature.captions
 
 import com.projectmediapro.app.data.AtomicFileStore
+import com.projectmediapro.app.playback.dsp.NeuralVoiceDenoiserRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +110,19 @@ enum class OnnxModelVariant(
         requiredMarkerFile = "UVR_MDXNET_9482.onnx",
         expectedSha256 = "9d78f8566fa8198065214ab628be1de966a500c57786695aa4b13e2b27a7727d",
     ),
+    GTCRN_VOICE_DENOISE(
+        id = "gtcrn-voice-denoise",
+        shortLabel = "GTCRN Denoise · 0.5 MB",
+        displayName = "GTCRN Neural Voice Denoiser (Ultra-Light)",
+        roleLabel = "Real-time 16 kHz neural speech denoising (~0.5 MB) for Offline Voice Denoise in Preview & Export",
+        approxSizeMb = 0.5,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx",
+        isTarBz2 = false,
+        expectedArchiveBytes = 535_638L,
+        maxAllowedBytes = 5_000_000L,
+        requiredMarkerFile = "gtcrn_simple.onnx",
+        expectedSha256 = "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534",
+    ),
 }
 
 sealed interface OnnxModelState {
@@ -193,6 +207,7 @@ class OnnxModelManager(
     private fun refreshStateSync() {
         val installed = OnnxModelVariant.entries.filter { isInstalled(it) }.toSet()
         _installedVariants.value = installed
+        NeuralVoiceDenoiserRegistry.setModelFile(resolveVoiceDenoiseModelFile())
         _preferredVocalIsolator.value = readPreferredVocalIsolator()
         _studioVocalPassEnabled.value = readStudioVocalPassEnabled()
         val current = _selectedVariant.value
@@ -224,7 +239,8 @@ class OnnxModelManager(
             OnnxModelVariant.PARAKEET_TDT_V2_EN -> hasParakeetTransducerFiles(marker.parentFile)
             OnnxModelVariant.OMNILINGUAL_300M -> hasNonEmptyOnnxModel(marker.parentFile)
             OnnxModelVariant.SPLEETER_2STEM_FP16 -> hasSpleeterFiles(marker.parentFile)
-            OnnxModelVariant.UVR_MDXNET_9482 -> marker.isFile && marker.length() > 0L
+            OnnxModelVariant.UVR_MDXNET_9482,
+            OnnxModelVariant.GTCRN_VOICE_DENOISE -> marker.isFile && marker.length() > 0L
             else -> true
         }
     }
@@ -240,6 +256,7 @@ class OnnxModelManager(
             ?.takeIf { hasNonEmptyOnnxModel(it) }
         val parakeetDir = findMarkerFile(variantDir(OnnxModelVariant.PARAKEET_TDT_V2_EN), OnnxModelVariant.PARAKEET_TDT_V2_EN.requiredMarkerFile)?.parentFile
             ?.takeIf { hasParakeetTransducerFiles(it) }
+        val gtcrnFile = resolveVoiceDenoiseModelFile()
         return SherpaModelPaths(
             spleeterDir = spleeterDir,
             uvrModelFile = uvrModelFile,
@@ -248,8 +265,15 @@ class OnnxModelManager(
             sileroVadFile = vadFile,
             omnilingualDir = omniDir,
             parakeetEnDir = parakeetDir,
+            gtcrnDenoiseFile = gtcrnFile,
         )
     }
+
+    fun resolveVoiceDenoiseModelFile(): File? =
+        findMarkerFile(
+            variantDir(OnnxModelVariant.GTCRN_VOICE_DENOISE),
+            OnnxModelVariant.GTCRN_VOICE_DENOISE.requiredMarkerFile,
+        )?.takeIf { it.isFile && it.length() > 0L }
 
     fun cancelActiveDownload() {
         activeDownloadJob?.cancel()
@@ -267,6 +291,9 @@ class OnnxModelManager(
         }
         operationMutex.withLock {
             SherpaNativeLock.withModelMutationLock {
+                if (variant == OnnxModelVariant.GTCRN_VOICE_DENOISE) {
+                    NeuralVoiceDenoiserRegistry.setModelFile(null)
+                }
                 variantDir(variant).deleteRecursively()
                 cleanupOrphanedDirs(variant.id)
             }

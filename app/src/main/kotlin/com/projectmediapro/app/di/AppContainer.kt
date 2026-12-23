@@ -143,7 +143,9 @@ class AppContainer(appContext: Context) {
     val pcmSpoolDirectory: File = File(context.cacheDir, "pcm_spool")
     val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory)
     val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
-    val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory)
+    val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory).also {
+        it.refreshStateAsync()
+    }
     val aiIntraOpThreads: Int by lazy { DeviceMemoryBudget.resolve(context).aiIntraOpThreads }
     val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine = LyricsIsolationAndAlignEngine(
         stereoExtractor = MediaCodecStereoPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory),

@@ -182,7 +182,7 @@ class SettingsViewModel(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (ignored: Exception) {
-                        _uiState.update { it.copy(lastStatusMessage = "Lyrics AI model download failed.") }
+                        _uiState.update { it.copy(lastStatusMessage = "AI model download failed.") }
                     }
                 }
             }
@@ -267,7 +267,7 @@ fun SettingsScreen(
     if (confirmDeleteOnnx) {
         AlertDialog(
             onDismissRequest = { confirmDeleteOnnx = false },
-            title = { Text("Delete Lyrics AI Model?") },
+            title = { Text("Delete Offline AI Model?") },
             text = {
                 Text("Remove ${uiState.selectedOnnxVariant.displayName} from local storage? You can download it again anytime.")
             },
@@ -328,7 +328,7 @@ fun SettingsScreen(
             }
 
             // 2b. Offline Lyrics AI Models (sherpa-onnx)
-            SettingsSectionCard(title = "Offline Lyrics AI Models (sherpa-onnx)") {
+            SettingsSectionCard(title = "Offline AI Models (sherpa-onnx)") {
                 val isOnnxDownloading = uiState.onnxState is OnnxModelState.Downloading
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(items = OnnxModelVariant.entries, key = { it.id }) { variant ->
@@ -395,7 +395,7 @@ fun SettingsScreen(
                             onClick = { confirmDeleteOnnx = true },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
-                            Text("Delete Lyrics Model")
+                            Text("Delete Model")
                         }
                     }
                     is OnnxModelState.Error -> {

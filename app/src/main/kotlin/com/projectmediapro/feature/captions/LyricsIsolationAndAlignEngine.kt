@@ -44,6 +44,7 @@ data class SherpaModelPaths(
     val sileroVadFile: File? = null,
     val omnilingualDir: File? = null,
     val parakeetEnDir: File? = null,
+    val gtcrnDenoiseFile: File? = null,
 )
 
 data class LyricsEngineResult(

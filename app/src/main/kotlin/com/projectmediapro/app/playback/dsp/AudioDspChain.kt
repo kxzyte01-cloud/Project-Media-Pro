@@ -5,6 +5,7 @@ import com.projectmediapro.app.playback.PlaybackSanitize
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
+import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.exp
@@ -223,6 +224,14 @@ class AudioDspChain(
     private var tunedSweepCutoff: Float = DspMuffledSweep.OPEN_CUTOFF_HZ
     private var framesSinceTune: Int = 0
     private val frameScratch: FloatArray = FloatArray(channelCount.coerceAtLeast(0))
+    private val neuralModelPath: String? = NeuralVoiceDenoiserRegistry.currentModelPath()
+    private var neuralDenoiser: NeuralVoiceDenoiser? = if (
+        initialConfig.safeVoiceDenoiseStrength > 0.001f && neuralModelPath != null
+    ) {
+        NeuralVoiceDenoiser(sampleRate, channelCount, modelFile = neuralModelPath?.let(::File)).takeIf { it.isReady }
+    } else {
+        null
+    }
     private var denoiser: NativeVoiceDenoiser? = if (initialConfig.safeVoiceDenoiseStrength > 0.001f) {
         NativeVoiceDenoiser(sampleRate, channelCount)
     } else {
@@ -267,6 +276,7 @@ class AudioDspChain(
     fun matches(sampleRate: Int, channelCount: Int, candidate: AudioDspConfig): Boolean =
         this.sampleRate == sampleRate &&
             this.channelCount == channelCount &&
+            this.neuralModelPath == NeuralVoiceDenoiserRegistry.currentModelPath() &&
             config.structuralKey() == candidate.structuralKey()
 
 
@@ -292,6 +302,7 @@ class AudioDspChain(
         normGain = 1f
         tunedSweepCutoff = DspMuffledSweep.OPEN_CUTOFF_HZ
         framesSinceTune = 64
+        neuralDenoiser?.reset()
         denoiser?.reset()
         pitchShifter?.reset()
     }
@@ -299,6 +310,8 @@ class AudioDspChain(
 
     /** Releases native JNI denoiser and pitch-shifter resources; safe to call multiple times. */
     fun release() {
+        neuralDenoiser?.close()
+        neuralDenoiser = null
         denoiser?.close()
         denoiser = null
         pitchShifter?.close()
@@ -319,9 +332,10 @@ class AudioDspChain(
         framesPerTimelineMs: Double,
     ) {
         if (frameCount <= 0) return
+        val activeNeuralDenoiser = neuralDenoiser
         val activeDenoiser = denoiser
         val denoiseStrength = config.safeVoiceDenoiseStrength
-        val runDenoise = activeDenoiser != null && denoiseStrength > 0.001f
+        val runDenoise = (activeNeuralDenoiser != null || activeDenoiser != null) && denoiseStrength > 0.001f
         val activePitch = pitchShifter
         val midTimeMs = ((startFrameIndex + frameCount / 2).toDouble() / framesPerTimelineMs).toLong()
         val effectiveSemi = if (activePitch != null) config.effectivePitchAtMs(midTimeMs) else 0f
@@ -342,7 +356,10 @@ class AudioDspChain(
             buf[i] = input.short.toFloat() / 32768f
         }
         if (runDenoise) {
-            activeDenoiser?.processInterleaved(buf, frameCount, denoiseStrength)
+            val handledByNeural = activeNeuralDenoiser?.processInterleaved(buf, frameCount, denoiseStrength) == true
+            if (!handledByNeural) {
+                activeDenoiser?.processInterleaved(buf, frameCount, denoiseStrength)
+            }
         }
         if (runPitch) {
             val useFormant = if (config.preservePitch) config.formantPreserve else false
