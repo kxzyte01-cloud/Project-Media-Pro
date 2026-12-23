@@ -156,6 +156,12 @@
     <string name="editor_mask_invert">Invert Mask</string>
     <string name="editor_mask_clear">Clear All</string>
     <string name="editor_mask_apply">Apply</string>
+    <string name="editor_cutout_title">AI Auto Cutout (Offline)</string>
+    <string name="editor_cutout_ready">U-2-Netp ONNX Ready · 4.5 MB</string>
+    <string name="editor_cutout_missing">Model not installed · Download U-2-Netp (4.5 MB) in Settings → AI Models</string>
+    <string name="editor_cutout_edge_feather">Edge Feather</string>
+    <string name="editor_cutout_edge_choke">Edge Choke</string>
+    <string name="editor_cutout_invert">Invert Cutout (Keep Background)</string>
     <string name="template_customize_text">Customize Text</string>
     <string name="template_variable_counter">%1$d / %2$d</string>
     <string name="template_variable_counter_cd">%1$d of %2$d characters</string>

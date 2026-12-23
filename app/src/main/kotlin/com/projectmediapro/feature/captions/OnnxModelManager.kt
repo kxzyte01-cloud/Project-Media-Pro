@@ -2,6 +2,7 @@ package com.projectmediapro.feature.captions
 
 import com.projectmediapro.app.data.AtomicFileStore
 import com.projectmediapro.app.playback.dsp.NeuralVoiceDenoiserRegistry
+import com.projectmediapro.app.playback.effects.AutoCutoutRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -123,6 +124,19 @@ enum class OnnxModelVariant(
         requiredMarkerFile = "gtcrn_simple.onnx",
         expectedSha256 = "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534",
     ),
+    U2NETP_AUTO_CUTOUT(
+        id = "u2netp-auto-cutout",
+        shortLabel = "U-2-Netp Cutout · 4.5 MB",
+        displayName = "U-2-Netp AI Auto Cutout (Subject Removal)",
+        roleLabel = "Offline salient subject background removal (~4.5 MB, Apache-2.0 via ailia-models) for Preview & Export",
+        approxSizeMb = 4.5,
+        downloadUrl = "https://storage.googleapis.com/ailia-models/u2net/u2netp_opset11.onnx",
+        isTarBz2 = false,
+        expectedArchiveBytes = 4_674_209L,
+        maxAllowedBytes = 15_000_000L,
+        requiredMarkerFile = "u2netp_opset11.onnx",
+        expectedSha256 = "cd1bbe900281f5eca0994d5906f1908d30ecdd3be160ddfe3e69eb3be752454b",
+    ),
 }
 
 sealed interface OnnxModelState {
@@ -208,6 +222,7 @@ class OnnxModelManager(
         val installed = OnnxModelVariant.entries.filter { isInstalled(it) }.toSet()
         _installedVariants.value = installed
         NeuralVoiceDenoiserRegistry.setModelFile(resolveVoiceDenoiseModelFile())
+        AutoCutoutRegistry.setModelFile(resolveAutoCutoutModelFile())
         _preferredVocalIsolator.value = readPreferredVocalIsolator()
         _studioVocalPassEnabled.value = readStudioVocalPassEnabled()
         val current = _selectedVariant.value
@@ -240,7 +255,8 @@ class OnnxModelManager(
             OnnxModelVariant.OMNILINGUAL_300M -> hasNonEmptyOnnxModel(marker.parentFile)
             OnnxModelVariant.SPLEETER_2STEM_FP16 -> hasSpleeterFiles(marker.parentFile)
             OnnxModelVariant.UVR_MDXNET_9482,
-            OnnxModelVariant.GTCRN_VOICE_DENOISE -> marker.isFile && marker.length() > 0L
+            OnnxModelVariant.GTCRN_VOICE_DENOISE,
+            OnnxModelVariant.U2NETP_AUTO_CUTOUT -> marker.isFile && marker.length() > 0L
             else -> true
         }
     }
@@ -275,6 +291,12 @@ class OnnxModelManager(
             OnnxModelVariant.GTCRN_VOICE_DENOISE.requiredMarkerFile,
         )?.takeIf { it.isFile && it.length() > 0L }
 
+    fun resolveAutoCutoutModelFile(): File? =
+        findMarkerFile(
+            variantDir(OnnxModelVariant.U2NETP_AUTO_CUTOUT),
+            OnnxModelVariant.U2NETP_AUTO_CUTOUT.requiredMarkerFile,
+        )?.takeIf { it.isFile && it.length() > 0L }
+
     fun cancelActiveDownload() {
         activeDownloadJob?.cancel()
         val conn = activeConnection.getAndSet(null)
@@ -293,6 +315,9 @@ class OnnxModelManager(
             SherpaNativeLock.withModelMutationLock {
                 if (variant == OnnxModelVariant.GTCRN_VOICE_DENOISE) {
                     NeuralVoiceDenoiserRegistry.setModelFile(null)
+                }
+                if (variant == OnnxModelVariant.U2NETP_AUTO_CUTOUT) {
+                    AutoCutoutRegistry.setModelFile(null)
                 }
                 variantDir(variant).deleteRecursively()
                 cleanupOrphanedDirs(variant.id)

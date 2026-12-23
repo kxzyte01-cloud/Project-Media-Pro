@@ -10,6 +10,7 @@ import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.ClipAnimationConfig
+import com.projectmediapro.core.model.AutoCutoutConfig
 import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
@@ -329,6 +330,26 @@ class EditorTimelineCoordinator(
         }
         return store.transition(undoable = true) { project ->
             val updated = ClipTransformEngine.setMask(project, selected.clip.id, mask)
+            updated.takeIf { it != project }
+        }
+    }
+
+    suspend fun applyClipMaskAndAutoCutout(
+        mask: ClipMaskStack?,
+        autoCutout: AutoCutoutConfig?,
+    ): EditorEditOutcome {
+        val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
+        if (selected.trackType != TrackType.VIDEO && selected.trackType != TrackType.OVERLAY) {
+            return EditorEditOutcome.NO_CHANGE
+        }
+        return store.transition(undoable = true) { project ->
+            var updated = ClipTransformEngine.setMask(project, selected.clip.id, mask)
+            if (selected.trackType == TrackType.VIDEO) {
+                val cleanCutout = autoCutout?.sanitized()?.takeUnless { it.isIdentity }
+                val baseFx = selected.clip.visualEffects ?: ClipVisualEffects()
+                val nextFx = baseFx.copy(autoCutout = cleanCutout).sanitized()
+                updated = ClipTransformEngine.setVisualEffects(updated, selected.clip.id, nextFx)
+            }
             updated.takeIf { it != project }
         }
     }

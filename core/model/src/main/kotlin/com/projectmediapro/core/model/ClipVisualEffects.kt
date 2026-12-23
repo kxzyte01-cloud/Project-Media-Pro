@@ -382,6 +382,7 @@ data class ClipVisualEffects(
     val glow: GlowConfig? = null,
     val customLut: CustomLutConfig? = null,
     val cornerPin: CornerPinConfig? = null,
+    val autoCutout: AutoCutoutConfig? = null,
 ) {
     val hasFades: Boolean
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
@@ -411,6 +412,9 @@ data class ClipVisualEffects(
     val hasCornerPin: Boolean
         get() = cornerPin != null && !cornerPin.sanitized().isIdentity
 
+    val hasAutoCutout: Boolean
+        get() = autoCutout != null && !autoCutout.sanitized().isIdentity
+
     val isIdentity: Boolean
         get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
@@ -435,7 +439,8 @@ data class ClipVisualEffects(
             !hasMotionBlur &&
             !hasGlow &&
             !hasCustomLut &&
-            !hasCornerPin
+            !hasCornerPin &&
+            !hasAutoCutout
 
     fun sanitized(maxClipDurationMs: Long? = null): ClipVisualEffects {
         val maxFadeMs = if (maxClipDurationMs != null && maxClipDurationMs > 0L) {
@@ -458,6 +463,7 @@ data class ClipVisualEffects(
         val cleanGlow = glow?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLut = customLut?.sanitized()?.takeUnless { it.isIdentity }
         val cleanCornerPin = cornerPin?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanAutoCutout = autoCutout?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
         val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
@@ -494,6 +500,7 @@ data class ClipVisualEffects(
             glow = cleanGlow,
             customLut = cleanLut,
             cornerPin = cleanCornerPin,
+            autoCutout = cleanAutoCutout,
         )
     }
 
@@ -804,5 +811,39 @@ data class CornerPinConfig(
 
         private fun safeCoord(v: Float, fallback: Float): Float =
             if (v.isFinite()) v.coerceIn(MIN_COORD, MAX_COORD) else fallback
+    }
+}
+
+/**
+ * Offline neural salient-subject background removal (U-2-Netp ONNX + GLES 2.0 alpha matte)
+ * shared 1:1 between preview and export. All fields have schema-v1 safe defaults.
+ */
+@Serializable
+data class AutoCutoutConfig(
+    val enabled: Boolean = false,
+    val edgeFeather: Float = DEFAULT_EDGE_FEATHER,
+    val edgeChoke: Float = 0f,
+    val inverted: Boolean = false,
+) {
+    val isIdentity: Boolean
+        get() = !enabled
+
+    fun sanitized(): AutoCutoutConfig = AutoCutoutConfig(
+        enabled = enabled,
+        edgeFeather = cleanFinite(edgeFeather, DEFAULT_EDGE_FEATHER).coerceIn(0f, MAX_EDGE_FEATHER),
+        edgeChoke = cleanFinite(edgeChoke, 0f).coerceIn(MIN_EDGE_CHOKE, MAX_EDGE_CHOKE),
+        inverted = inverted,
+    )
+
+    companion object {
+        const val DEFAULT_EDGE_FEATHER: Float = 0.08f
+        const val MAX_EDGE_FEATHER: Float = 0.45f
+        const val MIN_EDGE_CHOKE: Float = -0.35f
+        const val MAX_EDGE_CHOKE: Float = 0.35f
+
+        val DISABLED = AutoCutoutConfig(enabled = false)
+
+        private fun cleanFinite(value: Float, fallback: Float): Float =
+            if (value.isNaN() || value.isInfinite()) fallback else value
     }
 }

@@ -384,6 +384,9 @@ class EditorViewModel(
             is EditorEvent.ApplyClipMask -> launchSerial {
                 timelineCoordinator.applyClipMask(event.mask)
             }
+            is EditorEvent.ApplyClipMaskAndAutoCutout -> launchSerial {
+                timelineCoordinator.applyClipMaskAndAutoCutout(event.mask, event.autoCutout)
+            }
             is EditorEvent.ApplyCanvas -> launchSerial {
                 timelineCoordinator.applyCanvas(event.aspect, event.background, event.customColorArgb)
             }

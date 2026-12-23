@@ -51,6 +51,8 @@ import com.projectmediapro.app.playback.effects.GlowGlEffect
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassParams
+import com.projectmediapro.app.playback.effects.AutoCutoutGlEffect
+import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
@@ -218,9 +220,10 @@ class Media3VideoExporter(
         }
         val morphCutWindows = MorphCutMath.buildExportWindows(exportSpans)
         val hasAnyCornerPin = resolvedVideoEntries.any { it.first.visualEffects?.hasCornerPin == true }
+        val hasAnyAutoCutout = resolvedVideoEntries.any { it.first.visualEffects?.hasAutoCutout == true }
         val hasAnyMask = resolvedVideoEntries.any { it.first.hasActiveMask }
         val hasCompositionCanvasBg =
-            (hasAnyMask || hasAnyCornerPin) && project.canvasBackground != CanvasBackground.BLACK
+            (hasAnyMask || hasAnyCornerPin || hasAnyAutoCutout) && project.canvasBackground != CanvasBackground.BLACK
 
         val videoItems = mutableListOf<EditedMediaItem>()
         val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
@@ -343,7 +346,7 @@ class Media3VideoExporter(
         val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
         val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true }
         // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
-        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyMask || project.videoClips().any { clip ->
+        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || project.videoClips().any { clip ->
             clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -443,6 +446,19 @@ class Media3VideoExporter(
                     paramsProvider = { ptsUs ->
                         resolveIntervalParam(cornerPinIntervals, ptsUs / 1_000L, CornerPinParams.DISABLED)
                     },
+                ),
+            )
+        }
+        if (hasAnyAutoCutout) {
+            val autoCutoutIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, AutoCutoutParams.fromConfig(clip.visualEffects?.autoCutout))
+            }
+            compositionVideoEffects.add(
+                AutoCutoutGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(autoCutoutIntervals, ptsUs / 1_000L, AutoCutoutParams.DISABLED)
+                    },
+                    runSynchronously = true,
                 ),
             )
         }

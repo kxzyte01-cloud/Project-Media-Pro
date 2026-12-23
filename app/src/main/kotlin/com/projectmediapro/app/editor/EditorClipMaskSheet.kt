@@ -47,7 +47,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.app.R
+import com.projectmediapro.app.playback.effects.AutoCutoutRegistry
+import com.projectmediapro.core.model.AutoCutoutConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipMaskCombineMode
 import com.projectmediapro.core.model.ClipMaskLayer
@@ -66,6 +69,7 @@ internal fun ClipMaskSheet(
     clip: Clip,
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
+    showAutoCutout: Boolean = true,
 ) {
     val initialStack = remember(clip.id, clip.mask) {
         clip.mask?.sanitized() ?: ClipMaskStack()
@@ -73,6 +77,13 @@ internal fun ClipMaskSheet(
     var layers by remember(clip.id, clip.mask) { mutableStateOf(initialStack.layers) }
     var combineMode by remember(clip.id, clip.mask) { mutableStateOf(initialStack.combineMode) }
     var selectedIdx by remember(clip.id, clip.mask) { mutableIntStateOf(0) }
+    val initialCutout = remember(clip.id, clip.visualEffects?.autoCutout) {
+        clip.visualEffects?.autoCutout?.sanitized() ?: AutoCutoutConfig.DISABLED
+    }
+    var cutoutConfig by remember(clip.id, clip.visualEffects?.autoCutout) {
+        mutableStateOf(initialCutout)
+    }
+    val cutoutModelReady by AutoCutoutRegistry.isModelAvailableFlow.collectAsStateWithLifecycle()
 
     val safeIndex = if (layers.isEmpty()) -1 else selectedIdx.coerceIn(0, layers.lastIndex)
     val activeLayer = if (safeIndex >= 0) layers[safeIndex] else null
@@ -101,6 +112,108 @@ internal fun ClipMaskSheet(
             title = stringResource(R.string.editor_mask_title),
             onDismiss = onDismiss,
         )
+
+        if (showAutoCutout) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant,
+                        RoundedCornerShape(14.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = cutoutConfig.enabled,
+                            role = Role.Switch,
+                            onValueChange = { enabled ->
+                                cutoutConfig = cutoutConfig.copy(enabled = enabled).sanitized()
+                            },
+                        ),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_cutout_title),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = stringResource(
+                                if (cutoutModelReady) R.string.editor_cutout_ready
+                                else R.string.editor_cutout_missing,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (cutoutModelReady) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Switch(
+                        checked = cutoutConfig.enabled,
+                        onCheckedChange = null,
+                    )
+                }
+                if (cutoutConfig.enabled) {
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_cutout_edge_feather),
+                        valueText = "${(cutoutConfig.edgeFeather * 100f / AutoCutoutConfig.MAX_EDGE_FEATHER).roundToInt()}%",
+                        value = cutoutConfig.edgeFeather,
+                        range = 0f..AutoCutoutConfig.MAX_EDGE_FEATHER,
+                        onValueChange = { f ->
+                            cutoutConfig = cutoutConfig.copy(edgeFeather = f).sanitized()
+                        },
+                    )
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_cutout_edge_choke),
+                        valueText = "${(cutoutConfig.edgeChoke * 100f).roundToInt()}%",
+                        value = cutoutConfig.edgeChoke,
+                        range = AutoCutoutConfig.MIN_EDGE_CHOKE..AutoCutoutConfig.MAX_EDGE_CHOKE,
+                        onValueChange = { c ->
+                            cutoutConfig = cutoutConfig.copy(edgeChoke = c).sanitized()
+                        },
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = cutoutConfig.inverted,
+                                role = Role.Switch,
+                                onValueChange = { inv ->
+                                    cutoutConfig = cutoutConfig.copy(inverted = inv).sanitized()
+                                },
+                            ),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_cutout_invert),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Switch(
+                            checked = cutoutConfig.inverted,
+                            onCheckedChange = null,
+                        )
+                    }
+                }
+            }
+        }
 
         // Live mask preview stage (16:9 frame inside dark-studio container to preserve circle/shape aspect)
         Box(
@@ -322,10 +435,17 @@ internal fun ClipMaskSheet(
             OutlinedButton(
                 onClick = {
                     layers = emptyList()
-                    onEvent(EditorEvent.ApplyClipMask(null))
+                    cutoutConfig = AutoCutoutConfig.DISABLED
+                    if (showAutoCutout) {
+                        onEvent(EditorEvent.ApplyClipMaskAndAutoCutout(mask = null, autoCutout = null))
+                    } else {
+                        onEvent(EditorEvent.ApplyClipMask(null))
+                    }
                     onDismiss()
                 },
-                enabled = layers.isNotEmpty() || clip.hasActiveMask,
+                enabled = layers.isNotEmpty() ||
+                    clip.hasActiveMask ||
+                    (showAutoCutout && (cutoutConfig.enabled || clip.visualEffects?.hasAutoCutout == true)),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -335,7 +455,13 @@ internal fun ClipMaskSheet(
             }
             Button(
                 onClick = {
-                    onEvent(EditorEvent.ApplyClipMask(draftStack.takeUnless { it.isIdentity }))
+                    val nextMask = draftStack.takeUnless { it.isIdentity }
+                    if (showAutoCutout) {
+                        val nextCutout = cutoutConfig.sanitized().takeUnless { it.isIdentity }
+                        onEvent(EditorEvent.ApplyClipMaskAndAutoCutout(mask = nextMask, autoCutout = nextCutout))
+                    } else {
+                        onEvent(EditorEvent.ApplyClipMask(nextMask))
+                    }
                     onDismiss()
                 },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),

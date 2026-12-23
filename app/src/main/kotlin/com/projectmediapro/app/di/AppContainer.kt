@@ -46,6 +46,7 @@ import com.projectmediapro.feature.captions.OfflineHeuristicTranscriptionEngine
 import com.projectmediapro.feature.captions.PcmAudioExtractor
 import com.projectmediapro.feature.captions.TranscriptionEngine
 import com.projectmediapro.app.playback.DeviceMemoryBudget
+import com.projectmediapro.app.playback.effects.AutoCutoutRegistry
 import com.projectmediapro.feature.captions.LyricsIsolationAndAlignEngine
 import com.projectmediapro.feature.captions.OnnxModelManager
 import com.projectmediapro.feature.captions.ReflectiveSherpaBackend
@@ -144,6 +145,7 @@ class AppContainer(appContext: Context) {
     val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory)
     val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
     val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory).also {
+        AutoCutoutRegistry.setIntraOpThreads(DeviceMemoryBudget.resolve(context).aiIntraOpThreads)
         it.refreshStateAsync()
     }
     val aiIntraOpThreads: Int by lazy { DeviceMemoryBudget.resolve(context).aiIntraOpThreads }

@@ -7,6 +7,7 @@
 -keep class com.projectmediapro.app.playback.dsp.NativeVoiceDenoiser { *; }
 -keep class com.projectmediapro.app.playback.dsp.NativePitchShifter { *; }
 -keep class com.projectmediapro.app.editor.NativeInkStrokeModeler { *; }
+-keep class com.projectmediapro.app.playback.effects.AutoCutoutNativeBridge { *; }
 
 
 # Keep sherpa-onnx Kotlin/Java JNI classes and native methods for R8 release builds.

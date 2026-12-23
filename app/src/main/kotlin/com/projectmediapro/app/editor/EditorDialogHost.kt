@@ -379,6 +379,7 @@ private fun EditorDialogContent(
             )
             is EditorDialog.ClipMask -> ClipMaskSheet(
                 clip = requireNotNull(resolvedClip),
+                showAutoCutout = loaded.selectedLocation()?.trackType == TrackType.VIDEO,
                 onEvent = onEvent,
                 onDismiss = dismiss,
             )

@@ -36,6 +36,8 @@ import com.projectmediapro.app.playback.effects.GlowGlEffect
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassGlEffect
 import com.projectmediapro.app.playback.effects.RainGlassParams
+import com.projectmediapro.app.playback.effects.AutoCutoutGlEffect
+import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
@@ -74,6 +76,7 @@ class StudioPlaybackEngine(
     private val rainEffect = RainGlassGlEffect()
     private val glowEffect = GlowGlEffect()
     private val cornerPinEffect = CornerPinGlEffect()
+    private val autoCutoutEffect = AutoCutoutGlEffect(runSynchronously = false)
     private val maskEffect = ShapeMaskGlEffect()
 
 
@@ -245,6 +248,7 @@ class StudioPlaybackEngine(
     private var mountedRain = false
     private var mountedGlow = false
     private var mountedCornerPin = false
+    private var mountedAutoCutout = false
     private var mountedMask = false
     private var morphCutSpans: List<MorphCutClipSpan> = emptyList()
     private var hasEverMountedEffects = false
@@ -264,6 +268,7 @@ class StudioPlaybackEngine(
     private var lastAppliedRain: RainGlassParams? = null
     private var lastAppliedGlow: GlowParams? = null
     private var lastAppliedCornerPin: CornerPinParams? = null
+    private var lastAppliedAutoCutout: AutoCutoutParams? = null
     private var lastAppliedMask: ShapeMaskParams? = null
     private var lastAppliedBeatFx: BeatFxSnapshot? = null
     private val activePipIdsScratch = HashSet<String>(4)
@@ -446,6 +451,7 @@ class StudioPlaybackEngine(
                 activeAtPreserve.rain != lastAppliedRain ||
                 activeAtPreserve.glow != lastAppliedGlow ||
                 activeAtPreserve.cornerPin != lastAppliedCornerPin ||
+                activeAtPreserve.autoCutout != lastAppliedAutoCutout ||
                 activeAtPreserve.mask != lastAppliedMask
             )
         if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
@@ -454,12 +460,14 @@ class StudioPlaybackEngine(
             rainEffect.update(activeAtPreserve.rain)
             glowEffect.update(activeAtPreserve.glow)
             cornerPinEffect.update(activeAtPreserve.cornerPin)
+            autoCutoutEffect.update(activeAtPreserve.autoCutout)
             maskEffect.update(activeAtPreserve.mask)
             lastAppliedGrade = resolvedGradeAtPreserve
             lastAppliedLut = activeAtPreserve.lut
             lastAppliedRain = activeAtPreserve.rain
             lastAppliedGlow = activeAtPreserve.glow
             lastAppliedCornerPin = activeAtPreserve.cornerPin
+            lastAppliedAutoCutout = activeAtPreserve.autoCutout
             lastAppliedMask = activeAtPreserve.mask
         }
         val clampedPreserve = preserveMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
@@ -900,6 +908,7 @@ class StudioPlaybackEngine(
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         val anyGlow = timeline.videoSegments.any { it.glow.isActive }
         val anyCornerPin = timeline.videoSegments.any { it.cornerPin.isActive }
+        val anyAutoCutout = timeline.videoSegments.any { it.autoCutout.isActive }
         // Parity with Media3VideoExporter's `hasAnyMask` gate (still-image clips included): a mask
         // applied to any video or still clip must mount ShapeMaskGlEffect in preview exactly as in export.
         val anyMask = timeline.videoSegments.any { it.mask.enabled }
@@ -910,6 +919,7 @@ class StudioPlaybackEngine(
             if (anyRain) add("Rain")
             if (anyGlow) add("Glow")
             if (anyCornerPin) add("CornerPin")
+            if (anyAutoCutout) add("AutoCutout")
             if (anyMask) add("Mask")
         }
         val candidateNames = requestedNames.filter { it !in failedSingleEffects }
@@ -929,6 +939,7 @@ class StudioPlaybackEngine(
         val wantRain = "Rain" in effectiveNames
         val wantGlow = "Glow" in effectiveNames
         val wantCornerPin = "CornerPin" in effectiveNames
+        val wantAutoCutout = "AutoCutout" in effectiveNames
         val wantMask = "Mask" in effectiveNames
         if (!force &&
             wantMorphCut == mountedMorphCut &&
@@ -937,6 +948,7 @@ class StudioPlaybackEngine(
             wantRain == mountedRain &&
             wantGlow == mountedGlow &&
             wantCornerPin == mountedCornerPin &&
+            wantAutoCutout == mountedAutoCutout &&
             wantMask == mountedMask
         ) {
             if (_bypassedPreviewEffects.value != bypassed) {
@@ -951,6 +963,7 @@ class StudioPlaybackEngine(
             if (wantRain) add(rainEffect)
             if (wantGlow) add(glowEffect)
             if (wantCornerPin) add(cornerPinEffect)
+            if (wantAutoCutout) add(autoCutoutEffect)
             if (wantMask) add(maskEffect)
         }
         if (effects.isNotEmpty() || hasEverMountedEffects) {
@@ -1008,6 +1021,11 @@ class StudioPlaybackEngine(
         if (!wantCornerPin) {
             cornerPinEffect.update(CornerPinParams.DISABLED)
             lastAppliedCornerPin = null
+        }
+        mountedAutoCutout = wantAutoCutout
+        if (!wantAutoCutout) {
+            autoCutoutEffect.update(AutoCutoutParams.DISABLED)
+            lastAppliedAutoCutout = null
         }
         mountedMask = wantMask
         if (!wantMask) {
@@ -1071,6 +1089,7 @@ class StudioPlaybackEngine(
         lastAppliedRain = null
         lastAppliedGlow = null
         lastAppliedCornerPin = null
+        lastAppliedAutoCutout = null
         lastAppliedMask = null
         if (!deferPrepare && clock.playableCount > 0) {
             rebuildVideoItems(resumeAt)
@@ -1111,6 +1130,7 @@ class StudioPlaybackEngine(
         if (mountedRain) add(rainEffect)
         if (mountedGlow) add(glowEffect)
         if (mountedCornerPin) add(cornerPinEffect)
+        if (mountedAutoCutout) add(autoCutoutEffect)
         if (mountedMask) add(maskEffect)
     }
 
@@ -1121,6 +1141,7 @@ class StudioPlaybackEngine(
         if (mountedRain) add("Rain")
         if (mountedGlow) add("Glow")
         if (mountedCornerPin) add("CornerPin")
+        if (mountedAutoCutout) add("AutoCutout")
         if (mountedMask) add("Mask")
     }
 
@@ -1306,6 +1327,10 @@ class StudioPlaybackEngine(
         if (segment.cornerPin != lastAppliedCornerPin) {
             cornerPinEffect.update(segment.cornerPin)
             lastAppliedCornerPin = segment.cornerPin
+        }
+        if (segment.autoCutout != lastAppliedAutoCutout) {
+            autoCutoutEffect.update(segment.autoCutout)
+            lastAppliedAutoCutout = segment.autoCutout
         }
         if (segment.mask != lastAppliedMask) {
             maskEffect.update(segment.mask)

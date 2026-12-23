@@ -8,6 +8,7 @@ import com.projectmediapro.app.playback.effects.CornerPinParams
 import com.projectmediapro.app.playback.effects.CubeLutParams
 import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
+import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.ClipVisualEffects
@@ -72,6 +73,7 @@ data class PlaybackVideoSegment(
     val rain: RainGlassParams,
     val visualEffects: ClipVisualEffects? = null,
     val animation: ClipAnimationConfig? = null,
+    val autoCutout: AutoCutoutParams = AutoCutoutParams.DISABLED,
     val mask: ShapeMaskParams = ShapeMaskParams.DISABLED,
     val glow: GlowParams = GlowParams.DISABLED,
     val lut: CubeLutParams = CubeLutParams.DISABLED,
