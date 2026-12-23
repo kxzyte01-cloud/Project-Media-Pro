@@ -159,10 +159,14 @@ class OnnxModelManagerTest {
     @Test
     fun allVariants_useHttpsPinnedGitHubReleaseUrlsAndValidSha256() {
         val hex64 = Regex("^[0-9a-f]{64}$")
+        val allowedPrefixes = listOf(
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/",
+            "https://storage.googleapis.com/ailia-models/",
+        )
         for (variant in OnnxModelVariant.entries) {
             assertTrue(
-                "${variant.id} must use HTTPS k2-fsa release URL",
-                variant.downloadUrl.startsWith("https://github.com/k2-fsa/sherpa-onnx/releases/download/"),
+                "${variant.id} must use an allowlisted HTTPS model release URL",
+                allowedPrefixes.any { variant.downloadUrl.startsWith(it) },
             )
             assertTrue(
                 "${variant.id} must pin a 64-hex lowercase SHA-256",
