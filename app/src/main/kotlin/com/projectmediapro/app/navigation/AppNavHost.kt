@@ -18,6 +18,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.projectmediapro.core.designsystem.theme.MediaProTransitions
 import com.projectmediapro.app.BuildConfig
 import com.projectmediapro.app.di.AppContainer
 import com.projectmediapro.app.editor.EditorScreen
@@ -69,6 +70,10 @@ fun AppNavHost(
         navController = navController,
         startDestination = AppRoutes.HOME,
         modifier = modifier,
+        enterTransition = { MediaProTransitions.screenEnter },
+        exitTransition = { MediaProTransitions.screenExit },
+        popEnterTransition = { MediaProTransitions.screenPopEnter },
+        popExitTransition = { MediaProTransitions.screenPopExit },
     ) {
         composable(route = AppRoutes.HOME) {
             val viewModel: HomeViewModel = viewModel(

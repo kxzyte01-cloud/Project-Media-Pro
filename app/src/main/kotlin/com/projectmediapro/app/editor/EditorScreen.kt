@@ -12,6 +12,7 @@ import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -62,6 +63,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import com.projectmediapro.app.R
+import com.projectmediapro.core.designsystem.theme.MediaProTransitions
 import com.projectmediapro.app.data.media.CustomFontStorage
 import com.projectmediapro.app.data.media.MotionLyricPackStorage
 import com.projectmediapro.app.data.media.ProjectMediaStorage
@@ -495,6 +498,10 @@ fun EditorScreen(
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val totalHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
                         val isLandscape = maxWidth > maxHeight
+                        var lastMissingCount by remember { mutableIntStateOf(uiState.missingMediaCount.coerceAtLeast(1)) }
+                        if (uiState.missingMediaCount > 0) {
+                            lastMissingCount = uiState.missingMediaCount
+                        }
                         val isDockedPanelOpen = uiState.activeDialog != null &&
                             EditorDialogPresentation.isDocked(
                                 dialog = uiState.activeDialog,
@@ -502,9 +509,13 @@ fun EditorScreen(
                             )
                         if (isDockedPanelOpen && isLandscape) {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                if (uiState.missingMediaCount > 0) {
+                                AnimatedVisibility(
+                                    visible = uiState.missingMediaCount > 0,
+                                    enter = MediaProTransitions.bannerEnter,
+                                    exit = MediaProTransitions.bannerExit,
+                                ) {
                                     MissingMediaBanner(
-                                        missingCount = uiState.missingMediaCount,
+                                        missingCount = lastMissingCount,
                                         onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
                                     )
                                 }
@@ -533,9 +544,13 @@ fun EditorScreen(
                             }
                         } else {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                if (uiState.missingMediaCount > 0) {
+                                AnimatedVisibility(
+                                    visible = uiState.missingMediaCount > 0,
+                                    enter = MediaProTransitions.bannerEnter,
+                                    exit = MediaProTransitions.bannerExit,
+                                ) {
                                     MissingMediaBanner(
-                                        missingCount = uiState.missingMediaCount,
+                                        missingCount = lastMissingCount,
                                         onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
                                     )
                                 }

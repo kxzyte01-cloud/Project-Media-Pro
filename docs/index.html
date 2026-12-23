@@ -1,0 +1,1521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Project Media Pro — 100% Offline-First Android Video Editor</title>
+  <meta name="description" content="Free, open-source, 100% offline-first native Android video editor with multi-track timeline, on-device vocal isolation, 47 kinetic &amp; 3D lyric styles, C++17 DSP, and OpenGL ES 3.0 shaders. Built for 4 GB RAM phones." />
+  <link rel="canonical" href="https://kxzyte01-cloud.github.io/Project-Media-Pro/" />
+  <meta name="theme-color" content="#05070B" />
+
+  <!-- Open Graph & Social -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Project Media Pro — 100% Offline-First Android Video Editor" />
+  <meta property="og:description" content="No cloud uploads. No subscriptions. No watermarks. Native Kotlin + Compose + Media3 + C++17 JNI + ONNX Runtime video editor under GNU GPL-3.0." />
+  <meta property="og:url" content="https://kxzyte01-cloud.github.io/Project-Media-Pro/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_logo_2048.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Project Media Pro — 100% Offline-First Android Video Editor" />
+  <meta name="twitter:description" content="Multi-track Android video editor with on-device AI lyrics, vocal isolation, C++17 DSP, and OpenGL ES 3.0 shaders." />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Project Media Pro",
+    "operatingSystem": "Android 8.0+",
+    "applicationCategory": "MultimediaApplication",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "url": "https://kxzyte01-cloud.github.io/Project-Media-Pro/",
+    "downloadUrl": "https://github.com/kxzyte01-cloud/Project-Media-Pro/releases",
+    "softwareVersion": "1.0"
+  }
+  </script>
+
+  <style>
+    /* =========================================================================
+       1. OLED Dark Studio Design Tokens (mirrors core/designsystem/theme/*)
+          & 5-Dimension Motion Tokens (mirrors MotionTokens.kt)
+       ========================================================================= */
+    :root {
+      /* Surface & Color Hierarchy */
+      --bg: #05070B;
+      --surface: #0D1119;
+      --surface-variant: #161D2B;
+      --surface-elevated: #1B2434;
+      --on-surface: #F8FAFC;
+      --on-surface-variant: #CBD5E1;
+      --muted: #94A3B8;
+      --outline: #5A6B85;
+      --outline-variant: #232C3D;
+
+      /* Functional Accents */
+      --primary: #38BDF8;
+      --on-primary: #041A29;
+      --primary-container: #0C3B5E;
+      --secondary: #818CF8;
+      --tertiary: #FACC15;
+      --emerald: #34D399;
+      --error: #FB7185;
+
+      /* Timeline Lane Colors (mirrors LaneColors.kt) */
+      --lane-video: #38BDF8;
+      --lane-music: #2DD4BF;
+      --lane-voiceover: #A78BFA;
+      --lane-sfx: #4ADE80;
+      --lane-overlay: #FBBF24;
+      --lane-text: #7DD3FC;
+      --lane-captions: #F472B6;
+      --lane-news: #F87171;
+
+      /* 5-Dimension Motion Tokens (mirrors MotionTokens.kt) */
+      --dur-quick: 150ms;
+      --dur-base: 240ms;
+      --dur-slow: 340ms;
+      --dur-shake: 280ms;
+      --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+      --dist-subtle: 6px;
+      --dist-panel: 20px;
+      --scale-modal: 0.96;
+      --scale-icon: 0.85;
+      --blur-subtle: 3px;
+
+      /* Spacing & Radii */
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 18px;
+      --radius-xl: 24px;
+      --max-w: 1120px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--bg);
+      color: var(--on-surface);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 420px at 18% -8%, rgba(56, 189, 248, 0.13), transparent 65%),
+        radial-gradient(760px 380px at 86% 6%, rgba(129, 140, 248, 0.11), transparent 65%),
+        var(--bg);
+      color: var(--on-surface);
+      overflow-x: hidden;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    .tnum {
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum";
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* =========================================================================
+       2. Namespaced Transitions (.t-*) — GPU-only, Asymmetric Open/Close
+       ========================================================================= */
+    .t-reveal {
+      opacity: 0;
+      transform: translateY(var(--dist-panel));
+      filter: blur(var(--blur-subtle));
+      transition:
+        opacity var(--dur-slow) var(--ease-smooth-out),
+        transform var(--dur-slow) var(--ease-smooth-out),
+        filter var(--dur-slow) var(--ease-smooth-out);
+      will-change: transform, opacity;
+    }
+
+    .t-reveal.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+      filter: blur(0);
+    }
+
+    .t-panel {
+      opacity: 0;
+      transform: translateY(var(--dist-subtle)) scale(0.99);
+      filter: blur(2px);
+      transition:
+        opacity var(--dur-quick) var(--ease-smooth-out),
+        transform var(--dur-quick) var(--ease-smooth-out),
+        filter var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .t-panel.is-active {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      filter: blur(0);
+      transition:
+        opacity var(--dur-base) var(--ease-smooth-out),
+        transform var(--dur-base) var(--ease-smooth-out),
+        filter var(--dur-base) var(--ease-smooth-out);
+    }
+
+    .t-badge-pop {
+      animation: badgePop var(--dur-slow) var(--ease-spring) both;
+    }
+
+    @keyframes badgePop {
+      0% {
+        opacity: 0;
+        transform: translateY(var(--dist-subtle)) scale(var(--scale-icon));
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .t-icon-swap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition:
+        transform var(--dur-quick) var(--ease-smooth-out),
+        opacity var(--dur-quick) var(--ease-smooth-out),
+        filter var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .t-icon-swap.is-swapping {
+      opacity: 0;
+      transform: scale(var(--scale-icon));
+      filter: blur(2px);
+    }
+
+    @keyframes validationShake {
+      0%, 100% { transform: translateX(0); }
+      16% { transform: translateX(-4px); }
+      33% { transform: translateX(4px); }
+      50% { transform: translateX(-3px); }
+      66% { transform: translateX(3px); }
+      83% { transform: translateX(-1.5px); }
+    }
+
+    .t-shake {
+      animation: validationShake var(--dur-shake) var(--ease-smooth-out);
+    }
+
+    .t-check-path {
+      stroke-dasharray: 24;
+      stroke-dashoffset: 24;
+      transition: stroke-dashoffset var(--dur-base) var(--ease-smooth-out);
+    }
+
+    .is-copied .t-check-path {
+      stroke-dashoffset: 0;
+    }
+
+    /* =========================================================================
+       3. Header & Navigation
+       ========================================================================= */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(5, 7, 11, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--outline-variant);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 64px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--on-surface);
+      font-weight: 700;
+      font-size: 1rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: block;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .nav-links a {
+      color: var(--on-surface-variant);
+      font-size: 0.92rem;
+      font-weight: 500;
+      padding: 8px 4px;
+      transition: color var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .nav-links a:hover {
+      color: var(--on-surface);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 10px 18px;
+      border-radius: var(--radius-md);
+      font-weight: 600;
+      font-size: 0.94rem;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition:
+        transform var(--dur-quick) var(--ease-smooth-out),
+        background-color var(--dur-quick) var(--ease-smooth-out),
+        border-color var(--dur-quick) var(--ease-smooth-out),
+        color var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--on-primary);
+    }
+
+    .btn-primary:hover {
+      background: #7DD3FC;
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background: var(--surface-elevated);
+      color: var(--on-surface);
+      border-color: var(--outline-variant);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--outline);
+      transform: translateY(-1px);
+    }
+
+    /* =========================================================================
+       4. Hero Section & Interactive OLED Studio Mockup
+       ========================================================================= */
+    .hero {
+      padding: 56px 0 40px;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 36px;
+      align-items: center;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--surface-variant);
+      border: 1px solid var(--outline-variant);
+      color: var(--on-surface-variant);
+    }
+
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+    }
+
+    .hero h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2rem, 4.2vw, 3.1rem);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      color: var(--on-surface);
+    }
+
+    .hero h1 span {
+      color: var(--primary);
+    }
+
+    .hero-sub {
+      margin: 0 0 24px;
+      font-size: 1.05rem;
+      color: var(--on-surface-variant);
+      max-width: 54ch;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .hero-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      padding-top: 16px;
+      border-top: 1px solid var(--outline-variant);
+    }
+
+    .metric-val {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .metric-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    /* Interactive Studio Stage Mockup */
+    .studio-card {
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-xl);
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .studio-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--surface-variant);
+      border-bottom: 1px solid var(--outline-variant);
+      font-size: 0.8rem;
+    }
+
+    .studio-title {
+      font-weight: 600;
+      color: var(--on-surface);
+    }
+
+    .studio-timecode {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.8rem;
+      color: var(--primary);
+      background: rgba(56, 189, 248, 0.12);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    .studio-preview {
+      position: relative;
+      background: #020408;
+      padding: 16px;
+      min-height: 170px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--outline-variant);
+    }
+
+    .studio-preview-badge {
+      align-self: flex-start;
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--tertiary);
+      background: rgba(250, 204, 21, 0.12);
+      border: 1px solid rgba(250, 204, 21, 0.28);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    .studio-lyric-stage {
+      text-align: center;
+      padding: 18px 8px;
+    }
+
+    .studio-lyric-line {
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--on-surface);
+      text-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
+    }
+
+    .studio-lyric-sub {
+      margin-top: 4px;
+      font-size: 0.82rem;
+      color: var(--on-surface-variant);
+    }
+
+    .studio-lanes {
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      position: relative;
+    }
+
+    .lane-btn {
+      min-height: 44px;
+      display: grid;
+      grid-template-columns: 76px 1fr;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 6px 8px;
+      background: var(--surface-variant);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-sm);
+      color: var(--on-surface);
+      cursor: pointer;
+      text-align: left;
+      transition:
+        border-color var(--dur-quick) var(--ease-smooth-out),
+        transform var(--dur-quick) var(--ease-smooth-out),
+        background-color var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .lane-btn:hover,
+    .lane-btn[aria-pressed="true"] {
+      border-color: var(--primary);
+      background: var(--surface-elevated);
+      transform: translateX(2px);
+    }
+
+    .lane-tag {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--on-surface-variant);
+    }
+
+    .lane-bar-wrap {
+      height: 16px;
+      background: rgba(255, 255, 255, 0.04);
+      border-radius: 5px;
+      overflow: hidden;
+      display: flex;
+      gap: 4px;
+      padding: 2px;
+    }
+
+    .lane-clip {
+      height: 100%;
+      border-radius: 3px;
+      opacity: 0.92;
+    }
+
+    .studio-inspector {
+      padding: 10px 14px;
+      background: var(--surface-elevated);
+      border-top: 1px solid var(--outline-variant);
+      font-size: 0.82rem;
+      color: var(--on-surface-variant);
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    /* =========================================================================
+       5. Sections, Feature Cards & Brand Visuals
+       ========================================================================= */
+    section {
+      padding: 52px 0;
+    }
+
+    .section-eyebrow {
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--primary);
+      margin-bottom: 8px;
+    }
+
+    .section-title {
+      margin: 0 0 10px;
+      font-size: clamp(1.5rem, 3vw, 2.1rem);
+      letter-spacing: -0.02em;
+    }
+
+    .section-desc {
+      margin: 0 0 28px;
+      color: var(--on-surface-variant);
+      max-width: 64ch;
+    }
+
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transition:
+        transform var(--dur-base) var(--ease-smooth-out),
+        border-color var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .feature-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--outline);
+    }
+
+    .feature-art {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      border-radius: var(--radius-md);
+      background: var(--bg);
+      border: 1px solid var(--outline-variant);
+      display: block;
+    }
+
+    .feature-card h3 {
+      margin: 0;
+      font-size: 1.12rem;
+      color: var(--on-surface);
+    }
+
+    .feature-card p {
+      margin: 0;
+      font-size: 0.93rem;
+      color: var(--on-surface-variant);
+    }
+
+    .spec-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: auto;
+    }
+
+    .spec-chip {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: var(--surface-variant);
+      color: var(--on-surface-variant);
+      border: 1px solid var(--outline-variant);
+    }
+
+    /* =========================================================================
+       6. Step-by-Step Studio Guide (Asymmetric Tabbed Panels)
+       ========================================================================= */
+    .guide-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+
+    .tab-btn {
+      min-height: 44px;
+      padding: 8px 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--outline-variant);
+      background: var(--surface);
+      color: var(--on-surface-variant);
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+      transition:
+        background-color var(--dur-quick) var(--ease-smooth-out),
+        border-color var(--dur-quick) var(--ease-smooth-out),
+        color var(--dur-quick) var(--ease-smooth-out),
+        transform var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .tab-btn[aria-selected="true"] {
+      background: var(--primary-container);
+      border-color: var(--primary);
+      color: #E0F2FE;
+    }
+
+    .guide-panel {
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      display: none;
+    }
+
+    .guide-panel.is-active {
+      display: block;
+      @starting-style {
+        opacity: 0;
+        transform: translateY(var(--dist-subtle)) scale(0.99);
+        filter: blur(2px);
+      }
+    }
+
+    .guide-panel h3 {
+      margin: 0 0 8px;
+      font-size: 1.2rem;
+    }
+
+    .guide-list {
+      margin: 12px 0 0;
+      padding-left: 20px;
+      color: var(--on-surface-variant);
+    }
+
+    .guide-list li {
+      margin-bottom: 8px;
+    }
+
+    /* =========================================================================
+       7. Interactive Tweakable Custom-Template Prompt Builder
+       ========================================================================= */
+    .builder-grid {
+      display: grid;
+      grid-template-columns: 0.95fr 1.05fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .builder-card {
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+    }
+
+    .field {
+      margin-bottom: 16px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+      margin-bottom: 6px;
+    }
+
+    .field input,
+    .field select {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--outline-variant);
+      background: var(--surface-variant);
+      color: var(--on-surface);
+      font-size: 0.94rem;
+      transition: border-color var(--dur-quick) var(--ease-smooth-out);
+    }
+
+    .field input:focus,
+    .field select:focus {
+      border-color: var(--primary);
+    }
+
+    .field-error {
+      margin-top: 6px;
+      font-size: 0.8rem;
+      color: var(--error);
+      min-height: 1.2em;
+    }
+
+    .prompt-output {
+      margin: 0;
+      padding: 16px;
+      border-radius: var(--radius-md);
+      background: #030509;
+      border: 1px solid var(--outline-variant);
+      color: #E2E8F0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.83rem;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+      min-height: 220px;
+    }
+
+    .builder-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+
+    .copy-status {
+      font-size: 0.84rem;
+      color: var(--emerald);
+      min-height: 1.2em;
+    }
+
+    /* =========================================================================
+       8. Privacy & Tech Stack Table + Footer
+       ========================================================================= */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+
+    th, td {
+      padding: 13px 16px;
+      text-align: left;
+      border-bottom: 1px solid var(--outline-variant);
+    }
+
+    th {
+      color: var(--on-surface);
+      background: var(--surface-variant);
+      font-weight: 600;
+    }
+
+    td {
+      color: var(--on-surface-variant);
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--outline-variant);
+      padding: 32px 0 44px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    /* =========================================================================
+       9. Responsive Breakpoints & Reduced-Motion Accessibility Guard
+       ========================================================================= */
+    @media (max-width: 900px) {
+      .hero-grid,
+      .feature-grid,
+      .builder-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .nav-links {
+        display: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+
+      .t-reveal,
+      .t-panel,
+      .t-badge-pop,
+      .t-icon-swap,
+      .t-shake,
+      .t-check-path,
+      .btn,
+      .feature-card,
+      .lane-btn,
+      .tab-btn,
+      .nav-links a,
+      .field input,
+      .field select {
+        animation: none !important;
+        transition: none !important;
+        transform: none !important;
+        filter: none !important;
+      }
+
+      .t-reveal {
+        opacity: 1 !important;
+      }
+
+      .t-panel.is-active {
+        opacity: 1 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img src="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_logo_2048.png" alt="Project Media Pro logo" width="34" height="34" />
+        <span>Project Media Pro</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#guide">Studio Guide</a>
+        <a href="#template-builder">Template Prompt</a>
+        <a href="#privacy">Privacy &amp; Stack</a>
+      </nav>
+      <a class="btn btn-primary" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases" target="_blank" rel="noopener noreferrer">
+        Download APK
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="pill-row">
+            <span class="pill t-badge-pop"><span class="pill-dot" aria-hidden="true"></span>100% Offline-First</span>
+            <span class="pill t-badge-pop">GNU GPL-3.0</span>
+            <span class="pill t-badge-pop">4 GB RAM Ready</span>
+          </div>
+          <h1>Pro-grade Android video editing. <span>Zero cloud.</span></h1>
+          <p class="hero-sub">
+            Multi-track timeline, on-device vocal isolation, 47 kinetic &amp; 3D lyric styles,
+            C++17 audio/ink DSP, and OpenGL ES 3.0 shaders—running locally on Android 8–16 with
+            no subscriptions, no watermarks, and no telemetry.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases" target="_blank" rel="noopener noreferrer">
+              Download Latest APK
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/tree/Project-Media-Pro---Application-Code" target="_blank" rel="noopener noreferrer">
+              View Source on GitHub
+            </a>
+          </div>
+          <div class="hero-metrics">
+            <div>
+              <div class="metric-val tnum">28</div>
+              <div class="metric-label">Clip &amp; GL Transitions</div>
+            </div>
+            <div>
+              <div class="metric-val tnum">47</div>
+              <div class="metric-label">Kinetic &amp; 3D Lyric Styles</div>
+            </div>
+            <div>
+              <div class="metric-val tnum">1,600+</div>
+              <div class="metric-label">Offline AI Languages</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive OLED Studio Mockup -->
+        <div class="studio-card t-reveal is-visible" aria-label="Interactive Project Media Pro timeline preview">
+          <div class="studio-topbar">
+            <span class="studio-title">Studio Timeline · 9:16 OLED</span>
+            <span class="studio-timecode tnum" id="studio-tc">00:14.24 / 00:45.00</span>
+          </div>
+          <div class="studio-preview">
+            <span class="studio-preview-badge" id="studio-badge">PREVIEW = EXPORT PARITY</span>
+            <div class="studio-lyric-stage">
+              <div class="studio-lyric-line" id="studio-stage-title">Multi-Track OLED Studio</div>
+              <div class="studio-lyric-sub" id="studio-stage-sub">Tap any timeline lane below to inspect its engine</div>
+            </div>
+          </div>
+          <div class="studio-lanes" role="group" aria-label="Timeline lanes">
+            <button type="button" class="lane-btn" data-lane="video" aria-pressed="true">
+              <span class="lane-tag">VIDEO</span>
+              <span class="lane-bar-wrap">
+                <span class="lane-clip" style="width: 48%; background: var(--lane-video);"></span>
+                <span class="lane-clip" style="width: 44%; background: var(--lane-video); opacity: 0.72;"></span>
+              </span>
+            </button>
+            <button type="button" class="lane-btn" data-lane="captions" aria-pressed="false">
+              <span class="lane-tag">CAPTIONS</span>
+              <span class="lane-bar-wrap">
+                <span class="lane-clip" style="width: 24%; margin-left: 8%; background: var(--lane-captions);"></span>
+                <span class="lane-clip" style="width: 34%; background: var(--lane-captions);"></span>
+              </span>
+            </button>
+            <button type="button" class="lane-btn" data-lane="music" aria-pressed="false">
+              <span class="lane-tag">MUSIC</span>
+              <span class="lane-bar-wrap">
+                <span class="lane-clip" style="width: 96%; background: var(--lane-music);"></span>
+              </span>
+            </button>
+            <button type="button" class="lane-btn" data-lane="voiceover" aria-pressed="false">
+              <span class="lane-tag">VOICEOVER</span>
+              <span class="lane-bar-wrap">
+                <span class="lane-clip" style="width: 38%; margin-left: 14%; background: var(--lane-voiceover);"></span>
+              </span>
+            </button>
+            <button type="button" class="lane-btn" data-lane="news" aria-pressed="false">
+              <span class="lane-tag">NEWS / FX</span>
+              <span class="lane-bar-wrap">
+                <span class="lane-clip" style="width: 30%; margin-left: 6%; background: var(--lane-news);"></span>
+                <span class="lane-clip" style="width: 26%; margin-left: 12%; background: var(--lane-overlay);"></span>
+              </span>
+            </button>
+          </div>
+          <div class="studio-inspector" id="studio-inspector" aria-live="polite">
+            <span><strong id="studio-inspector-label">VIDEO Lane:</strong> <span id="studio-inspector-text">Media3 hardware decode, 28 transitions, Bézier keyframes &amp; 4-point CornerPin.</span></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section id="features">
+      <div class="container">
+        <div class="section-eyebrow">Built for Creators</div>
+        <h2 class="section-title">Everything runs locally on your phone</h2>
+        <p class="section-desc">
+          Designed around a 3-tier <code>DeviceMemoryBudget</code> (<code>LOW</code> / <code>MID</code> / <code>HIGH</code>)
+          so 4 GB RAM Android phones stay responsive even with vocal isolation, GPU shaders, and multi-track audio active.
+        </p>
+
+        <div class="feature-grid">
+          <article class="feature-card t-reveal">
+            <img class="feature-art" loading="lazy" src="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_feature_timeline.svg" alt="Multi-track timeline and categorized dark studio toolbar illustration" />
+            <h3>Multi-Track Timeline &amp; Native C++17 DSP</h3>
+            <p>
+              Center-locked timeline with draggable Bézier keyframes, microsecond speed ramps, morphing vector shapes,
+              smooth ink strokes, and C++17 JNI engines for voice denoising and pitch-preserving speed shifts.
+            </p>
+            <div class="spec-chips">
+              <span class="spec-chip">28 Transitions</span>
+              <span class="spec-chip">C++17 Wiener Denoiser</span>
+              <span class="spec-chip">16 KB ELF Aligned</span>
+            </div>
+          </article>
+
+          <article class="feature-card t-reveal">
+            <img class="feature-art" loading="lazy" src="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_feature_lyrics_ai.svg" alt="On-device vocal isolation and kinetic 3D lyrics engine illustration" />
+            <h3>On-Device Vocal Isolation &amp; 47 Lyric Styles</h3>
+            <p>
+              Separate vocals locally with Spleeter 2-Stem or UVR MDX-Net, transcribe with Parakeet EN or Omnilingual 300M
+              via <code>sherpa-onnx</code>, and render curved-path, 3D rig, or enhanced <code>.lrc</code>/<code>.srt</code> lyrics.
+            </p>
+            <div class="spec-chips">
+              <span class="spec-chip">Parakeet EN</span>
+              <span class="spec-chip">Omnilingual 300M</span>
+              <span class="spec-chip">Silero VAD</span>
+            </div>
+          </article>
+
+          <article class="feature-card t-reveal">
+            <img class="feature-art" loading="lazy" src="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_feature_shaders.svg" alt="OpenGL ES 3.0 shaders, 3D LUTs, and Broadcast News Studio illustration" />
+            <h3>OpenGL ES 3.0 Shaders &amp; News Studio</h3>
+            <p>
+              Import <code>.cube</code> 3D LUTs, apply 35mm film grain, halation, Pro Chroma Key, Raindrop Glass Refraction,
+              and 4-point CornerPin—or stamp 4 one-tap Broadcast News packages with lower-thirds and live tickers.
+            </p>
+            <div class="spec-chips">
+              <span class="spec-chip">.cube 3D LUTs</span>
+              <span class="spec-chip">Pro Chroma Key</span>
+              <span class="spec-chip">Morph Cut</span>
+            </div>
+          </article>
+
+          <article class="feature-card t-reveal">
+            <img class="feature-art" loading="lazy" src="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_security_vault.svg" alt="Offline-first privacy vault and SHA-256 verified model downloads illustration" />
+            <h3>Hardened Privacy &amp; Offline Templates</h3>
+            <p>
+              Zero analytics, <code>usesCleartextTraffic="false"</code>, <code>allowBackup="false"</code>, hardened
+              <code>.pmptemplate.zip</code> imports with ZIP-slip protection, and opt-in HTTPS model downloads verified by pinned SHA-256.
+            </p>
+            <div class="spec-chips">
+              <span class="spec-chip">Airplane-Mode Ready</span>
+              <span class="spec-chip">SHA-256 Pinned</span>
+              <span class="spec-chip">GPL-3.0</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP-BY-STEP STUDIO USAGE GUIDE -->
+    <section id="guide">
+      <div class="container">
+        <div class="section-eyebrow">Quickstart Workflow</div>
+        <h2 class="section-title">From raw clips to exported MP4 in 4 steps</h2>
+        <p class="section-desc">
+          Switch between steps below to see how Project Media Pro keeps preview and export 100% deterministic.
+        </p>
+
+        <div class="guide-tabs" role="tablist" aria-label="Studio workflow steps">
+          <button type="button" class="tab-btn" role="tab" id="tab-1" aria-selected="true" aria-controls="panel-1" tabindex="0">01 Import &amp; Setup</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-2" aria-selected="false" aria-controls="panel-2" tabindex="-1">02 Cut &amp; Animate</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-3" aria-selected="false" aria-controls="panel-3" tabindex="-1">03 AI Lyrics &amp; FX</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-4" aria-selected="false" aria-controls="panel-4" tabindex="-1">04 Hardware Export</button>
+        </div>
+
+        <div id="panel-1" class="guide-panel t-panel is-active" role="tabpanel" aria-labelledby="tab-1">
+          <h3>01. Import Media &amp; Configure Canvas</h3>
+          <p>Start a blank project or load a reusable <code>.pmptemplate.zip</code> pack directly from local storage.</p>
+          <ol class="guide-list">
+            <li>Tap <strong>+ Media</strong> on the bottom dock to import video or still clips via Android's Storage Access Framework.</li>
+            <li>Set your aspect ratio (<code>9:16</code>, <code>16:9</code>, <code>1:1</code>, or <code>4:5</code>) under <strong>Canvas</strong> and optionally add background music or a local voiceover.</li>
+            <li>If you want offline AI captions or vocal isolation, download Parakeet EN or Omnilingual 300M once in <strong>Settings</strong> (SHA-256 verified).</li>
+          </ol>
+        </div>
+
+        <div id="panel-2" class="guide-panel t-panel" role="tabpanel" aria-labelledby="tab-2">
+          <h3>02. Cut, Keyframe &amp; Direct-Manipulate</h3>
+          <p>Tap any clip to open the categorized studio bar (<code>Cut</code>, <code>FX</code>, <code>Frame</code>, <code>Audio</code>, <code>Studio</code>).</p>
+          <ol class="guide-list">
+            <li>Split at the playhead, trim with <strong>From Here / Till Here</strong>, or add microsecond speed ramps with pitch preservation enabled.</li>
+            <li>Drag overlays, text, captions, and shapes directly on the live preview stage while docked tuning panels stay below the video.</li>
+            <li>Add <strong>Smooth Brush / Ink Strokes</strong> or morphing vector shapes with arc-length draw-on animation.</li>
+          </ol>
+        </div>
+
+        <div id="panel-3" class="guide-panel t-panel" role="tabpanel" aria-labelledby="tab-3">
+          <h3>03. Sync Lyrics, Shaders &amp; Broadcast Packages</h3>
+          <p>Everything renders through the same OpenGL ES 3.0 shader stack and <code>AudioDspChain</code> used at export time.</p>
+          <ol class="guide-list">
+            <li>Generate word-synced captions offline, paste lyrics for forced alignment, or import enhanced <code>.lrc</code> / <code>.srt</code> files and nudge timing by <code>±50 ms</code>.</li>
+            <li>Pick from 47 kinetic &amp; 3D lyric styles, import custom <code>.ttf</code>/<code>.otf</code> fonts, or load a <code>.cube</code> 3D LUT.</li>
+            <li>Enable the C++17 <strong>Voice Denoiser</strong> in the Audio sheet to clean room noise in both preview and export.</li>
+          </ol>
+        </div>
+
+        <div id="panel-4" class="guide-panel t-panel" role="tabpanel" aria-labelledby="tab-4">
+          <h3>04. Deterministic Media3 Hardware Export</h3>
+          <p>Export a single timeline or batch-export multiple marked ranges directly to your Gallery or App Movies.</p>
+          <ol class="guide-list">
+            <li>Tap <strong>Export</strong> in the top bar, choose resolution &amp; frame rate, and confirm the destination.</li>
+            <li>The foreground export service keeps your screen awake and shows live tabular progress + elapsed stopwatch.</li>
+            <li>Save your finished edit as a reusable <strong>Template</strong> with <code>{{variable}}</code> text tokens to share offline.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- TWEAKABLE CUSTOM-TEMPLATE PROMPT BUILDER -->
+    <section id="template-builder">
+      <div class="container">
+        <div class="section-eyebrow">Custom Templates</div>
+        <h2 class="section-title">Tweakable Custom-Template Prompt Builder</h2>
+        <p class="section-desc">
+          Customize the parameters below to generate a ready-to-paste specification for building a reusable
+          Project Media Pro template (with <code>{{variable}}</code> slots, motion pack cues, and shader stack).
+        </p>
+
+        <div class="builder-grid">
+          <form class="builder-card" id="prompt-form" novalidate>
+            <div class="field">
+              <label for="tpl-title">Template Title</label>
+              <input id="tpl-title" type="text" value="Midnight Kinetic Lyric Reel" placeholder="e.g. Breaking Tech Brief" aria-describedby="tpl-title-error" required />
+              <div class="field-error" id="tpl-title-error" aria-live="polite"></div>
+            </div>
+
+            <div class="field">
+              <label for="tpl-preset">Template Archetype</label>
+              <select id="tpl-preset">
+                <option value="lyric">Kinetic &amp; 3D Lyric Reel (47 Styles + Vocal Isolation)</option>
+                <option value="news">Broadcast News Package (Lower-Third + Ticker + Stat Card)</option>
+                <option value="cinema">Cinematic LUT Montage (.cube LUT + 35mm Grain + Morph Cut)</option>
+                <option value="promo">Creator Promo Pack (Vector Morph Shapes + Ink Callouts)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="tpl-ratio">Aspect Ratio</label>
+              <select id="tpl-ratio">
+                <option value="9:16 (1080x1920 Vertical Reel)">9:16 Vertical (Reels / Shorts)</option>
+                <option value="16:9 (1920x1080 Landscape)">16:9 Landscape (YouTube / Desk)</option>
+                <option value="1:1 (1080x1080 Square)">1:1 Square (Feed)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="tpl-pacing">Pacing &amp; Transition Feel</label>
+              <select id="tpl-pacing">
+                <option value="Snappy (150ms exits, 240ms smooth-out reveals, Morph Cut seams)">Snappy Studio (150ms / 240ms)</option>
+                <option value="High-Energy Beat-Synced (Flash Zoom + Glitch Whip on beat markers)">High-Energy Beat-Synced</option>
+                <option value="Editorial Calm (Dream Blur + Luma Burn + slow parallax)">Editorial Calm</option>
+              </select>
+            </div>
+
+            <button type="submit" class="btn btn-primary" id="copy-prompt-btn">
+              <span class="t-icon-swap" id="copy-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+              </span>
+              <span id="copy-btn-label">Copy Template Prompt</span>
+            </button>
+          </form>
+
+          <div class="builder-card">
+            <pre class="prompt-output" id="prompt-output" aria-label="Generated custom template prompt"></pre>
+            <div class="builder-footer">
+              <span class="copy-status" id="copy-status" aria-live="polite"></span>
+              <span class="pill tnum" id="prompt-chars">0 chars</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PRIVACY & ARCHITECTURE -->
+    <section id="privacy">
+      <div class="container">
+        <div class="section-eyebrow">Transparent Engineering</div>
+        <h2 class="section-title">Privacy-first architecture</h2>
+        <p class="section-desc">
+          Inspect every permission, native library, and shader in the open repository.
+        </p>
+
+        <div class="table-wrap t-reveal">
+          <table>
+            <thead>
+              <tr>
+                <th>Layer</th>
+                <th>Implementation</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Modules</td>
+                <td><code>:app</code>, <code>:core:model</code>, <code>:core:designsystem</code></td>
+              </tr>
+              <tr>
+                <td>UI &amp; Motion</td>
+                <td>Kotlin 1.9.24, Jetpack Compose (BOM 2024.06.00, Material 3), <code>MotionTokens.kt</code></td>
+              </tr>
+              <tr>
+                <td>Media &amp; GPU</td>
+                <td>AndroidX Media3 1.4.1 (<code>ExoPlayer</code>, <code>Transformer</code>, <code>OverlayEffect</code>), OpenGL ES 3.0</td>
+              </tr>
+              <tr>
+                <td>Offline ML &amp; Native DSP</td>
+                <td><code>sherpa-onnx v2.0.2</code>, ONNX Runtime 1.28.2 (<code>arm64-v8a</code>), C++17 JNI (<code>libmediapro_whisper.so</code>)</td>
+              </tr>
+              <tr>
+                <td>Privacy Guarantees</td>
+                <td><code>usesCleartextTraffic="false"</code>, <code>allowBackup="false"</code>, zero telemetry, SHA-256 pinned opt-in model downloads</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>Project Media Pro · Licensed under GNU GPL v3.0 · 100% Offline-First Android Video Editor</div>
+      <div class="footer-links">
+        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/DESIGN.md" target="_blank" rel="noopener noreferrer">Design System</a>
+        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/PRIVACY_POLICY.md" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // 1. Scroll Reveal with IntersectionObserver (respects prefers-reduced-motion)
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const revealEls = document.querySelectorAll('.t-reveal');
+      if (reducedMotion || !('IntersectionObserver' in window)) {
+        revealEls.forEach(function (el) { el.classList.add('is-visible'); });
+      } else {
+        const observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-visible');
+              observer.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.12 });
+        revealEls.forEach(function (el) { observer.observe(el); });
+      }
+
+      // 2. Interactive Studio Timeline Lane Inspector
+      const laneDetails = {
+        video: {
+          title: 'Multi-Track OLED Studio',
+          sub: '28 transitions, Bézier keyframes, 4-point CornerPin & 3D LUT grading',
+          tc: '00:14.24 / 00:45.00',
+          badge: 'VIDEO · GLES 3.0',
+          info: 'VIDEO Lane: Media3 hardware decode, 28 transitions, Bézier keyframes & 4-point CornerPin.'
+        },
+        captions: {
+          title: '"Every frame stays on device"',
+          sub: 'Parakeet EN + Omnilingual 300M · 47 kinetic & 3D lyric styles',
+          tc: '00:18.06 / 00:45.00',
+          badge: 'CAPTIONS · SHERPA-ONNX',
+          info: 'CAPTIONS Lane: Word-level offline transcription, forced lyric alignment & ±50ms sync nudge.'
+        },
+        music: {
+          title: 'Vocal Isolation + Beat Markers',
+          sub: 'Spleeter 2-Stem / UVR MDX-Net + automatic beat-snap markers',
+          tc: '00:22.12 / 00:45.00',
+          badge: 'MUSIC · ONNX STEMS',
+          info: 'MUSIC Lane: Overlapped chunked stem separation and beat-grid snapping for 4 GB RAM phones.'
+        },
+        voiceover: {
+          title: 'Clean Studio Voiceover',
+          sub: 'C++17 Ephraim-Malah / Wiener spectral denoiser + pitch-preserving speed',
+          tc: '00:27.04 / 00:45.00',
+          badge: 'VOICEOVER · C++17 DSP',
+          info: 'VOICEOVER Lane: Real-time C++17 JNI spectral voice denoiser wired identically to preview & export.'
+        },
+        news: {
+          title: 'BREAKING · OFFLINE STUDIO LIVE',
+          sub: '4 one-tap Broadcast News packages + morph shapes + smooth ink strokes',
+          tc: '00:31.18 / 00:45.00',
+          badge: 'NEWS / FX · BROADCAST',
+          info: 'NEWS / FX Lane: Lower-thirds, scrolling tickers, stat cards, and spring-mass smooth ink strokes.'
+        }
+      };
+
+      const laneButtons = document.querySelectorAll('.lane-btn');
+      const stageTitle = document.getElementById('studio-stage-title');
+      const stageSub = document.getElementById('studio-stage-sub');
+      const studioTc = document.getElementById('studio-tc');
+      const studioBadge = document.getElementById('studio-badge');
+      const studioInspectorLabel = document.getElementById('studio-inspector-label');
+      const studioInspectorText = document.getElementById('studio-inspector-text');
+
+      laneButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const key = btn.getAttribute('data-lane');
+          const data = laneDetails[key];
+          if (!data) return;
+          laneButtons.forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+          stageTitle.textContent = data.title;
+          stageSub.textContent = data.sub;
+          studioTc.textContent = data.tc;
+          studioBadge.textContent = data.badge;
+          const sepIdx = data.info.indexOf(':');
+          if (sepIdx !== -1) {
+            studioInspectorLabel.textContent = data.info.slice(0, sepIdx + 1);
+            studioInspectorText.textContent = data.info.slice(sepIdx + 1).trim();
+          } else {
+            studioInspectorLabel.textContent = '';
+            studioInspectorText.textContent = data.info;
+          }
+        });
+      });
+
+      // 3. 4-Step Studio Guide Tabs (Asymmetric Panel Reveal + Keyboard Navigation)
+      const tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tab-btn'));
+      const panels = document.querySelectorAll('.guide-panel');
+      function activateTab(tab, focusTab) {
+        const targetId = tab.getAttribute('aria-controls');
+        tabButtons.forEach(function (t) {
+          const selected = t === tab;
+          t.setAttribute('aria-selected', String(selected));
+          t.setAttribute('tabindex', selected ? '0' : '-1');
+        });
+        panels.forEach(function (panel) {
+          panel.classList.toggle('is-active', panel.id === targetId);
+        });
+        if (focusTab) tab.focus();
+      }
+      tabButtons.forEach(function (tab, idx) {
+        tab.addEventListener('click', function () { activateTab(tab, false); });
+        tab.addEventListener('keydown', function (e) {
+          let nextIdx = null;
+          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabButtons.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = tabButtons.length - 1;
+          if (nextIdx !== null) {
+            e.preventDefault();
+            activateTab(tabButtons[nextIdx], true);
+          }
+        });
+      });
+
+      // 4. Tweakable Custom-Template Prompt Builder + Icon Swap + Validation Shake
+      const titleInput = document.getElementById('tpl-title');
+      const titleError = document.getElementById('tpl-title-error');
+      const presetSelect = document.getElementById('tpl-preset');
+      const ratioSelect = document.getElementById('tpl-ratio');
+      const pacingSelect = document.getElementById('tpl-pacing');
+      const promptOutput = document.getElementById('prompt-output');
+      const promptChars = document.getElementById('prompt-chars');
+      const copyBtn = document.getElementById('copy-prompt-btn');
+      const copyIcon = document.getElementById('copy-icon');
+      const copyLabel = document.getElementById('copy-btn-label');
+      const copyStatus = document.getElementById('copy-status');
+      const promptForm = document.getElementById('prompt-form');
+
+      const presetBlueprints = {
+        lyric: {
+          slots: '1 primary video slot ({{clip_main}}), 1 audio track ({{song_audio}}), 1 word-synced caption track',
+          fx: 'Sing Scroll / Matte Window kinetic lyric style, subtle 35mm film grain, highlight bloom',
+          vars: '{{artist_name}}, {{track_title}}, {{hook_line}}'
+        },
+        news: {
+          slots: '1 A-roll presenter clip ({{presenter_clip}}), 1 B-roll overlay ({{broll_pip}}), 1 Broadcast News package',
+          fx: 'Prime Studio lower-third, live clock badge, scrolling bottom ticker, C++17 Voice Denoiser',
+          vars: '{{headline}}, {{subheadline}}, {{ticker_items}}, {{location_tag}}'
+        },
+        cinema: {
+          slots: '3 sequential video slots ({{shot_1}}, {{shot_2}}, {{shot_3}}), 1 ambient music track',
+          fx: '.cube 3D LUT color grade, cinema halation, Morph Cut & Dream Blur transitions',
+          vars: '{{chapter_title}}, {{date_stamp}}'
+        },
+        promo: {
+          slots: '2 product video slots ({{hero_shot}}, {{detail_shot}}), 1 morphing vector shape layer, 1 ink callout layer',
+          fx: 'Arc-length smooth brush callout, Bézier scale keyframes, crisp Flash Zoom transition',
+          vars: '{{product_name}}, {{tagline}}, {{cta_text}}'
+        }
+      };
+
+      function buildPromptText() {
+        const title = titleInput.value.trim() || 'Untitled Studio Template';
+        const presetKey = presetSelect.value;
+        const bp = presetBlueprints[presetKey] || presetBlueprints.lyric;
+        const text = [
+          'Create a Project Media Pro custom template (.pmptemplate.zip spec):',
+          '- Template Name: ' + title,
+          '- Canvas Aspect Ratio: ' + ratioSelect.value,
+          '- Pacing & Motion: ' + pacingSelect.value,
+          '- Replaceable Slots: ' + bp.slots,
+          '- Effects & Shader Stack: ' + bp.fx,
+          '- Editable {{variable}} Tokens: ' + bp.vars,
+          '- Constraints: 100% offline-safe, schemaVersion = 1, tabular timecodes, 4 GB RAM friendly.'
+        ].join('\n');
+        promptOutput.textContent = text;
+        promptChars.textContent = text.length + ' chars';
+        return text;
+      }
+
+      [titleInput, presetSelect, ratioSelect, pacingSelect].forEach(function (el) {
+        el.addEventListener('input', function () {
+          if (titleInput.value.trim()) {
+            titleError.textContent = '';
+            titleInput.removeAttribute('aria-invalid');
+          }
+          buildPromptText();
+        });
+        el.addEventListener('change', buildPromptText);
+      });
+
+      const COPY_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+      const CHECK_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path class="t-check-path" d="M5 13l4 4L19 7"></path></svg>';
+
+      let resetTimer = null;
+
+      promptForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (!titleInput.value.trim()) {
+          titleError.textContent = 'Enter a template title before copying.';
+          titleInput.setAttribute('aria-invalid', 'true');
+          titleInput.classList.remove('t-shake');
+          void titleInput.offsetWidth;
+          titleInput.classList.add('t-shake');
+          titleInput.focus();
+          return;
+        }
+        titleError.textContent = '';
+        const text = buildPromptText();
+
+        function showCopiedFeedback() {
+          copyIcon.classList.add('is-swapping');
+          window.setTimeout(function () {
+            copyIcon.innerHTML = CHECK_SVG;
+            copyBtn.classList.add('is-copied');
+            copyIcon.classList.remove('is-swapping');
+            copyLabel.textContent = 'Copied';
+            copyStatus.textContent = 'Prompt copied to clipboard.';
+          }, reducedMotion ? 0 : 90);
+
+          if (resetTimer) window.clearTimeout(resetTimer);
+          resetTimer = window.setTimeout(function () {
+            copyBtn.classList.remove('is-copied');
+            copyIcon.innerHTML = COPY_SVG;
+            copyLabel.textContent = 'Copy Template Prompt';
+            copyStatus.textContent = '';
+          }, 2200);
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(showCopiedFeedback, function () {
+            copyStatus.textContent = 'Select and copy the prompt text on the right.';
+          });
+        } else {
+          copyStatus.textContent = 'Select and copy the prompt text on the right.';
+        }
+      });
+
+      buildPromptText();
+    })();
+  </script>
+</body>
+</html>

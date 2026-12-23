@@ -5,6 +5,10 @@ import androidx.compose.runtime.key
 import androidx.compose.foundation.border
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -106,6 +110,9 @@ import androidx.compose.ui.unit.dp
 import com.projectmediapro.app.R
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeLargeStyle
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.core.designsystem.theme.MediaProMotionDuration
+import com.projectmediapro.core.designsystem.theme.MediaProMotionSpecs
+import com.projectmediapro.core.designsystem.theme.rememberPopInScale
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TrackType
 
@@ -518,10 +525,14 @@ fun EditorBottomToolbar(
                         }
                     }
                 }
-                if (canScrollForward) {
+                AnimatedVisibility(
+                    visible = canScrollForward,
+                    enter = fadeIn(MediaProMotionSpecs.smoothEnter(MediaProMotionDuration.QuickMs)),
+                    exit = fadeOut(MediaProMotionSpecs.quickExit()),
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
                             .width(28.dp)
                             .fillMaxSize()
                             .background(
@@ -713,11 +724,18 @@ fun EditorExportOverlay(
                         }
                     }
                     is ExportUiState.Done -> {
+                        val doneCheckScale = rememberPopInScale(triggerKey = exportState.exportedCount)
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
                             tint = Color(0xFF34D399),
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .graphicsLayer {
+                                    val s = doneCheckScale.value
+                                    scaleX = s
+                                    scaleY = s
+                                },
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         val doneTitle = when {

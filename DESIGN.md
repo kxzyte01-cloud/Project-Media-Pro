@@ -95,3 +95,11 @@ When creating or modifying any Jetpack Compose screen in Project Media Pro:
 1. Reuse `ProjectMediaProTheme`, `MaterialTheme.colorScheme`, `MediaProLaneColors`, `MediaProSpacing`, `MediaProShapes`, and `MediaProTimecodeStyle`.
 2. Hoist state (`uiState`, `onEvent`) and model UI state with immutable data classes / sealed interfaces.
 3. Keep hit targets `>= 48.dp`, dialogs scrollable, `Lazy*` items keyed, and icon-only controls labeled.
+
+## 10. Motion Tokens (`MotionTokens.kt` & `/docs/index.html`)
+Canonical source of truth: `core/designsystem/src/main/kotlin/com/projectmediapro/core/designsystem/theme/MotionTokens.kt` (mirrored in CSS `:root` tokens on `/docs/index.html`).
+
+- **Open/Close Asymmetry:** Exits run faster than entrances (`QuickMs = 150ms` vs `BaseMs = 240ms`, `ScreenExitMs = 190ms` vs `ScreenMs = 300ms`) and reduce travel/scale delta so dismissals feel crisp rather than floaty.
+- **Easing:** Surface motion uses `MediaProMotionEasing.SmoothOut` (`CubicBezierEasing(0.22f, 1f, 0.36f, 1f)`). Spring overshoot (`springPopIn`, `dampingRatio = 0.72f`, `StiffnessMediumLow`) is reserved strictly for playful entrances (export success checkmark, badges) — never exits.
+- **Icon Swaps & Validation:** Toggle icons (Play/Pause, Master Mute) use `MediaProTransitions.iconSwapSpec` (`0.85 -> 1.0` scale + opacity crossfade in `150ms`). Inline validation feedback uses `rememberValidationShakeOffsetPx` (`±4dp`, 3 damped cycles over `280ms`, auto-reverting to `0`).
+- **Reduced Motion:** Web surfaces wrap all travel, scale, and blur transitions in `@media (prefers-reduced-motion: reduce)` while keeping instant state visibility.

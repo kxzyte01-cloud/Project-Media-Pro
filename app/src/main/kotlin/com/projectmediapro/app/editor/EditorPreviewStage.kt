@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.media.ExifInterface
 import android.view.TextureView
 import android.view.ViewGroup
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -90,6 +91,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.projectmediapro.app.playback.PlaybackDiagnostic
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.core.designsystem.theme.MediaProTransitions
 import com.projectmediapro.app.playback.effects.ColorGradeParams
 import com.projectmediapro.app.playback.effects.StudioLook
 import com.projectmediapro.core.model.CanvasAspect
@@ -361,11 +363,17 @@ fun EditorPreviewStage(
                             modifier = Modifier.size(48.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    modifier = Modifier.size(26.dp),
-                                )
+                                AnimatedContent(
+                                    targetState = isPlaying,
+                                    transitionSpec = { MediaProTransitions.iconSwapSpec },
+                                    label = "play_pause_icon_swap",
+                                ) { playing ->
+                                    Icon(
+                                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (playing) "Pause" else "Play",
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                }
                             }
                         }
                         IconButton(onClick = { onEvent(EditorEvent.StepFrames(1)) }) {
@@ -377,11 +385,17 @@ fun EditorPreviewStage(
                     }
 
                     IconButton(onClick = { onEvent(EditorEvent.ToggleMasterMute) }) {
-                        Icon(
-                            imageVector = if (masterMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = if (masterMuted) "Unmute preview" else "Mute preview",
-                            tint = if (masterMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        )
+                        AnimatedContent(
+                            targetState = masterMuted,
+                            transitionSpec = { MediaProTransitions.iconSwapSpec },
+                            label = "master_mute_icon_swap",
+                        ) { muted ->
+                            Icon(
+                                imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (muted) "Unmute preview" else "Mute preview",
+                                tint = if (muted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
             }
