@@ -5,7 +5,6 @@ import androidx.compose.runtime.key
 import androidx.compose.foundation.border
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.graphics.graphicsLayer
@@ -525,7 +524,7 @@ fun EditorBottomToolbar(
                         }
                     }
                 }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = canScrollForward,
                     enter = fadeIn(MediaProMotionSpecs.smoothEnter(MediaProMotionDuration.QuickMs)),
                     exit = fadeOut(MediaProMotionSpecs.quickExit()),
