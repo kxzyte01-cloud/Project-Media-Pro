@@ -56,10 +56,10 @@ enum class OnnxModelVariant(
         approxSizeMb = 460.0,
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
         isTarBz2 = true,
-        expectedArchiveBytes = 482_440_461L,
+        expectedArchiveBytes = 482_424_263L,
         maxAllowedBytes = 700_000_000L,
         requiredMarkerFile = "tokens.txt",
-        expectedSha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+        expectedSha256 = "381a776f53fb80ae6153984e6327a65802b43bcc58f1e157a1a3dddcf7fe327c",
     ),
     SENSE_VOICE_SMALL_INT8(
         id = "sense-voice-zh-en-ja-ko-yue-int8",
