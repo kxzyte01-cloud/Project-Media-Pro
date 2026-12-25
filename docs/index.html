@@ -1,2569 +1,841 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Project Media Pro — 100% Offline-First Android Video Editor</title>
-  <meta name="description" content="Free, open-source, 100% offline-first native Android video editor with multi-track timeline, GTCRN neural voice denoise, U-2-Netp AI Auto Cutout, Depth Anything V2 2.5D parallax, SenseVoice &amp; Parakeet offline captions, 47 kinetic &amp; 3D lyric styles, C++17 DSP, and OpenGL ES 3.0 shaders. Built for 4 GB RAM phones." />
-  <link rel="canonical" href="https://kxzyte01-cloud.github.io/Project-Media-Pro/" />
-  <meta name="theme-color" content="#05070B" />
-
-  <!-- Open Graph & Social -->
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="Project Media Pro — 100% Offline-First Android Video Editor" />
-  <meta property="og:description" content="No cloud uploads. No subscriptions. No watermarks. Native Kotlin + Compose + Media3 + C++17 JNI + ONNX Runtime video editor with offline AI cutout, depth parallax, neural voice denoise, and 1,600+ language captions under GNU GPL-3.0." />
-  <meta property="og:url" content="https://kxzyte01-cloud.github.io/Project-Media-Pro/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_logo_2048.png?v=2" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Project Media Pro — 100% Offline-First Android Video Editor" />
-  <meta name="twitter:description" content="Multi-track Android video editor with offline AI cutout, 2.5D depth parallax, GTCRN voice denoise, 47 lyric styles, C++17 DSP, and OpenGL ES 3.0 shaders." />
-
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "Project Media Pro",
-    "operatingSystem": "Android 8.0+",
-    "applicationCategory": "MultimediaApplication",
-    "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
-    "offers": {
-      "@type": "Offer",
-      "price": "0",
-      "priceCurrency": "USD"
-    },
-    "url": "https://kxzyte01-cloud.github.io/Project-Media-Pro/",
-    "downloadUrl": "https://github.com/kxzyte01-cloud/Project-Media-Pro/releases",
-    "softwareVersion": "1.0.0"
-  }
-  </script>
-
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#05070b">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Project Media Pro is a free, open-source, offline-first native Android video editor with a multi-track timeline, on-device AI tools, GPU effects, captions and lyric workflows, audio processing and News Studio graphics.">
+  <link rel="canonical" href="https://kxzyte01-cloud.github.io/Project-Media-Pro/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Project Media Pro — Your edit. Your device.">
+  <meta property="og:description" content="An offline-first native Android video editor with multi-track editing, on-device AI, GPU effects, lyrics, audio tools and broadcast graphics.">
+  <meta property="og:url" content="https://kxzyte01-cloud.github.io/Project-Media-Pro/">
+  <meta property="og:image" content="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_logo_2048.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Project Media Pro — Your edit. Your device.">
+  <meta name="twitter:description" content="Offline-first native Android video editing. Open source. Built for creators.">
+  <title>Project Media Pro — Offline-first Android Video Editor</title>
   <style>
-    /* =========================================================================
-       1. OLED Dark Studio Design Tokens (mirrors core/designsystem/theme/*)
-          + 5-Dimension Motion Tokens (mirrors MotionTokens.kt)
-          + Hyper Scape Cyber-Crate HUD Accents
-       ========================================================================= */
     :root {
-      /* Surface & Color Hierarchy */
-      --bg: #05070B;
-      --surface: #0C1018;
-      --surface-variant: #141B29;
-      --surface-elevated: #1A2334;
-      --on-surface: #F8FAFC;
-      --on-surface-variant: #CBD5E1;
-      --muted: #94A3B8;
-      --outline: #5A6B85;
-      --outline-variant: #222C3E;
+      color-scheme: dark;
+      /* Semantic surface & ink tokens (OLED dark, WCAG AA >= 4.5:1) */
+      --bg: #05070b;
+      --surface: #0c1018;
+      --surface-2: #111827;
+      --surface-3: #172235;
+      --text: #f8fafc;
+      --copy: #cbd5e1;
+      --muted: #9aa9be;
+      --quiet: #8d9db5;
+      --line: #243044;
+      --line-strong: #3b4d68;
+      --blue: #38bdf8;
+      --blue-strong: #7dd3fc;
+      --violet: #a5a2ff;
+      --violet-soft: #c084fc;
+      --green: #34d399;
+      --danger: #f87171;
+      --max: 1160px;
+      --radius: 18px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-      /* Functional Accents */
-      --primary: #38BDF8;
-      --on-primary: #041A29;
-      --primary-container: #0C3B5E;
-      --secondary: #818CF8;
-      --violet: #C084FC;
-      --tertiary: #FACC15;
-      --emerald: #34D399;
-      --error: #FB7185;
-
-      /* Timeline Lane Colors (mirrors LaneColors.kt) */
-      --lane-video: #38BDF8;
-      --lane-vision: #FACC15;
-      --lane-music: #2DD4BF;
-      --lane-voiceover: #A78BFA;
-      --lane-sfx: #4ADE80;
-      --lane-overlay: #FBBF24;
-      --lane-text: #7DD3FC;
-      --lane-captions: #F472B6;
-      --lane-news: #F87171;
-
-      /* 5-Dimension Motion Tokens (mirrors MotionTokens.kt) */
-      --dur-quick: 150ms;
+      /* 5-dimension motion tokens (duration, easing, distance, scale, blur) */
+      --dur-quick: 140ms;
       --dur-base: 240ms;
-      --dur-slow: 340ms;
-      --dur-shake: 280ms;
+      --dur-slow: 360ms;
       --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
       --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-      --dist-subtle: 6px;
-      --dist-panel: 20px;
-      --scale-modal: 0.96;
-      --scale-icon: 0.85;
+      --dist-sm: 6px;
+      --dist-md: 12px;
+      --scale-press: 0.98;
       --blur-subtle: 3px;
-
-      /* Spacing & Radii */
-      --radius-sm: 8px;
-      --radius-md: 12px;
-      --radius-lg: 16px;
-      --radius-xl: 22px;
-      --max-w: 1140px;
     }
 
-    *, *::before, *::after {
-      box-sizing: border-box;
-    }
-
-    html {
-      scroll-behavior: smooth;
-      background-color: var(--bg);
-      color: var(--on-surface);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif;
-      line-height: 1.55;
-      -webkit-font-smoothing: antialiased;
-    }
-
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 92px; background: var(--bg); }
     body {
-      margin: 0;
-      position: relative;
-      background:
-        radial-gradient(960px 460px at 14% -6%, rgba(56, 189, 248, 0.14), transparent 64%),
-        radial-gradient(820px 420px at 88% 4%, rgba(192, 132, 252, 0.11), transparent 64%),
-        radial-gradient(640px 360px at 50% 42%, rgba(250, 204, 21, 0.04), transparent 70%),
-        var(--bg);
-      color: var(--on-surface);
-      overflow-x: hidden;
+      margin: 0; min-width: 320px; overflow-x: hidden; background: var(--bg); color: var(--text);
+      font-family: var(--sans); font-size: 15px; line-height: 1.65; -webkit-font-smoothing: antialiased;
     }
-
-    /* Subtle Hyper-Grid ambient backdrop */
     body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: -1;
-      background-image:
-        linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px);
-      background-size: 44px 44px;
-      mask-image: radial-gradient(ellipse 80% 60% at 50% 15%, #000 35%, transparent 100%);
-      -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 15%, #000 35%, transparent 100%);
+      content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background:
+        radial-gradient(ellipse 780px 420px at 14% 0%, rgba(56,189,248,.10), transparent 68%),
+        radial-gradient(ellipse 720px 430px at 91% 9%, rgba(192,132,252,.09), transparent 70%);
     }
-
-    a {
-      color: var(--primary);
-      text-decoration: none;
-    }
-
-    code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.88em;
-      color: #BAE6FD;
-      background: rgba(56, 189, 248, 0.09);
-      padding: 1px 5px;
-      border-radius: 5px;
-    }
-
-    :focus-visible {
-      outline: 2px solid var(--primary);
+    a { color: inherit; text-decoration: none; }
+    main:focus { outline: none; }
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--blue-strong);
       outline-offset: 3px;
       border-radius: 6px;
     }
-
-    .tnum {
-      font-variant-numeric: tabular-nums;
-      font-feature-settings: "tnum";
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
+    .wrap { width: min(var(--max), calc(100% - 48px)); margin-inline: auto; }
+    .mono, .eyebrow, .tag, .meta-label, .lane-label { font-family: var(--mono); letter-spacing: .075em; text-transform: uppercase; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .skip-link { position: absolute; left: 12px; top: -60px; z-index: 99; padding: 10px 14px; background: var(--blue); color: #04131d; border-radius: 8px; font-weight: 800; }
+    .skip-link:focus { top: 12px; }
 
-    .container {
-      width: 100%;
-      max-width: var(--max-w);
-      margin: 0 auto;
-      padding: 0 20px;
-    }
-
-    /* =========================================================================
-       2. Namespaced Transitions (.t-*) — GPU-only, Asymmetric Open/Close
-       ========================================================================= */
-    .t-reveal {
-      opacity: 0;
-      transform: translateY(var(--dist-panel)) scale(0.985);
-      filter: blur(var(--blur-subtle));
-      transition:
-        opacity var(--dur-slow) var(--ease-smooth-out) var(--reveal-delay, 0ms),
-        transform var(--dur-slow) var(--ease-smooth-out) var(--reveal-delay, 0ms),
-        filter var(--dur-slow) var(--ease-smooth-out) var(--reveal-delay, 0ms);
-    }
-
-    .t-reveal:not(.is-visible) {
-      will-change: transform, opacity, filter;
-    }
-
-    .t-reveal.is-visible {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-      filter: blur(0);
-    }
-
-    @keyframes panelReveal {
-      0% {
-        opacity: 0;
-        transform: translateY(var(--dist-subtle)) scale(0.99);
-        filter: blur(2px);
-      }
-      100% {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-        filter: blur(0);
-      }
-    }
-
-    .t-panel.is-active {
-      animation: panelReveal var(--dur-base) var(--ease-smooth-out) both;
-    }
-
-    .t-badge-pop {
-      animation: badgePop var(--dur-slow) var(--ease-spring) both;
-    }
-
-    .t-badge-pop:nth-child(2) { animation-delay: 60ms; }
-    .t-badge-pop:nth-child(3) { animation-delay: 120ms; }
-    .t-badge-pop:nth-child(4) { animation-delay: 180ms; }
-
-    @keyframes badgePop {
-      0% {
-        opacity: 0;
-        transform: translateY(var(--dist-subtle)) scale(var(--scale-icon));
-      }
-      100% {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-      }
-    }
-
-    .t-stage-swap {
-      animation: stageSwap var(--dur-base) var(--ease-smooth-out) both;
-    }
-
-    @keyframes stageSwap {
-      0% {
-        opacity: 0;
-        transform: translateY(4px);
-        filter: blur(2px);
-      }
-      100% {
-        opacity: 1;
-        transform: translateY(0);
-        filter: blur(0);
-      }
-    }
-
-    .t-icon-swap {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+    /* Motion token classes (GPU-only properties: transform, opacity, filter) */
+    .t-interactive {
       transition:
         transform var(--dur-quick) var(--ease-smooth-out),
-        opacity var(--dur-quick) var(--ease-smooth-out),
-        filter var(--dur-quick) var(--ease-smooth-out);
-    }
-
-    .t-icon-swap.is-swapping {
-      opacity: 0;
-      transform: scale(var(--scale-icon));
-      filter: blur(2px);
-    }
-
-    .icon-hidden {
-      display: none;
-    }
-
-    @keyframes validationShake {
-      0%, 100% { transform: translateX(0); }
-      16% { transform: translateX(-4px); }
-      33% { transform: translateX(4px); }
-      50% { transform: translateX(-3px); }
-      66% { transform: translateX(3px); }
-      83% { transform: translateX(-1.5px); }
-    }
-
-    .t-shake {
-      animation: validationShake var(--dur-shake) var(--ease-smooth-out);
-    }
-
-    .t-check-path {
-      stroke-dasharray: 24;
-      stroke-dashoffset: 24;
-      transition: stroke-dashoffset var(--dur-base) var(--ease-smooth-out);
-    }
-
-    .is-copied .t-check-path {
-      stroke-dashoffset: 0;
-    }
-
-    /* =========================================================================
-       3. Header & Navigation (Single-line Mobile Lock)
-       ========================================================================= */
-    .site-header {
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      background: rgba(5, 7, 11, 0.84);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border-bottom: 1px solid var(--outline-variant);
-    }
-
-    .header-inner {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      min-height: 62px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 9px;
-      color: var(--on-surface);
-      font-weight: 700;
-      font-size: clamp(0.9rem, 2.6vw, 1.02rem);
-      letter-spacing: -0.015em;
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-
-    .brand img {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      display: block;
-      flex-shrink: 0;
-    }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-    }
-
-    .nav-links a {
-      color: var(--on-surface-variant);
-      font-size: 0.92rem;
-      font-weight: 500;
-      padding: 8px 4px;
-      white-space: nowrap;
-      transition: color var(--dur-quick) var(--ease-smooth-out);
-    }
-
-    .nav-links a:hover {
-      color: var(--on-surface);
-    }
-
-    /* Buttons */
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      min-height: 44px;
-      padding: 10px 18px;
-      border-radius: var(--radius-md);
-      font-weight: 600;
-      font-size: 0.93rem;
-      border: 1px solid transparent;
-      cursor: pointer;
-      white-space: nowrap;
-      flex-shrink: 0;
-      position: relative;
-      overflow: hidden;
-      transition:
-        transform var(--dur-quick) var(--ease-smooth-out),
-        background-color var(--dur-quick) var(--ease-smooth-out),
         border-color var(--dur-quick) var(--ease-smooth-out),
+        background-color var(--dur-quick) var(--ease-smooth-out),
         color var(--dur-quick) var(--ease-smooth-out);
     }
-
-    .btn:active {
-      transform: scale(0.97);
-    }
-
-    .btn-primary {
-      background: linear-gradient(135deg, #38BDF8 0%, #60A5FA 100%);
-      color: var(--on-primary);
-      box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.35), 0 8px 24px rgba(56, 189, 248, 0.24);
-    }
-
-    .btn-primary:hover {
-      background: linear-gradient(135deg, #7DD3FC 0%, #38BDF8 100%);
-      transform: translateY(-1px);
-    }
-
-    .btn-secondary {
-      background: var(--surface-elevated);
-      color: var(--on-surface);
-      border-color: var(--outline-variant);
-    }
-
-    .btn-secondary:hover {
-      border-color: var(--primary);
-      transform: translateY(-1px);
-    }
-
-    .header-cta {
-      min-height: 44px;
-      padding: 9px 15px;
-      font-size: 0.88rem;
-    }
-
-    /* =========================================================================
-       4. Hero Section & Interactive OLED Studio Mockup
-       ========================================================================= */
-    .hero {
-      padding: 48px 0 36px;
-    }
-
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 1.02fr 1fr;
-      gap: 34px;
-      align-items: center;
-    }
-
-    .pill-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 18px;
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 0.76rem;
-      font-weight: 600;
-      background: var(--surface-variant);
-      border: 1px solid var(--outline-variant);
-      color: var(--on-surface-variant);
-    }
-
-    .pill-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--emerald);
-      animation: ledPulse 2.2s ease-in-out infinite;
-    }
-
-    @keyframes ledPulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(0.82); }
-    }
-
-    .hero h1 {
-      margin: 0 0 14px;
-      font-size: clamp(1.95rem, 4.2vw, 3.1rem);
-      line-height: 1.1;
-      letter-spacing: -0.03em;
-      color: var(--on-surface);
-    }
-
-    .hero h1 span {
-      background: linear-gradient(90deg, #38BDF8 0%, #818CF8 55%, #C084FC 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-    }
-
-    .hero-sub {
-      margin: 0 0 24px;
-      font-size: 1.03rem;
-      color: var(--on-surface-variant);
-      max-width: 54ch;
-    }
-
-    .hero-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-
-    .hero-metrics {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
-      padding-top: 16px;
-      border-top: 1px solid var(--outline-variant);
-    }
-
-    .metric-val {
-      font-size: 1.22rem;
-      font-weight: 800;
-      color: var(--on-surface);
-      letter-spacing: -0.02em;
-    }
-
-    .metric-label {
-      font-size: 0.75rem;
-      color: var(--muted);
-      line-height: 1.3;
-    }
-
-    /* Interactive Studio Stage Mockup */
-    .studio-card {
-      position: relative;
-      background: var(--surface);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      border-radius: var(--radius-xl);
-      overflow: hidden;
-      box-shadow:
-        0 24px 60px rgba(0, 0, 0, 0.6),
-        0 0 40px rgba(56, 189, 248, 0.08);
-    }
-
-    .studio-card::before {
-      content: "";
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--primary), var(--violet), transparent);
-      z-index: 3;
-    }
-
-    .studio-topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 10px 14px;
-      background: var(--surface-variant);
-      border-bottom: 1px solid var(--outline-variant);
-      font-size: 0.78rem;
-    }
-
-    .studio-title {
-      font-weight: 700;
-      color: var(--on-surface);
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      white-space: nowrap;
-    }
-
-    .studio-rec-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--error);
-      animation: ledPulse 1.6s ease-in-out infinite;
-    }
-
-    .studio-timecode {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.76rem;
-      color: var(--primary);
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.24);
-      padding: 3px 8px;
-      border-radius: 6px;
-      white-space: nowrap;
-    }
-
-    .studio-preview {
-      position: relative;
-      background:
-        radial-gradient(240px 110px at 50% 60%, rgba(56, 189, 248, 0.16), transparent 72%),
-        #020408;
-      padding: 16px;
-      min-height: 168px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      border-bottom: 1px solid var(--outline-variant);
-      overflow: hidden;
-    }
-
-    .studio-preview-scan {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      background: linear-gradient(
-        105deg,
-        transparent 38%,
-        rgba(56, 189, 248, 0.09) 49%,
-        rgba(192, 132, 252, 0.12) 51%,
-        transparent 62%
-      );
-      transform: translateX(-110%);
-      animation: holoSweep 5.8s var(--ease-smooth-out) infinite;
-    }
-
-    .studio-preview-badge {
-      align-self: flex-start;
-      position: relative;
-      z-index: 1;
-      font-size: 0.7rem;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-      color: var(--tertiary);
-      background: rgba(250, 204, 21, 0.12);
-      border: 1px solid rgba(250, 204, 21, 0.3);
-      padding: 3px 8px;
-      border-radius: 6px;
-    }
-
-    .studio-lyric-stage {
-      position: relative;
-      z-index: 1;
-      text-align: center;
-      padding: 16px 8px;
-    }
-
-    .studio-lyric-line {
-      font-size: 1.22rem;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      color: var(--on-surface);
-      text-shadow: 0 0 24px rgba(56, 189, 248, 0.4);
-    }
-
-    .studio-lyric-sub {
-      margin-top: 4px;
-      font-size: 0.81rem;
-      color: var(--on-surface-variant);
-    }
-
-    .studio-lanes {
-      padding: 12px 14px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    /* Animated Playhead Scrubbing Across Hero Timeline (Container-Query Bounded) */
-    .studio-playhead-track {
-      position: absolute;
-      top: 8px;
-      bottom: 8px;
-      left: 102px;
-      right: 16px;
-      pointer-events: none;
-      z-index: 4;
-      container-type: inline-size;
-    }
-
-    .studio-playhead {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 0;
-      width: 2px;
-      background: linear-gradient(180deg, #FB7185 0%, rgba(251, 113, 133, 0.35) 100%);
-      animation: heroPlayhead 6.4s linear infinite;
-    }
-
-    .studio-playhead::before {
-      content: "";
-      position: absolute;
-      top: -2px;
-      left: -4px;
-      width: 10px;
-      height: 7px;
-      background: #FB7185;
-      clip-path: polygon(0 0, 100% 0, 50% 100%);
-    }
-
-    @keyframes heroPlayhead {
-      0% { transform: translateX(0); opacity: 0.95; }
-      92% { transform: translateX(calc(100cqw - 6px)); opacity: 0.95; }
-      97% { transform: translateX(calc(100cqw - 2px)); opacity: 0; }
-      100% { transform: translateX(0); opacity: 0; }
-    }
-
-    .lane-btn {
-      min-height: 44px;
-      display: grid;
-      grid-template-columns: 78px 1fr;
-      align-items: center;
-      gap: 10px;
-      width: 100%;
-      padding: 6px 8px;
-      background: var(--surface-variant);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--radius-sm);
-      color: var(--on-surface);
-      cursor: pointer;
-      text-align: left;
-      transition:
-        border-color var(--dur-quick) var(--ease-smooth-out),
-        transform var(--dur-quick) var(--ease-smooth-out),
-        background-color var(--dur-quick) var(--ease-smooth-out);
-    }
-
-    .lane-btn:hover,
-    .lane-btn[aria-pressed="true"] {
-      border-color: var(--primary);
-      background: var(--surface-elevated);
-      transform: translateX(2px);
-    }
-
-    .lane-tag {
-      font-size: 0.68rem;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      color: var(--on-surface-variant);
-      white-space: nowrap;
-    }
-
-    .lane-bar-wrap {
-      height: 15px;
-      background: rgba(255, 255, 255, 0.04);
-      border-radius: 5px;
-      overflow: hidden;
-      display: flex;
-      gap: 4px;
-      padding: 2px;
-    }
-
-    .lane-clip {
-      height: 100%;
-      border-radius: 3px;
-      opacity: 0.92;
-    }
-
-    .studio-inspector {
-      padding: 10px 14px;
-      background: var(--surface-elevated);
-      border-top: 1px solid var(--outline-variant);
-      font-size: 0.81rem;
-      color: var(--on-surface-variant);
-      min-height: 46px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    /* =========================================================================
-       5. Sections & Hyper Scape Cyber-Studio Feature Crates
-       ========================================================================= */
-    section {
-      padding: 54px 0;
-    }
-
-    .section-eyebrow {
-      font-size: 0.76rem;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--primary);
-      margin-bottom: 8px;
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .section-eyebrow::before {
-      content: "";
-      width: 18px;
-      height: 2px;
-      background: linear-gradient(90deg, var(--primary), var(--violet));
-      border-radius: 2px;
-    }
-
-    .section-title {
-      margin: 0 0 10px;
-      font-size: clamp(1.5rem, 3vw, 2.15rem);
-      letter-spacing: -0.025em;
-    }
-
-    .section-desc {
-      margin: 0 0 28px;
-      color: var(--on-surface-variant);
-      max-width: 66ch;
-    }
-
-    .crate-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 22px;
-    }
-
-    /* Hyper Scape Cyber-Crate Pod */
-    .crate-card {
-      --crate-accent: #38BDF8;
-      --crate-accent-soft: rgba(56, 189, 248, 0.16);
-      --mx: 50%;
-      --my: 50%;
-      position: relative;
-      background:
-        radial-gradient(420px 220px at var(--mx) var(--my), var(--crate-accent-soft), transparent 65%),
-        linear-gradient(180deg, #101624 0%, #090D15 100%);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--radius-lg);
-      padding: 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      overflow: hidden;
-      transform-style: preserve-3d;
+    .t-card {
       transition:
         transform var(--dur-base) var(--ease-smooth-out),
-        border-color var(--dur-quick) var(--ease-smooth-out);
+        border-color var(--dur-base) var(--ease-smooth-out);
+    }
+    @keyframes tPanelEnter {
+      from { opacity: 0; transform: translateY(var(--dist-sm)); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .t-panel-enter { animation: tPanelEnter var(--dur-base) var(--ease-smooth-out) both; }
+    @keyframes tMenuEnter {
+      from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes tPop {
+      0% { transform: scale(0.92); }
+      60% { transform: scale(1.04); }
+      100% { transform: scale(1); }
+    }
+    .t-pop { animation: tPop var(--dur-base) var(--ease-spring) both; }
+    @keyframes tShake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-4px); }
+      50% { transform: translateX(4px); }
+      75% { transform: translateX(-3px); }
+    }
+    .t-shake { animation: tShake 260ms var(--ease-smooth-out) both; }
+
+    .header { position: sticky; top: 0; z-index: 40; background: rgba(5,7,11,.90); border-bottom: 1px solid rgba(148,163,184,.16); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+    .nav { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 22px; }
+    .brand { display: inline-flex; align-items: center; gap: 11px; min-width: 0; min-height: 44px; color: var(--text); font-size: 14px; font-weight: 800; letter-spacing: -.035em; white-space: nowrap; }
+    .brand span:last-child { overflow: hidden; text-overflow: ellipsis; }
+    .brand img { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; flex: none; }
+    .brand-mark { width: 36px; height: 36px; border-radius: 9px; display: none; place-items: center; flex: none; background: linear-gradient(135deg, #0ea5e9, #6366f1); color: #04131d; font-weight: 900; font-size: 13px; letter-spacing: -.04em; }
+    .brand.no-img img { display: none; }
+    .brand.no-img .brand-mark { display: grid; }
+    .nav-links { display: flex; align-items: center; gap: 22px; color: var(--copy); font-size: 13px; font-weight: 700; }
+    .nav-links a { padding: 8px 2px; transition: color var(--dur-quick) var(--ease-smooth-out); }
+    .nav-links a:hover { color: var(--blue-strong); }
+    .nav-actions { display: flex; align-items: center; gap: 9px; flex: none; }
+    .nav-actions .button { white-space: nowrap; }
+    .mobile-nav { display: none; position: relative; }
+    .mobile-nav summary { list-style: none; cursor: pointer; min-height: 44px; padding: 0 13px; display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--copy); font-size: 13px; font-weight: 750; }
+    .mobile-nav summary::-webkit-details-marker { display: none; }
+    .mobile-nav[open] .mobile-menu {
+      position: absolute; top: calc(100% + 10px); right: 0; width: 220px; padding: 8px;
+      border: 1px solid var(--line-strong); border-radius: 12px; background: #101722;
+      box-shadow: 0 18px 45px #0009; display: grid; gap: 2px;
+      transform-origin: top right; animation: tMenuEnter var(--dur-base) var(--ease-smooth-out) both;
+    }
+    .mobile-menu a { min-height: 44px; display: flex; align-items: center; padding: 0 12px; color: var(--copy); border-radius: 8px; font-size: 14px; font-weight: 600; transition: background-color var(--dur-quick) var(--ease-smooth-out), color var(--dur-quick) var(--ease-smooth-out); }
+    .mobile-menu a:hover { background: #ffffff0d; color: var(--text); }
+
+    .button { min-height: 44px; display: inline-flex; justify-content: center; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: #ffffff08; color: var(--text); font-size: 13px; line-height: 1.25; font-weight: 800; }
+    .button:hover { transform: translateY(-2px); border-color: var(--blue); background: #38bdf814; }
+    .button:active { transform: scale(var(--scale-press)); }
+    .button-primary { color: #04141e; background: var(--blue); border-color: var(--blue); box-shadow: 0 8px 28px rgba(56,189,248,.16); }
+    .button-primary:hover { background: var(--blue-strong); border-color: var(--blue-strong); }
+    .button-small { min-height: 40px; padding: 8px 13px; font-size: 12px; }
+    .icon-ext { width: 13px; height: 13px; flex: none; }
+
+    .hero { padding: 88px 0 76px; }
+    .hero-grid { display: grid; grid-template-columns: 1fr 1.02fr; align-items: center; gap: 54px; }
+    .eyebrow { display: flex; align-items: center; gap: 10px; color: var(--blue-strong); font-size: 11px; font-weight: 700; }
+    .eyebrow::before { content: ""; width: 23px; height: 1px; background: currentColor; }
+    .release-badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid rgba(56,189,248,.32); border-radius: 99px; background: rgba(56,189,248,.09); color: #d6f3ff; font: 11px var(--mono); letter-spacing: .055em; text-transform: uppercase; }
+    .release-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 10px rgba(56,189,248,.8); }
+    h1 { max-width: 680px; margin: 22px 0 19px; font-size: clamp(44px, 6.1vw, 76px); line-height: .99; letter-spacing: -.075em; font-weight: 850; }
+    h1 span { color: var(--blue-strong); }
+    .hero-copy { max-width: 560px; margin: 0; color: var(--copy); font-size: 16px; line-height: 1.78; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 11px; margin: 26px 0 17px; }
+    .beta-note { max-width: 560px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .beta-note strong { color: #e2e8f0; }
+    .hero-art-wrap { min-width: 0; }
+    .editor-art { position: relative; overflow: hidden; padding: 13px; border: 1px solid rgba(125,211,252,.25); border-radius: 18px; background: linear-gradient(145deg, #131b29 0%, #0b0f17 74%); box-shadow: 0 28px 90px #0009, 0 0 50px rgba(56,189,248,.055); }
+    .editor-art::before { content: ""; position: absolute; top: 0; left: 12%; right: 12%; height: 1px; background: linear-gradient(90deg, transparent, var(--blue), var(--violet-soft), transparent); }
+    .art-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 2px 4px 12px; color: #b8c4d6; font: 10px var(--mono); text-transform: uppercase; letter-spacing: .09em; }
+    .art-head-left { display: flex; gap: 5px; align-items: center; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: #64748b; }
+    .art-canvas { min-height: 214px; display: grid; place-items: center; position: relative; overflow: hidden; border: 1px solid #ffffff0f; border-radius: 10px; background:
+      radial-gradient(ellipse at 50% 85%, rgba(56,189,248,.20), transparent 55%),
+      radial-gradient(ellipse at 78% 16%, rgba(192,132,252,.17), transparent 35%),
+      linear-gradient(145deg,#1c2737,#111721 55%,#1c1b2b); }
+    .art-canvas::before { content: ""; position: absolute; inset: 0; opacity: .18; background-image: linear-gradient(#e2e8f0 1px,transparent 1px),linear-gradient(90deg,#e2e8f0 1px,transparent 1px); background-size: 33px 33px; mask-image: linear-gradient(transparent,black 25%,transparent); }
+    .art-content { position: relative; z-index: 1; padding: 22px 20px 44px; text-align: center; text-shadow: 0 4px 25px #0009; }
+    .art-content strong { display: block; font-size: clamp(27px,3.5vw,43px); line-height: 1.05; letter-spacing: -.065em; }
+    .art-content small { display: block; margin-top: 10px; color: #d8e1ee; font: 10px var(--mono); letter-spacing: .13em; }
+    .art-label { position: absolute; top: 12px; left: 12px; z-index: 2; padding: 5px 8px; border: 1px solid #ffffff26; border-radius: 6px; background: #080b11cc; color: #dbe4f0; font: 9px var(--mono); letter-spacing: .08em; }
+    .art-chips { position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+    .art-chip { padding: 4px 8px; border: 1px solid rgba(125,211,252,.28); border-radius: 99px; background: rgba(8,11,17,.84); color: #d6eefc; font: 9px var(--mono); letter-spacing: .05em; text-transform: uppercase; }
+    .timeline { padding: 14px 5px 5px; }
+    .time-ruler { display: flex; justify-content: space-between; margin: 0 1px 9px 77px; color: #94a3b8; font: 10px var(--mono); }
+    .lane { display: grid; grid-template-columns: 67px 1fr; align-items: center; gap: 10px; margin: 7px 0; }
+    .lane-label { color: #a7b5c9; font-size: 9px; white-space: nowrap; }
+    .lane-track { position: relative; height: 20px; display: flex; gap: 4px; overflow: hidden; }
+    .clip { height: 100%; min-width: 9px; border-radius: 4px; background: #6faed6; opacity: .92; }
+    .clip-violet { background: #a49be8; } .clip-teal { background: #4caa9e; } .clip-gold { background: #c89d67; } .clip-pink { background: #c47fa5; }
+    .playhead { position: absolute; top: -5px; bottom: -4px; left: 57%; width: 1px; background: #f8fafc; box-shadow: 0 0 7px #fff; }
+    .playhead::before { content: ""; position: absolute; top: 0; left: -3px; border: 3px solid transparent; border-top: 5px solid #fff; }
+    .art-caption { margin: 11px 2px 0; color: var(--quiet); font: 10px var(--mono); letter-spacing: .06em; text-align: right; text-transform: uppercase; }
+
+    .proof { border-block: 1px solid var(--line); background: rgba(12,16,24,.64); }
+    .proof-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 20px; padding: 22px 0; }
+    .proof-item strong { display: block; color: var(--text); font-size: 17px; line-height: 1.35; letter-spacing: -.04em; }
+    .proof-item small { display: block; margin-top: 4px; color: var(--muted); font: 10px var(--mono); letter-spacing: .07em; text-transform: uppercase; }
+
+    section { padding: 88px 0; }
+    .section-head { max-width: 730px; margin-bottom: 36px; }
+    .section-head .eyebrow { margin-bottom: 14px; }
+    h2 { margin: 0 0 14px; font-size: clamp(32px,4.3vw,50px); font-weight: 820; letter-spacing: -.068em; line-height: 1.06; }
+    .section-head p { max-width: 650px; margin: 0; color: var(--muted); font-size: 15px; line-height: 1.78; }
+    .feature-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 14px; }
+    .feature { min-height: 220px; padding: 24px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(145deg,rgba(20,27,41,.88),rgba(10,14,21,.94)); }
+    .feature:hover { transform: translateY(-3px); border-color: #4f698a; }
+    .feature-num { color: var(--blue-strong); font: 10px var(--mono); letter-spacing: .09em; }
+    .feature h3 { margin: 20px 0 8px; font-size: 18px; letter-spacing: -.04em; }
+    .feature p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.78; }
+    .feature-tag { display: inline-block; margin-top: 15px; color: #b4c2d6; font: 10px var(--mono); text-transform: uppercase; letter-spacing: .065em; }
+
+    .capability-shell { display: grid; grid-template-columns: 245px 1fr; gap: 13px; padding: 13px; border: 1px solid var(--line); border-radius: 15px; background: linear-gradient(145deg,#101722,#0a0e15); }
+    .capability-tabs { display: grid; align-content: start; gap: 6px; }
+    .cap-tab { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 11px; padding: 10px 12px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted); text-align: left; font: 700 13px var(--sans); cursor: pointer; }
+    .cap-tab:hover { background: #ffffff0a; color: var(--text); }
+    .cap-tab[aria-selected="true"] { border-color: rgba(56,189,248,.28); background: rgba(56,189,248,.11); color: #e4f6ff; }
+    .cap-tab .tab-index { color: var(--blue-strong); font: 10px var(--mono); }
+    .capability-panel { min-height: 274px; padding: 24px 26px; border: 1px solid #ffffff0e; border-radius: 11px; background: radial-gradient(ellipse at 100% 0%,rgba(165,162,255,.09),transparent 45%),#0b1018; }
+    .cap-kicker { color: var(--blue-strong); font: 10px var(--mono); letter-spacing: .09em; text-transform: uppercase; }
+    .capability-panel h3 { margin: 12px 0 8px; font-size: clamp(21px,3vw,30px); line-height: 1.12; letter-spacing: -.055em; }
+    .capability-panel p { max-width: 690px; color: var(--copy); font-size: 14px; line-height: 1.78; margin: 0; }
+    .cap-points { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 20px; margin: 22px 0 0; padding: 0; list-style: none; }
+    .cap-points li { position: relative; padding-left: 14px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .cap-points li::before { content: ""; position: absolute; left: 0; top: .65em; width: 5px; height: 5px; border-radius: 50%; background: var(--blue); }
+
+    .privacy-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 44px; align-items: center; padding: 34px; border: 1px solid rgba(56,189,248,.20); border-radius: var(--radius); background: radial-gradient(ellipse at 100% 0%,rgba(56,189,248,.08),transparent 55%),var(--surface); }
+    .privacy-panel h2 { font-size: clamp(30px,4vw,43px); }
+    .privacy-copy { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.8; }
+    .privacy-list { display: grid; gap: 16px; }
+    .privacy-row { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; }
+    .check { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; color: var(--green); background: rgba(52,211,153,.12); }
+    .check svg { width: 14px; height: 14px; }
+    .privacy-row b { display: block; color: #eef3fa; font-size: 14px; }
+    .privacy-row span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; line-height: 1.68; }
+    .privacy-footnote { margin-top: 18px; padding: 14px 16px; border-left: 2px solid var(--blue); background: rgba(56,189,248,.06); color: #c7d4e4; font-size: 13px; line-height: 1.72; }
+    .privacy-footnote a { color: var(--blue-strong); text-decoration: underline; text-underline-offset: 3px; }
+
+    .steps { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; }
+    .step { padding: 17px 14px 4px 0; border-top: 1px solid var(--line-strong); }
+    .step-num { color: var(--blue-strong); font: 10px var(--mono); letter-spacing: .09em; }
+    .step h3 { margin: 13px 0 6px; font-size: 16px; letter-spacing: -.03em; }
+    .step p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.75; }
+
+    .prompt-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 14px; }
+    .prompt-card { display: flex; flex-direction: column; padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(145deg,rgba(20,27,41,.88),rgba(10,14,21,.94)); }
+    .prompt-card:hover { border-color: #4f698a; }
+    .prompt-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .prompt-card h3 { margin: 0 0 10px; font-size: 17px; letter-spacing: -.03em; }
+    .prompt-code { flex: 1; margin: 0; padding: 14px; border: 1px solid #ffffff12; border-radius: 10px; background: #070a10; color: #dbe7f5; font: 12px/1.68 var(--mono); white-space: pre-wrap; word-break: break-word; }
+    .copy-btn { min-height: 36px; min-width: 72px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: #ffffff0a; color: var(--blue-strong); font: 700 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+    .copy-btn:hover { border-color: var(--blue); background: rgba(56,189,248,.14); }
+    .copy-btn:active { transform: scale(var(--scale-press)); }
+    .copy-btn.is-copied { border-color: rgba(52,211,153,.55); background: rgba(52,211,153,.14); color: var(--green); }
+    .copy-btn.is-error { border-color: rgba(248,113,113,.55); background: rgba(248,113,113,.14); color: var(--danger); }
+
+    .spec-grid { display: grid; grid-template-columns: repeat(3,1fr); overflow: hidden; border: 1px solid var(--line); border-radius: 14px; }
+    .spec { padding: 20px 22px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .spec:nth-child(3n) { border-right: 0; }
+    .spec:nth-last-child(-n+3) { border-bottom: 0; }
+    .meta-label { color: var(--quiet); font-size: 10px; }
+    .spec strong { display: block; margin-top: 7px; color: #eef3fa; font-size: 14px; line-height: 1.5; }
+
+    .beta-cta { padding-top: 26px; }
+    .cta-box { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 38px; border: 1px solid rgba(56,189,248,.26); border-radius: var(--radius); background: radial-gradient(ellipse at 86% 0%,rgba(56,189,248,.11),transparent 46%),linear-gradient(140deg,#101926,#0b1018); }
+    .cta-box h2 { max-width: 620px; margin: 10px 0 8px; font-size: clamp(28px,4vw,43px); }
+    .cta-box p { margin: 0; color: var(--muted); font-size: 14px; }
+    .cta-buttons { display: flex; flex-wrap: wrap; gap: 9px; flex: none; }
+
+    footer { padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    .footer-inner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 17px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 18px; }
+    .footer-links a { padding: 6px 0; transition: color var(--dur-quick) var(--ease-smooth-out); }
+    .footer-links a:hover { color: var(--blue-strong); }
+
+    .reveal { opacity: 1; transform: none; }
+    .js .reveal { opacity: 0; transform: translateY(var(--dist-md)); transition: opacity var(--dur-slow) var(--ease-smooth-out), transform var(--dur-slow) var(--ease-smooth-out); }
+    .js .reveal.visible { opacity: 1; transform: none; }
+
+    @media (max-width: 940px) {
+      .hero-grid { grid-template-columns: 1fr; gap: 34px; }
+      .hero-copy { max-width: 680px; }
+      .editor-art { max-width: 760px; }
+      .nav-links { gap: 14px; }
+      .privacy-panel { grid-template-columns: 1fr; gap: 25px; }
+      .capability-shell { grid-template-columns: 205px 1fr; }
+      .prompt-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 700px) {
+      .wrap { width: min(var(--max),calc(100% - 32px)); }
+      .nav { height: 66px; gap: 10px; }
+      .nav-links, .nav-actions .source-link { display: none; }
+      .mobile-nav { display: block; }
+      .brand { font-size: 13px; }
+      .brand img, .brand-mark { width: 32px; height: 32px; }
+      .button-small { min-height: 44px; }
+      .copy-btn { min-height: 44px; min-width: 78px; }
+      .hero { padding: 58px 0 54px; }
+      h1 { font-size: clamp(42px,12.2vw,62px); }
+      .hero-copy { font-size: 15px; }
+      .art-canvas { min-height: 188px; }
+      .art-content { padding: 42px 16px 76px; }
+      .proof-grid { grid-template-columns: repeat(2,1fr); row-gap: 16px; }
+      section { padding: 68px 0; }
+      .feature-grid { grid-template-columns: 1fr; }
+      .feature { min-height: 0; padding: 22px; }
+      .feature h3 { margin-top: 14px; }
+      .steps { grid-template-columns: repeat(2,1fr); row-gap: 24px; }
+      .spec-grid { grid-template-columns: repeat(2,1fr); }
+      .spec:nth-child(3n) { border-right: 1px solid var(--line); }
+      .spec:nth-child(2n) { border-right: 0; }
+      .spec:nth-last-child(-n+3) { border-bottom: 1px solid var(--line); }
+      .spec:nth-last-child(-n+2) { border-bottom: 0; }
+      .capability-shell { grid-template-columns: 1fr; }
+      .capability-tabs { display: flex; overflow-x: auto; padding-bottom: 4px; gap: 8px; }
+      .cap-tab { width: auto; min-width: max-content; }
+      .capability-panel { min-height: 0; padding: 20px; }
+      .cap-points { grid-template-columns: 1fr; gap: 8px; }
+      .privacy-panel { padding: 24px; }
+      .cta-box { display: block; padding: 27px; }
+      .cta-buttons { margin-top: 22px; }
+      .footer-inner { align-items: flex-start; flex-direction: column; }
+      .footer-links { gap: 10px 18px; }
+      .footer-links a { min-height: 44px; display: inline-flex; align-items: center; }
+    }
+    @media (max-width: 440px) {
+      .nav-actions .button-primary { display: none; }
+    }
+    @media (max-width: 390px) {
+      .hero-actions { display: grid; grid-template-columns: 1fr; }
+      .hero-actions .button { width: 100%; }
+      .art-head { font-size: 9px; }
+      .lane { grid-template-columns: 56px 1fr; }
+      .time-ruler { margin-left: 66px; }
     }
-
-    .crate-card[data-accent="cyan"] {
-      --crate-accent: #38BDF8;
-      --crate-accent-soft: rgba(56, 189, 248, 0.16);
-    }
-
-    .crate-card[data-accent="violet"] {
-      --crate-accent: #C084FC;
-      --crate-accent-soft: rgba(192, 132, 252, 0.16);
-    }
-
-    .crate-card[data-accent="gold"] {
-      --crate-accent: #FACC15;
-      --crate-accent-soft: rgba(250, 204, 21, 0.15);
-    }
-
-    .crate-card[data-accent="crimson"] {
-      --crate-accent: #FB7185;
-      --crate-accent-soft: rgba(251, 113, 133, 0.16);
-    }
-
-    .crate-card[data-accent="emerald"] {
-      --crate-accent: #34D399;
-      --crate-accent-soft: rgba(52, 211, 153, 0.15);
-    }
-
-    .crate-card[data-accent="indigo"] {
-      --crate-accent: #818CF8;
-      --crate-accent-soft: rgba(129, 140, 248, 0.16);
-    }
-
-    /* Top Crate Energy Rail (Charges on Hover/Focus) */
-    .crate-rail {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 3px;
-      background: linear-gradient(90deg, transparent 0%, var(--crate-accent) 50%, transparent 100%);
-      opacity: 0.72;
-      transform: scaleX(0.45);
-      transform-origin: center;
-      transition:
-        transform var(--dur-slow) var(--ease-smooth-out),
-        opacity var(--dur-quick) var(--ease-smooth-out);
-    }
-
-    .crate-card:hover,
-    .crate-card:focus-within {
-      border-color: var(--crate-accent);
-      box-shadow:
-        0 18px 42px rgba(0, 0, 0, 0.55),
-        0 0 28px var(--crate-accent-soft);
-      transform: translateY(-4px);
-    }
-
-    .crate-card:hover .crate-rail,
-    .crate-card:focus-within .crate-rail {
-      opacity: 1;
-      transform: scaleX(1);
-    }
-
-    /* Hyper Scape HUD Corner Brackets */
-    .crate-hud-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.7rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-
-    .crate-id {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      color: var(--crate-accent);
-      font-weight: 700;
-    }
-
-    .crate-led {
-      width: 7px;
-      height: 7px;
-      border-radius: 2px;
-      background: var(--crate-accent);
-      box-shadow: 0 0 8px var(--crate-accent);
-      transform: rotate(45deg);
-      animation: ledPulse 2.4s ease-in-out infinite;
-    }
-
-    .crate-status {
-      color: var(--on-surface-variant);
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--outline-variant);
-      padding: 2px 7px;
-      border-radius: 4px;
-      font-size: 0.66rem;
-    }
-
-    /* Responsive Zero-Crop Animated SVG Stage */
-    .crate-stage {
-      position: relative;
-      width: 100%;
-      border-radius: var(--radius-md);
-      background: #050811;
-      border: 1px solid rgba(90, 107, 133, 0.35);
-      overflow: hidden;
-    }
-
-    .crate-stage::before,
-    .crate-stage::after {
-      content: "";
-      position: absolute;
-      width: 12px;
-      height: 12px;
-      pointer-events: none;
-      z-index: 3;
-      border-color: var(--crate-accent);
-      border-style: solid;
-      opacity: 0.78;
-      transition: opacity var(--dur-quick) var(--ease-smooth-out);
-    }
-
-    .crate-stage::before {
-      top: 6px;
-      left: 6px;
-      border-width: 2px 0 0 2px;
-    }
-
-    .crate-stage::after {
-      bottom: 6px;
-      right: 6px;
-      border-width: 0 2px 2px 0;
-    }
-
-    .crate-card:hover .crate-stage::before,
-    .crate-card:hover .crate-stage::after {
-      opacity: 1;
-    }
-
-    /* Holographic Scanline Sweep inside Crate Stage */
-    .crate-scan {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      z-index: 2;
-      background: linear-gradient(
-        108deg,
-        transparent 36%,
-        rgba(255, 255, 255, 0.04) 47%,
-        var(--crate-accent-soft) 50%,
-        transparent 62%
-      );
-      transform: translateX(-115%);
-      animation: holoSweep 6.4s var(--ease-smooth-out) infinite;
-    }
-
-    .crate-card:nth-child(2) .crate-scan { animation-delay: 1.1s; }
-    .crate-card:nth-child(3) .crate-scan { animation-delay: 2.2s; }
-    .crate-card:nth-child(4) .crate-scan { animation-delay: 3.3s; }
-    .crate-card:nth-child(5) .crate-scan { animation-delay: 4.4s; }
-    .crate-card:nth-child(6) .crate-scan { animation-delay: 5.5s; }
-
-    @keyframes holoSweep {
-      0%, 60% { transform: translateX(-115%); }
-      100% { transform: translateX(115%); }
-    }
-
-    /* Zero-crop inline SVG sizing */
-    .crate-svg {
-      width: 100%;
-      height: auto;
-      display: block;
-    }
-
-    .crate-card h3 {
-      margin: 0;
-      font-size: 1.12rem;
-      color: var(--on-surface);
-      letter-spacing: -0.015em;
-    }
-
-    .crate-card p {
-      margin: 0;
-      font-size: 0.92rem;
-      color: var(--on-surface-variant);
-    }
-
-    .spec-chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: auto;
-    }
-
-    .spec-chip {
-      font-size: 0.74rem;
-      font-weight: 600;
-      padding: 4px 9px;
-      border-radius: 6px;
-      background: var(--surface-variant);
-      color: var(--on-surface-variant);
-      border: 1px solid var(--outline-variant);
-    }
-
-    .spec-chip-new {
-      color: var(--crate-accent);
-      border-color: var(--crate-accent-soft);
-      background: rgba(255, 255, 255, 0.03);
-    }
-
-    /* =========================================================================
-       5B. Kinetic Inline SVG Animations (GPU-only: transform, opacity, stroke)
-       ========================================================================= */
-    /* Crate 01: Timeline Playhead + GTCRN Waveform Equalizer */
-    .svg-playhead {
-      animation: svgPlayheadMove 5.2s linear infinite;
-    }
-    @keyframes svgPlayheadMove {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(350px); }
-    }
-
-    .svg-eq-bar {
-      transform-box: fill-box;
-      transform-origin: center bottom;
-      animation: eqBounce 1.3s ease-in-out infinite alternate;
-    }
-    .svg-eq-bar:nth-of-type(2n) { animation-duration: 0.95s; animation-delay: 0.15s; }
-    .svg-eq-bar:nth-of-type(3n) { animation-duration: 1.55s; animation-delay: 0.35s; }
-    .svg-eq-bar:nth-of-type(4n) { animation-duration: 1.1s; animation-delay: 0.55s; }
-    @keyframes eqBounce {
-      0% { transform: scaleY(0.38); opacity: 0.65; }
-      100% { transform: scaleY(1); opacity: 1; }
-    }
-
-    /* Crate 02 & 05: Packet / Stem Signal Flow */
-    .svg-flow {
-      stroke-dasharray: 8 7;
-      animation: dashFlow 1.4s linear infinite;
-    }
-    @keyframes dashFlow {
-      to { stroke-dashoffset: -30; }
-    }
-
-    .svg-karaoke-sweep {
-      animation: karaokeGlow 3.2s ease-in-out infinite;
-    }
-    @keyframes karaokeGlow {
-      0%, 100% { transform: translateX(0); opacity: 0.85; }
-      50% { transform: translateX(88px); opacity: 1; }
-    }
-
-    /* Crate 03: U-2-Netp Cutout + Depth Anything V2 2.5D Parallax */
-    .svg-depth-bg {
-      animation: parallaxBg 4.6s ease-in-out infinite alternate;
-    }
-    .svg-depth-fg {
-      animation: parallaxFg 4.6s ease-in-out infinite alternate;
-    }
-    .svg-cutout-outline {
-      stroke-dasharray: 14 8;
-      animation: dashFlow 1.8s linear infinite;
-    }
-    .svg-depth-beam {
-      animation: depthScan 3.8s ease-in-out infinite;
-    }
-    @keyframes parallaxBg {
-      0% { transform: translateX(-8px); }
-      100% { transform: translateX(8px); }
-    }
-    @keyframes parallaxFg {
-      0% { transform: translateX(7px) scale(1); }
-      100% { transform: translateX(-7px) scale(1.02); }
-    }
-    @keyframes depthScan {
-      0%, 100% { transform: translateY(0); opacity: 0.35; }
-      50% { transform: translateY(152px); opacity: 0.95; }
-    }
-
-    /* Crate 04: OpenGL Shader Beam & Rain Streaks */
-    .svg-shader-beam {
-      animation: shaderSweep 3.6s ease-in-out infinite;
-    }
-    @keyframes shaderSweep {
-      0%, 100% { transform: translateX(-120px); opacity: 0.2; }
-      50% { transform: translateX(180px); opacity: 0.85; }
-    }
-    .svg-rain {
-      animation: rainFall 1.8s linear infinite;
-    }
-    .svg-rain:nth-of-type(2n) { animation-delay: 0.6s; }
-    .svg-rain:nth-of-type(3n) { animation-delay: 1.1s; }
-    @keyframes rainFall {
-      0% { transform: translate(0, -18px); opacity: 0; }
-      30% { opacity: 0.85; }
-      100% { transform: translate(-12px, 34px); opacity: 0; }
-    }
-
-    /* Crate 05: Vault Ring Pulse */
-    .svg-vault-pulse {
-      transform-box: fill-box;
-      transform-origin: center;
-      animation: vaultPulse 2.8s ease-in-out infinite;
-    }
-    @keyframes vaultPulse {
-      0%, 100% { transform: scale(1); opacity: 0.9; }
-      50% { transform: scale(1.09); opacity: 0.45; }
-    }
-
-    /* Crate 06: Memory Meter Breathing */
-    .svg-mem-bar {
-      transform-box: fill-box;
-      transform-origin: left center;
-      animation: memBreathe 3.2s ease-in-out infinite alternate;
-    }
-    .svg-mem-bar-2 { animation-delay: 0.5s; }
-    .svg-mem-bar-3 { animation-delay: 1s; }
-    @keyframes memBreathe {
-      0% { transform: scaleX(0.86); }
-      100% { transform: scaleX(1); }
-    }
-
-    /* =========================================================================
-       6. Step-by-Step Studio Guide (Asymmetric Tabbed Panels)
-       ========================================================================= */
-    .guide-tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 18px;
-    }
-
-    .tab-btn {
-      min-height: 44px;
-      padding: 8px 16px;
-      border-radius: var(--radius-md);
-      border: 1px solid var(--outline-variant);
-      background: var(--surface);
-      color: var(--on-surface-variant);
-      font-weight: 600;
-      font-size: 0.9rem;
-      cursor: pointer;
-      transition:
-        background-color var(--dur-quick) var(--ease-smooth-out),
-        border-color var(--dur-quick) var(--ease-smooth-out),
-        color var(--dur-quick) var(--ease-smooth-out),
-        transform var(--dur-quick) var(--ease-smooth-out);
-    }
-
-    .tab-btn:hover {
-      border-color: var(--outline);
-      color: var(--on-surface);
-    }
-
-    .tab-btn[aria-selected="true"] {
-      background: var(--primary-container);
-      border-color: var(--primary);
-      color: #E0F2FE;
-    }
-
-    .guide-panel {
-      background: var(--surface);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--radius-lg);
-      padding: 24px;
-      display: none;
-    }
-
-    .guide-panel.is-active {
-      display: block;
-    }
-
-    .guide-panel h3 {
-      margin: 0 0 8px;
-      font-size: 1.2rem;
-    }
-
-    .guide-list {
-      margin: 12px 0 0;
-      padding-left: 20px;
-      color: var(--on-surface-variant);
-    }
-
-    .guide-list li {
-      margin-bottom: 8px;
-    }
-
-    /* =========================================================================
-       7. Interactive Tweakable Custom-Template Prompt Builder
-       ========================================================================= */
-    .builder-grid {
-      display: grid;
-      grid-template-columns: 0.95fr 1.05fr;
-      gap: 20px;
-      align-items: start;
-    }
-
-    .builder-card {
-      background: var(--surface);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--radius-lg);
-      padding: 22px;
-    }
-
-    .field {
-      margin-bottom: 16px;
-    }
-
-    .field label {
-      display: block;
-      font-size: 0.84rem;
-      font-weight: 600;
-      color: var(--on-surface-variant);
-      margin-bottom: 6px;
-    }
-
-    .field input,
-    .field select {
-      width: 100%;
-      min-height: 44px;
-      padding: 10px 12px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--outline-variant);
-      background: var(--surface-variant);
-      color: var(--on-surface);
-      font-size: 0.94rem;
-      transition: border-color var(--dur-quick) var(--ease-smooth-out);
-    }
-
-    .field input:focus,
-    .field select:focus {
-      border-color: var(--primary);
-    }
-
-    .field-error {
-      margin-top: 6px;
-      font-size: 0.8rem;
-      color: var(--error);
-      min-height: 1.2em;
-    }
-
-    .prompt-output {
-      margin: 0;
-      padding: 16px;
-      border-radius: var(--radius-md);
-      background: #030509;
-      border: 1px solid var(--outline-variant);
-      color: #E2E8F0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.83rem;
-      line-height: 1.55;
-      white-space: pre-wrap;
-      word-break: break-word;
-      min-height: 220px;
-    }
-
-    .builder-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-top: 14px;
-      flex-wrap: wrap;
-    }
-
-    .copy-status {
-      font-size: 0.84rem;
-      color: var(--emerald);
-      min-height: 1.2em;
-    }
-
-    /* =========================================================================
-       8. Privacy & Tech Stack Table + Footer
-       ========================================================================= */
-    .table-wrap {
-      overflow-x: auto;
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--radius-lg);
-      background: var(--surface);
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.92rem;
-    }
-
-    th, td {
-      padding: 13px 16px;
-      text-align: left;
-      border-bottom: 1px solid var(--outline-variant);
-    }
-
-    th {
-      color: var(--on-surface);
-      background: var(--surface-variant);
-      font-weight: 600;
-    }
-
-    td {
-      color: var(--on-surface-variant);
-    }
-
-    tr:last-child td {
-      border-bottom: none;
-    }
-
-    .site-footer {
-      border-top: 1px solid var(--outline-variant);
-      padding: 32px 0 44px;
-      color: var(--muted);
-      font-size: 0.88rem;
-    }
-
-    .footer-inner {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-    }
-
-    .footer-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-
-    /* =========================================================================
-       9. Responsive Breakpoints & Reduced-Motion Accessibility Guard
-       ========================================================================= */
-    @media (max-width: 920px) {
-      .hero-grid,
-      .crate-grid,
-      .builder-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .nav-links {
-        display: none;
-      }
-    }
-
-    @media (max-width: 560px) {
-      .container {
-        padding: 0 14px;
-      }
-
-      .header-inner {
-        min-height: 58px;
-        gap: 8px;
-      }
-
-      .brand {
-        gap: 8px;
-        font-size: 0.92rem;
-      }
-
-      .brand img {
-        width: 28px;
-        height: 28px;
-      }
-
-      .header-cta {
-        padding: 8px 12px;
-        font-size: 0.82rem;
-        min-height: 44px;
-      }
-
-      .hero {
-        padding: 32px 0 28px;
-      }
-
-      .hero-metrics {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-
-      .crate-card {
-        padding: 14px;
-      }
-
-      .lane-btn {
-        grid-template-columns: 68px 1fr;
-        gap: 8px;
-      }
-
-      .studio-playhead-track {
-        left: 92px;
-      }
-    }
-
-    @media (max-width: 400px) {
-      .brand {
-        font-size: 0.85rem;
-        gap: 6px;
-        min-width: 0;
-        flex-shrink: 1;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      .header-cta {
-        padding: 7px 10px;
-        font-size: 0.78rem;
-      }
-    }
-
     @media (prefers-reduced-motion: reduce) {
-      html {
-        scroll-behavior: auto;
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
       }
-
-      .t-reveal,
-      .t-panel,
-      .t-badge-pop,
-      .t-stage-swap,
-      .t-icon-swap,
-      .t-shake,
-      .t-check-path,
-      .btn,
-      .crate-card,
-      .crate-rail,
-      .crate-scan,
-      .crate-stage::before,
-      .crate-stage::after,
-      .pill-dot,
-      .studio-rec-dot,
-      .studio-preview-scan,
-      .studio-playhead,
-      .lane-btn,
-      .tab-btn,
-      .nav-links a,
-      .field input,
-      .field select,
-      .svg-playhead,
-      .svg-eq-bar,
-      .svg-flow,
-      .svg-karaoke-sweep,
-      .svg-depth-bg,
-      .svg-depth-fg,
-      .svg-cutout-outline,
-      .svg-depth-beam,
-      .svg-shader-beam,
-      .svg-rain,
-      .svg-vault-pulse,
-      .svg-mem-bar {
-        animation: none !important;
-        transition: none !important;
-        transform: none !important;
-        filter: none !important;
-      }
-
-      .t-reveal {
-        opacity: 1 !important;
-      }
-
-      .t-panel.is-active {
-        opacity: 1 !important;
-      }
-
-      .crate-led {
-        animation: none !important;
-      }
+      .js .reveal { opacity: 1; transform: none; }
     }
   </style>
 </head>
 <body>
-  <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="#top">
-        <img src="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_logo_2048.png?v=2" alt="Project Media Pro logo" width="32" height="32" />
-        <span>Project Media Pro</span>
-      </a>
-      <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#features">Studio Crates</a>
-        <a href="#guide">Workflow</a>
-        <a href="#template-builder">Template Prompt</a>
-        <a href="#privacy">Privacy &amp; Stack</a>
-      </nav>
-      <a class="btn btn-primary header-cta" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases" target="_blank" rel="noopener noreferrer">
-        Download APK
-      </a>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="header">
+  <div class="wrap nav">
+    <a class="brand" id="brand-link" href="#top" aria-label="Project Media Pro home">
+      <img id="brand-logo" src="https://raw.githubusercontent.com/kxzyte01-cloud/Project-Media-Pro/Project-Media-Pro---Application-Code/assets/brand/pmp_logo_2048.png" alt="" width="36" height="36">
+      <span class="brand-mark" aria-hidden="true">PM</span>
+      <span>PROJECT MEDIA PRO</span>
+    </a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a href="#tools">Tools</a><a href="#capabilities">Explore</a><a href="#privacy">Privacy</a><a href="#workflow">Workflow</a><a href="#templates">Templates</a><a href="#specs">Tech stack</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="button button-small source-link t-interactive" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/tree/Project-Media-Pro---Application-Code">View source <svg class="icon-ext" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11L11 5M6 5h5v5"/></svg></a>
+      <a class="button button-primary button-small t-interactive" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases">Public beta <svg class="icon-ext" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11L11 5M6 5h5v5"/></svg></a>
+      <details class="mobile-nav" id="mobile-nav">
+        <summary>Menu</summary>
+        <nav class="mobile-menu" aria-label="Mobile navigation">
+          <a href="#tools">Tools</a><a href="#capabilities">Explore</a><a href="#privacy">Privacy</a><a href="#workflow">Workflow</a><a href="#templates">Templates</a><a href="#specs">Tech stack</a>
+          <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases">Public beta APK</a>
+          <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro">GitHub repository</a>
+        </nav>
+      </details>
     </div>
-  </header>
+  </div>
+</header>
 
-  <main id="top">
-    <!-- HERO -->
-    <section class="hero">
-      <div class="container hero-grid">
+<main id="main" tabindex="-1">
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="release-badge">Public beta · Open source (GPL-3.0)</div>
+        <h1>Your edit.<br><span>Your device.</span></h1>
+        <p class="hero-copy">A native Android video editor for creators who want room to build. Bring clips, sound, lyrics, motion and graphics together on a multi-track timeline — with offline-first tools and no required cloud editing workflow.</p>
+        <div class="hero-actions">
+          <a class="button button-primary t-interactive" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases">Explore the beta APK <svg class="icon-ext" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11L11 5M6 5h5v5"/></svg></a>
+          <a class="button t-interactive" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/tree/Project-Media-Pro---Application-Code">Explore the source <svg class="icon-ext" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11L11 5M6 5h5v5"/></svg></a>
+        </div>
+        <p class="beta-note"><strong>This is a beta build.</strong> Check the release notes, device requirements and known limitations before installing. The project is open source under GNU GPL-3.0.</p>
+      </div>
+
+      <div class="hero-art-wrap">
+        <div class="editor-art" role="img" aria-label="Illustrative concept of a video editing canvas with video, overlay, audio and caption timeline lanes. This is not an in-app screenshot.">
+          <div class="art-head" aria-hidden="true"><span class="art-head-left"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span>PROJECT / EDIT WORKSPACE</span></span><span class="tabular">PREVIEW · 00:18</span></div>
+          <div class="art-canvas" aria-hidden="true">
+            <span class="art-label">CREATOR WORKFLOW / CONCEPT</span>
+            <div class="art-content"><strong>Shape the<br>whole frame.</strong><small>VIDEO · SOUND · MOTION · TYPE</small></div>
+            <div class="art-chips" aria-hidden="true"><span class="art-chip">U-2-Netp Cutout</span><span class="art-chip">Depth V2</span><span class="art-chip">GTCRN Denoise</span><span class="art-chip">SenseVoice ASR</span><span class="art-chip">Morph Cut</span></div>
+          </div>
+          <div class="timeline" aria-hidden="true">
+            <div class="time-ruler tabular"><span>00:00</span><span>00:10</span><span>00:20</span><span>00:30</span><span>00:40</span></div>
+            <div class="lane"><span class="lane-label">VIDEO</span><div class="lane-track"><i class="clip" style="width:22%"></i><i class="clip clip-violet" style="width:18%"></i><i class="clip" style="width:27%"></i><i class="clip clip-gold" style="width:20%"></i><b class="playhead"></b></div></div>
+            <div class="lane"><span class="lane-label">OVERLAY</span><div class="lane-track"><i class="clip clip-violet" style="width:16%"></i><i class="clip" style="width:28%"></i></div></div>
+            <div class="lane"><span class="lane-label">AUDIO</span><div class="lane-track"><i class="clip clip-teal" style="width:88%"></i></div></div>
+            <div class="lane"><span class="lane-label">CAPTIONS</span><div class="lane-track"><i class="clip clip-pink" style="width:13%"></i><i class="clip clip-pink" style="width:20%"></i><i class="clip clip-pink" style="width:17%"></i></div></div>
+          </div>
+        </div>
+        <p class="art-caption">Illustrative layout only · not a screenshot of the current app</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="proof" aria-label="Project highlights">
+    <div class="wrap proof-grid">
+      <div class="proof-item"><strong>Multi-track editing</strong><small>Video · overlays · audio · text</small></div>
+      <div class="proof-item"><strong>On-device AI</strong><small>Optional models · local inference</small></div>
+      <div class="proof-item"><strong>47 lyric styles</strong><small>Kinetic &amp; 3D treatments</small></div>
+      <div class="proof-item"><strong>GPL-3.0</strong><small>Open-source Android project</small></div>
+    </div>
+  </div>
+
+  <section id="tools">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="eyebrow">A broad creator toolkit</div>
+        <h2>More than a timeline.</h2>
+        <p>Move between multi-track editing, on-device AI, GPU effects, audio cleanup and broadcast graphics in one native Android editor.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature t-card reveal">
+          <span class="feature-num">01 / EDIT</span>
+          <h3>Multi-track editing</h3>
+          <p>Arrange video, picture-in-picture, audio, text and News Studio layers. Trim, split, reorder, duplicate, freeze frames, transform clips and animate overlays with keyframes.</p>
+          <span class="feature-tag">Timeline · keyframes · templates</span>
+        </article>
+        <article class="feature t-card reveal">
+          <span class="feature-num">02 / EFFECTS</span>
+          <h3>Transitions &amp; image tools</h3>
+          <p>Use a broad set of clip and GL transitions, optical-flow Morph Cut, 3D LUT grading, chroma key, motion blur, film looks and other OpenGL ES effects.</p>
+          <span class="feature-tag">OpenGL ES 2.0 · LUTs · compositing</span>
+        </article>
+        <article class="feature t-card reveal">
+          <span class="feature-num">03 / AI VISION</span>
+          <h3>Cutout &amp; depth effects</h3>
+          <p>Run supported subject cutout and monocular depth workflows on-device, including U-2-Netp background removal and Depth Anything V2 Small depth effects.</p>
+          <span class="feature-tag">Optional model downloads</span>
+        </article>
+        <article class="feature t-card reveal">
+          <span class="feature-num">04 / SOUND</span>
+          <h3>Audio &amp; voice tools</h3>
+          <p>Shape audio with EQ, fades, auto-ducking and voiceover recording. The project also includes neural voice denoising and optional on-device vocal-isolation models.</p>
+          <span class="feature-tag">GTCRN · C++ DSP · audio lanes</span>
+        </article>
+        <article class="feature t-card reveal">
+          <span class="feature-num">05 / WORDS</span>
+          <h3>Captions &amp; kinetic lyrics</h3>
+          <p>Import SRT and LRC subtitles or generate word-synced captions offline with SenseVoice Small Int8 (multilingual) and Parakeet ASR, paired with 47 kinetic and 3D lyric styles.</p>
+          <span class="feature-tag">SenseVoice Int8 · Parakeet · 47 styles</span>
+        </article>
+        <article class="feature t-card reveal">
+          <span class="feature-num">06 / BROADCAST</span>
+          <h3>News Studio graphics</h3>
+          <p>Build broadcast-inspired lower thirds, scrolling tickers, stat cards, clocks, callouts and one-tap graphic packages for presenter-led videos.</p>
+          <span class="feature-tag">Lower thirds · tickers · packages</span>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="capabilities">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="eyebrow">Take a closer look</div>
+        <h2>Different tools. One creative workflow.</h2>
+        <p>Explore each toolset built into the editor. Optional AI models download on demand from Settings and run completely offline once installed.</p>
+      </div>
+      <div class="capability-shell reveal">
+        <div class="capability-tabs" role="tablist" aria-label="Editor capability groups">
+          <button class="cap-tab t-interactive" id="cap-tab-video" type="button" role="tab" aria-selected="true" aria-controls="cap-panel" tabindex="0" data-cap="video"><span class="tab-index">01</span> Editing timeline</button>
+          <button class="cap-tab t-interactive" id="cap-tab-visuals" type="button" role="tab" aria-selected="false" aria-controls="cap-panel" tabindex="-1" data-cap="visuals"><span class="tab-index">02</span> Visual effects</button>
+          <button class="cap-tab t-interactive" id="cap-tab-ai" type="button" role="tab" aria-selected="false" aria-controls="cap-panel" tabindex="-1" data-cap="ai"><span class="tab-index">03</span> AI vision</button>
+          <button class="cap-tab t-interactive" id="cap-tab-lyrics" type="button" role="tab" aria-selected="false" aria-controls="cap-panel" tabindex="-1" data-cap="lyrics"><span class="tab-index">04</span> Lyrics &amp; captions</button>
+          <button class="cap-tab t-interactive" id="cap-tab-audio" type="button" role="tab" aria-selected="false" aria-controls="cap-panel" tabindex="-1" data-cap="audio"><span class="tab-index">05</span> Audio tools</button>
+          <button class="cap-tab t-interactive" id="cap-tab-news" type="button" role="tab" aria-selected="false" aria-controls="cap-panel" tabindex="-1" data-cap="news"><span class="tab-index">06</span> News Studio</button>
+        </div>
+        <div class="capability-panel" id="cap-panel" role="tabpanel" aria-labelledby="cap-tab-video" tabindex="0">
+          <span class="cap-kicker" id="cap-kicker">01 / EDITING</span>
+          <h3 id="cap-title">Build the cut, layer by layer.</h3>
+          <p id="cap-copy">Arrange video, picture-in-picture, audio, text and News Studio elements on a multi-track timeline. Shape timing and movement with clip controls and keyframe animation.</p>
+          <ul class="cap-points" id="cap-points">
+            <li>Trim, split, reorder, duplicate and freeze-frame controls</li>
+            <li>Video, PiP, audio, text and broadcast overlay lanes</li>
+            <li>Crop, transform, flip and speed controls</li>
+            <li>Keyframe animation and reusable custom templates</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="privacy">
+    <div class="wrap">
+      <div class="privacy-panel reveal">
         <div>
-          <div class="pill-row">
-            <span class="pill t-badge-pop"><span class="pill-dot" aria-hidden="true"></span>100% Offline-First</span>
-            <span class="pill t-badge-pop">GNU GPL-3.0</span>
-            <span class="pill t-badge-pop">4 GB RAM Ready</span>
-            <span class="pill t-badge-pop">On-Device ONNX AI</span>
-          </div>
-          <h1>Pro-grade Android video editing. <span>Zero cloud.</span></h1>
-          <p class="hero-sub">
-            Multi-track timeline, offline AI Auto Cutout &amp; Depth 2.5D parallax, GTCRN neural voice denoise,
-            SenseVoice &amp; Parakeet captions, 47 kinetic &amp; 3D lyric styles, C++17 DSP, and OpenGL ES 3.0 shaders—all
-            running locally on Android 8–16 with no subscriptions, no watermarks, and no telemetry.
-          </p>
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases" target="_blank" rel="noopener noreferrer">
-              Download Latest APK
-            </a>
-            <a class="btn btn-secondary" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/tree/Project-Media-Pro---Application-Code" target="_blank" rel="noopener noreferrer">
-              View Source on GitHub
-            </a>
-          </div>
-          <div class="hero-metrics">
-            <div>
-              <div class="metric-val tnum">9</div>
-              <div class="metric-label">Offline AI Models</div>
-            </div>
-            <div>
-              <div class="metric-val tnum">27</div>
-              <div class="metric-label">Clip &amp; GL Transitions</div>
-            </div>
-            <div>
-              <div class="metric-val tnum">47</div>
-              <div class="metric-label">Kinetic &amp; 3D Lyric Styles</div>
-            </div>
-            <div>
-              <div class="metric-val tnum">1,600+</div>
-              <div class="metric-label">Offline AI Languages</div>
-            </div>
-          </div>
+          <div class="eyebrow">Offline-first by design</div>
+          <h2>Keep your media on your device.</h2>
+          <p class="privacy-copy">Project Media Pro is designed so editing, playback, supported AI inference and export happen locally. Your project media is not uploaded to a Project Media Pro cloud service.</p>
+          <div class="privacy-footnote">The only optional network action is downloading an AI model you choose in Settings over HTTPS with pinned SHA-256 verification. Once installed, every model runs locally. <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/PRIVACY_POLICY.md">Read the privacy policy</a></div>
         </div>
-
-        <!-- Interactive OLED Studio Mockup -->
-        <div class="studio-card t-reveal is-visible" aria-label="Interactive Project Media Pro timeline preview">
-          <div class="studio-topbar">
-            <span class="studio-title"><span class="studio-rec-dot" aria-hidden="true"></span>Studio Timeline · 9:16 OLED</span>
-            <span class="studio-timecode tnum" id="studio-tc">00:14.24 / 00:45.00</span>
-          </div>
-          <div class="studio-preview">
-            <div class="studio-preview-scan" aria-hidden="true"></div>
-            <span class="studio-preview-badge" id="studio-badge">PREVIEW = EXPORT PARITY</span>
-            <div class="studio-lyric-stage">
-              <div class="studio-lyric-line" id="studio-stage-title">Multi-Track OLED Studio</div>
-              <div class="studio-lyric-sub" id="studio-stage-sub">Tap any timeline lane below to inspect its local engine</div>
-            </div>
-          </div>
-          <div class="studio-lanes" role="group" aria-label="Timeline lanes">
-            <div class="studio-playhead-track" aria-hidden="true"><div class="studio-playhead"></div></div>
-            <button type="button" class="lane-btn" data-lane="video" aria-pressed="true">
-              <span class="lane-tag">VIDEO</span>
-              <span class="lane-bar-wrap">
-                <span class="lane-clip" style="width: 48%; background: var(--lane-video);"></span>
-                <span class="lane-clip" style="width: 44%; background: var(--lane-video); opacity: 0.72;"></span>
-              </span>
-            </button>
-            <button type="button" class="lane-btn" data-lane="vision" aria-pressed="false">
-              <span class="lane-tag">AI VISION</span>
-              <span class="lane-bar-wrap">
-                <span class="lane-clip" style="width: 36%; margin-left: 6%; background: var(--lane-vision);"></span>
-                <span class="lane-clip" style="width: 42%; background: var(--lane-vision); opacity: 0.76;"></span>
-              </span>
-            </button>
-            <button type="button" class="lane-btn" data-lane="captions" aria-pressed="false">
-              <span class="lane-tag">CAPTIONS</span>
-              <span class="lane-bar-wrap">
-                <span class="lane-clip" style="width: 24%; margin-left: 8%; background: var(--lane-captions);"></span>
-                <span class="lane-clip" style="width: 38%; background: var(--lane-captions);"></span>
-              </span>
-            </button>
-            <button type="button" class="lane-btn" data-lane="music" aria-pressed="false">
-              <span class="lane-tag">MUSIC</span>
-              <span class="lane-bar-wrap">
-                <span class="lane-clip" style="width: 96%; background: var(--lane-music);"></span>
-              </span>
-            </button>
-            <button type="button" class="lane-btn" data-lane="voiceover" aria-pressed="false">
-              <span class="lane-tag">VOICEOVER</span>
-              <span class="lane-bar-wrap">
-                <span class="lane-clip" style="width: 42%; margin-left: 12%; background: var(--lane-voiceover);"></span>
-              </span>
-            </button>
-            <button type="button" class="lane-btn" data-lane="news" aria-pressed="false">
-              <span class="lane-tag">NEWS / FX</span>
-              <span class="lane-bar-wrap">
-                <span class="lane-clip" style="width: 30%; margin-left: 6%; background: var(--lane-news);"></span>
-                <span class="lane-clip" style="width: 26%; margin-left: 12%; background: var(--lane-overlay);"></span>
-              </span>
-            </button>
-          </div>
-          <div class="studio-inspector" id="studio-inspector" aria-live="polite">
-            <span><strong id="studio-inspector-label">VIDEO Lane:</strong> <span id="studio-inspector-text">Media3 hardware decode, 27 transitions, Bézier keyframes &amp; 4-point CornerPin.</span></span>
-          </div>
+        <div class="privacy-list">
+          <div class="privacy-row"><span class="check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg></span><div><b>No account or analytics layer</b><span>Zero accounts, analytics, telemetry, advertising identifiers or background crash reporting.</span></div></div>
+          <div class="privacy-row"><span class="check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg></span><div><b>No background networking</b><span>Model downloads are optional, user-initiated and performed from Settings — not silently in the background.</span></div></div>
+          <div class="privacy-row"><span class="check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg></span><div><b>Verified model files</b><span>Downloaded model files are checked against pinned SHA-256 digests before use.</span></div></div>
+          <div class="privacy-row"><span class="check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg></span><div><b>Sharing stays under your control</b><span>Saving and sharing exports use Android's MediaStore and share sheet when you choose those actions.</span></div></div>
         </div>
-      </div>
-    </section>
-
-    <!-- HYPER SCAPE CYBER-STUDIO FEATURE CRATES -->
-    <section id="features">
-      <div class="container">
-        <div class="section-eyebrow">Offline Studio Crates</div>
-        <h2 class="section-title">Everything runs locally on your phone</h2>
-        <p class="section-desc">
-          Engineered around a 3-tier <code>DeviceMemoryBudget</code> (<code>LOW</code> / <code>MID</code> / <code>HIGH</code>)
-          so 4 GB RAM Android phones stay responsive with neural voice denoising, AI cutout, depth parallax, vocal isolation, and GPU shaders active.
-        </p>
-
-        <div class="crate-grid">
-          <!-- CRATE 01: Multi-Track Timeline & Native C++17 / GTCRN DSP -->
-          <article class="crate-card t-reveal" data-accent="cyan" style="--reveal-delay: 0ms;">
-            <div class="crate-rail" aria-hidden="true"></div>
-            <div class="crate-hud-bar">
-              <span class="crate-id"><span class="crate-led" aria-hidden="true"></span>CRATE 01 // TIMELINE + DSP</span>
-              <span class="crate-status tnum">60FPS · 16 KB ELF</span>
-            </div>
-            <div class="crate-stage">
-              <div class="crate-scan" aria-hidden="true"></div>
-              <svg class="crate-svg" viewBox="0 0 560 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animated multi-track timeline and GTCRN neural voice denoiser diagram">
-                <defs>
-                  <linearGradient id="c1Bg" x1="0" y1="0" x2="560" y2="280" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#060B16"/>
-                    <stop offset="100%" stop-color="#0B1526"/>
-                  </linearGradient>
-                  <linearGradient id="c1ClipA" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="#0284C7"/>
-                    <stop offset="100%" stop-color="#38BDF8"/>
-                  </linearGradient>
-                  <linearGradient id="c1ClipB" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="#0EA5E9"/>
-                    <stop offset="100%" stop-color="#818CF8"/>
-                  </linearGradient>
-                </defs>
-                <rect width="560" height="280" fill="url(#c1Bg)"/>
-                <!-- Subtle grid -->
-                <g stroke="#1E293B" stroke-width="1" opacity="0.55">
-                  <line x1="0" y1="54" x2="560" y2="54"/>
-                  <line x1="120" y1="54" x2="120" y2="255"/>
-                  <line x1="240" y1="54" x2="240" y2="255"/>
-                  <line x1="360" y1="54" x2="360" y2="255"/>
-                  <line x1="480" y1="54" x2="480" y2="255"/>
-                </g>
-                <!-- Header telemetry -->
-                <text x="24" y="34" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="12" font-weight="700" letter-spacing="1.2">MICROSECOND CLOCK · SPEED RAMPS · GTCRN 16 kHz</text>
-                <!-- Time ruler -->
-                <g fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">
-                  <text x="108" y="74">00:04</text>
-                  <text x="228" y="74">00:08</text>
-                  <text x="348" y="74">00:12</text>
-                  <text x="468" y="74">00:16</text>
-                </g>
-                <!-- Track labels -->
-                <g fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11" font-weight="700">
-                  <text x="24" y="112">VIDEO</text>
-                  <text x="24" y="160">LYRICS</text>
-                  <text x="24" y="214">GTCRN</text>
-                </g>
-                <!-- Video lane clips -->
-                <rect x="92" y="90" width="188" height="32" rx="7" fill="url(#c1ClipA)" opacity="0.9"/>
-                <text x="106" y="110" fill="#041A29" font-family="ui-monospace, monospace" font-size="11" font-weight="700">RAMP_2.4X · LUT</text>
-                <rect x="292" y="90" width="232" height="32" rx="7" fill="url(#c1ClipB)" opacity="0.9"/>
-                <text x="306" y="110" fill="#041A29" font-family="ui-monospace, monospace" font-size="11" font-weight="700">OUTRO_PIP.MP4</text>
-                <!-- Lyrics lane clips -->
-                <rect x="92" y="138" width="196" height="32" rx="7" fill="#3B1124" stroke="#FB7185" stroke-width="1.3"/>
-                <text x="106" y="158" fill="#FECDD3" font-family="ui-monospace, monospace" font-size="11">Every frame local</text>
-                <rect x="300" y="138" width="224" height="32" rx="7" fill="#3B1124" stroke="#FB7185" stroke-width="1.3"/>
-                <text x="314" y="158" fill="#FECDD3" font-family="ui-monospace, monospace" font-size="11">Zero cloud uploads</text>
-                <!-- GTCRN Denoised Audio waveform bar track -->
-                <rect x="92" y="186" width="432" height="46" rx="8" fill="#08241C" stroke="#34D399" stroke-width="1.2"/>
-                <g fill="#34D399">
-                  <rect class="svg-eq-bar" x="110" y="198" width="6" height="24" rx="3"/>
-                  <rect class="svg-eq-bar" x="128" y="194" width="6" height="28" rx="3"/>
-                  <rect class="svg-eq-bar" x="146" y="201" width="6" height="21" rx="3"/>
-                  <rect class="svg-eq-bar" x="164" y="192" width="6" height="30" rx="3"/>
-                  <rect class="svg-eq-bar" x="182" y="199" width="6" height="23" rx="3"/>
-                  <rect class="svg-eq-bar" x="200" y="195" width="6" height="27" rx="3"/>
-                  <rect class="svg-eq-bar" x="218" y="202" width="6" height="20" rx="3"/>
-                  <rect class="svg-eq-bar" x="236" y="191" width="6" height="31" rx="3"/>
-                  <rect class="svg-eq-bar" x="254" y="197" width="6" height="25" rx="3"/>
-                  <rect class="svg-eq-bar" x="272" y="193" width="6" height="29" rx="3"/>
-                  <rect class="svg-eq-bar" x="290" y="200" width="6" height="22" rx="3"/>
-                  <rect class="svg-eq-bar" x="308" y="192" width="6" height="30" rx="3"/>
-                  <rect class="svg-eq-bar" x="326" y="198" width="6" height="24" rx="3"/>
-                  <rect class="svg-eq-bar" x="344" y="194" width="6" height="28" rx="3"/>
-                  <rect class="svg-eq-bar" x="362" y="201" width="6" height="21" rx="3"/>
-                  <rect class="svg-eq-bar" x="380" y="193" width="6" height="29" rx="3"/>
-                  <rect class="svg-eq-bar" x="398" y="198" width="6" height="24" rx="3"/>
-                  <rect class="svg-eq-bar" x="416" y="192" width="6" height="30" rx="3"/>
-                  <rect class="svg-eq-bar" x="434" y="199" width="6" height="23" rx="3"/>
-                  <rect class="svg-eq-bar" x="452" y="195" width="6" height="27" rx="3"/>
-                  <rect class="svg-eq-bar" x="470" y="200" width="6" height="22" rx="3"/>
-                  <rect class="svg-eq-bar" x="488" y="194" width="6" height="28" rx="3"/>
-                  <rect class="svg-eq-bar" x="506" y="199" width="6" height="23" rx="3"/>
-                </g>
-                <!-- Animated Playhead -->
-                <g class="svg-playhead">
-                  <line x1="120" y1="64" x2="120" y2="250" stroke="#FB7185" stroke-width="2.4"/>
-                  <polygon points="113,60 127,60 120,71" fill="#FB7185"/>
-                </g>
-                <!-- Footer badge -->
-                <text x="24" y="262" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">C++17 WIENER + GTCRN 0.5 MB NEURAL DENOISE · PREVIEW = EXPORT</text>
-              </svg>
-            </div>
-            <h3>Multi-Track Timeline &amp; Neural Voice DSP</h3>
-            <p>
-              Center-locked timeline with draggable Bézier keyframes, microsecond speed ramps, morphing vector shapes,
-              smooth ink strokes, C++17 Wiener DSP, and the 0.5 MB <strong>GTCRN Neural Voice Denoiser</strong> wired identically to preview and export.
-            </p>
-            <div class="spec-chips">
-              <span class="spec-chip spec-chip-new">GTCRN Neural Denoise (0.5 MB)</span>
-              <span class="spec-chip">27 Transitions</span>
-              <span class="spec-chip">16 KB ELF Aligned</span>
-            </div>
-          </article>
-
-          <!-- CRATE 02: Vocal Isolation, SenseVoice & 47 Lyric Styles -->
-          <article class="crate-card t-reveal" data-accent="violet" style="--reveal-delay: 80ms;">
-            <div class="crate-rail" aria-hidden="true"></div>
-            <div class="crate-hud-bar">
-              <span class="crate-id"><span class="crate-led" aria-hidden="true"></span>CRATE 02 // AI LYRICS + STEMS</span>
-              <span class="crate-status tnum">SHERPA-ONNX 2.0.2</span>
-            </div>
-            <div class="crate-stage">
-              <div class="crate-scan" aria-hidden="true"></div>
-              <svg class="crate-svg" viewBox="0 0 560 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animated offline vocal isolation, SenseVoice Small Int8, Parakeet, and 47 lyric styles pipeline">
-                <defs>
-                  <linearGradient id="c2Bg" x1="0" y1="0" x2="560" y2="280" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#0B0717"/>
-                    <stop offset="100%" stop-color="#130D24"/>
-                  </linearGradient>
-                </defs>
-                <rect width="560" height="280" fill="url(#c2Bg)"/>
-                <text x="24" y="34" fill="#D8B4FE" font-family="ui-monospace, monospace" font-size="12" font-weight="700" letter-spacing="1.2">OFFLINE VOCAL STEMS · 3 ASR ENGINES · 47 STYLES</text>
-
-                <!-- Node 1: Vocal Stem Isolation -->
-                <rect x="24" y="64" width="144" height="84" rx="10" fill="#151029" stroke="#C084FC" stroke-width="1.4"/>
-                <text x="38" y="88" fill="#E9D5FF" font-family="ui-monospace, monospace" font-size="11" font-weight="700">VOCAL STEMS</text>
-                <text x="38" y="109" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10.5">Spleeter 2-Stem</text>
-                <text x="38" y="126" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10.5">UVR MDX-Net</text>
-                <text x="38" y="141" fill="#34D399" font-family="ui-monospace, monospace" font-size="10">Silero VAD Gate</text>
-
-                <!-- Animated connector 1 -->
-                <line class="svg-flow" x1="168" y1="106" x2="206" y2="106" stroke="#C084FC" stroke-width="2.2"/>
-                <circle cx="187" cy="106" r="4" fill="#C084FC"/>
-
-                <!-- Node 2: ASR Trio -->
-                <rect x="206" y="56" width="168" height="100" rx="10" fill="#18122E" stroke="#F472B6" stroke-width="1.5"/>
-                <text x="220" y="80" fill="#FBCFE8" font-family="ui-monospace, monospace" font-size="11" font-weight="700">ON-DEVICE ASR</text>
-                <text x="220" y="102" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="10.5">SenseVoice 5-Lang</text>
-                <text x="220" y="121" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10.5">Parakeet EN 0.6B</text>
-                <text x="220" y="140" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">Omnilingual 1600+</text>
-
-                <!-- Animated connector 2 -->
-                <line class="svg-flow" x1="374" y1="106" x2="410" y2="106" stroke="#34D399" stroke-width="2.2"/>
-                <circle cx="392" cy="106" r="4" fill="#34D399"/>
-
-                <!-- Node 3: Live Karaoke Render -->
-                <rect x="410" y="64" width="126" height="84" rx="10" fill="#101B26" stroke="#38BDF8" stroke-width="1.4"/>
-                <text x="424" y="88" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11" font-weight="700">LIVE SYNC</text>
-                <text x="424" y="112" fill="#F8FAFC" font-family="ui-sans-serif, sans-serif" font-size="14" font-weight="800">Sing loud</text>
-                <rect x="424" y="122" width="70" height="18" rx="5" fill="#0C3B5E" stroke="#38BDF8" stroke-width="1"/>
-                <text x="434" y="135" fill="#BAE6FD" font-family="ui-monospace, monospace" font-size="10">±50 ms</text>
-
-                <!-- Bottom Live Word-Sync Bar -->
-                <rect x="24" y="180" width="512" height="58" rx="10" fill="#0E1422" stroke="#334155" stroke-width="1.2"/>
-                <text x="40" y="201" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">ENHANCED .LRC / .SRT · WORD-LEVEL KARAOKE SWEEP</text>
-                <!-- Animated highlight pill behind active lyric word -->
-                <rect class="svg-karaoke-sweep" x="40" y="210" width="110" height="20" rx="5" fill="rgba(192, 132, 252, 0.28)" stroke="#C084FC" stroke-width="1"/>
-                <text x="48" y="224" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="12" font-weight="700">Every   frame   stays   100%   local</text>
-
-                <text x="24" y="262" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">SENSEVOICE SMALL INT8 (156 MB · EN/ZH/JA/KO/YUE) · CURVED &amp; 3D RIGS</text>
-              </svg>
-            </div>
-            <h3>Vocal Isolation, SenseVoice &amp; 47 Lyric Styles</h3>
-            <p>
-              Isolate vocals with Spleeter 2-Stem or UVR MDX-Net, transcribe offline with <strong>SenseVoice Small Int8</strong>
-              (fast 156 MB 5-language EN/ZH/JA/KO/YUE), Parakeet EN, or Omnilingual 300M (1,600+ languages), and render 47 kinetic &amp; 3D lyric styles.
-            </p>
-            <div class="spec-chips">
-              <span class="spec-chip spec-chip-new">SenseVoice 5-Lang (156 MB)</span>
-              <span class="spec-chip">Parakeet EN</span>
-              <span class="spec-chip">Omnilingual 1,600+</span>
-            </div>
-          </article>
-
-          <!-- CRATE 03: Offline AI Auto Cutout & Depth 2.5D Parallax (NEW) -->
-          <article class="crate-card t-reveal" data-accent="gold" style="--reveal-delay: 160ms;">
-            <div class="crate-rail" aria-hidden="true"></div>
-            <div class="crate-hud-bar">
-              <span class="crate-id"><span class="crate-led" aria-hidden="true"></span>CRATE 03 // AI VISION + DEPTH</span>
-              <span class="crate-status tnum">NEW · ONNX C API V17</span>
-            </div>
-            <div class="crate-stage">
-              <div class="crate-scan" aria-hidden="true"></div>
-              <svg class="crate-svg" viewBox="0 0 560 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animated U-2-Netp AI Auto Cutout and Depth Anything V2 2.5D Parallax diagram">
-                <defs>
-                  <linearGradient id="c3Bg" x1="0" y1="0" x2="560" y2="280" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#0B0B14"/>
-                    <stop offset="100%" stop-color="#171422"/>
-                  </linearGradient>
-                  <linearGradient id="depthGrad" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stop-color="#312E81"/>
-                    <stop offset="50%" stop-color="#A855F7"/>
-                    <stop offset="100%" stop-color="#FACC15"/>
-                  </linearGradient>
-                  <clipPath id="c3StageClip">
-                    <rect x="24" y="54" width="292" height="176" rx="10"/>
-                  </clipPath>
-                </defs>
-                <rect width="560" height="280" fill="url(#c3Bg)"/>
-                <text x="24" y="34" fill="#FDE047" font-family="ui-monospace, monospace" font-size="12" font-weight="700" letter-spacing="1.2">U-2-NETP AUTO CUTOUT · DEPTH ANYTHING V2 PARALLAX</text>
-
-                <!-- Left: Live 2.5D Parallax + Cutout Viewport -->
-                <rect x="24" y="54" width="292" height="176" rx="10" fill="#070913" stroke="#FACC15" stroke-width="1.3"/>
-                <g clip-path="url(#c3StageClip)">
-                  <!-- Background depth layer shifting opposite -->
-                  <g class="svg-depth-bg" opacity="0.65">
-                    <rect x="16" y="54" width="310" height="176" fill="url(#depthGrad)" opacity="0.24"/>
-                    <circle cx="88" cy="108" r="34" fill="#818CF8" opacity="0.32"/>
-                    <circle cx="256" cy="126" r="44" fill="#FACC15" opacity="0.22"/>
-                    <rect x="44" y="166" width="252" height="22" rx="6" fill="#1E1B4B" opacity="0.7"/>
-                  </g>
-                  <!-- Foreground cutout subject silhouette with animated U-2-Netp neon segmentation contour -->
-                  <g class="svg-depth-fg">
-                    <circle cx="170" cy="112" r="24" fill="#0F172A" stroke="#38BDF8" stroke-width="2"/>
-                    <path d="M126 226 C126 168 144 146 170 146 C196 146 214 168 214 226 Z" fill="#0F172A" stroke="#38BDF8" stroke-width="2"/>
-                    <!-- Animated dashed AI mask contour -->
-                    <circle class="svg-cutout-outline" cx="170" cy="112" r="30" fill="none" stroke="#FACC15" stroke-width="1.8"/>
-                    <path class="svg-cutout-outline" d="M119 226 C119 162 140 139 170 139 C200 139 221 162 221 226" fill="none" stroke="#FACC15" stroke-width="1.8"/>
-                  </g>
-                  <!-- Sweeping depth scanner beam -->
-                  <line class="svg-depth-beam" x1="26" y1="66" x2="314" y2="66" stroke="#38BDF8" stroke-width="2"/>
-                </g>
-
-                <!-- Right: Dual Model Telemetry Cards -->
-                <rect x="334" y="54" width="202" height="80" rx="10" fill="#121726" stroke="#38BDF8" stroke-width="1.3"/>
-                <text x="348" y="78" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11" font-weight="700">U-2-NETP CUTOUT</text>
-                <text x="348" y="99" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="11">4.5 MB · Apache-2.0</text>
-                <text x="348" y="119" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">AutoCutoutGlEffect</text>
-
-                <rect x="334" y="150" width="202" height="80" rx="10" fill="#161426" stroke="#FACC15" stroke-width="1.3"/>
-                <text x="348" y="174" fill="#FDE047" font-family="ui-monospace, monospace" font-size="11" font-weight="700">DEPTH ANYTHING V2</text>
-                <text x="348" y="195" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="11">95 MB · Small ONNX</text>
-                <text x="348" y="215" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">Depth Blur + 2.5D Shift</text>
-
-                <text x="24" y="262" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">NATIVE LIBONNXRUNTIME.SO C API · ZERO GREEN SCREEN REQUIRED</text>
-              </svg>
-            </div>
-            <h3>Offline AI Auto Cutout &amp; Depth 2.5D Parallax</h3>
-            <p>
-              Remove backgrounds without a green screen using <strong>U-2-Netp</strong> (4.5 MB), or generate monocular depth maps
-              with <strong>Depth Anything V2 Small</strong> (95 MB) for cinematic depth-of-field bokeh and smooth 2.5D camera parallax—100% on-device.
-            </p>
-            <div class="spec-chips">
-              <span class="spec-chip spec-chip-new">U-2-Netp (4.5 MB)</span>
-              <span class="spec-chip spec-chip-new">Depth Anything V2 (95 MB)</span>
-              <span class="spec-chip">GLES Depth Bokeh</span>
-            </div>
-          </article>
-
-          <!-- CRATE 04: OpenGL ES 3.0 Shaders & Broadcast News Studio -->
-          <article class="crate-card t-reveal" data-accent="crimson" style="--reveal-delay: 240ms;">
-            <div class="crate-rail" aria-hidden="true"></div>
-            <div class="crate-hud-bar">
-              <span class="crate-id"><span class="crate-led" aria-hidden="true"></span>CRATE 04 // GLES 3.0 + NEWS</span>
-              <span class="crate-status tnum">3D LUT · BROADCAST</span>
-            </div>
-            <div class="crate-stage">
-              <div class="crate-scan" aria-hidden="true"></div>
-              <svg class="crate-svg" viewBox="0 0 560 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animated OpenGL ES 3.0 shaders, 3D LUTs, raindrop refraction, and Broadcast News Studio diagram">
-                <defs>
-                  <linearGradient id="c4Bg" x1="0" y1="0" x2="560" y2="280" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#12070E"/>
-                    <stop offset="100%" stop-color="#190C18"/>
-                  </linearGradient>
-                  <linearGradient id="c4Beam" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="rgba(251,113,133,0)"/>
-                    <stop offset="50%" stop-color="rgba(251,113,133,0.38)"/>
-                    <stop offset="100%" stop-color="rgba(251,113,133,0)"/>
-                  </linearGradient>
-                  <clipPath id="c4DomeClip">
-                    <rect x="24" y="54" width="350" height="176" rx="12"/>
-                  </clipPath>
-                </defs>
-                <rect width="560" height="280" fill="url(#c4Bg)"/>
-                <text x="24" y="34" fill="#FDA4AF" font-family="ui-monospace, monospace" font-size="12" font-weight="700" letter-spacing="1.2">OPENGL ES 3.0 SHADERS · 3D LUTS · NEWS STUDIO</text>
-
-                <!-- Main Crimson Dome Shader Stage -->
-                <rect x="24" y="54" width="350" height="176" rx="12" fill="#0A040A" stroke="#FB7185" stroke-width="1.5"/>
-                <g clip-path="url(#c4DomeClip)">
-                  <!-- Fisheye wireframe rings -->
-                  <ellipse cx="199" cy="142" rx="145" ry="62" fill="none" stroke="#9F1239" stroke-width="1.2" opacity="0.7"/>
-                  <ellipse cx="199" cy="142" rx="92" ry="40" fill="none" stroke="#E11D48" stroke-width="1.1" opacity="0.6"/>
-                  <line x1="54" y1="142" x2="344" y2="142" stroke="#9F1239" stroke-width="1" opacity="0.5"/>
-                  <line x1="199" y1="74" x2="199" y2="210" stroke="#9F1239" stroke-width="1" opacity="0.5"/>
-                  <!-- Sweeping shader beam -->
-                  <rect class="svg-shader-beam" x="140" y="54" width="90" height="176" fill="url(#c4Beam)"/>
-                  <!-- Animated backlit rain streaks -->
-                  <g stroke="#FDA4AF" stroke-width="1.6" stroke-linecap="round">
-                    <line class="svg-rain" x1="104" y1="84" x2="96" y2="106"/>
-                    <line class="svg-rain" x1="168" y1="76" x2="160" y2="98"/>
-                    <line class="svg-rain" x1="252" y1="88" x2="244" y2="110"/>
-                    <line class="svg-rain" x1="312" y1="80" x2="304" y2="102"/>
-                  </g>
-                  <text x="199" y="148" text-anchor="middle" fill="#F8FAFC" font-family="ui-sans-serif, sans-serif" font-size="22" font-weight="800" letter-spacing="2.2">CRIMSON DOME</text>
-                  <!-- Broadcast lower-third bar -->
-                  <rect x="38" y="192" width="322" height="24" rx="5" fill="#1F0B17" stroke="#FB7185" stroke-width="1"/>
-                  <rect x="42" y="196" width="54" height="16" rx="3" fill="#E11D48"/>
-                  <text x="50" y="208" fill="#FFF" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700">LIVE</text>
-                  <text x="106" y="208" fill="#E2E8F0" font-family="ui-monospace, monospace" font-size="10.5">28×20 Fisheye · Rain Glass · Ticker</text>
-                </g>
-
-                <!-- Right: 3D LUT & Channel Meters -->
-                <rect x="392" y="54" width="144" height="176" rx="12" fill="#111322" stroke="#334155" stroke-width="1.3"/>
-                <text x="406" y="78" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="11" font-weight="700">3D .CUBE LUT</text>
-                <!-- RGB channel bars -->
-                <text x="406" y="106" fill="#FB7185" font-family="ui-monospace, monospace" font-size="10">R</text>
-                <rect x="422" y="96" width="96" height="10" rx="5" fill="#1E293B"/>
-                <rect class="svg-mem-bar" x="422" y="96" width="80" height="10" rx="5" fill="#FB7185"/>
-                <text x="406" y="132" fill="#34D399" font-family="ui-monospace, monospace" font-size="10">G</text>
-                <rect x="422" y="122" width="96" height="10" rx="5" fill="#1E293B"/>
-                <rect class="svg-mem-bar svg-mem-bar-2" x="422" y="122" width="66" height="10" rx="5" fill="#34D399"/>
-                <text x="406" y="158" fill="#38BDF8" font-family="ui-monospace, monospace" font-size="10">B</text>
-                <rect x="422" y="148" width="96" height="10" rx="5" fill="#1E293B"/>
-                <rect class="svg-mem-bar svg-mem-bar-3" x="422" y="148" width="88" height="10" rx="5" fill="#38BDF8"/>
-                <rect x="406" y="180" width="114" height="34" rx="7" fill="#1A2234" stroke="#475569" stroke-width="1"/>
-                <text x="416" y="196" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="10" font-weight="700">CHROMA KEY</text>
-                <text x="416" y="209" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="9.5">4-Pt CornerPin</text>
-
-                <text x="24" y="262" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">35MM GRAIN · HALATION · MORPH CUT · 4 ONE-TAP NEWS PACKAGES</text>
-              </svg>
-            </div>
-            <h3>OpenGL ES 3.0 Shaders &amp; News Studio</h3>
-            <p>
-              Import <code>.cube</code> 3D LUTs, apply 35mm film grain, halation, Pro Chroma Key, Raindrop Glass Refraction,
-              and 4-point CornerPin—or stamp 4 one-tap Broadcast News packages with lower-thirds and live tickers.
-            </p>
-            <div class="spec-chips">
-              <span class="spec-chip">.cube 3D LUTs</span>
-              <span class="spec-chip">Pro Chroma Key</span>
-              <span class="spec-chip">Morph Cut</span>
-            </div>
-          </article>
-
-          <!-- CRATE 05: Hardened Privacy Vault & SHA-256 Pinning -->
-          <article class="crate-card t-reveal" data-accent="emerald" style="--reveal-delay: 320ms;">
-            <div class="crate-rail" aria-hidden="true"></div>
-            <div class="crate-hud-bar">
-              <span class="crate-id"><span class="crate-led" aria-hidden="true"></span>CRATE 05 // SHA-256 VAULT</span>
-              <span class="crate-status tnum">AIRPLANE-MODE READY</span>
-            </div>
-            <div class="crate-stage">
-              <div class="crate-scan" aria-hidden="true"></div>
-              <svg class="crate-svg" viewBox="0 0 560 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animated hardened privacy vault, SHA-256 verified model staging, and zero telemetry ledger">
-                <defs>
-                  <linearGradient id="c5Bg" x1="0" y1="0" x2="560" y2="280" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#050F0E"/>
-                    <stop offset="100%" stop-color="#0A1B1A"/>
-                  </linearGradient>
-                </defs>
-                <rect width="560" height="280" fill="url(#c5Bg)"/>
-                <text x="24" y="34" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="12" font-weight="700" letter-spacing="1.2">SHA256_STAGING · STREAMING EXTRACT · LOCAL VAULT</text>
-
-                <!-- Step 1: Opt-In Staging -->
-                <rect x="24" y="64" width="136" height="72" rx="10" fill="#15101A" stroke="#FB7185" stroke-width="1.4"/>
-                <text x="38" y="88" fill="#FDA4AF" font-family="ui-monospace, monospace" font-size="11" font-weight="700">OPT-IN HTTPS</text>
-                <text x="38" y="107" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10">Pinned 64-Hex</text>
-                <text x="38" y="122" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">Fail-Closed Wipe</text>
-
-                <!-- Animated dash flow -->
-                <line class="svg-flow" x1="160" y1="100" x2="196" y2="100" stroke="#34D399" stroke-width="2.2"/>
-                <circle cx="178" cy="100" r="4" fill="#34D399"/>
-
-                <!-- Step 2: Atomic Vault -->
-                <rect x="196" y="64" width="166" height="72" rx="10" fill="#0B221C" stroke="#34D399" stroke-width="1.5"/>
-                <circle class="svg-vault-pulse" cx="222" cy="100" r="14" fill="none" stroke="#34D399" stroke-width="1.8"/>
-                <path d="M217 100 l4 4 l8 -8" fill="none" stroke="#6EE7B7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                <text x="246" y="95" fill="#A7F3D0" font-family="ui-monospace, monospace" font-size="11" font-weight="700">ATOMIC VAULT</text>
-                <text x="246" y="114" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10">App-Private Only</text>
-
-                <!-- Right: Active Security Rules Ledger -->
-                <rect x="380" y="64" width="156" height="164" rx="10" fill="#0B1520" stroke="#334155" stroke-width="1.3"/>
-                <text x="394" y="88" fill="#38BDF8" font-family="ui-monospace, monospace" font-size="11" font-weight="700">ACTIVE RULES</text>
-                <g font-family="ui-monospace, monospace" font-size="10.5" fill="#E2E8F0">
-                  <circle cx="399" cy="112" r="3.5" fill="#34D399"/>
-                  <text x="410" y="116">CLEARTEXT: OFF</text>
-                  <circle cx="399" cy="140" r="3.5" fill="#34D399"/>
-                  <text x="410" y="144">BACKUP: OFF</text>
-                  <circle cx="399" cy="168" r="3.5" fill="#34D399"/>
-                  <text x="410" y="172">ZIP-SLIP: SAFE</text>
-                  <circle cx="399" cy="196" r="3.5" fill="#34D399"/>
-                  <text x="410" y="200">TELEMETRY: 0</text>
-                </g>
-
-                <!-- Bottom cloud exclusion banner -->
-                <rect x="24" y="162" width="338" height="66" rx="10" fill="#091D19" stroke="#34D399" stroke-width="1.2"/>
-                <text x="40" y="188" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="11" font-weight="700">CLOUD BACKUP + D2D · EXCLUDED (API 31+)</text>
-                <text x="40" y="210" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="9.8">Streaming tar.bz2 extract · Live progress</text>
-
-                <text x="24" y="262" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">ZERO ANALYTICS · HARDENED .PMPTEMPLATE.ZIP · GNU GPL-3.0</text>
-              </svg>
-            </div>
-            <h3>Hardened Privacy &amp; Verified Model Vault</h3>
-            <p>
-              Zero analytics, <code>usesCleartextTraffic="false"</code>, <code>allowBackup="false"</code>, hardened
-              <code>.pmptemplate.zip</code> imports with ZIP-slip guards, and opt-in HTTPS model downloads verified by pinned SHA-256 with streaming extraction progress.
-            </p>
-            <div class="spec-chips">
-              <span class="spec-chip">Airplane-Mode Ready</span>
-              <span class="spec-chip">SHA-256 Pinned</span>
-              <span class="spec-chip">GPL-3.0</span>
-            </div>
-          </article>
-
-          <!-- CRATE 06: 4 GB RAM Memory Budget & Offline Templates -->
-          <article class="crate-card t-reveal" data-accent="indigo" style="--reveal-delay: 400ms;">
-            <div class="crate-rail" aria-hidden="true"></div>
-            <div class="crate-hud-bar">
-              <span class="crate-id"><span class="crate-led" aria-hidden="true"></span>CRATE 06 // 4 GB RAM + TEMPLATES</span>
-              <span class="crate-status tnum">SCHEMA V1 · OFFLINE</span>
-            </div>
-            <div class="crate-stage">
-              <div class="crate-scan" aria-hidden="true"></div>
-              <svg class="crate-svg" viewBox="0 0 560 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animated 3-tier DeviceMemoryBudget telemetry and offline template variable token diagram">
-                <defs>
-                  <linearGradient id="c6Bg" x1="0" y1="0" x2="560" y2="280" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#070917"/>
-                    <stop offset="100%" stop-color="#11162B"/>
-                  </linearGradient>
-                </defs>
-                <rect width="560" height="280" fill="url(#c6Bg)"/>
-                <text x="24" y="34" fill="#A5B4FC" font-family="ui-monospace, monospace" font-size="12" font-weight="700" letter-spacing="1.2">DEVICEMEMORYBUDGET · .PMPTEMPLATE.ZIP SLOTS</text>
-
-                <!-- Left: 3-Tier RAM Budget Telemetry -->
-                <rect x="24" y="58" width="256" height="172" rx="10" fill="#0D1224" stroke="#818CF8" stroke-width="1.4"/>
-                <text x="40" y="82" fill="#C7D2FE" font-family="ui-monospace, monospace" font-size="11" font-weight="700">RAM BUDGET TIERS</text>
-
-                <text x="40" y="112" fill="#34D399" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">LOW (4 GB)</text>
-                <rect x="40" y="120" width="224" height="10" rx="5" fill="#1E293B"/>
-                <rect class="svg-mem-bar" x="40" y="120" width="118" height="10" rx="5" fill="#34D399"/>
-
-                <text x="40" y="156" fill="#38BDF8" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">MID (6–8 GB)</text>
-                <rect x="40" y="164" width="224" height="10" rx="5" fill="#1E293B"/>
-                <rect class="svg-mem-bar svg-mem-bar-2" x="40" y="164" width="168" height="10" rx="5" fill="#38BDF8"/>
-
-                <text x="40" y="200" fill="#A78BFA" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">HIGH (12 GB+)</text>
-                <rect x="40" y="208" width="224" height="10" rx="5" fill="#1E293B"/>
-                <rect class="svg-mem-bar svg-mem-bar-3" x="40" y="208" width="212" height="10" rx="5" fill="#A78BFA"/>
-
-                <!-- Right: Reusable Template Slots -->
-                <rect x="298" y="58" width="238" height="172" rx="10" fill="#0F1526" stroke="#38BDF8" stroke-width="1.3"/>
-                <text x="314" y="82" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11" font-weight="700">REUSABLE TEMPLATES</text>
-
-                <rect x="314" y="96" width="206" height="32" rx="7" fill="#172038" stroke="#6366F1" stroke-width="1.2"/>
-                <text x="326" y="116" fill="#E0E7FF" font-family="ui-monospace, monospace" font-size="11">{{clip_main}} · Media Slot</text>
-
-                <rect x="314" y="140" width="206" height="32" rx="7" fill="#172038" stroke="#38BDF8" stroke-width="1.2"/>
-                <text x="326" y="160" fill="#BAE6FD" font-family="ui-monospace, monospace" font-size="11">{{headline}} · Text Token</text>
-
-                <rect x="314" y="184" width="206" height="32" rx="7" fill="#0C241E" stroke="#34D399" stroke-width="1.2"/>
-                <text x="326" y="204" fill="#A7F3D0" font-family="ui-monospace, monospace" font-size="11">AtomicFileStore · Safe</text>
-
-                <text x="24" y="262" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">CHUNKED ONNX INFERENCE · BITMAP BUDGETING · BATCH EXPORT</text>
-              </svg>
-            </div>
-            <h3>4 GB RAM Engine &amp; Offline Templates</h3>
-            <p>
-              Adaptive bitmap caches, chunked ONNX inference, and atomic project persistence keep 4 GB RAM phones smooth,
-              while portable <code>.pmptemplate.zip</code> packs let you reuse <code>{{variable}}</code> text and media slots offline.
-            </p>
-            <div class="spec-chips">
-              <span class="spec-chip">DeviceMemoryBudget</span>
-              <span class="spec-chip">.pmptemplate.zip</span>
-              <span class="spec-chip">Batch Export</span>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- STEP-BY-STEP STUDIO USAGE GUIDE -->
-    <section id="guide">
-      <div class="container">
-        <div class="section-eyebrow">Quickstart Workflow</div>
-        <h2 class="section-title">From raw clips to exported MP4 in 4 steps</h2>
-        <p class="section-desc">
-          Switch between steps below to see how Project Media Pro keeps preview and export 100% deterministic.
-        </p>
-
-        <div class="guide-tabs" role="tablist" aria-label="Studio workflow steps">
-          <button type="button" class="tab-btn" role="tab" id="tab-1" aria-selected="true" aria-controls="panel-1" tabindex="0">01 Import &amp; Setup</button>
-          <button type="button" class="tab-btn" role="tab" id="tab-2" aria-selected="false" aria-controls="panel-2" tabindex="-1">02 Cut &amp; Animate</button>
-          <button type="button" class="tab-btn" role="tab" id="tab-3" aria-selected="false" aria-controls="panel-3" tabindex="-1">03 Offline AI &amp; FX</button>
-          <button type="button" class="tab-btn" role="tab" id="tab-4" aria-selected="false" aria-controls="panel-4" tabindex="-1">04 Hardware Export</button>
-        </div>
-
-        <div id="panel-1" tabindex="0" class="guide-panel t-panel is-active" role="tabpanel" aria-labelledby="tab-1">
-          <h3>01. Import Media &amp; Configure Canvas</h3>
-          <p>Start a blank project or load a reusable <code>.pmptemplate.zip</code> pack directly from local storage.</p>
-          <ol class="guide-list">
-            <li>Tap <strong>+ Media</strong> on the bottom dock to import video or still clips via Android's Storage Access Framework.</li>
-            <li>Set your aspect ratio (<code>9:16</code>, <code>16:9</code>, <code>1:1</code>, or <code>4:5</code>) under <strong>Canvas</strong> and optionally add background music or a local voiceover.</li>
-            <li>In <strong>Settings</strong>, opt in once to download any SHA-256 verified offline model you want (SenseVoice 5-Lang, Parakeet EN, GTCRN Denoiser, U-2-Netp Cutout, or Depth Anything V2).</li>
-          </ol>
-        </div>
-
-        <div id="panel-2" tabindex="0" class="guide-panel t-panel" role="tabpanel" aria-labelledby="tab-2">
-          <h3>02. Cut, Keyframe &amp; Direct-Manipulate</h3>
-          <p>Tap any clip to open the categorized studio bar (<code>Cut</code>, <code>FX</code>, <code>Frame</code>, <code>Audio</code>, <code>Studio</code>).</p>
-          <ol class="guide-list">
-            <li>Split at the playhead, trim with <strong>From Here / Till Here</strong>, or add microsecond speed ramps with pitch preservation enabled.</li>
-            <li>Drag overlays, text, captions, and shapes directly on the live preview stage while docked tuning panels stay below the video.</li>
-            <li>Add <strong>Smooth Brush / Ink Strokes</strong> or morphing vector shapes with arc-length draw-on animation.</li>
-          </ol>
-        </div>
-
-        <div id="panel-3" tabindex="0" class="guide-panel t-panel" role="tabpanel" aria-labelledby="tab-3">
-          <h3>03. Offline AI Vision, Lyrics &amp; Broadcast FX</h3>
-          <p>Everything renders through the same OpenGL ES 3.0 shader stack and <code>AudioDspChain</code> used at export time.</p>
-          <ol class="guide-list">
-            <li>Toggle <strong>AI Auto Cutout</strong> (U-2-Netp) or <strong>Depth Blur &amp; 2.5D Parallax</strong> (Depth Anything V2 Small) directly in the FX bar.</li>
-            <li>Generate word-synced captions offline with SenseVoice, Parakeet, or Omnilingual, pick from 47 kinetic &amp; 3D lyric styles, or load a <code>.cube</code> 3D LUT.</li>
-            <li>Enable the <strong>GTCRN Neural Voice Denoiser</strong> or C++17 Wiener DSP in Audio to clean room noise in both preview and export.</li>
-          </ol>
-        </div>
-
-        <div id="panel-4" tabindex="0" class="guide-panel t-panel" role="tabpanel" aria-labelledby="tab-4">
-          <h3>04. Deterministic Media3 Hardware Export</h3>
-          <p>Export a single timeline or batch-export multiple marked ranges directly to your Gallery or App Movies.</p>
-          <ol class="guide-list">
-            <li>Tap <strong>Export</strong> in the top bar, choose resolution &amp; frame rate, and confirm the destination.</li>
-            <li>The foreground export service keeps your screen awake and shows live tabular progress + elapsed stopwatch.</li>
-            <li>Save your finished edit as a reusable <strong>Template</strong> with <code>{{variable}}</code> text tokens to share offline.</li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-    <!-- TWEAKABLE CUSTOM-TEMPLATE PROMPT BUILDER -->
-    <section id="template-builder">
-      <div class="container">
-        <div class="section-eyebrow">Custom Templates</div>
-        <h2 class="section-title">Tweakable Custom-Template Prompt Builder</h2>
-        <p class="section-desc">
-          Customize the parameters below to generate a ready-to-paste specification for building a reusable
-          Project Media Pro template (with <code>{{variable}}</code> slots, offline AI stack, and motion pack cues).
-        </p>
-
-        <div class="builder-grid">
-          <form class="builder-card" id="prompt-form" novalidate>
-            <div class="field">
-              <label for="tpl-title">Template Title</label>
-              <input id="tpl-title" type="text" value="Midnight Kinetic Lyric Reel" placeholder="e.g. Breaking Tech Brief" aria-describedby="tpl-title-error" required />
-              <div class="field-error" id="tpl-title-error" aria-live="polite"></div>
-            </div>
-
-            <div class="field">
-              <label for="tpl-preset">Template Archetype</label>
-              <select id="tpl-preset">
-                <option value="lyric">Kinetic &amp; 3D Lyric Reel (47 Styles + SenseVoice / Parakeet)</option>
-                <option value="depth">AI Depth 2.5D Parallax &amp; Auto Cutout (U-2-Netp + Depth V2)</option>
-                <option value="news">Broadcast News Package (Lower-Third + Ticker + GTCRN Denoise)</option>
-                <option value="cinema">Cinematic LUT Montage (.cube LUT + 35mm Grain + Morph Cut)</option>
-                <option value="promo">Creator Promo Pack (Vector Morph Shapes + Ink Callouts)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="tpl-ratio">Aspect Ratio</label>
-              <select id="tpl-ratio">
-                <option value="9:16 (1080x1920 Vertical Reel)">9:16 Vertical (Reels / Shorts)</option>
-                <option value="16:9 (1920x1080 Landscape)">16:9 Landscape (YouTube / Desk)</option>
-                <option value="1:1 (1080x1080 Square)">1:1 Square (Feed)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="tpl-pacing">Pacing &amp; Transition Feel</label>
-              <select id="tpl-pacing">
-                <option value="Snappy (150ms exits, 240ms smooth-out reveals, Morph Cut seams)">Snappy Studio (150ms / 240ms)</option>
-                <option value="High-Energy Beat-Synced (Flash Zoom + Glitch Whip on beat markers)">High-Energy Beat-Synced</option>
-                <option value="Editorial Calm (Depth Bokeh + Dream Blur + slow 2.5D parallax)">Editorial Calm</option>
-              </select>
-            </div>
-
-            <button type="submit" class="btn btn-primary" id="copy-prompt-btn">
-              <span class="t-icon-swap" id="copy-icon" aria-hidden="true">
-                <svg id="svg-copy" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="9" y="9" width="13" height="13" rx="2"></rect>
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                </svg>
-                <svg id="svg-check" class="icon-hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                  <path class="t-check-path" d="M5 13l4 4L19 7"></path>
-                </svg>
-              </span>
-              <span id="copy-btn-label">Copy Template Prompt</span>
-            </button>
-          </form>
-
-          <div class="builder-card">
-            <pre class="prompt-output" id="prompt-output" aria-label="Generated custom template prompt"></pre>
-            <div class="builder-footer">
-              <span class="copy-status" id="copy-status" aria-live="polite"></span>
-              <span class="pill tnum" id="prompt-chars">0 chars</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- PRIVACY & ARCHITECTURE -->
-    <section id="privacy">
-      <div class="container">
-        <div class="section-eyebrow">Transparent Engineering</div>
-        <h2 class="section-title">Privacy-first architecture</h2>
-        <p class="section-desc">
-          Inspect every permission, native library, ONNX model digest, and shader in the open repository.
-        </p>
-
-        <div class="table-wrap t-reveal">
-          <table>
-            <thead>
-              <tr>
-                <th>Layer</th>
-                <th>Implementation</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Modules</td>
-                <td><code>:app</code>, <code>:core:model</code>, <code>:core:designsystem</code></td>
-              </tr>
-              <tr>
-                <td>UI &amp; Motion</td>
-                <td>Kotlin 1.9.24, Jetpack Compose (BOM 2024.06.00, Material 3), <code>MotionTokens.kt</code></td>
-              </tr>
-              <tr>
-                <td>Media &amp; GPU</td>
-                <td>AndroidX Media3 1.4.1 (<code>ExoPlayer</code>, <code>Transformer</code>, <code>OverlayEffect</code>), OpenGL ES 3.0 (<code>AutoCutoutGlEffect</code>, <code>DepthBlurGlEffect</code>)</td>
-              </tr>
-              <tr>
-                <td>Offline AI &amp; Native DSP</td>
-                <td><code>sherpa-onnx v2.0.2</code> (SenseVoice Small Int8, Parakeet TDT 0.6B, Omnilingual 300M, GTCRN, Silero VAD), ONNX Runtime C API v17 (U-2-Netp, Depth Anything V2 Small, Spleeter, UVR MDX-Net), C++17 JNI (<code>libmediapro_whisper.so</code>)</td>
-              </tr>
-              <tr>
-                <td>Privacy Guarantees</td>
-                <td><code>usesCleartextTraffic="false"</code>, <code>allowBackup="false"</code>, zero telemetry, pinned SHA-256 opt-in model downloads with streaming extraction progress</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div>Project Media Pro · Licensed under GNU GPL v3.0 · 100% Offline-First Android Video Editor</div>
-      <div class="footer-links">
-        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/DESIGN.md" target="_blank" rel="noopener noreferrer">Design System</a>
-        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/PRIVACY_POLICY.md" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
-        <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
       </div>
     </div>
-  </footer>
+  </section>
 
-  <script>
-    (function () {
-      'use strict';
+  <section id="workflow">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="eyebrow">A practical editing flow</div>
+        <h2>From source clips to finished export.</h2>
+        <p>A simple overview of the workflow the app is built around — bring in media, shape the edit, add your finishing layers, then render.</p>
+      </div>
+      <div class="steps">
+        <article class="step reveal"><span class="step-num">STEP 01</span><h3>Start a project</h3><p>Choose a canvas and bring in the clips, sound and assets for your edit.</p></article>
+        <article class="step reveal"><span class="step-num">STEP 02</span><h3>Build the timeline</h3><p>Trim and arrange clips, add overlays, and shape timing with keyframes.</p></article>
+        <article class="step reveal"><span class="step-num">STEP 03</span><h3>Polish the details</h3><p>Apply visual effects, captions, lyrics, audio processing or broadcast graphics.</p></article>
+        <article class="step reveal"><span class="step-num">STEP 04</span><h3>Export your video</h3><p>Render an MP4 through the native Media3 export pipeline and save or share it.</p></article>
+      </div>
+    </div>
+  </section>
 
-      // 1. Scroll Reveal with IntersectionObserver (respects prefers-reduced-motion)
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const revealEls = document.querySelectorAll('.t-reveal');
-      if (reducedMotion || !('IntersectionObserver' in window)) {
-        revealEls.forEach(function (el) { el.classList.add('is-visible'); });
+  <section id="templates">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="eyebrow">Tweakable starter prompts</div>
+        <h2>Build reusable templates faster.</h2>
+        <p>Copy any starter prompt below, swap the bracketed values for your style, and adapt it into a reusable timeline or News Studio preset.</p>
+      </div>
+      <div class="prompt-grid">
+        <article class="prompt-card t-card reveal">
+          <div class="prompt-head"><span class="feature-num">TEMPLATE 01 / LYRICS</span><button class="copy-btn t-interactive" type="button" data-copy-target="prompt-1" aria-label="Copy Kinetic lyric vertical edit prompt">Copy</button></div>
+          <h3>Kinetic lyric vertical edit</h3>
+          <pre class="prompt-code" id="prompt-1">Create a 9:16 kinetic lyric template for Project Media Pro:
+- Canvas: 1080x1920, 30 fps
+- Captions: SenseVoice Small Int8 word timing, bold white sans + [gold #FFD54F] active highlight at 62% height
+- Motion: Ease-Out word pop, 120ms stagger, beat-aligned Morph Cut transitions
+- Audio: GTCRN voice denoise + music ducked to -14 dB under speech</pre>
+        </article>
+        <article class="prompt-card t-card reveal">
+          <div class="prompt-head"><span class="feature-num">TEMPLATE 02 / AI DEPTH</span><button class="copy-btn t-interactive" type="button" data-copy-target="prompt-2" aria-label="Copy Subject cutout and 2.5D parallax prompt">Copy</button></div>
+          <h3>Subject cutout &amp; 2.5D parallax</h3>
+          <pre class="prompt-code" id="prompt-2">Build a subject-focused reel preset for Project Media Pro:
+- Cutout: U-2-Netp subject mask with soft edge feathering
+- Background: Depth Anything V2 Small shallow bokeh + subtle 2.5D parallax push-in
+- Grade: [Teal &amp; Amber] 3D LUT at 65% intensity + light film grain
+- Title: Bold layered typography tucked behind the masked subject</pre>
+        </article>
+        <article class="prompt-card t-card reveal">
+          <div class="prompt-head"><span class="feature-num">TEMPLATE 03 / BROADCAST</span><button class="copy-btn t-interactive" type="button" data-copy-target="prompt-3" aria-label="Copy News Studio explainer package prompt">Copy</button></div>
+          <h3>News Studio explainer package</h3>
+          <pre class="prompt-code" id="prompt-3">Design a News Studio broadcast package for Project Media Pro:
+- Lower third: Presenter name + [Topic / Location] pill in dark slate and [Sky Blue #38BDF8]
+- Ticker: Bottom scrolling headline bar at steady readable speed
+- Callouts: Animated stat card + timestamp clock in upper corner
+- Audio: Voiceover track + automatic background music ducking</pre>
+        </article>
+      </div>
+      <div class="sr-only" id="copy-status" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section id="specs">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="eyebrow">Built with a native stack</div>
+        <h2>Android-first engineering.</h2>
+        <p>Built natively in Kotlin and Jetpack Compose on top of AndroidX Media3, OpenGL ES 2.0 shaders, C++17 JNI DSP and local ONNX Runtime inference.</p>
+      </div>
+      <div class="spec-grid reveal">
+        <div class="spec"><span class="meta-label">Minimum Android</span><strong>Android 8.0+ · API 26</strong></div>
+        <div class="spec"><span class="meta-label">Native build</span><strong>arm64-v8a</strong></div>
+        <div class="spec"><span class="meta-label">App interface</span><strong>Kotlin 1.9.24 · Jetpack Compose</strong></div>
+        <div class="spec"><span class="meta-label">Media pipeline</span><strong>AndroidX Media3</strong></div>
+        <div class="spec"><span class="meta-label">Graphics</span><strong>OpenGL ES 2.0</strong></div>
+        <div class="spec"><span class="meta-label">Native processing</span><strong>C++17 · JNI · ONNX Runtime</strong></div>
+      </div>
+      <p class="beta-note" style="margin-top:14px">The project targets memory-conscious Android devices, including a 4 GB RAM design target. Actual performance depends on device hardware, source media, export settings and which optional AI models are installed.</p>
+    </div>
+  </section>
+
+  <section class="beta-cta">
+    <div class="wrap">
+      <div class="cta-box reveal">
+        <div>
+          <div class="eyebrow">Try the public beta</div>
+          <h2>Explore the project. Test the workflow. Help shape what comes next.</h2>
+          <p>Review the release notes and installation details before installing the beta APK.</p>
+        </div>
+        <div class="cta-buttons">
+          <a class="button button-primary t-interactive" href="https://github.com/kxzyte01-cloud/Project-Media-Pro/releases">View beta release <svg class="icon-ext" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11L11 5M6 5h5v5"/></svg></a>
+          <a class="button t-interactive" href="https://github.com/kxzyte01-cloud/Project-Media-Pro">GitHub repository <svg class="icon-ext" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11L11 5M6 5h5v5"/></svg></a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footer-inner">
+    <span>Project Media Pro · GNU GPL-3.0 · Offline-first native Android video editor</span>
+    <nav class="footer-links" aria-label="Project links">
+      <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro">GitHub</a>
+      <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/tree/Project-Media-Pro---Application-Code">Source branch</a>
+      <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/DESIGN.md">Design system</a>
+      <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/PRIVACY_POLICY.md">Privacy</a>
+      <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/blob/Project-Media-Pro---Application-Code/SECURITY.md">Security</a>
+      <a href="https://github.com/kxzyte01-cloud/Project-Media-Pro/issues">Report an issue</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    "use strict";
+    document.documentElement.classList.add("js");
+
+    // Brand logo fallback (CSP-clean, no inline onerror attribute)
+    var brandLink = document.getElementById("brand-link");
+    var brandLogo = document.getElementById("brand-logo");
+    if (brandLink && brandLogo) {
+      var showBrandFallback = function () { brandLink.classList.add("no-img"); };
+      brandLogo.addEventListener("error", showBrandFallback);
+      if (brandLogo.complete && brandLogo.naturalWidth === 0) {
+        showBrandFallback();
+      }
+    }
+
+    // Close mobile menu when a link is selected or Escape is pressed
+    var mobileNav = document.getElementById("mobile-nav");
+    if (mobileNav) {
+      var mobileLinks = mobileNav.querySelectorAll(".mobile-menu a");
+      Array.prototype.forEach.call(mobileLinks, function (link) {
+        link.addEventListener("click", function () { mobileNav.removeAttribute("open"); });
+      });
+      document.addEventListener("click", function (event) {
+        if (mobileNav.hasAttribute("open") && !mobileNav.contains(event.target)) {
+          mobileNav.removeAttribute("open");
+        }
+      });
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && mobileNav.hasAttribute("open")) {
+          mobileNav.removeAttribute("open");
+          var summary = mobileNav.querySelector("summary");
+          if (summary) summary.focus();
+        }
+      });
+    }
+
+    var capabilityData = {
+      video: {
+        tab: "cap-tab-video", kicker: "01 / EDITING", title: "Build the cut, layer by layer.",
+        copy: "Arrange video, picture-in-picture, audio, text and News Studio elements on a multi-track timeline. Shape timing and movement with clip controls and keyframe animation.",
+        points: ["Trim, split, reorder, duplicate and freeze-frame controls", "Video, PiP, audio, text and broadcast overlay lanes", "Crop, transform, flip and speed controls", "Keyframe animation and reusable custom templates"]
+      },
+      visuals: {
+        tab: "cap-tab-visuals", kicker: "02 / VISUALS", title: "Shape the look and movement.",
+        copy: "Combine 27 active clip and OpenGL ES transition modes — including optical-flow Morph Cut — with 3D LUT grading, chroma key and compositing.",
+        points: ["3D LUT import and color grading", "Chroma key and blend modes", "Directional motion blur, film grain and glass refraction", "Morph Cut and additional GPU transition modes"]
+      },
+      ai: {
+        tab: "cap-tab-ai", kicker: "03 / AI VISION", title: "Cut out subjects. Add depth.",
+        copy: "Supported on-device vision workflows include U-2-Netp subject cutout and Depth Anything V2 Small for depth blur and 2.5D parallax. The required model is downloaded separately when you choose to do so.",
+        points: ["U-2-Netp subject background removal", "Depth-based blur and 2.5D parallax", "OpenGL ES compositing pipeline", "Model inference runs locally after installation"]
+      },
+      lyrics: {
+        tab: "cap-tab-lyrics", kicker: "04 / WORDS", title: "Make every word part of the edit.",
+        copy: "Import SRT/LRC files or transcribe speech offline with lightweight multilingual SenseVoice Small Int8 and Parakeet models, styled across 47 kinetic and 3D lyric treatments.",
+        points: ["SRT and LRC subtitle imports", "Word-level lyric timing and sync adjustment", "SenseVoice Small Int8 multilingual & Parakeet offline ASR", "47 kinetic and 3D lyric styles"]
+      },
+      audio: {
+        tab: "cap-tab-audio", kicker: "05 / AUDIO", title: "Give the soundtrack its own toolkit.",
+        copy: "Build a balanced mix with audio lanes, voiceover recording, EQ and auto-ducking. Neural voice denoising and optional vocal-isolation models add more control to supported workflows.",
+        points: ["GTCRN neural voice denoising", "C++ DSP processing and pitch-preserving speed", "EQ, fades, volume and automatic ducking", "Optional Spleeter / UVR vocal isolation models"]
+      },
+      news: {
+        tab: "cap-tab-news", kicker: "06 / BROADCAST", title: "Bring a newsroom-style package to video.",
+        copy: "News Studio tools are designed for presenter-led clips, explainers and information-heavy edits, with broadcast-inspired graphics that can be layered into a project.",
+        points: ["Lower thirds and scrolling tickers", "Stat cards, clocks and callout annotations", "Four one-tap broadcast graphic packages", "Editable graphic and text overlays"]
+      }
+    };
+
+    var motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    var capTabs = Array.prototype.slice.call(document.querySelectorAll(".cap-tab"));
+    var capPanel = document.getElementById("cap-panel");
+    var capKicker = document.getElementById("cap-kicker");
+    var capTitle = document.getElementById("cap-title");
+    var capCopy = document.getElementById("cap-copy");
+    var capPoints = document.getElementById("cap-points");
+
+    function activateCapability(tab, moveFocus) {
+      var key = tab.getAttribute("data-cap");
+      var data = capabilityData[key];
+      if (!data || !capPanel) return;
+      capTabs.forEach(function (item) {
+        var selected = item === tab;
+        item.setAttribute("aria-selected", String(selected));
+        item.setAttribute("tabindex", selected ? "0" : "-1");
+      });
+      capPanel.setAttribute("aria-labelledby", data.tab);
+      capKicker.textContent = data.kicker;
+      capTitle.textContent = data.title;
+      capCopy.textContent = data.copy;
+      capPoints.textContent = "";
+      data.points.forEach(function (point) {
+        var li = document.createElement("li");
+        li.textContent = point;
+        capPoints.appendChild(li);
+      });
+      if (!motionQuery.matches) {
+        capPanel.classList.remove("t-panel-enter");
+        void capPanel.offsetWidth;
+        capPanel.classList.add("t-panel-enter");
+      }
+      if (moveFocus) tab.focus();
+    }
+
+    capTabs.forEach(function (tab, index) {
+      tab.addEventListener("click", function () { activateCapability(tab, false); });
+      tab.addEventListener("keydown", function (event) {
+        var next = null;
+        if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (index + 1) % capTabs.length;
+        else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = (index - 1 + capTabs.length) % capTabs.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = capTabs.length - 1;
+        if (next !== null) {
+          event.preventDefault();
+          activateCapability(capTabs[next], true);
+        }
+      });
+    });
+
+    // Safe clipboard copy with true failure handling, debounce timer, and screen-reader feedback
+    var copyStatus = document.getElementById("copy-status");
+    var copyTimers = new WeakMap();
+    var copyBtns = Array.prototype.slice.call(document.querySelectorAll(".copy-btn"));
+
+    function fallbackCopy(text) {
+      var prevFocus = document.activeElement;
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "0";
+      ta.style.left = "0";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      var ok = false;
+      try {
+        ta.select();
+        ok = Boolean(document.execCommand("copy"));
+      } catch (e) {
+        ok = false;
+      } finally {
+        document.body.removeChild(ta);
+        if (prevFocus && typeof prevFocus.focus === "function") prevFocus.focus();
+      }
+      return ok;
+    }
+
+    function announceStatus(message) {
+      if (!copyStatus) return;
+      copyStatus.textContent = "";
+      window.requestAnimationFrame(function () {
+        copyStatus.textContent = message;
+      });
+    }
+
+    function showCopyFeedback(btn, ok) {
+      var prev = copyTimers.get(btn);
+      if (prev) clearTimeout(prev);
+      var defaultLabel = btn.getAttribute("data-default-label") || btn.getAttribute("aria-label") || "Copy prompt";
+      if (!btn.getAttribute("data-default-label")) {
+        btn.setAttribute("data-default-label", defaultLabel);
+      }
+      btn.classList.remove("is-copied", "is-error", "t-pop", "t-shake");
+      void btn.offsetWidth;
+      if (ok) {
+        btn.textContent = "Copied";
+        btn.setAttribute("aria-label", defaultLabel.replace(/^Copy\b/i, "Copied"));
+        btn.classList.add("is-copied", "t-pop");
+        announceStatus(defaultLabel.replace(/^Copy\s+/i, "") + " copied to clipboard.");
       } else {
-        const observer = new IntersectionObserver(function (entries) {
-          entries.forEach(function (entry) {
-            if (entry.isIntersecting) {
-              entry.target.classList.add('is-visible');
-              observer.unobserve(entry.target);
-            }
-          });
-        }, { threshold: 0.1 });
-        revealEls.forEach(function (el) { observer.observe(el); });
+        btn.textContent = "Failed";
+        btn.setAttribute("aria-label", "Copy failed");
+        btn.classList.add("is-error", "t-shake");
+        announceStatus("Could not copy prompt automatically.");
       }
+      var timer = setTimeout(function () {
+        btn.textContent = "Copy";
+        btn.setAttribute("aria-label", defaultLabel);
+        btn.classList.remove("is-copied", "is-error", "t-pop", "t-shake");
+      }, 1800);
+      copyTimers.set(btn, timer);
+    }
 
-      // 2. Hyper Scape Pointer-Driven Crate Specular Sheen (Desktop fine pointer only)
-      const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-      if (finePointer && !reducedMotion) {
-        const crates = document.querySelectorAll('.crate-card');
-        crates.forEach(function (card) {
-          let rafId = null;
-          let lastEvent = null;
-          card.addEventListener('pointermove', function (e) {
-            lastEvent = e;
-            if (rafId !== null) return;
-            rafId = window.requestAnimationFrame(function () {
-              rafId = null;
-              if (!lastEvent) return;
-              const rect = card.getBoundingClientRect();
-              if (!rect.width || !rect.height) return;
-              const xPct = Math.max(0, Math.min(100, ((lastEvent.clientX - rect.left) / rect.width) * 100));
-              const yPct = Math.max(0, Math.min(100, ((lastEvent.clientY - rect.top) / rect.height) * 100));
-              card.style.setProperty('--mx', xPct.toFixed(1) + '%');
-              card.style.setProperty('--my', yPct.toFixed(1) + '%');
-            });
-          });
-          card.addEventListener('pointerleave', function () {
-            if (rafId !== null) {
-              window.cancelAnimationFrame(rafId);
-              rafId = null;
-            }
-            card.style.setProperty('--mx', '50%');
-            card.style.setProperty('--my', '50%');
-          });
-        });
-      }
-
-      // 3. Interactive Studio Timeline Lane Inspector
-      const laneDetails = {
-        video: {
-          title: 'Multi-Track OLED Studio',
-          sub: '27 transitions, Bézier keyframes, 4-point CornerPin & 3D LUT grading',
-          tc: '00:14.24 / 00:45.00',
-          badge: 'VIDEO · GLES 3.0',
-          info: 'VIDEO Lane: Media3 hardware decode, 27 transitions, Bézier keyframes & 4-point CornerPin.'
-        },
-        vision: {
-          title: 'AI Cutout + 2.5D Depth Parallax',
-          sub: 'U-2-Netp 4.5 MB subject cutout & Depth Anything V2 Small cinematic bokeh',
-          tc: '00:16.12 / 00:45.00',
-          badge: 'AI VISION · ONNX C API',
-          info: 'AI VISION Lane: Offline salient cutout and monocular depth parallax via AutoCutoutGlEffect & DepthBlurGlEffect.'
-        },
-        captions: {
-          title: '"Every frame stays on device"',
-          sub: 'SenseVoice 5-Lang (156 MB) · Parakeet EN · Omnilingual 1,600+ · 47 lyric styles',
-          tc: '00:18.06 / 00:45.00',
-          badge: 'CAPTIONS · SHERPA-ONNX',
-          info: 'CAPTIONS Lane: Word-level offline transcription, forced lyric alignment & ±50ms sync nudge.'
-        },
-        music: {
-          title: 'Vocal Isolation + Beat Markers',
-          sub: 'Spleeter 2-Stem / UVR MDX-Net + automatic beat-snap markers',
-          tc: '00:22.12 / 00:45.00',
-          badge: 'MUSIC · ONNX STEMS',
-          info: 'MUSIC Lane: Overlapped chunked stem separation and beat-grid snapping for 4 GB RAM phones.'
-        },
-        voiceover: {
-          title: 'GTCRN Neural Voice Denoise',
-          sub: '0.5 MB GTCRN 16 kHz neural denoiser + C++17 Wiener DSP + pitch-preserving speed',
-          tc: '00:27.04 / 00:45.00',
-          badge: 'VOICEOVER · GTCRN + C++17',
-          info: 'VOICEOVER Lane: Real-time GTCRN neural voice denoiser and C++17 JNI DSP wired identically to preview & export.'
-        },
-        news: {
-          title: 'BREAKING · OFFLINE STUDIO LIVE',
-          sub: '4 one-tap Broadcast News packages + morph shapes + smooth ink strokes',
-          tc: '00:31.18 / 00:45.00',
-          badge: 'NEWS / FX · BROADCAST',
-          info: 'NEWS / FX Lane: Lower-thirds, scrolling tickers, stat cards, and spring-mass smooth ink strokes.'
-        }
-      };
-
-      const laneButtons = document.querySelectorAll('.lane-btn');
-      const stageTitle = document.getElementById('studio-stage-title');
-      const stageSub = document.getElementById('studio-stage-sub');
-      const studioTc = document.getElementById('studio-tc');
-      const studioBadge = document.getElementById('studio-badge');
-      const studioInspectorLabel = document.getElementById('studio-inspector-label');
-      const studioInspectorText = document.getElementById('studio-inspector-text');
-
-      function retriggerSwap(el) {
-        if (reducedMotion) return;
-        el.classList.remove('t-stage-swap');
-        void el.offsetWidth;
-        el.classList.add('t-stage-swap');
-      }
-
-      laneButtons.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          const key = btn.getAttribute('data-lane');
-          const data = laneDetails[key];
-          if (!data) return;
-          laneButtons.forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
-          stageTitle.textContent = data.title;
-          stageSub.textContent = data.sub;
-          studioTc.textContent = data.tc;
-          studioBadge.textContent = data.badge;
-          retriggerSwap(stageTitle);
-          retriggerSwap(stageSub);
-          const sepIdx = data.info.indexOf(':');
-          if (sepIdx !== -1) {
-            studioInspectorLabel.textContent = data.info.slice(0, sepIdx + 1);
-            studioInspectorText.textContent = data.info.slice(sepIdx + 1).trim();
-          } else {
-            studioInspectorLabel.textContent = '';
-            studioInspectorText.textContent = data.info;
-          }
-        });
-      });
-
-      // 4. 4-Step Studio Guide Tabs (Asymmetric Panel Reveal + Keyboard Navigation)
-      const tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tab-btn'));
-      const panels = document.querySelectorAll('.guide-panel');
-      function activateTab(tab, focusTab) {
-        const targetId = tab.getAttribute('aria-controls');
-        tabButtons.forEach(function (t) {
-          const selected = t === tab;
-          t.setAttribute('aria-selected', String(selected));
-          t.setAttribute('tabindex', selected ? '0' : '-1');
-        });
-        panels.forEach(function (panel) {
-          panel.classList.toggle('is-active', panel.id === targetId);
-        });
-        if (focusTab) tab.focus();
-      }
-      tabButtons.forEach(function (tab, idx) {
-        tab.addEventListener('click', function () { activateTab(tab, false); });
-        tab.addEventListener('keydown', function (e) {
-          let nextIdx = null;
-          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabButtons.length;
-          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
-          else if (e.key === 'Home') nextIdx = 0;
-          else if (e.key === 'End') nextIdx = tabButtons.length - 1;
-          if (nextIdx !== null) {
-            e.preventDefault();
-            activateTab(tabButtons[nextIdx], true);
-          }
-        });
-      });
-
-      // 5. Tweakable Custom-Template Prompt Builder + Icon Swap + Validation Shake
-      const titleInput = document.getElementById('tpl-title');
-      const titleError = document.getElementById('tpl-title-error');
-      const presetSelect = document.getElementById('tpl-preset');
-      const ratioSelect = document.getElementById('tpl-ratio');
-      const pacingSelect = document.getElementById('tpl-pacing');
-      const promptOutput = document.getElementById('prompt-output');
-      const promptChars = document.getElementById('prompt-chars');
-      const copyBtn = document.getElementById('copy-prompt-btn');
-      const copyIcon = document.getElementById('copy-icon');
-      const svgCopy = document.getElementById('svg-copy');
-      const svgCheck = document.getElementById('svg-check');
-      const copyLabel = document.getElementById('copy-btn-label');
-      const copyStatus = document.getElementById('copy-status');
-      const promptForm = document.getElementById('prompt-form');
-
-      const presetBlueprints = {
-        lyric: {
-          slots: '1 primary video slot ({{clip_main}}), 1 audio track ({{song_audio}}), 1 word-synced caption track',
-          fx: 'Sing Scroll / Matte Window kinetic lyric style (SenseVoice or Parakeet ASR), subtle 35mm film grain, highlight bloom',
-          vars: '{{artist_name}}, {{track_title}}, {{hook_line}}'
-        },
-        depth: {
-          slots: '1 portrait subject video slot ({{subject_clip}}), 1 custom backdrop layer ({{bg_layer}}), 1 floating title layer',
-          fx: 'U-2-Netp AI Auto Cutout + Depth Anything V2 Small cinematic bokeh & 2.5D camera parallax',
-          vars: '{{subject_title}}, {{subtitle_tag}}'
-        },
-        news: {
-          slots: '1 A-roll presenter clip ({{presenter_clip}}), 1 B-roll overlay ({{broll_pip}}), 1 Broadcast News package',
-          fx: 'Prime Studio lower-third, live clock badge, scrolling bottom ticker, GTCRN Neural Voice Denoiser',
-          vars: '{{headline}}, {{subheadline}}, {{ticker_items}}, {{location_tag}}'
-        },
-        cinema: {
-          slots: '3 sequential video slots ({{shot_1}}, {{shot_2}}, {{shot_3}}), 1 ambient music track',
-          fx: '.cube 3D LUT color grade, cinema halation, Morph Cut & Dream Blur transitions',
-          vars: '{{chapter_title}}, {{date_stamp}}'
-        },
-        promo: {
-          slots: '2 product video slots ({{hero_shot}}, {{detail_shot}}), 1 morphing vector shape layer, 1 ink callout layer',
-          fx: 'Arc-length smooth brush callout, Bézier scale keyframes, crisp Flash Zoom transition',
-          vars: '{{product_name}}, {{tagline}}, {{cta_text}}'
-        }
-      };
-
-      function buildPromptText() {
-        const title = titleInput.value.trim() || 'Untitled Studio Template';
-        const presetKey = presetSelect.value;
-        const bp = presetBlueprints[presetKey] || presetBlueprints.lyric;
-        const text = [
-          'Create a Project Media Pro custom template (.pmptemplate.zip spec):',
-          '- Template Name: ' + title,
-          '- Canvas Aspect Ratio: ' + ratioSelect.value,
-          '- Pacing & Motion: ' + pacingSelect.value,
-          '- Replaceable Slots: ' + bp.slots,
-          '- Effects & Shader Stack: ' + bp.fx,
-          '- Editable {{variable}} Tokens: ' + bp.vars,
-          '- Constraints: 100% offline-safe, schemaVersion = 1, tabular timecodes, 4 GB RAM friendly.'
-        ].join('\n');
-        promptOutput.textContent = text;
-        promptChars.textContent = text.length + ' chars';
-        return text;
-      }
-
-      [titleInput, presetSelect, ratioSelect, pacingSelect].forEach(function (el) {
-        el.addEventListener('input', function () {
-          if (titleInput.value.trim()) {
-            titleError.textContent = '';
-            titleInput.removeAttribute('aria-invalid');
-          }
-          buildPromptText();
-        });
-        el.addEventListener('change', buildPromptText);
-      });
-
-      let resetTimer = null;
-
-      promptForm.addEventListener('submit', function (event) {
-        event.preventDefault();
-        if (!titleInput.value.trim()) {
-          titleError.textContent = 'Enter a template title before copying.';
-          titleInput.setAttribute('aria-invalid', 'true');
-          titleInput.classList.remove('t-shake');
-          void titleInput.offsetWidth;
-          titleInput.classList.add('t-shake');
-          titleInput.focus();
-          return;
-        }
-        titleError.textContent = '';
-        const text = buildPromptText();
-
-        function showCopiedFeedback() {
-          copyIcon.classList.add('is-swapping');
-          window.setTimeout(function () {
-            svgCopy.classList.add('icon-hidden');
-            svgCheck.classList.remove('icon-hidden');
-            copyBtn.classList.add('is-copied');
-            copyIcon.classList.remove('is-swapping');
-            copyLabel.textContent = 'Copied';
-            copyStatus.textContent = 'Prompt copied to clipboard.';
-          }, reducedMotion ? 0 : 90);
-
-          if (resetTimer) window.clearTimeout(resetTimer);
-          resetTimer = window.setTimeout(function () {
-            copyBtn.classList.remove('is-copied');
-            svgCheck.classList.add('icon-hidden');
-            svgCopy.classList.remove('icon-hidden');
-            copyLabel.textContent = 'Copy Template Prompt';
-            copyStatus.textContent = '';
-          }, 2200);
-        }
-
+    copyBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var targetId = btn.getAttribute("data-copy-target");
+        var el = targetId ? document.getElementById(targetId) : null;
+        if (!el) return;
+        var text = el.textContent || "";
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(showCopiedFeedback, function () {
-            copyStatus.textContent = 'Select and copy the prompt text on the right.';
-          });
+          navigator.clipboard.writeText(text)
+            .then(function () { showCopyFeedback(btn, true); })
+            .catch(function () { showCopyFeedback(btn, fallbackCopy(text)); });
         } else {
-          copyStatus.textContent = 'Select and copy the prompt text on the right.';
+          showCopyFeedback(btn, fallbackCopy(text));
         }
       });
+    });
 
-      buildPromptText();
-    })();
-  </script>
+    var items = document.querySelectorAll(".reveal");
+    if (motionQuery.matches || !("IntersectionObserver" in window)) {
+      Array.prototype.forEach.call(items, function (item) { item.classList.add("visible"); });
+      return;
+    }
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("visible");
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12 });
+    Array.prototype.forEach.call(items, function (item) { observer.observe(item); });
+  }());
+</script>
 </body>
 </html>
